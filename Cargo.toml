@@ -47,6 +47,7 @@ pollster = "0.4"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
 thiserror = "2"
 # wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
 wasm-bindgen = "=0.2.129"
