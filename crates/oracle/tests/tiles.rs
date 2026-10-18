@@ -139,6 +139,86 @@ fn minkowski_rays_are_straight() {
     }
 }
 
+/// Camera orientation against a closed form, independent of the camera's own
+/// basis vectors: looking along +y with +z up, image right is +x, and the
+/// centre of pixel (px, py) looks along normalise(ŷ + a x̂ + b ẑ) with
+/// a = ndc_x tan(fov/2) · width/height and b = ndc_y tan(fov/2).
+#[test]
+fn camera_orientation_matches_the_closed_form() {
+    let mut cam = camera(20, 10);
+    cam.position = [0.0; 4];
+    let tan_half = (0.5 * cam.vertical_fov_deg.to_radians()).tan();
+    let job = Job::new(Analytic::Minkowski, cam, Settings::default(), [0; 32]).unwrap();
+    for (px, py) in [(19, 0), (0, 0), (0, 9), (19, 9), (7, 3)] {
+        let ndc_x = 2.0 * ((px as f64 + 0.5) / 20.0) - 1.0;
+        let ndc_y = 1.0 - 2.0 * ((py as f64 + 0.5) / 10.0);
+        let (a, b) = (ndc_x * tan_half * 2.0, ndc_y * tan_half);
+        let n = (1.0 + a * a + b * b).sqrt();
+        let expected = [a / n, 1.0 / n, b / n];
+        let got = trace_pixel(&job, px, py).exit_direction;
+        for i in 0..3 {
+            assert!(
+                (got[i] - expected[i]).abs() < 1e-14,
+                "pixel ({px}, {py}): {got:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+/// The metric is static, so a camera at t = 1e12 sees exactly what a camera
+/// at t = 0 sees: the integrator carries elapsed time, not absolute time.
+#[test]
+fn results_do_not_depend_on_the_camera_time() {
+    let job_at = |t: f64| {
+        let mut cam = camera(9, 5);
+        cam.position[0] = t;
+        Job::new(
+            Analytic::Schwarzschild { mass: 1.0 },
+            cam,
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap()
+    };
+    let (early, late) = (job_at(0.0), job_at(1e12));
+    for py in 0..5 {
+        for px in 0..9 {
+            let (a, b) = (trace_pixel(&early, px, py), trace_pixel(&late, px, py));
+            assert_eq!(a.class, b.class);
+            assert_eq!(a.steps, b.steps);
+            assert_eq!(
+                a.exit_direction.map(f64::to_bits),
+                b.exit_direction.map(f64::to_bits)
+            );
+            assert_eq!(a.travel_time.to_bits(), b.travel_time.to_bits());
+            assert_eq!(
+                a.final_momentum.map(f64::to_bits),
+                b.final_momentum.map(f64::to_bits)
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_metric_and_settings_are_errors_not_panics() {
+    for mass in [0.0, -1.0, f64::NAN] {
+        let err = Job::new(
+            Analytic::Schwarzschild { mass },
+            camera(4, 4),
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap_err();
+        assert!(matches!(err, JobError::Metric(_)), "{err:?}");
+    }
+    let s = Settings {
+        null_tolerance: 1e-10, // below 1e3 × rtol
+        ..Settings::default()
+    };
+    let err = Job::new(Analytic::Minkowski, camera(4, 4), s, [0; 32]).unwrap_err();
+    assert!(matches!(err, JobError::Settings(_)), "{err:?}");
+}
+
 #[test]
 fn camera_inside_the_horizon_is_rejected() {
     let mut cam = camera(4, 4);

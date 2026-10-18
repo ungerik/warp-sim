@@ -58,7 +58,7 @@ fn canonical_text_of_the_default_scene() {
             r#""vertical_fov_deg":60.0,"width":320},"#,
             r#""entities":[{"id":"bh","kind":"black_hole","mass":1.0,"position":[0.0,0.0,0.0],"spin":0.0}],"#,
             r#""name":"schwarzschild-default","#,
-            r#""oracle":{"atol":1e-12,"capture_delta":0.01,"max_steps":1000000,"null_tolerance":1e-9,"rtol":1e-12},"#,
+            r#""oracle":{"atol":1e-12,"capture_delta":0.01,"max_steps":1000000,"null_tolerance":1e-6,"rtol":1e-12},"#,
             r#""schema_version":1,"sky":{"pattern":"numbered_grid","r_sky":10000.0}}"#,
         )
     );

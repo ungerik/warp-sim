@@ -24,7 +24,7 @@
 //!               "vertical_fov_deg": 60.0, "width": 320, "height": 180 },
 //!   "sky": { "r_sky": 10000.0, "pattern": "numbered_grid" },
 //!   "oracle": { "rtol": 1e-12, "atol": 1e-12, "capture_delta": 0.01,
-//!               "max_steps": 1000000, "null_tolerance": 1e-9 }
+//!               "max_steps": 1000000, "null_tolerance": 1e-6 }
 //! }
 //! ```
 //!

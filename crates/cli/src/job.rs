@@ -68,6 +68,7 @@ fn job_error_issue(err: &JobError) -> scene::Issue {
     let (path, message) = match err {
         JobError::Camera(message) => ("camera", message),
         JobError::Settings(message) => ("oracle", message),
+        JobError::Metric(message) => ("entities", message),
     };
     scene::Issue {
         path: path.to_owned(),

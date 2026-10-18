@@ -31,9 +31,9 @@ use serde::{Deserialize, Serialize};
 ///    │  │
 ///    │  ├─ !valid(x) ............................ INVALID_METRIC
 ///    │  ├─ !in_domain(x) ........................ OUT_OF_DOMAIN
+///    │  ├─ constraint drift > tolerance ......... NULL_DRIFT_EXCEEDED
 ///    │  ├─ r < r_h(1 − δ) ....................... CAPTURED
 ///    │  ├─ |x| ≥ r_sky, moving outward .......... SKY (exit direction recorded)
-///    │  ├─ null drift > tolerance ............... NULL_DRIFT_EXCEEDED
 ///    │  ├─ |h| below the underflow floor ........ STEP_UNDERFLOW
 ///    │  └─ step count ≥ max_steps .............. MAX_STEPS
 ///    └─ revision cancelled (render only) ........ CANCELLED

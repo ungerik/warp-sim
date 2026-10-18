@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 /// the metric at the camera event).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
-    /// Camera event (t, x, y, z) in the global chart.
+    /// Camera event (t, x, y, z) in the global chart as served for backward
+    /// null rays (outgoing Kerr-Schild around a black hole, decision D15). The
+    /// ingoing chart's time differs by 4M ln|r/2M − 1|; milestone 1 is
+    /// static, so only the spatial position matters yet.
     pub position: [f64; 4],
     /// Look direction in coordinate components; need not be normalised.
     pub forward: [f64; 3],
@@ -49,7 +52,10 @@ pub struct Settings {
     /// Accepted-step budget per ray; exhausting it terminates MAX_STEPS.
     pub max_steps: u32,
     /// Largest allowed relative null-constraint drift
-    /// |g(k,k)| / (α k^t)²; exceeding it terminates NULL_DRIFT_EXCEEDED.
+    /// |g(k,k)| / (α k^t)²; exceeding it terminates NULL_DRIFT_EXCEEDED. The
+    /// drift of an accurate ray grows with step count × step tolerance (about
+    /// 1e-11 near the photon sphere and 1e-8 from a camera at r = 2.001 M at
+    /// 1e-12), so it must be at least [`NULL_TOLERANCE_FACTOR`] × max(rtol, atol).
     pub null_tolerance: f64,
 }
 
@@ -61,10 +67,14 @@ impl Default for Settings {
             rtol: 1e-12,
             atol: 1e-12,
             max_steps: 1_000_000,
-            null_tolerance: 1e-9,
+            null_tolerance: 1e-6,
         }
     }
 }
+
+/// `Settings::null_tolerance` must be at least this multiple of the step
+/// tolerance.
+pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -73,6 +83,8 @@ pub enum JobError {
     Camera(String),
     #[error("settings: {0}")]
     Settings(String),
+    #[error("metric: {0}")]
+    Metric(String),
 }
 
 /// Everything a tile render depends on.
@@ -109,8 +121,15 @@ impl Job {
         if s.max_steps == 0 {
             return settings_err("max_steps must be at least 1");
         }
-        if !(s.null_tolerance > 0.0) {
-            return settings_err("null_tolerance must be positive");
+        if !(s.null_tolerance >= NULL_TOLERANCE_FACTOR * s.rtol.max(s.atol)) {
+            return settings_err("null_tolerance must be at least 1e3 × max(rtol, atol)");
+        }
+        if let Analytic::Schwarzschild { mass } = metric
+            && !(mass.is_finite() && mass > 0.0)
+        {
+            return Err(JobError::Metric(format!(
+                "Schwarzschild mass must be finite and positive, got {mass}"
+            )));
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
         let frame = CameraFrame::new(&provider, &camera)?;
@@ -299,7 +318,7 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
         steps: trace.steps,
         rhs_evaluations: trace.rhs_evaluations,
         exit_direction,
-        travel_time: start.x[0] - x[0],
+        travel_time: -trace.elapsed,
         frequency_ratio,
         max_null_drift: trace.max_null_drift,
         min_radius: trace.min_radius,

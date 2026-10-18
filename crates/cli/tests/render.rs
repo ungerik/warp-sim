@@ -15,7 +15,7 @@ use serde_json::json;
 /// the bytes are the same on every platform. A change here means the oracle,
 /// the probe set or the dump format changed: check why, then update.
 const TINY_PROBE_DUMP_BLAKE3: &str =
-    "fc77c7e78fa6261073fed11675a6bca73842d31d1544da7cd4055edbdce37d08";
+    "d5964b6297d2a33fb92ee3bf114347d0e7ad932d51b1e25bb0d27c45d07fddbf";
 
 fn render(scene: &Path, out_dir: &Path) -> std::process::Command {
     let mut command = warp_sim();

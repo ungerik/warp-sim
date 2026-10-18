@@ -99,7 +99,7 @@ fn fixed_function_set_has_the_contracted_signatures() {
     assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec4f(&m, f.arguments[1].ty));
     assert!(is_vec4f(&m, f.result.as_ref().unwrap().ty));
 
-    for name in ["metric_valid", "metric_inside_horizon"] {
+    for name in ["metric_valid", "metric_in_domain", "metric_inside_horizon"] {
         let f = find(name);
         assert_eq!(f.arguments.len(), 1, "{name}");
         assert!(is_vec4f(&m, f.arguments[0].ty), "{name}");

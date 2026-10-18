@@ -232,6 +232,15 @@ fn null_tolerance_must_be_positive() {
 }
 
 #[test]
+fn null_tolerance_must_leave_room_for_step_error() {
+    assert_only_issue(
+        &with(|v| v["oracle"]["null_tolerance"] = json!(1e-10)),
+        "oracle.null_tolerance",
+        "must be at least 1000.0 × max(rtol, atol)",
+    );
+}
+
+#[test]
 fn boundary_values_pass() {
     let json = with(|v| {
         v["camera"]["vertical_fov_deg"] = json!(179.9);
@@ -240,6 +249,7 @@ fn boundary_values_pass() {
         v["camera"]["position"] = json!([0.0, -2.000001, 0.0]);
         v["oracle"]["rtol"] = json!(1e-3);
         v["oracle"]["atol"] = json!(5e-324);
+        v["oracle"]["null_tolerance"] = json!(1.0);
         v["oracle"]["capture_delta"] = json!(0.499);
         v["oracle"]["max_steps"] = json!(1);
     });

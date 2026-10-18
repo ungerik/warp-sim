@@ -39,6 +39,10 @@ pub const MAX_TOLERANCE: f64 = 1e-3;
 /// between them is at most this.
 const PARALLEL_SINE: f64 = 1e-9;
 
+/// `oracle.null_tolerance` must be at least this multiple of the step
+/// tolerance (the oracle's `Job::new` enforces the same rule).
+pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
+
 /// Runs every rule.
 pub(crate) fn validate(draft: &Draft) -> Vec<Issue> {
     let mut issues = Vec::new();
@@ -254,10 +258,26 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
         ));
     }
     let tolerance = oracle.null_tolerance;
+    let step_tolerances_valid = [oracle.rtol, oracle.atol]
+        .iter()
+        .all(|&v| v > 0.0 && v <= MAX_TOLERANCE);
+    let step_tolerance = oracle.rtol.max(oracle.atol);
     if !(tolerance > 0.0 && tolerance.is_finite()) {
         issues.push(Issue::new(
             "oracle.null_tolerance",
             format!("must be finite and > 0, got {}", format_f64(tolerance)),
+        ));
+    } else if step_tolerances_valid && tolerance < NULL_TOLERANCE_FACTOR * step_tolerance {
+        // The constraint drift of an accurate ray grows with the step count
+        // times the step tolerance; a tighter limit flags correct rays.
+        issues.push(Issue::new(
+            "oracle.null_tolerance",
+            format!(
+                "must be at least {} × max(rtol, atol) = {}, got {}",
+                format_f64(NULL_TOLERANCE_FACTOR),
+                format_f64(NULL_TOLERANCE_FACTOR * step_tolerance),
+                format_f64(tolerance)
+            ),
         ));
     }
 }

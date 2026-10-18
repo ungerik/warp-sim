@@ -11,6 +11,7 @@
 //   fn metric_at(x: vec4f) -> Metric                // g_μν and g^μν
 //   fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f  // −Γ^μ_αβ k^α k^β
 //   fn metric_valid(x: vec4f) -> bool               // INVALID_METRIC test
+//   fn metric_in_domain(x: vec4f) -> bool           // OUT_OF_DOMAIN test
 //   fn metric_inside_horizon(x: vec4f) -> bool      // CAPTURED rule r < r_h(1 − δ)
 //   @group(1) @binding(0) var<uniform> scene: SceneParams;
 //
@@ -112,6 +113,12 @@ fn metric_valid(x: vec4f) -> bool {
         return finite;
     }
     return finite && length(x.yzw) > 0.0;
+}
+
+// Analytic milestone-1 metrics cover all of spacetime; sampled backends
+// (milestone 2) report their root domain here.
+fn metric_in_domain(x: vec4f) -> bool {
+    return true;
 }
 
 fn metric_inside_horizon(x: vec4f) -> bool {

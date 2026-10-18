@@ -155,7 +155,8 @@ pub struct OracleSettings {
     pub capture_delta: f64,
     /// Accepted-step budget per ray, at least 1.
     pub max_steps: u32,
-    /// Largest allowed relative null-constraint drift, positive.
+    /// Largest allowed relative null-constraint drift: positive and at least
+    /// 1e3 × max(rtol, atol), since drift accumulates with the step count.
     pub null_tolerance: f64,
 }
 
@@ -166,7 +167,7 @@ impl Default for OracleSettings {
             atol: 1e-12,
             capture_delta: 1e-2,
             max_steps: 1_000_000,
-            null_tolerance: 1e-9,
+            null_tolerance: 1e-6,
         }
     }
 }

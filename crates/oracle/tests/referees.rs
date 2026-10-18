@@ -101,23 +101,65 @@ fn darwin_deflection_gate() {
 }
 
 /// The error-atlas convergence row (D16): the deflection residual with the
-/// tail correction stays below 1e-7 at r_sky = 1e3, 1e4 and 1e5 M.
+/// tail correction stays below 1e-7 at r_sky = 1e3, 1e4 and 1e5 M, on both
+/// observables (position angles and exit directions).
 #[test]
 fn r_sky_convergence_row() {
     for r_sky in [1e3, 1e4, 1e5] {
-        let mut worst: f64 = 0.0;
+        let (mut worst_position, mut worst_direction): (f64, f64) = (0.0, 0.0);
         for b in probe_impact_parameters()
             .into_iter()
             .filter(|&b| b < r_sky / 2.0)
         {
-            let (alpha, _) = probe_deflection(b, r_sky);
+            let (alpha, p) = probe_deflection(b, r_sky);
+            let alpha_direction = p.tangent_turning + 2.0 * referee::direction_tail(b, r_sky, MASS);
             let exact = referee::darwin_deflection(b, MASS).unwrap();
-            worst = worst.max(((alpha - exact) / exact).abs());
+            worst_position = worst_position.max(((alpha - exact) / exact).abs());
+            worst_direction = worst_direction.max(((alpha_direction - exact) / exact).abs());
         }
         assert!(
-            worst < 1e-7,
-            "r_sky = {r_sky}: worst relative residual {worst:e}"
+            worst_position < 1e-7,
+            "r_sky = {r_sky}: position-angle residual {worst_position:e}"
         );
+        assert!(
+            worst_direction < 1e-7,
+            "r_sky = {r_sky}: exit-direction residual {worst_direction:e}"
+        );
+    }
+}
+
+/// `PixelRecord::exit_direction`, the acceptance observable of D17, checked
+/// in curved spacetime: a probe ray traced through `trace_ray` exits at the
+/// angle Darwin's deflection predicts once the direction tails beyond r_sky
+/// are removed.
+#[test]
+fn pixel_exit_direction_matches_darwin() {
+    let settings = Settings::default();
+    let r_sky = settings.r_sky;
+    let job = Job::new(
+        Analytic::Schwarzschild { mass: MASS },
+        camera_at(30.0),
+        settings,
+        [0; 32],
+    )
+    .unwrap();
+    for b in [5.5, 8.0, 20.0, 100.0] {
+        let start =
+            probe::equatorial_start(job.provider(), MASS, b, r_sky, probe::Leg::Incoming).unwrap();
+        let record = trace_ray(&job, start);
+        assert_eq!(record.class, TerminationClass::Sky, "b = {b}");
+        let psi_start = start.k[2].atan2(start.k[1]);
+        let alpha = referee::darwin_deflection(b, MASS).unwrap();
+        let psi_exit = psi_start + alpha - 2.0 * referee::direction_tail(b, r_sky, MASS);
+        let expected = [psi_exit.cos(), psi_exit.sin(), 0.0];
+        for i in 0..3 {
+            let e = (record.exit_direction[i] - expected[i]).abs();
+            assert!(
+                e < 1e-9,
+                "b = {b}: exit {:?} vs {expected:?}",
+                record.exit_direction
+            );
+        }
     }
 }
 
@@ -241,11 +283,18 @@ fn null_constraint_is_monitored() {
             p.max_null_drift
         );
     }
+    // Between the initial drift (~1e-16, exact null data) and what the
+    // integration accumulates (~1e-12): the in-loop check must fire mid-ray,
+    // not the start-state check.
     let mut forced = limits(1e4);
-    forced.null_tolerance = 1e-30;
+    forced.null_tolerance = 1e-14;
     let p = probe::trace_equatorial(&provider(), MASS, 8.0, 1e4, probe::Leg::Incoming, &forced)
         .unwrap();
     assert_eq!(p.class, TerminationClass::NullDriftExceeded);
+    assert!(
+        p.steps > 0,
+        "fired at the start state, not during integration"
+    );
 }
 
 fn camera_at(radius: f64) -> Camera {
@@ -294,6 +343,66 @@ fn shadow_edge_matches_synge() {
         assert!(
             rel < 1e-8,
             "r = {radius}: shadow edge {measured} vs Synge {exact}, rel {rel:e}"
+        );
+    }
+}
+
+/// Escape cone of a static camera just outside the horizon, looking away
+/// from the hole: rays within ψ of the outward direction escape, with
+/// sin ψ = (3√3 M / r) √(1 − 2M/r). Backward rays that escape from here lie on
+/// the ingoing congruence, which outgoing Kerr-Schild covers less regularly,
+/// so their constraint drift is larger (about 1e-8 at r = 2.001 M); at the
+/// default tolerances none may be flagged NULL_DRIFT_EXCEEDED. The grid is
+/// odd so the centre pixel looks exactly outward (the cone is only 3.3° wide
+/// at r = 2.001 M).
+#[test]
+fn near_horizon_camera_sees_the_escape_cone() {
+    for radius in [2.01, 2.001] {
+        let camera = Camera {
+            position: [0.0, 0.0, -radius, 0.0],
+            forward: [0.0, -1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 90.0,
+            width: 25,
+            height: 25,
+        };
+        let job = Job::new(
+            Analytic::Schwarzschild { mass: MASS },
+            camera,
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap();
+        let mut sky = 0;
+        for py in 0..25 {
+            for px in 0..25 {
+                let class = oracle::trace_pixel(&job, px, py).class;
+                assert!(
+                    matches!(class, TerminationClass::Sky | TerminationClass::Captured),
+                    "r = {radius}, pixel ({px}, {py}): {class:?}"
+                );
+                sky += (class == TerminationClass::Sky) as u32;
+            }
+        }
+        assert!(sky > 0, "r = {radius}: no escaping pixel");
+        let escapes =
+            |ndc_y: f64| trace_ray(&job, job.ray_at(0.0, ndc_y)).class == TerminationClass::Sky;
+        let (mut lo, mut hi) = (0.0, 1.0);
+        assert!(escapes(lo) && !escapes(hi));
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if escapes(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let measured = (0.5 * (lo + hi)).atan(); // tan(45°) = 1
+        let exact = (3.0 * 3f64.sqrt() * MASS / radius * (1.0 - 2.0 * MASS / radius).sqrt()).asin();
+        let rel = ((measured - exact) / exact).abs();
+        assert!(
+            rel < 1e-7,
+            "r = {radius}: escape cone {measured} vs Synge {exact}, rel {rel:e}"
         );
     }
 }

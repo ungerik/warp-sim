@@ -109,7 +109,7 @@ pub fn trace_equatorial<M: MetricProvider + ?Sized>(
         class: trace.class,
         swept_azimuth: swept,
         tangent_turning: turning,
-        travel_time: (x[0] - start.x[0]).abs(),
+        travel_time: trace.elapsed.abs(),
         min_radius: trace.min_radius,
         exit_kr: (x[1] * k[1] + x[2] * k[2] + x[3] * k[3]) / r,
         exit_kphi: (x[1] * k[2] - x[2] * k[1]) / r2,
