@@ -1,0 +1,217 @@
+//! Dormand-Prince 5(4) with FSAL, Hairer's error norm, PI step control and
+//! initial step selection (Hairer, Nørsett and Wanner, Solving Ordinary
+//! Differential Equations I, section II.4 and the DOPRI5 code).
+//!
+//! Hand-written rather than taken from a crate so that milestone 2 can clip
+//! steps and stages to brick faces and the WGSL integrator can mirror the
+//! same tableau. `ode_solvers::Dop853` referees it in the tests (D6).
+
+/// Length of the integrated state: x^μ and k^μ.
+pub const N: usize = 8;
+
+/// An integrator state vector (x^0..x^3, k^0..k^3).
+pub type State = [f64; N];
+
+// The system is autonomous (coordinate time is carried in the state as x^0),
+// so the stage nodes c_i of the tableau never appear.
+const A21: f64 = 1.0 / 5.0;
+const A31: f64 = 3.0 / 40.0;
+const A32: f64 = 9.0 / 40.0;
+const A41: f64 = 44.0 / 45.0;
+const A42: f64 = -56.0 / 15.0;
+const A43: f64 = 32.0 / 9.0;
+const A51: f64 = 19372.0 / 6561.0;
+const A52: f64 = -25360.0 / 2187.0;
+const A53: f64 = 64448.0 / 6561.0;
+const A54: f64 = -212.0 / 729.0;
+const A61: f64 = 9017.0 / 3168.0;
+const A62: f64 = -355.0 / 33.0;
+const A63: f64 = 46732.0 / 5247.0;
+const A64: f64 = 49.0 / 176.0;
+const A65: f64 = -5103.0 / 18656.0;
+const A71: f64 = 35.0 / 384.0;
+const A73: f64 = 500.0 / 1113.0;
+const A74: f64 = 125.0 / 192.0;
+const A75: f64 = -2187.0 / 6784.0;
+const A76: f64 = 11.0 / 84.0;
+
+// Error coefficients: fifth-order weights minus the embedded fourth-order ones.
+const E1: f64 = 71.0 / 57600.0;
+const E3: f64 = -71.0 / 16695.0;
+const E4: f64 = 71.0 / 1920.0;
+const E5: f64 = -17253.0 / 339200.0;
+const E6: f64 = 22.0 / 525.0;
+const E7: f64 = -1.0 / 40.0;
+
+/// Step-control constants of DOPRI5.
+const SAFE: f64 = 0.9;
+const BETA: f64 = 0.04;
+const EXPO1: f64 = 0.2 - BETA * 0.75;
+/// 1/FAC1 and 1/FAC2: the step may shrink by at most 5 and grow by at most 10.
+const FACC1: f64 = 5.0;
+const FACC2: f64 = 0.1;
+
+/// Absolute and relative error tolerances.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tolerances {
+    pub rtol: f64,
+    pub atol: f64,
+}
+
+/// The result of one trial step.
+#[derive(Clone, Copy, Debug)]
+pub struct Trial {
+    /// Fifth-order solution at t + h.
+    pub y: State,
+    /// Derivative at the new state (the first stage of the next step, FSAL).
+    pub dydt: State,
+    /// Error norm; the step is acceptable when it is at most 1. NaN or
+    /// infinity when a stage left the region where the metric is finite.
+    pub err: f64,
+}
+
+/// One Dormand-Prince step of size `h` from `y` with derivative `f0`.
+/// Performs six right-hand-side evaluations.
+pub fn step(
+    rhs: &mut impl FnMut(&State) -> State,
+    y: &State,
+    f0: &State,
+    h: f64,
+    tol: Tolerances,
+) -> Trial {
+    let mut tmp = [0.0; N];
+
+    for i in 0..N {
+        tmp[i] = y[i] + h * A21 * f0[i];
+    }
+    let k2 = rhs(&tmp);
+    for i in 0..N {
+        tmp[i] = y[i] + h * (A31 * f0[i] + A32 * k2[i]);
+    }
+    let k3 = rhs(&tmp);
+    for i in 0..N {
+        tmp[i] = y[i] + h * (A41 * f0[i] + A42 * k2[i] + A43 * k3[i]);
+    }
+    let k4 = rhs(&tmp);
+    for i in 0..N {
+        tmp[i] = y[i] + h * (A51 * f0[i] + A52 * k2[i] + A53 * k3[i] + A54 * k4[i]);
+    }
+    let k5 = rhs(&tmp);
+    for i in 0..N {
+        tmp[i] = y[i] + h * (A61 * f0[i] + A62 * k2[i] + A63 * k3[i] + A64 * k4[i] + A65 * k5[i]);
+    }
+    let k6 = rhs(&tmp);
+    let mut y1 = [0.0; N];
+    for i in 0..N {
+        y1[i] = y[i] + h * (A71 * f0[i] + A73 * k3[i] + A74 * k4[i] + A75 * k5[i] + A76 * k6[i]);
+    }
+    let k7 = rhs(&y1);
+
+    let mut sum = 0.0;
+    for i in 0..N {
+        let e = h * (E1 * f0[i] + E3 * k3[i] + E4 * k4[i] + E5 * k5[i] + E6 * k6[i] + E7 * k7[i]);
+        let sc = tol.atol + tol.rtol * y[i].abs().max(y1[i].abs());
+        sum += (e / sc) * (e / sc);
+    }
+    let err = (sum / N as f64).sqrt();
+    let err = if err.is_finite() && y1.iter().all(|v| v.is_finite()) {
+        err
+    } else {
+        f64::INFINITY
+    };
+    Trial {
+        y: y1,
+        dydt: k7,
+        err,
+    }
+}
+
+/// PI step-size controller state.
+#[derive(Clone, Copy, Debug)]
+pub struct Controller {
+    facold: f64,
+    last_rejected: bool,
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            facold: 1e-4,
+            last_rejected: false,
+        }
+    }
+}
+
+impl Controller {
+    /// Decides on a trial with error `err` taken with step `h`. Returns
+    /// whether the step is accepted and the next step size.
+    pub fn decide(&mut self, err: f64, h: f64) -> (bool, f64) {
+        if !err.is_finite() {
+            self.last_rejected = true;
+            return (false, h * FACC2);
+        }
+        let fac11 = libm::pow(err, EXPO1);
+        if err <= 1.0 {
+            let fac = (fac11 / libm::pow(self.facold, BETA) / SAFE).clamp(FACC2, FACC1);
+            let mut h_new = h / fac;
+            if self.last_rejected && h_new.abs() > h.abs() {
+                h_new = h;
+            }
+            self.facold = err.max(1e-4);
+            self.last_rejected = false;
+            (true, h_new)
+        } else {
+            self.last_rejected = true;
+            (false, h / FACC1.min(fac11 / SAFE))
+        }
+    }
+}
+
+/// Hairer's initial step guess for a fifth-order method, signed by
+/// `direction` and capped at `h_max`. Performs one right-hand-side evaluation.
+pub fn initial_step(
+    rhs: &mut impl FnMut(&State) -> State,
+    y0: &State,
+    f0: &State,
+    direction: f64,
+    h_max: f64,
+    tol: Tolerances,
+) -> f64 {
+    let mut dnf = 0.0;
+    let mut dny = 0.0;
+    for i in 0..N {
+        let sk = tol.atol + tol.rtol * y0[i].abs();
+        dnf += (f0[i] / sk) * (f0[i] / sk);
+        dny += (y0[i] / sk) * (y0[i] / sk);
+    }
+    let mut h = if dnf <= 1e-10 || dny <= 1e-10 {
+        1e-6
+    } else {
+        (dny / dnf).sqrt() * 0.01
+    };
+    h = h.min(h_max) * direction;
+
+    let mut y1 = [0.0; N];
+    for i in 0..N {
+        y1[i] = y0[i] + h * f0[i];
+    }
+    let f1 = rhs(&y1);
+    let mut der2 = 0.0;
+    for i in 0..N {
+        let sk = tol.atol + tol.rtol * y0[i].abs();
+        der2 += ((f1[i] - f0[i]) / sk) * ((f1[i] - f0[i]) / sk);
+    }
+    let der2 = der2.sqrt() / h.abs();
+    let der12 = der2.max(dnf.sqrt());
+    let h1 = if der12 <= 1e-15 {
+        (h.abs() * 1e-3).max(1e-6)
+    } else {
+        libm::pow(0.01 / der12, 0.2)
+    };
+    let h = (100.0 * h.abs()).min(h1).min(h_max);
+    if h.is_finite() && h > 0.0 {
+        h * direction
+    } else {
+        1e-6 * direction
+    }
+}

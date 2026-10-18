@@ -46,11 +46,18 @@ png = "0.18"
 pollster = "0.4"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 # wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
 wasm-bindgen = "=0.2.129"
 wgpu = "30"
+
+[workspace.lints.clippy]
+# `!(x > 0.0)` rejects NaN as well as non-positive values; numerical code
+# relies on that, so the negated comparison is the intended form.
+neg_cmp_op_on_partial_ord = "allow"
+# Index loops over tensor components (μ, ν, α, β) mirror the formulas.
+needless_range_loop = "allow"
 
 [profile.test]
 # The oracle's referee tests integrate thousands of rays at 1e-12 tolerance.

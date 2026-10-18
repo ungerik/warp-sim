@@ -6,8 +6,14 @@
 //! only on the [`Job`] and its own coordinates, so two renders of a tile are
 //! bitwise identical and tiles stitch without seams.
 
-use geodesic::TerminationClass;
-use metric::Analytic;
+mod camera;
+pub mod probe;
+pub mod referee;
+pub mod sky;
+
+use camera::CameraFrame;
+use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
+use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner};
 use serde::{Deserialize, Serialize};
 
 /// Pinhole camera carried by a static observer (the stationarity frame of
@@ -76,6 +82,8 @@ pub struct Job {
     camera: Camera,
     settings: Settings,
     revision: [u8; 32],
+    provider: AnalyticProvider,
+    frame: CameraFrame,
 }
 
 impl Job {
@@ -87,8 +95,68 @@ impl Job {
         settings: Settings,
         revision: [u8; 32],
     ) -> Result<Self, JobError> {
-        let _ = (&metric, &camera, &settings, &revision);
-        todo!("oracle: Job::new (lane A, task T3)")
+        let s = &settings;
+        let settings_err = |msg: &str| Err(JobError::Settings(msg.to_string()));
+        if !(s.r_sky.is_finite() && s.r_sky > 0.0) {
+            return settings_err("r_sky must be finite and positive");
+        }
+        if !(s.capture_delta >= 0.0 && s.capture_delta < 1.0) {
+            return settings_err("capture_delta must be in [0, 1)");
+        }
+        if !(s.rtol > 0.0 && s.atol > 0.0 && s.rtol.is_finite() && s.atol.is_finite()) {
+            return settings_err("rtol and atol must be finite and positive");
+        }
+        if s.max_steps == 0 {
+            return settings_err("max_steps must be at least 1");
+        }
+        if !(s.null_tolerance > 0.0) {
+            return settings_err("null_tolerance must be positive");
+        }
+        let provider = metric.provider(TracingDirection::BackwardNull);
+        let frame = CameraFrame::new(&provider, &camera)?;
+        let p = camera.position;
+        if (p[1] * p[1] + p[2] * p[2] + p[3] * p[3]).sqrt() >= s.r_sky {
+            return Err(JobError::Camera(
+                "camera must be inside the sky sphere".to_string(),
+            ));
+        }
+        Ok(Self {
+            metric,
+            camera,
+            settings,
+            revision,
+            provider,
+            frame,
+        })
+    }
+
+    /// The integration limits the job's settings imply.
+    pub fn limits(&self) -> Limits {
+        let s = &self.settings;
+        Limits {
+            tolerances: Tolerances {
+                rtol: s.rtol,
+                atol: s.atol,
+            },
+            r_sky: s.r_sky,
+            capture_delta: s.capture_delta,
+            max_steps: s.max_steps,
+            null_tolerance: s.null_tolerance,
+            t_end: None,
+        }
+    }
+
+    /// The metric provider in the chart backward null rays need (D15).
+    pub fn provider(&self) -> &AnalyticProvider {
+        &self.provider
+    }
+
+    /// The backward camera ray through normalised device coordinates
+    /// (`ndc_x`, `ndc_y`) ∈ [−1, 1]², +x right and +y up; (0, 0) is the view
+    /// direction. Its tangent is past-directed with g(k, u) = 1 for the
+    /// camera's static observer u.
+    pub fn ray_at(&self, ndc_x: f64, ndc_y: f64) -> RayState {
+        self.frame.ray(ndc_x, ndc_y)
     }
 
     pub fn metric(&self) -> &Analytic {
@@ -204,15 +272,49 @@ pub fn render_tile(job: &Job, tile: Tile) -> TileOutput {
 /// Traces the ray through the centre of pixel (`px`, `py`); (0, 0) is the
 /// top-left pixel.
 pub fn trace_pixel(job: &Job, px: u32, py: u32) -> PixelRecord {
-    let _ = (job, px, py);
-    todo!("oracle: trace_pixel (lane A, task T3)")
+    let (ndc_x, ndc_y) = job.frame.pixel_ndc(px, py);
+    trace_ray(job, job.ray_at(ndc_x, ndc_y))
+}
+
+/// Traces a backward ray from the camera event and records its result.
+pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
+    let metric = &job.provider;
+    let trace = integrate(metric, start, Kind::Null, &job.limits(), |_| {});
+    let x = trace.state.x;
+    let k = trace.state.k;
+    let mut exit_direction = [0.0; 3];
+    let mut frequency_ratio = 0.0;
+    if trace.class == TerminationClass::Sky {
+        let n = (k[1] * k[1] + k[2] * k[2] + k[3] * k[3]).sqrt();
+        exit_direction = [k[1] / n, k[2] / n, k[3] / n];
+        // ν_camera / ν_sky = g(k,u)_camera / g(k,u)_sky with g(k,u)_camera = 1.
+        if let Some(xi) = metric.stationarity_frame(&x) {
+            let g = metric.metric(&x);
+            let u_norm = (-inner(&g, &xi, &xi)).sqrt();
+            frequency_ratio = u_norm / inner(&g, &k, &xi);
+        }
+    }
+    PixelRecord {
+        class: trace.class,
+        steps: trace.steps,
+        rhs_evaluations: trace.rhs_evaluations,
+        exit_direction,
+        travel_time: start.x[0] - x[0],
+        frequency_ratio,
+        max_null_drift: trace.max_null_drift,
+        min_radius: trace.min_radius,
+        final_position: x,
+        final_momentum: k,
+    }
 }
 
 /// The sRGB colour of a traced pixel: the numbered sky grid for SKY rays,
 /// black for CAPTURED, and a distinct flag colour for every failure class.
 pub fn pixel_color(record: &PixelRecord) -> [u8; 4] {
-    let _ = record;
-    todo!("oracle: pixel_color (lane A, task T3)")
+    match record.class {
+        TerminationClass::Sky => sky::sky_color(&record.exit_direction),
+        class => sky::class_color(class),
+    }
 }
 
 /// The fixed probe-ray set for a `width`×`height` image: a 16×16 grid of
