@@ -27,6 +27,12 @@ jobs:
         run: cargo test --workspace
       - name: wasm32 build of the web crate
         run: cargo build --target wasm32-unknown-unknown -p web
+      - name: Install wasm-bindgen-cli (must match the wasm-bindgen crate)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+      - name: Rust/WASM revision-id parity (Node)
+        run: cargo test --target wasm32-unknown-unknown -p web
 
   referee:
     name: SymPy referee
