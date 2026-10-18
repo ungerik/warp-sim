@@ -39,9 +39,9 @@ Scenes in scope: Schwarzschild and Kerr black holes; binary mergers from numeric
 Agreed in session, revised once after the Codex cold read.
 
 1. **Metric in, camera image out.** The user supplies or tunes a spacetime metric; the tool renders what a real camera at a given place and time records.
-2. **First proof of credibility is a known answer.** Schwarzschild renders first and is checked against Gyoto and Bruneton's deflection tables; that is the milestone-1 gate. Kerr follows as an explicit gate inside milestone 2, checked against Gyoto and Krang.jl, before the first sculpted lobe is built. No warp or sculpted metric is shown to anyone before both gates pass.
+2. **First proof of credibility is a known answer.** Schwarzschild renders first and is checked against Bruneton's deflection tables and Darwin's formula in CI, and against a Gyoto probe-ray fixture generated once locally and committed with its camera, sky and coordinate conventions; that is the milestone-1 gate. Kerr follows as an explicit gate inside milestone 2, checked against Gyoto and Krang.jl, before the first sculpted lobe is built. No warp or sculpted metric is shown to anyone before both gates pass.
 3. **First showpiece is the Lazar S4 hover test.** Disc at reported scale (about 16 m by 5 m, hover height a few metres), three anisotropic "amplifier" lobes under it, viewed from directly below and from the side with a modelled camera. The three historical versions of the visibility claim (1989 axis-only, 1991 heart-shaped full envelope, 2019 under/not-under) are three configurations, not one.
-4. **The core is the metric-provider contract and an independent reference path, not a data structure.** The renderer integrates geodesics, null and timelike, against a `MetricProvider` whose contract fixes the global chart, the reconstruction rules, the integrator's face-crossing behaviour and revision semantics (see "Sampled backend" below). Analytic metrics are evaluated directly in the shader. Sampled metrics (painted fields, ingested numerical data) live in two standard structures: a per-frame sparse brick grid for quasi-static scenes and a Berger-Oliger level hierarchy for scenes that change on light-crossing timescales. A cheap bounds structure serves every backend. A benchmark decides where direct evaluation stops winning: Schwarzschild row in milestone 1 (analytic versus a throwaway sampled-Schwarzschild brick grid), Kerr row in milestone 2, moving bubble row in milestone 4. (Revised twice: from "the octree is the universal core" after Codex, then from "a 4D spacetime tree" after three independent reviews recorded in `docs/reviews/spacetime-tree-review.md`.)
+4. **The core is the metric-provider contract and an independent reference path, not a data structure.** The renderer integrates geodesics, null and timelike, against a `MetricProvider` whose contract fixes the global chart, the reconstruction rules, the integrator's face-crossing behaviour and revision semantics (see "Sampled backend" below). Analytic metrics are evaluated directly in the shader. Sampled metrics (painted fields, ingested numerical data) live in two standard structures: a per-frame sparse brick grid for quasi-static scenes and a Berger-Oliger level hierarchy for scenes that change on light-crossing timescales. A cheap bounds structure serves every backend. A benchmark decides where direct evaluation stops winning: Schwarzschild and Kerr rows in milestone 2 against the quasi-static backend after its static reconstruction proof, moving bubble row in milestone 4. (Revised twice: from "the octree is the universal core" after Codex, then from "a 4D spacetime tree" after three independent reviews recorded in `docs/reviews/spacetime-tree-review.md`.)
 5. **Non-curvature effects are separate labelled layers.** Plasma glow, heat shimmer, sensor noise, RF effects have their own physics and never blend into the GR image. Doppler shift, tidal gradient and horizon-temperature overlays that follow from the metric are allowed on the GR layer.
 6. **Honest optics, open metric space.** Given a metric, the GR layer renders exactly what it does; there is no art-direction knob. But we grant arbitrary curvature control: the metric library is extensible with parametric families, anisotropic lobes, hand-sculpted curvature fields and metrics with no known source. Energy conditions and exoticness are shown as diagnostics, never used as vetoes. The workflow is inverse engineering: start from what was seen, search the metric space, report what each candidate would cost. The diagnostics come in two modes: Mode A, "unknown classical source", shows only what no miracle bypasses (energy budget, horizon and Hawking readout, chronology checks, energy-flux causality, a reliability gauge marking where semiclassical gravity makes no prediction); Mode B, "engineered quantum vacuum", is opt-in and adds the quantum-inequality family with field content as a parameter. (Revised from "the tool must be able to say no" after the user's pushback: "match what is seen, not invalidate what is seen because we assume we know how spacetime engineering works"; modes added after the quantum-limits research in `docs/research/quantum-limits-on-spacetime-engineering.md`.)
 7. **Browser-first via WebGPU, delivered as explainer pages.** The browser deliverable is an embeddable renderer component inside web-based explainers, one page per milestone, with the editor as one page among them. The CPU f64 oracle also runs in the browser as WASM in web workers for posters, reference stills and the diff heatmap. A native CLI from the same code is the development harness and the documentary rendering path. Precision authority is the CPU f64 reference renderer, not any GPU path. (Narrowed after Codex: native WGSL does not gain f64. Explainers and in-browser oracle added by the user.)
@@ -77,27 +77,27 @@ Decision: A's scope on B's crate layout.
 
 - **Rust** for everything shared and heavy: metric core, integrators, oracle renderer, GPU renderer via wgpu, render server. One workspace.
 - **WGSL** shaders, identical in browser and native.
-- **Browser:** the Rust core compiled to WASM with WebGPU for the real-time path; editor UI in TypeScript and React. The CPU f64 oracle also compiles to WASM unchanged (WASM has native f64) and runs in a pool of web workers on the client, so the diff heatmap and single reference stills are computed on the host's own machine and the server carries no per-user render load.
+- **Browser:** the Rust core compiled to WASM with WebGPU for the real-time path; editor UI in TypeScript and React. The CPU f64 oracle also compiles to WASM unchanged (WASM has native f64) and, from milestone 2, runs in a pool of web workers on the client (one independent WASM instance per worker, tiles in and pixel buffers out via postMessage as transferables, no SharedArrayBuffer, so no COOP/COEP headers are needed on the static host), so the diff heatmap and single reference stills are computed on the host's own machine and the server carries no per-user render load.
 - **Native:** the same crates as a CLI (headless wgpu and the CPU oracle) for development, batch stills, documentary-quality renders and video export; the CLI is the primary development harness in milestone 1. A render server is optional and only for jobs a browser cannot finish (long sequences, very high resolution); it is not required for the live editor.
 - Go is not used in the renderer core: the shared core must run in the browser and wgpu is the only mature dual-target path.
 
 ### Crate layout (B's skeleton, filled in A's order)
 
-- `metric`: `MetricProvider` trait with two tiers. Tier 1, needed by the integrator: metric tensor, inverse, Christoffel symbols (first derivatives) at a 4-position, stationarity frame, validity flag. Tier 2, needed by diagnostics and overlays: second derivatives, from which a `curvature` module derives Riemann, Ricci, Einstein tensor and the implied stress-energy, energy-condition checks and tidal tensor. How each backend supplies tier 2: `Analytic` from closed-form second derivatives (compiler-emitted from milestone 2; milestone 1 has no tier-2 consumer and ships tier 1 only); `Sampled` never stores or returns second derivatives: curvature is computed from the generating function by automatic differentiation at the query point when a generator exists, and from finite differences with guard zones at faces for ingested data only, where the cost diagnostics are labelled "sampled, second-order accurate". Backends: `Analytic` (milestone 1), `Sampled` (quasi-static brick grid in milestone 2, Berger-Oliger levels in milestone 4 to 5). `Numerical` is an ingestion path that resamples solver output (lapse, shift, spatial metric, extrinsic curvature on slices and levels) into the Sampled structures, not a separate evaluation path. Milestone 1 ships hand-written Schwarzschild in f64 Rust and WGSL; milestone 2 replaces it with the metric compiler.
+- `metric`: `MetricProvider` trait with two tiers. Tier 1, needed by the integrator: metric tensor and inverse at a 4-position, the geodesic acceleration (the Christoffel symbols already contracted with the ray momentum, so the compiler can simplify the whole expression), stationarity frame, validity flag; the full Christoffel tensor is a separate test-and-diagnostics entry point, and a unit test asserts the acceleration equals its contraction. The same contract exists on the WGSL side as a fixed function set (`metric_at`, `geodesic_accel`, `metric_valid`) plus a fixed scene-parameter buffer layout; the render pipeline is assembled from a metric module and an integrator module at creation time, and the milestone-2 compiler emits into that interface. Tier 2, needed by diagnostics and overlays: second derivatives, from which a `curvature` module derives Riemann, Ricci, Einstein tensor and the implied stress-energy, energy-condition checks and tidal tensor. How each backend supplies tier 2: `Analytic` from closed-form second derivatives (compiler-emitted from milestone 2; milestone 1 has no tier-2 consumer and ships tier 1 only); `Sampled` never stores or returns second derivatives: curvature is computed from the generating function by automatic differentiation at the query point when a generator exists, and from finite differences with guard zones at faces for ingested data only, where the cost diagnostics are labelled "sampled, second-order accurate". Backends: `Analytic` (milestone 1), `Sampled` (quasi-static brick grid in milestone 2, Berger-Oliger levels in milestone 4 to 5). `Numerical` is an ingestion path that resamples solver output (lapse, shift, spatial metric, extrinsic curvature on slices and levels) into the Sampled structures, not a separate evaluation path. Milestone 1 ships hand-written Schwarzschild in f64 Rust and WGSL; milestone 2 replaces it with the metric compiler.
 - **Metric composition rule for sculpted lobes.** Lobes are not superposed metrics. A scene metric is one background (Minkowski, or a black hole) plus a sum of compactly supported perturbations composed in ADM terms in the global chart: lobes add to the background shift vector, lapse lobes add to the background lapse, and the spatial metric is the background's (or the routing shell's in its support). Lorentzian signature follows for any background and any shift as long as the summed lapse stays positive and the spatial metric stays positive-definite. On a Minkowski background the shift-vector lobe family is the Alcubierre form, ds² = −dt² + Σ(dxⁱ − βⁱ dt)², with det g = −1 for any finite β. Free-form sculpted fields are painted as ADM primitives too, never as g_μν components, because interpolating g_μν between valid samples can leave the Lorentzian class (two valid shift metrics with β = +2 and β = −2 average to a positive-definite matrix). Every Sampled cell carries a validity flag that certifies the reconstruction over the whole cell, not only at its samples: positive lapse, positive-definite spatial metric, det g below a negative margin. Rays entering an invalid cell terminate with class INVALID_METRIC, the Tree cells view paints invalid cells, the diagnostics report the invalid volume fraction, and the fit treats any invalid volume as infinite loss.
-- `geodesic`: non-affine geodesic integrator generic over null and timelike, adaptive step driven by per-cell bounds, steps and stages clipped to cell faces with re-evaluation across them, null re-projection at crossings, null-constraint monitoring, termination classes including OUT_OF_DOMAIN and INVALID_METRIC. The f64 Rust implementation is the reference; the WGSL f32 integrator is a separate hand-written implementation whose drift is bounded by the `diff` harness; emitting both from one generator is evaluated in the milestone-2 compiler spike.
-- `oracle`: CPU f64 renderer, Dormand-Prince with absolute and relative tolerance 1e-12 and null-constraint monitoring (tolerance-bounded, not exact), embarrassingly parallel over pixels; runs natively and as WASM in web workers; produces stills, posters and probe-ray traces.
-- `render`: wgpu compute renderer. One invocation per pixel, ray state in registers, tiled dispatches sized under the watchdog, progressive refinement, rgba16float image plus rgba32uint diagnostics, probe-ray readback.
-- `scene`: scene format with observers, cameras (pinhole, modelled FLIR and phone sensor later), hull hit surfaces (analytic shapes, SDFs, later meshes), test-particle sets, observation targets, time range.
+- `geodesic`: non-affine geodesic integrator generic over null and timelike, adaptive step driven by per-cell bounds, steps and stages clipped to cell faces with re-evaluation across them, null re-projection at crossings, null-constraint monitoring, termination classes shared by both integrators and written to the diagnostics texture: SKY, CAPTURED (crossed the horizon: in horizon-penetrating coordinates a ray is captured when r < r_h(1 − δ) with δ a stated scene parameter, so it never marches toward the singularity), HULL (milestone 3), MAX_STEPS, STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN, INVALID_METRIC, plus the in-flight states ACTIVE and CANCELLED; CAPTURED and MAX_STEPS are distinct so a stalling integrator is visible as its own class. The f64 Rust implementation is the reference; the WGSL f32 integrator is a separate hand-written implementation whose drift is bounded by the `diff` harness; emitting both from one generator is evaluated in the milestone-2 compiler spike.
+- `oracle`: CPU f64 renderer, Dormand-Prince with absolute and relative tolerance 1e-12 and null-constraint monitoring (tolerance-bounded, not exact), hand-written so steps can later be clipped to brick faces and mirrored in WGSL, with `ode_solvers::Dop853` as a dev-dependency referee integrating the same right-hand side on the milestone-1 probe rays (agreement to a relative 1e-10 in position and momentum is a CI test); embarrassingly parallel over pixels, exposed as a pure tile function (scene revision, camera, tile in; pixels and diagnostics out) with no threading inside the crate: the `cli` drives it with rayon and `web` drives one instance per worker, so the same function body runs natively and as WASM; produces stills, posters and probe-ray traces.
+- `render`: wgpu compute renderer. One invocation per pixel, ray state in registers within a dispatch and in a persistent ray-state storage buffer across dispatches (position, momentum, step size, step count, termination class, revision id); each dispatch advances every active ray by at most a fixed step budget, so dispatch time is bounded regardless of scene and the watchdog is never the limit; finished rays are written to the rgba16float image and rgba32uint diagnostics textures and the image refines progressively; the scene-parameter buffer is pinned per revision until that revision's rays finish or are cancelled; probe-ray readback.
+- `scene`: scene format with observers, cameras (pinhole, modelled FLIR and phone sensor later), hull hit surfaces (analytic shapes, SDFs, later meshes), test-particle sets, observation targets, time range. Format: JSON via serde with a canonical form (sorted keys, shortest round-trip floats, no NaN or infinity, a `schema_version` field, unknown fields rejected); the revision id is the BLAKE3 hash of the canonical bytes, computed by one Rust function that the editor calls through WASM, so the CLI and the editor can never disagree on an id.
 - **Observation target model.** A target is an observer pose (position, time, orientation, field of view, camera model) plus a measurable predicate with a target value or range and a tolerance. Every predicate yields one scalar so the loss can score it. Predicate types: `hull_visible_fraction` (fraction of the hull's solid angle whose rays end on the hull rather than the sky); `visibility_map` (root-mean-square distance between that fraction as a function of observer offset from the axis and a target curve); `image_count` (number of disjoint hull images); `apparent_jump_max` (largest angular jump of the apparent position between consecutive frames at a stated frame rate, computed from the apparent-versus-true track); `apparent_jump_count` (number of such jumps above a stated angular threshold over the observation window); `dark_disc_radius` (angular radius of a region receiving no background rays); `background_displacement_max` (largest angular displacement of background rays outside a stated falloff radius, target 0); `apparent_angular_size` (angular extent of the hull's image, or of the pocket neck's lensed image, as seen by the observer); `neck_radiance` (apparent brightness temperature of a pocket neck seen from outside, from emitting interior surfaces carried along geodesics with frequency shift). The five Lazar targets: T1 underside invisibility with edge recovery, two targets sharing one scene: `hull_visible_fraction` below 0.1 for the observer on the axis, and above 0.8 for the observer offset by one hull radius (provisional offset, the 1989 account gives none; listed under Open Questions); T2 crowd visibility, `visibility_map` for Omicron and Delta presets; T3 heart-shaped envelope, `hull_visible_fraction` below 0.1 from a sphere of observers; T4 bench black disc, two targets: `dark_disc_radius` for the dark core, and `background_displacement_max` of 0 within tolerance outside the falloff radius; T5 apparent step motion, `apparent_jump_count` of at least one jump above 1 degree at 30 frames per second over a 10 second window, plus `apparent_jump_max` as a reported value, for a self-luminous craft at kilometre range. The fit minimises the sum over targets of squared residuals normalised by each tolerance, with any invalid-metric volume scored as infinite; an optional cost term (negative energy total) has weight zero by default so cost never vetoes, it only ranks.
-- `diff`: the validation ladder. Three columns, two deltas: direct f64 evaluation of the generator (reference), the sampled reconstruction integrated in f64 (delta one is reconstruction error), the sampled reconstruction integrated on the GPU in f32 (delta two is quantisation and integration error). If the oracle rendered from the same sampled reconstruction as the GPU, their agreement would validate nothing about the reconstruction, hence the first column. Outputs: pixel displacement heatmap, classification flips, null drift per face crossing, travel-time and frequency-shift deltas, and the error atlas with each row tagged by the milestone that first populates it (photon ring, long weak-deflection paths and temporal stability under sub-pixel camera motion in milestone 1; warp-wall gradients and caustics in milestone 4). For ingested data: source-resolution studies and reported source uncertainty. External referees per scene class are listed under "Validation referees".
+- `diff`: the validation ladder. Three columns, two deltas: direct f64 evaluation of the generator (reference), the sampled reconstruction integrated in f64 (delta one is reconstruction error), the sampled reconstruction integrated on the GPU in f32 (delta two is quantisation and integration error). If the oracle rendered from the same sampled reconstruction as the GPU, their agreement would validate nothing about the reconstruction, hence the first column. Outputs, each stamped with scene revision id, shader source hash, adapter name and commit: pixel displacement heatmap, classification flips, null drift per face crossing, travel-time and frequency-shift deltas, and the error atlas with each row tagged by the milestone that first populates it (photon ring, long weak-deflection paths and temporal stability under sub-pixel camera motion in milestone 1; warp-wall gradients and caustics in milestone 4). For ingested data: source-resolution studies and reported source uncertainty. External referees per scene class are listed under "Validation referees".
 - `layers`: GR overlays computed from the metric (frequency shift, tidal gradient, horizon and Unruh temperature at walls, `flux_concentration` of ambient light relative to the far field with the air-breakdown threshold marked); labelled non-GR layers (corona glow from an RF model, heat shimmer, sensor model, kinematic cross-section hulls) as separate passes, none before milestone 4 and none on by default.
 - **Quantum-plausibility layer** (in `layers`, computed from `curvature`), two modes, each diagnostic tagged hard (theorem with stated assumptions) or estimate. Mode A, "unknown classical source", on by default: energy-condition maps over all sampled observers shown as an exotic budget; the ADM identities (flat-slice warp metrics have zero ADM energy and non-positive integrated density, so the dominant energy condition fails somewhere); the horizon readout (locus where the bubble shift reaches c, outgoing null expansion, surface gravity, Hawking temperature, instability time, marked "uncontrollable from inside"); chronology checks (positive lapse and positive-definite spatial metric on a global foliation exclude closed timelike curves; superluminal legs flagged CTC-capable by composition); the energy-flux causality test (spacelike T^{0i} means superluminal energy transport is required); the reliability gauge (minimum curvature radius below about 100 Planck lengths or peak density above 10⁻³ of the Planck density renders "no prediction" instead of an image). Mode B, "engineered quantum vacuum", opt-in with field content as a parameter: worldline and null-contracted quantum inequalities, the smeared null energy condition, the quantum-interest ledger, the source-gap meter against Casimir energy. The classical energy-condition theorems are bypassed by the granted miracle and become specifications; horizon-flux instabilities, the undefined stress tensor at a compactly generated chronology horizon, and the generalized-second-law argument are not bypassed and are shown in Mode A. Formulas, thresholds and sources: `docs/research/quantum-limits-on-spacetime-engineering.md`.
 - `fit`: observation targets to metric parameters: gradient-free search first (the renderer is deterministic and cheap per candidate), differentiable later. Outputs candidate families, degeneracy maps, cost diagnostics, predicted viewpoints.
 - `metric-compiler` (milestone 2): metrics as symbolic expressions with automatic differentiation, emitting f64 Rust and WGSL with Christoffels. An in-house expression tree; Symbolica is excluded by its licence (CI use needs a paid quote) and no other Rust or Julia symbolic tensor package exists. SymPy is the referee in CI. Composed scenes with N entities are evaluated in WGSL by a loop over a parameter buffer with a fixed maximum entity count, not one shader per entity count. The milestone-2 spike measures WGSL instruction count, compile time and occupancy for compiled Kerr against the hand-written form and names the fallback (common-subexpression elimination, or a compact analytic Christoffel form) if rays per second regress.
-- `cli`: native command-line renderer over `oracle` and `render`: scene in, stills or image sequences out; the development harness and the documentary rendering path.
+- `cli`: native command-line renderer over `oracle` and `render`: scene in, stills or image sequences out; the development harness and the documentary rendering path. Error paths: a missing GPU adapter is reported as "no adapter, oracle only" and the GPU columns are skipped, never a panic; long oracle renders checkpoint finished tiles to disk and resume; scene-file validation errors name the entity path and the failing constraint (unknown entity, parameter out of range, summed lapse not positive).
 - `server` (optional, later): native render server for jobs a browser cannot finish; same crates, no separate logic.
-- `web`: WASM bindings for the real-time path and for the oracle in web workers; the embeddable renderer component (scene file, camera, timeline position, view mode in; play, pause, scrub, camera control out; deterministic keyframed timelines); the TypeScript and React editor; the explainer pages.
+- `web`: WASM bindings for the real-time path and for the oracle in web workers; the embeddable renderer component (scene file, camera, timeline position, view mode in; play, pause, scrub, camera control out; deterministic keyframed timelines); the TypeScript and React editor; the explainer pages. Error paths: the component handles `device.lost` and `uncapturederror` by showing the figure's poster with a visible "GPU unavailable" label and a retry; a worker that dies (out of memory, crash) is detected and its tile reassigned; a scene revision that fails validation keeps the previous revision live and reports the entity path.
 
 ### Sampled backend: provider contract, two modes, proof gates
 
@@ -155,12 +155,12 @@ One window, one layout (wireframe at the path given under Next Steps). Left: sce
 
 Entity library: black hole (mass, spin), Alcubierre ship (velocity, radius, wall thickness, Van Den Broeck pocket factor), wormhole mouth pair (throat radius, shape function), shift-vector lobe (strength, aim, radius, wall; unit lapse, so no time-rate control), lapse lobe (strength, radius, wall, local time rate; valid while the summed lapse stays positive), a lobe that needs both is composed as one shift-vector lobe plus one lapse lobe and inherits the lapse validity check, routing shell (see below), free-form sculpted field (editor-painted, validity-checked), hull meshes (saucer, tic-tac, original starship) as hit surfaces, observers and cameras, test-particle sets (air, water).
 
-**Routing shell.** A transformation-optics style family included from milestone 3 so the T1 search space contains a cloaking-type candidate and the result is a measurement rather than a foregone absence. It is a regularised map, never the perfect cloak: a ball of radius ε > 0 (not a point) is mapped onto the inner surface at radius R₁, and the radial profile is smooth with a bounded anisotropy ratio between the largest and smallest eigenvalue of the spatial 3-metric, so det g stays finite and negative everywhere. The hidden region H is the complement of the map's image: no ray of any direction enters H, so a full spherical shell hides whatever is inside it from every direction, which is not the Lazar claim. The shell is therefore a partial cloak. A weight w that depends on position only (the polar angle from the aim axis, measured at the shell's centre) goes smoothly from 1 inside a cone of half-angle θ_c around the aim axis to 0 outside it, and the spatial 3-metric at each point is the w-blend of the pulled-back cloak metric and the flat metric; a blend of two positive-definite metrics is positive-definite, so validity holds in the blend zone. H is then a cap-shaped region on the aim side of the shell's centre. Hull placement is part of the entity: the hull's lower surface lies inside H and its rim and upper surface lie outside it. Whether that hides the hull from below while leaving it visible from the side is an outcome the T1 fit measures (θ_c, ε, R₁ and the hull offset are fit parameters), not a property the entity claims. Backend: an `Analytic` generator with a closed-form 3-metric, compiler-emitted; in ADM terms the shell replaces the spatial 3-metric in its support, while lobes add to the shift and lapse. The per-cell validity margin is det g ≤ −m·|det g_background| with m = 10⁻⁶, and the anisotropy cap is chosen at scene load so a regularised shell with the user's ε satisfies that margin; a shell that cannot is reported as invalid in the editor before any fit runs, so the family is never excluded silently by the infinite-loss rule.
+**Routing shell.** A transformation-optics style family included from milestone 3 so the T1 search space contains a cloaking-type candidate and the result is a measurement rather than a foregone absence. It is a regularised map, never the perfect cloak: a ball of radius ε > 0 (not a point) is mapped onto the inner surface at radius R₁, and the radial profile is smooth with a bounded anisotropy ratio between the largest and smallest eigenvalue of the spatial 3-metric, so det g stays finite and negative everywhere. The hidden region H is the complement of the map's image: no ray of any direction enters H, so a full spherical shell hides whatever is inside it from every direction, which is not the Lazar claim. The shell is therefore a partial cloak. A weight w that depends on position only (the polar angle from the aim axis, measured at the shell's centre) goes smoothly from 1 inside a cone of half-angle θ_c around the aim axis to 0 outside it, and the spatial 3-metric at each point is the w-blend of the pulled-back cloak metric and the flat metric; a blend of two positive-definite metrics is positive-definite, so validity holds in the blend zone. H is then a cap-shaped region on the aim side of the shell's centre. Hull placement is part of the entity: the hull's lower surface lies inside H and its rim and upper surface lie outside it. Whether that hides the hull from below while leaving it visible from the side is an outcome the T1 fit measures (θ_c, ε, R₁ and the hull offset are fit parameters), not a property the entity claims. Backend: an `Analytic` generator with a closed-form 3-metric, compiler-emitted; in ADM terms the shell replaces the spatial 3-metric in its support, while lobes add to the shift and lapse. The shell pulls back the flat metric, so it is defined for the Minkowski background only (sufficient for the Lazar scene); a shell on a black-hole background is out of scope. The per-cell validity margin is det g ≤ −m·|det g_background| with m = 10⁻⁶, and the anisotropy cap is chosen at scene load so a regularised shell with the user's ε satisfies that margin; a shell that cannot is reported as invalid in the editor before any fit runs, so the family is never excluded silently by the infinite-loss rule. Certification at scene load: the shell's closed-form 3-metric and its eigenvalues are evaluated on every cell of the bounds structure inside its support and certified with the sampled-cell margin, plus the closed-form det g at the inner surface r = R₁ where the regularised cloak's determinant is extremal; the user's ε is kept fixed, the anisotropy cap is adjusted, and the cap required is reported.
 
 ### Milestones
 
-1. **Harness (Approach A).** Schwarzschild, Kerr-Schild coordinates, numbered sky, `oracle` + `render` + `diff` (columns one and three of the ladder), native CLI and browser builds with the oracle in web workers, Bruneton tables and Darwin deflection as referees, b_c check, the milestone-1 rows of the error atlas, the Schwarzschild row of the direct-versus-sampled benchmark against a throwaway sampled-Schwarzschild brick grid, the SymPy referee job in CI. Output: explainer page 1 with a verified black hole and the heatmap as its last figure. Decision point: the f32 acceptance line, provisionally 0.5 px outside marked critical regions, stable classes across frames, bounded diagnostics.
-2. **Spine.** In this order: metric compiler replaces hand-written Schwarzschild (SymPy referee, instruction-count and occupancy check); Kerr via the compiler, gated by the Gralla-Lupsasca shadow curve, geokerr tables and Blacklight images before anything else in this milestone proceeds; `curvature` module, the cost diagnostics and quantum-plausibility Mode A; the bounds structure for all backends; the quasi-static Sampled backend with its static reconstruction proof on the first shift-vector lobe; the first lobe on direct evaluation; timelike test particles; GR overlays; revision semantics; the embeddable component and the React editor shell with scene tree, sliders, view tabs, time scrubber. Output: explainer page 2, the engine as an interactive paper.
+1. **Harness (Approach A).** Schwarzschild, Kerr-Schild coordinates, numbered sky, `oracle` + `render` + `diff` (columns one and three of the ladder), native CLI and browser build of the WebGPU path, Bruneton tables and Darwin deflection as CI referees, the Gyoto probe-ray fixture, b_c check, the milestone-1 rows of the error atlas, the SymPy referee job in CI. Output: explainer page 1 with a verified black hole, the live WebGPU canvas, and the oracle still and heatmap as CLI-rendered posters as its last figure. Decision point: the f32 acceptance line, provisionally 0.5 px outside marked critical regions, stable classes across frames, bounded diagnostics.
+2. **Spine.** In this order: metric compiler replaces hand-written Schwarzschild (SymPy referee, instruction-count and occupancy check); Kerr via the compiler, gated by the Gralla-Lupsasca shadow curve, geokerr tables and Blacklight images before anything else in this milestone proceeds; `curvature` module, the cost diagnostics and quantum-plausibility Mode A; the bounds structure for all backends; the quasi-static Sampled backend with its static reconstruction proof on the first shift-vector lobe, then the Schwarzschild and Kerr rows of the direct-versus-sampled benchmark; the first lobe on direct evaluation; the oracle as WASM in web workers for the Oracle and Diff tabs; timelike test particles; GR overlays; revision semantics; the embeddable component and the React editor shell with scene tree, sliders, view tabs, time scrubber. Output: explainer page 2, the engine as an interactive paper.
 3. **Lazar S4, on direct evaluation plus bounds.** Disc hull, three-lobe Omicron and Delta presets, lapse lobes and the routing shell family, from-below and side cameras, air parcels, observation targets T1 to T5, `fit` with gradient-free search (CMA-ES or Nelder-Mead over entity parameters), "predict viewpoint". Sub-milestone 3b: the desert scene (terrain and sky as hit surfaces, HDR environment, physically based shading at hit points lit through the lensed environment), kept separate so the physics result never waits on art. Output: explainer page 3 and the first clip for a host or the S4 documentary team.
 4. **Warp scenes**, gated by the time-dependent reconstruction proof. Relativistic mode where the scene needs it (ramp-up). Alcubierre bubble inside and outside against Müller and Weiskopf (horizon angles and redshift curves), near-light-speed cockpit, Van Den Broeck pocket with necks above the reliability gauge including the orb-to-craft scene (`flux_concentration`, `neck_radiance`, `apparent_angular_size` per frame), wormhole traversal against Tsukamoto and James et al., bubble ramp-up with time levels, non-GR layers. Output: explainer page 4.
 5. **Evolved spacetimes.** NRPy 2 as the first evolution backend (head-on binary; toy Alcubierre slice with prescribed stress-energy following the Clough, Dietrich and Khan recipe), AthenaK and Einstein Toolkit ingestion under the ingestion contract, Berger-Oliger levels as the native format, superposed Kerr-Schild driven by trajectories as a prescribed generator, the merger scene, gravitational-wave visualisation, and the horizon-escape stress scene (two rotating holes, a bubble on a worldline between them, apparent-horizon expansion diagnostic, escape classification of rays launched from the bubble interior, pilot light-cone overlay showing the steering limit). Output: explainer page 5.
@@ -180,23 +180,24 @@ Entity library: black hole (mass, spin), Alcubierre ship (velocity, radius, wall
 - Orb-to-craft sightings (a small glowing orb that grows into a much larger craft) are held as two further families: (H4) an active Van Den Broeck pocket whose open neck concentrates ambient electromagnetic energy to air-breakdown levels, measured by the `flux_concentration` diagnostic (ambient light energy density near the neck divided by the far-field value, compared against the known breakdown threshold under the scene's ambient illumination), with the orb-to-craft transition rendered as the neck radius opening over time and tracked by `apparent_angular_size`; this sits on the same blueshift and forward-capture physics the environment research identified for witness sunburn. H4 has three energy channels, in scope at different times: (i) concentrated ambient light, `flux_concentration`, in scope with the pocket entity; (ii) the neck as a cavity opening: thermal and other electromagnetic emission from the interior (walls at a set temperature, the craft's own heat and leaked emission as interior sources) exits only through the neck, so an outside observer sees interior-wall temperature shifted by the conformal factor at a brightness set by the geometry rather than the exterior size, measured by `neck_radiance` (apparent brightness temperature of the neck from outside), computed by standard emission-along-geodesic radiative transfer and in scope with the pocket entity; (iii) convection of air heated near the neck and the mass and heat exchange between pocket and exterior, which needs the hydrodynamics layer and stays a later item, with buoyant test particles as the first approximation. (H5) the orb is the cross-section of an object extending into dimensions beyond spacetime; the tool has no physics for this and does not claim any, it renders only the geometric consequence as a time-varying hull hit surface, labelled a kinematic hypothesis like the non-GR layers; braneworld and Kaluza-Klein geometries are out of scope.
 - Which shots in "S4: The Bob Lazar Story" (2026, Vendittelli and Matteau) have known camera and witness geometry.
 - Does the render server need multi-user hosting for live podcast use, or is "open the URL on the host's own laptop" enough.
+- Items with no milestone, held as "after milestone 5 or when a host asks": modelled FLIR and phone-sensor camera models, the differentiable fit, the multi-user render server. Non-GR layers and the Unruh wall-temperature overlay are milestone 4 (see `layers`).
 
 ## Success Criteria
 
-- Milestone 1: GPU Schwarzschild image agrees with the CPU oracle within 0.5 px outside marked critical regions; critical impact parameter matches 3√3 M within 0.1 percent; Bruneton tables and Darwin deflection agree with the oracle to a relative 1e-6 on probe rays; the SymPy referee matches the hand-written Christoffels; a browser tab renders at interactive rates on a 2024 laptop GPU; the Schwarzschild benchmark row is recorded; explainer page 1 is live.
-- Milestone 2 gate: compiler-emitted Schwarzschild and Kerr agree with the hand-written f64 forms and the SymPy referee to a relative 1e-10; Kerr shadow matches the Gralla-Lupsasca curve and probe rays match geokerr to a relative 1e-6; the GPU heatmap is unchanged by the compiler swap; the Kerr benchmark row is recorded; all before the first lobe is built.
+- Milestone 1: GPU Schwarzschild image agrees with the CPU oracle within 0.5 px outside marked critical regions; critical impact parameter matches 3√3 M within 0.1 percent; Bruneton tables, Darwin deflection and the committed Gyoto probe-ray fixture agree with the oracle to a relative 1e-6 on probe rays; the SymPy referee matches the hand-written Christoffels; a browser tab renders at interactive rates on a 2024 laptop GPU; explainer page 1 is live.
+- Milestone 2 gate: compiler-emitted Schwarzschild and Kerr agree with the hand-written f64 forms and the SymPy referee to a relative 1e-10; Kerr shadow matches the Gralla-Lupsasca curve and probe rays match geokerr to a relative 1e-6; the GPU heatmap is unchanged by the compiler swap; the Schwarzschild and Kerr benchmark rows are recorded after the static reconstruction proof; the Kerr gate passes before the first lobe is built.
 - Milestone 2 static reconstruction proof: the quasi-static Sampled backend converges to direct evaluation at the expected order of the chosen basis in travel time, frequency shift, deflection and classification; null drift per face crossing stays below the integrator's own tolerance.
 - Gate before milestone 4: the time-dependent reconstruction proof passes the same convergence measures on a time-dependent analytic field with unequal time levels and coarse-fine crossings.
 - Milestone 4: Alcubierre horizon angles match Müller and Weiskopf within 1 degree and the bridge-view redshift matches Clark-Hiscock-Larson to a relative 1e-4; Ellis deflection matches Tsukamoto to a relative 1e-6; the Dneg wormhole reproduces the James et al. figure parameters within the same pixel criterion as milestone 1.
 - Milestone 5: an ingested head-on binary from NRPy reproduces its own horizon-area and waveform output along rendered rays; a merger scene from AthenaK or Einstein Toolkit renders through the relativistic-mode structure with the ingestion contract's invalid zones visible; the horizon-escape scene reports escape classification, constraint residual and exotic budget together.
-- Milestone 3: the Lazar scene runs live with sliders in a browser within the tree budget, or on the analytic fallback with the tree reserved for stills; for target T1 the fit either returns at least one candidate family with its cost diagnostics and a predicted second viewpoint, or reports every searched family (shift-vector, lapse, routing shell) as exhausted with its best residual and cost, so the open question is answered by measurement either way; one host or the documentary team has seen it.
+- Milestone 3: the Lazar scene runs live with sliders in a browser on direct evaluation plus the bounds structure (no sampled storage before the static reconstruction proof); for target T1 the fit either returns at least one candidate family with its cost diagnostics and a predicted second viewpoint, or reports every searched family (shift-vector, lapse, routing shell) as exhausted with its best residual and cost, so the open question is answered by measurement either way; one host or the documentary team has seen it.
 - Ongoing: every shipped scene has an oracle still and a diff heatmap in the repo; non-GR layers are never on by default.
 
 ## Distribution Plan
 
 - Static site of explainer pages (WASM plus WebGPU plus React, one page per milestone, the editor as one page) deployed from the repo to GitHub Pages or an equivalent static host; a URL a host can open live; oracle-rendered posters committed with each page; a map embed on the Lazar page chosen between Google's embed terms and open tiles with licensed satellite imagery.
 - Native CLI as GitHub Releases binaries for macOS, Linux and Windows, built by GitHub Actions on tag; the render server only if a job a browser cannot finish turns out to be needed.
-- CI runs the SymPy referee, the closed-form goldens, and the external oracle comparisons that have permissive licences; GPL referees run in a separate job as subprocesses with file exchange.
+- CI runs the SymPy referee, the closed-form goldens, the integrator referee, and the external oracle comparisons that have permissive licences; GPL referees run in a separate job as subprocesses with file exchange. GPU tests and the ladder's GPU column are local-only (GitHub-hosted runners have no GPU): the committed heatmap poster and error-atlas rows from the development machine are the GPU evidence, and each shader change regenerates them before merge. Upgrade trigger: a second contributor, or a shader regression that reaches a published page, moves the GPU column into CI on Mesa lavapipe (decision ceiling 5/10). Every committed poster and error-atlas row is stamped with its scene revision id, shader source hash, adapter name and commit, and a CI step recomputes the shader hash and scene ids and fails on mismatch, so GPU evidence cannot go stale silently. The `web` crate tests with vitest (TypeScript units, including Rust-versus-WASM revision-id parity on committed fixture scenes) and Playwright against the built site (poster-first load, WebGPU-absent fallback and its label, lazy activation, one live canvas, scrub determinism); WebGPU-dependent browser cases are tagged local-only like the GPU tests.
 - Stills and clips for collaborators rendered by the oracle and published alongside the scene file, metric definition and diff heatmap so every image is reproducible.
 - Licence: open source; pick MIT or Apache-2.0 before milestone one is public (Gyoto is GPL and used only as an external validation binary, never linked).
 
@@ -204,11 +205,11 @@ Entity library: black hole (mass, spin), Alcubierre ship (velocity, radius, wall
 
 1. Create the Rust workspace with the crate skeleton above; empty traits, one Schwarzschild analytic backend hand-written in f64 and WGSL.
 2. `oracle`: Dormand-Prince null-geodesic integrator in Kerr-Schild coordinates, numbered sky, PNG output, probe-ray dump.
-3. `render`: wgpu compute kernel with a hand-written f32 port of the integrator, cell-relative ray state, tiled dispatch, diagnostics texture, probe readback; wasm-bindgen build; the first version of the embeddable component in a one-page shell.
-4. `diff`: the validation ladder with columns one and three, heatmap, classification flips, null drift, travel-time and frequency-shift deltas, the milestone-1 error-atlas rows; the Schwarzschild row of the direct-versus-sampled benchmark against a throwaway sampled-Schwarzschild brick grid.
-5. CI: SymPy referee on the metric strings, Catalogue of Spacetimes fixtures, b_c, Darwin deflection and Bruneton table tests; Gyoto and Motion4D as subprocess referees in a separate job.
+3. `render`: wgpu compute kernel with a hand-written f32 port of the integrator, ray state relative to a declared origin (the camera) in milestone 1 and cell-relative once the bounds structure exists in milestone 2, tiled dispatch, diagnostics texture, probe readback; wasm-bindgen build; the first version of the embeddable component in a one-page shell.
+4. `diff`: the validation ladder with columns one and three, heatmap, classification flips, null drift, travel-time and frequency-shift deltas, the milestone-1 error-atlas rows; CLI-rendered oracle still and heatmap posters for page 1.
+5. CI: SymPy referee on the metric strings, Catalogue of Spacetimes fixtures, b_c, Darwin deflection and Bruneton table tests; the Gyoto probe-ray fixture (generated once locally, conventions documented beside it) compared in the same job. Motion4D joins as a subprocess referee in milestone 4.
 6. Explainer page 1 on the static site, with the ladder figure and oracle posters.
-7. Then milestone 2: metric compiler spike (Schwarzschild, Kerr, N-entity parameter loop, instruction-count check), Kerr gate, bounds structure, static reconstruction proof, first lobe, component and editor shell, the engine explainer as an interactive paper.
+7. Then milestone 2: metric compiler spike (Schwarzschild, Kerr, N-entity parameter loop, instruction-count check), Kerr gate, bounds structure, static reconstruction proof, the Schwarzschild and Kerr benchmark rows, first lobe, the oracle in web workers, component and editor shell, the engine explainer as an interactive paper.
 
 Wireframe of the editor (two states: milestone-1 harness, milestone-3 Lazar scene): `/var/folders/2r/rvgfsbjd29s4yc9x3jyfj1cr0000gn/T//gstack-sketch.lAKE0n/sketch.png` (copy in `docs/designs/warp-sim-editor-wireframe.png`).
 
@@ -508,3 +509,315 @@ issues verified: 1 of 1
 
 Verification is deterministic: a fix counts when its `applied_text` is in the current design and absent from the round-3 snapshot. It confirms applied edits, never a review verdict; no reviewer was launched past the cap.
 <!-- gstack:office-hours:concerns:end -->
+
+## Eng review record (2026-10-18, /plan-eng-review)
+
+Target (fixed): this design doc, `docs/designs/warp-sim.md`, at commit a61d033. The original plan is the body above; the body edits listed under "Authorized amendments" are the only changes applied so far.
+
+### Scope record
+
+feature answers: D1 A (throwaway sampled-Schwarzschild benchmark row deferred from milestone 1 to milestone 2, after the static reconstruction proof); D2 A (Gyoto as a one-time local probe-ray fixture committed with its conventions, compared in CI; Motion4D moves to milestone 4; premise 2 and the milestone-1 criteria reworded to match); D3 A (in-browser oracle in web workers deferred to milestone 2; milestone 1 ships the live WebGPU canvas plus CLI-rendered oracle still and heatmap posters); structure: A (original arrangement, twelve crates created in Next Step 1, user choice over the recommended eight-crate arrangement); accepted scope: milestone-1 harness as revised by D1-D3 on the twelve-crate skeleton; pending remedies: R1 (S2 worker memory model), R2 (S4 integrator referee), R3 (S5 GPU column in CI).
+
+Scope Challenge result: scope reduced per recommendation (D1, D2, D3 are deferrals inside milestone 1).
+
+Authorized amendments applied to the body (D1-D3 and factual corrections S1, S6):
+- Premise 2: Gyoto fixture wording. Premise 4: benchmark rows moved to milestone 2. Stack paragraph: oracle in web workers "from milestone 2".
+- Milestone 1 text, milestone 2 text, milestone-1 and milestone-2 success criteria, Next Steps 4, 5 and 7: as per D1-D3.
+- S1 (factual correction, binding decision): milestone-3 criterion no longer says "tree budget / tree reserved for stills"; it now says direct evaluation plus bounds.
+- S6 (factual correction, no body edit): the Reviewer Concerns block below the office-hours markers records R3-1 as unresolved, but the routing-shell paragraph already implements its remedy (a): H is the complement of the map's image, the weight is a function of polar angle, hull placement is stated, side visibility is a fit outcome. R3-9, R3-10, R3-13, R3-14, R3-15, R3-16, R3-19, R3-20 and R3-21 are also addressed in the body. Still open from that block: R3-3 (how det g of the analytic shell is evaluated at load), R3-8 (shell pulls back the flat metric, so it is Minkowski-background only), R3-17 (items without a milestone), R3-18 (merger-scene criterion against an SXS curve). These are carried into the Architecture review.
+- S7 (setup task, no body edit): local toolchain lacks the wasm32-unknown-unknown target, wasm-bindgen, wasm-pack, SymPy and Gyoto.
+
+## Decision ledger
+
+### R1: Memory model of the in-browser oracle worker pool
+Finding: S2, P2, confidence 8/10, docs/designs/warp-sim.md:80 and :100, reviewer Claude (plan-eng-review)
+Plan baseline: "runs in a pool of web workers on the client" (line 80); milestone 2 per D3; memory model unspecified.
+Runtime evidence: no code exists. GitHub Pages cannot set COOP/COEP response headers; SharedArrayBuffer (wasm threads) is unavailable without them (wasm-bindgen guide; Wasmer docs on coi-serviceworker). Independent WASM instances per worker need no headers.
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R1 worker memory model | unspecified | independent WASM instance per worker, tiles in / pixels out via postMessage, no SharedArrayBuffer | wasm threads (wasm-bindgen-rayon) with a coi-serviceworker reload shim on GitHub Pages | unspecified until milestone 2 starts |
+| Milestone of in-browser oracle | milestone 2 (D3 A) | unchanged | unchanged | unchanged |
+| Static host | GitHub Pages or equivalent (line 197) | unchanged | unchanged, plus service-worker dependency | unchanged |
+Question D5:
+D5 — How do the oracle web workers share work?
+Project/branch/task: warp-sim, ungerik/warp-drive-space-simulation, milestone-2 in-browser oracle.
+ELI10: The doc says the f64 oracle runs "in a pool of web workers" but not whether those workers share one memory. Sharing memory (wasm threads) needs two HTTP headers that GitHub Pages cannot send; the known workaround is a service worker that reloads the page once to fake them. Independent workers need nothing: the page sends each worker a tile and gets pixels back.
+Stakes if we pick wrong: a build that works on localhost and silently drops to one thread, or fails, on the published site.
+Recommendation: A because the oracle is embarrassingly parallel over pixels and needs no shared state, so the headers buy nothing.
+Completeness: A=10/10, B=7/10, C=3/10
+Header: Oracle worker memory model
+Options:
+A) Independent instances, postMessage tiles (recommended)
+Each worker loads its own WASM module and scene revision; the component hands out tiles and receives pixel buffers as transferables. No SharedArrayBuffer, no COOP/COEP, works on any static host. Human ~2 days / CC ~20 min. Con: scene data is copied once per worker (bytes, not seconds, for analytic scenes; the sampled backend in milestone 2 sends bricks per tile).
+B) wasm threads with coi-serviceworker
+One shared linear memory, rayon-style parallel iterators, no per-worker copies. Con: requires a service worker that reloads the page on first visit, is known to break third-party embeds and other service workers, and ties the published site to that shim.
+C) Leave unspecified until milestone 2
+No commitment now. Con: the milestone-2 component and the sampled backend's brick transport get designed without knowing whether memory is shared.
+
+State: approved
+Actual answer: A (user reply "D5: A", 2026-10-18)
+Accepted scope: independent WASM instance per worker, tiles in and pixel buffers out via postMessage transferables, no SharedArrayBuffer and no COOP/COEP requirement; milestone 2; stack paragraph amended.
+History: none
+
+### R2: Independent referee for the hand-written Dormand-Prince integrator
+Finding: S4, P3, confidence 7/10, docs/designs/warp-sim.md:89 and :206, reviewer Claude (plan-eng-review)
+Plan baseline: `oracle` is a hand-written Dormand-Prince f64 integrator with tolerances 1e-12 and null-constraint monitoring; checked end to end against Bruneton, Darwin, b_c and the Gyoto fixture; no unit-level referee of the stepper itself.
+Runtime evidence: no code exists. `ode_solvers` 0.6.1 (Hairer Dopri5/Dop853 port, dense output, MIT-style licence per crates.io) and `ivp` 0.6 are available on crates.io.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R2 integrator unit referee | none | dev-dependency `ode_solvers::Dop853` integrates the same Schwarzschild right-hand side on the milestone-1 probe rays; agreement to a relative 1e-10 in position and momentum is a CI test | no crate referee; the end-to-end referees stand alone |
+| Production integrator | hand-written Dormand-Prince (line 89) | unchanged | unchanged |
+Question D6:
+D6 — Add a crate-level referee for the integrator?
+Project/branch/task: warp-sim, milestone-1 oracle.
+ELI10: The oracle's stepper is hand-written so it can later clip steps to brick faces and be mirrored in WGSL. The end-to-end checks (deflection tables, b_c) catch a wrong metric or a wrong stepper, but cannot say which. A second, independent stepper from a known-good crate integrating the same equations on the same probe rays separates the two in CI.
+Stakes if we pick wrong: a stepper bug that happens to pass the deflection tolerance at the probe impact parameters and surfaces later as null drift in milestone 2, blamed on the reconstruction.
+Recommendation: A because it is a dev-dependency and one test file, and it makes the diff harness's "reference" column itself referee-checked.
+Completeness: A=10/10, B=7/10
+Header: Integrator referee
+Options:
+A) ode_solvers Dop853 as a dev-dependency referee (recommended)
+One test: for each milestone-1 probe ray, integrate the same non-affine geodesic right-hand side with Dop853 at 1e-12 and compare final state to the in-house stepper at 1e-10. Human ~half a day / CC ~10 min. Con: a second ODE API to keep compiling.
+B) No crate referee
+Rely on Bruneton, Darwin, b_c, Gyoto fixture and the SymPy referee. Con: cannot distinguish a stepper bug from a metric bug.
+
+State: approved
+Actual answer: A (user reply "D6: A", 2026-10-18)
+Accepted scope: `ode_solvers::Dop853` dev-dependency referee test on the milestone-1 probe rays, same right-hand side, agreement to a relative 1e-10 in position and momentum, run in CI; production integrator unchanged; `oracle` crate paragraph and CI paragraph amended.
+History: none
+
+### R3: Where the GPU column of the validation ladder runs in CI
+Finding: S5, P2, confidence 8/10, docs/designs/warp-sim.md:199, reviewer Claude (plan-eng-review)
+Plan baseline: CI runs the SymPy referee, closed-form goldens and permissive external comparisons (line 199); GPU tests and the diff ladder's third column have no stated CI execution environment; the f32 acceptance line (0.5 px, line 172) is device-dependent.
+Runtime evidence: no code exists. GitHub-hosted Linux runners have no GPU; wgpu can run on Mesa lavapipe (software Vulkan). Dev machine is an Apple M5 Pro (Metal 4).
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R3 GPU test environment | unstated | Linux CI with Mesa lavapipe; wgpu tests and the ladder's GPU column run on every push; results labelled "software adapter"; the 0.5 px line is evaluated per adapter and the lavapipe row is one row of the error atlas | GPU tests local-only; CI runs oracle and referees; the committed heatmap poster from the dev machine is the GPU evidence | self-hosted macOS runner (the dev machine) runs GPU tests on Metal |
+| f32 acceptance line | 0.5 px provisional (line 172) | per-adapter rows | dev-machine only | Metal only |
+Question D7:
+D7 — Where does the GPU column run in CI?
+Project/branch/task: warp-sim, milestone-1 CI and the diff harness.
+ELI10: The whole credibility story is "GPU image agrees with the f64 oracle". The oracle and the symbolic referee run anywhere. The GPU half needs a GPU, and GitHub's free runners have none. Mesa's lavapipe is a CPU implementation of Vulkan that wgpu accepts, so the GPU shader can run in CI, slowly, with f32 behaviour that differs from a real GPU. A self-hosted Mac runner gives a real Metal GPU but ties CI to one machine being on.
+Stakes if we pick wrong: the f32 acceptance line is measured on the one device the developer owns and never re-checked when the shader changes; or CI goes red whenever a laptop is closed.
+Recommendation: A because it is the only option where a shader regression fails a pull request on a machine nobody owns, and lavapipe's f32 differences are exactly the kind of row the error atlas exists to record.
+Completeness: A=9/10, B=5/10, C=8/10
+Header: GPU column in CI
+Options:
+A) Mesa lavapipe on Linux CI (recommended)
+Install mesa-vulkan-drivers in the job, run wgpu tests and the ladder's GPU column at a reduced resolution, record the lavapipe row in the error atlas, and keep the Metal and discrete-GPU rows from local runs as committed posters. Human ~1 day / CC ~30 min. Con: slow (software rasteriser), and lavapipe f32 results are not the numbers a user's GPU produces.
+B) GPU tests local-only
+CI covers oracle, SymPy and referees; the GPU heatmap is a committed poster regenerated by hand. Con: no automated catch for a shader regression; the acceptance line is a dev-machine number.
+C) Self-hosted macOS runner
+Real Metal GPU in CI, same numbers as the development machine. Con: CI depends on the developer's machine being awake and registered; no coverage of non-Apple adapters.
+
+State: approved
+Actual answer: B (user reply "D7: B", 2026-10-18; completeness 5/10, shortcut accepted and logged with upgrade trigger)
+Accepted scope: GPU tests and the ladder's GPU column run locally only; CI runs oracle, integrator referee, SymPy and permissive referees; the committed heatmap poster and error-atlas rows from the development machine are the GPU evidence, regenerated before merging any shader change; upgrade trigger recorded in the CI paragraph (second contributor or a shader regression reaching a published page moves the GPU column to CI on Mesa lavapipe).
+History: none
+
+### R4: WGSL-side provider interface and shader assembly
+Finding: A1, P1, confidence 8/10, docs/designs/warp-sim.md:86 and :90 and :97, reviewer Claude (plan-eng-review)
+Plan baseline: `MetricProvider` is a Rust trait (line 86); "analytic metrics are evaluated directly in the shader" (line 44); the compiler emits WGSL from milestone 2 (line 97); no WGSL-side interface or shader assembly mechanism is named.
+Runtime evidence: no code exists. wgpu has no WGSL linker; naga_oil (bevy) provides `#import` module composition; plain string assembly against a fixed function set is the common wgpu pattern.
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R4 WGSL provider interface | unstated | fixed WGSL function set and parameter-buffer layout written in milestone 1 (`metric_at`, `geodesic_accel`, validity, `@group(1)` scene parameters); shader assembled in Rust from metric module + integrator module strings at pipeline creation; the milestone-2 compiler emits into this interface | same interface, assembled with naga_oil `#import` modules | one hand-inlined monolithic shader per scene in milestone 1; interface chosen by the compiler spike |
+| Rust-side `MetricProvider` trait | tier 1 / tier 2 (line 86) | unchanged | unchanged | unchanged |
+Question D8:
+D8 — What is the WGSL side of the provider contract?
+Project/branch/task: warp-sim, milestone-1 `render` and the milestone-2 compiler.
+ELI10: The Rust trait tells the oracle how to ask a metric for its values. The GPU shader cannot call a Rust trait; it needs its own fixed set of WGSL functions and a known buffer layout for the scene parameters. If milestone 1 writes the Schwarzschild shader as one blob, milestone 2's compiler has nothing to emit into and the hand-written integrator has to be split apart later.
+Stakes if we pick wrong: the compiler swap in milestone 2 (success criterion: "the GPU heatmap is unchanged by the compiler swap") becomes a shader rewrite instead of a module swap.
+Recommendation: A because it is the smallest mechanism that fixes the boundary now: two WGSL strings concatenated in Rust, with the function names and buffer layout as the contract.
+Completeness: A=9/10, B=9/10, C=4/10
+Header: WGSL provider interface
+Options:
+A) Fixed WGSL function set, string assembly (recommended)
+Milestone 1 defines `fn metric_at(x: vec4f) -> Metric`, `fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f`, `fn metric_valid(x: vec4f) -> bool` and the `@group(1)` scene parameter layout; the render pipeline is built from `metric.wgsl` + `integrator.wgsl` at creation time. Human ~1 day / CC ~15 min. Con: no import syntax; name collisions are caught only at naga validation.
+B) naga_oil module imports
+Same function set, composed with `#import` and `#define_import_path`; proper module scoping. Con: a dependency maintained for bevy's needs, with its own preprocessor dialect that the compiler must emit.
+C) Monolithic shader in milestone 1
+Fastest first image. Con: the integrator and metric are entangled; milestone 2 splits them and the "heatmap unchanged by the compiler swap" criterion cannot be checked cleanly.
+
+State: approved
+Actual answer: A (user reply "D8: A", 2026-10-18)
+Accepted scope: milestone 1 defines the WGSL provider interface (`metric_at`, `geodesic_accel`, `metric_valid`, `@group(1)` scene parameter layout); render pipeline assembled from `metric.wgsl` + `integrator.wgsl` strings at creation; the milestone-2 compiler emits into this interface; `render` and `metric` crate paragraphs amended.
+History: none
+
+### R5: Shape of the tier-1 integrator contract
+Finding: A2, P2, confidence 7/10, docs/designs/warp-sim.md:86, reviewer Claude (plan-eng-review)
+Plan baseline: tier 1 returns "metric tensor, inverse, Christoffel symbols (first derivatives) at a 4-position, stationarity frame, validity flag" (line 86); the integrator contracts Christoffels with the ray momentum itself.
+Runtime evidence: no code exists. The geodesic right-hand side needs only the four contractions Γ^μ_{αβ} k^α k^β; a compiler emitting the contracted form can common-subexpression-eliminate across the 40 symbols and the integrator keeps 8 ray scalars in registers (line 59).
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R5 tier-1 entry points | metric, inverse, Christoffels, frame, validity | `metric(x)`, `geodesic_acceleration(x, k)` (contracted form, emitted directly by the compiler), validity, stationarity frame; `christoffel(x)` kept as a test and referee entry point, not on the integrator's hot path | as written: full Christoffel tensor returned, integrator contracts |
+| Oracle / SymPy referee comparison | Christoffels at sample points (line 135) | unchanged (uses `christoffel(x)`) | unchanged |
+Question D9:
+D9 — Does the integrator ask for Christoffels or for the acceleration?
+Project/branch/task: warp-sim, `metric` tier 1 and both integrators.
+ELI10: The geodesic equation needs forty Christoffel numbers only to combine them into four accelerations. If the metric hands over the forty, every integrator step evaluates and stores them, on the GPU in registers it does not have. If the metric hands over the four accelerations, the compiler can simplify the whole expression once, and the forty remain available separately for tests and the SymPy referee.
+Stakes if we pick wrong: GPU occupancy and rays per second in milestone 2 (the compiler spike measures exactly this), or a tier-1 API change after the oracle, the WGSL integrator and the compiler all depend on it.
+Recommendation: A because it costs one extra function in the contract and lets the compiler optimise the hot path without changing the referee surface.
+Note: options differ in kind, not coverage — no completeness score.
+Header: Tier-1 contract shape
+Options:
+A) Acceleration on the hot path, Christoffels for referees (recommended)
+Tier 1: `metric(x)`, `geodesic_acceleration(x, k)`, `valid(x)`, frame; `christoffel(x)` on a test-and-diagnostics path. Milestone 1 hand-writes both for Schwarzschild. Con: two code paths that must agree (a unit test asserts `geodesic_acceleration` equals the contraction of `christoffel`).
+B) Christoffel tensor as written
+One entry point, contraction in the integrator. Con: 40 values per stage on the GPU; the compiler cannot simplify across the contraction.
+
+State: approved
+Actual answer: A (user reply "D9: A", 2026-10-18)
+Accepted scope: tier 1 = `metric(x)`, `geodesic_acceleration(x, k)`, `valid(x)`, stationarity frame; `christoffel(x)` on the test-and-diagnostics path; unit test asserting `geodesic_acceleration` equals the contraction of `christoffel`; `metric` crate paragraph amended.
+History: none
+
+### R6: Ray persistence across GPU dispatches
+Finding: A6, P1, confidence 7/10, docs/designs/warp-sim.md:90 and :111, reviewer Claude (plan-eng-review)
+Plan baseline: "tiled dispatches sized under the watchdog, progressive refinement" (line 90); "rays in flight finish on the revision they started or restart" (line 111, milestone 2); whether a ray's state survives a dispatch boundary is unstated.
+Runtime evidence: no code exists. Browser watchdogs kill long dispatches at single-digit seconds; photon-ring rays take orders of magnitude more steps than typical rays, and one such ray stalls its workgroup.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R6 ray lifetime | unstated | persistent ray-state buffer; each dispatch advances every active ray by at most N steps; the scene parameter buffer is pinned per revision until that revision's rays finish or are cancelled; image accumulates progressively | tile-complete dispatches: each dispatch finishes whole rays for one tile under a max-step cap; no ray-state buffer; revision is per tile |
+| Watchdog exposure | tiles "sized under the watchdog" | bounded by N steps regardless of scene | bounded only by the max-step cap; long rays stall their workgroup |
+| Revision pinning (milestone 2) | required (line 111) | explicit: parameter buffer double-buffered per revision | implicit: per-tile; a ray never spans an edit |
+Question D10:
+D10 — Do rays survive a dispatch boundary?
+Project/branch/task: warp-sim, milestone-1 `render`.
+ELI10: A GPU dispatch must finish within a browser's patience. Rays near the photon ring take far longer than the rest, so either every dispatch finishes whole rays and risks running long, or rays are frozen in a buffer and advanced a fixed number of steps per dispatch. The second shape also makes "which scene revision was this ray started on" an explicit buffer slot, which milestone 2 needs anyway.
+Stakes if we pick wrong: the watchdog kills the context on the first scene with slow rays (a Van Den Broeck neck or a trapped-orbit camera), or the milestone-2 revision rule has no place to live.
+Recommendation: A because it bounds every dispatch by a step budget instead of by hope, and the revision rule falls out of the ray-state layout.
+Completeness: A=10/10, B=7/10
+Header: Ray persistence
+Options:
+A) Persistent ray-state buffer, step budget per dispatch (recommended)
+Ray state (position, momentum, step size, step count, class, revision id) lives in a storage buffer; a dispatch advances each active ray up to N steps and writes finished rays to the image and diagnostics textures; the component shows the accumulating image. Human ~3 days / CC ~30 min. Con: one more buffer and a compaction or active-list pass to avoid idle threads.
+B) Tile-complete dispatches
+Each dispatch owns a tile and runs its rays to termination under a max-step cap. Simplest kernel. Con: dispatch time is scene-dependent; slow rays stall workgroups; revision pinning must be bolted on later.
+
+State: approved
+Actual answer: A (user reply "D10: A", 2026-10-18)
+Accepted scope: persistent ray-state storage buffer (position, momentum, step size, step count, class, revision id); each dispatch advances active rays by at most N steps; finished rays written to image and diagnostics textures; scene parameter buffer pinned per revision until its rays finish or are cancelled; `render` crate paragraph amended.
+History: none
+
+### R7: How analytic routing-shell validity is evaluated at scene load
+Finding: carried from office-hours R3-3, P2, confidence 8/10, docs/designs/warp-sim.md:158, reviewer Claude (plan-eng-review)
+Plan baseline: "the per-cell validity margin is det g ≤ −m·|det g_background| with m = 10⁻⁶, and the anisotropy cap is chosen at scene load so a regularised shell with the user's ε satisfies that margin" (line 158); how det g of a closed-form 3-metric is checked is not stated.
+Runtime evidence: no code exists. A bounded eigenvalue ratio does not bound the determinant; for a regularised cloak det g is extremal at the inner surface and in the blend zone.
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R7 validity evaluation | unstated | sample the closed-form shell 3-metric on the bounds structure's cells at load and certify det g and the eigenvalue ratio per cell with the sampled-cell margin; also evaluate the closed-form det g at the inner surface; keep the user's ε fixed, adjust the anisotropy cap, report the cap required | closed-form minimum of det g over the support derived for the chosen radial profile; no sampling pass | left to milestone-3 design |
+| Validity margin m | 1e-6 (line 158) | unchanged | unchanged | unchanged |
+Question D11:
+D11 — How is the routing shell certified before a fit runs?
+Project/branch/task: warp-sim, milestone-3 routing-shell entity.
+ELI10: The shell is a formula, not a grid, so there are no cells whose validity flag could be set. The doc promises the editor reports an invalid shell before the fit runs, but does not say how it looks for the worst point of the formula. The bounds structure (milestone 2) already visits every cell of the scene, so sampling the formula there and certifying each cell the same way sampled fields are certified reuses existing machinery.
+Stakes if we pick wrong: an invalid shell reaches the fit and is scored as infinite loss with no explanation, or a valid shell is rejected by a too-conservative bound.
+Recommendation: A because it reuses the bounds structure and the sampled-cell certifier, and adds one closed-form check at the one point where the cloak's determinant is known to be worst.
+Completeness: A=10/10, B=7/10, C=3/10
+Header: Shell certification
+Options:
+A) Sample on the bounds structure plus the inner-surface closed form (recommended)
+Load-time pass: evaluate the shell's 3-metric and its eigenvalues on every bounds cell in its support, certify with m = 1e-6, evaluate det g in closed form at r = R₁; adjust the anisotropy cap, keep ε, report the cap. Human ~1 day / CC ~15 min. Con: a sampled certificate can miss a sub-cell minimum; the inner-surface check covers the known worst case only.
+B) Closed-form minimum only
+Derive min det g analytically for the chosen radial profile and blend. Con: the blend zone's minimum is not closed-form for a general weight profile; a derivation per profile.
+C) Defer to milestone-3 design
+Con: the milestone-3 editor promise ("reported as invalid before any fit runs") has no mechanism behind it.
+
+State: approved
+Actual answer: A (user reply "D11: A", 2026-10-18)
+Accepted scope: load-time certification of the routing shell on the bounds structure's cells (det g and eigenvalue ratio, margin m = 1e-6) plus the closed-form det g at r = R₁; user's ε kept, anisotropy cap adjusted and reported; routing-shell paragraph amended.
+History: none
+
+### R8: Scene file format and revision identity
+Finding: C1, P2, confidence 8/10, docs/designs/warp-sim.md:91 and :148, reviewer Claude (plan-eng-review)
+Plan baseline: `scene` is "a scene format with observers, cameras, hulls, test-particle sets, observation targets, time range" (line 91); "every figure reproducible from a scene file and revision id" (line 148); format and revision-id definition unstated.
+Runtime evidence: no code exists. The CLI (Rust) and the editor (TypeScript) both read and write scenes; the explainer pages embed scene files.
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R8 scene format | unstated | JSON via serde with a canonical form (sorted keys, shortest round-trip floats, no NaN or infinity, explicit `schema_version`); revision id = BLAKE3 of the canonical bytes; browser-native | RON (Rust Object Notation) with the same canonical rule; editor converts through a WASM call | left until the editor exists (milestone 2) |
+| Revision semantics (line 111) | immutable revisions, approved | unchanged; id defined | unchanged; id defined | unchanged; id undefined |
+Question D12:
+D12 — Scene file format and what a revision id is
+Project/branch/task: warp-sim, milestone-1 `scene` and `cli`, milestone-2 editor.
+ELI10: Every image the project publishes must be reproducible from a scene file and a revision id, and the scene must be readable by Rust on the CLI and by TypeScript in the editor. That needs one format both sides parse and one rule for turning a scene into an id. JSON is read natively by the browser; RON is nicer to hand-write but needs a parser the browser does not have.
+Stakes if we pick wrong: two revision ids for the same scene (CLI and editor disagree on key order or float formatting), so a published figure cannot be reproduced.
+Recommendation: A because the editor reads it with zero code and the canonical rule is three lines.
+Completeness: A=10/10, B=8/10, C=3/10
+Header: Scene format
+Options:
+A) Canonical JSON, BLAKE3 revision id (recommended)
+serde_json on the Rust side, `JSON.parse` on the web side, one canonicalisation function in Rust exposed to WASM so the editor never computes an id itself; `schema_version` field; unknown fields rejected. Human ~1 day / CC ~10 min. Con: JSON has no comments and no native enums; hand-edited scenes are verbose.
+B) RON with the same canonical rule
+Enums and comments for hand-authored scenes. Con: the editor must round-trip through WASM to parse or write a scene; a second format if JSON is ever needed for the web.
+C) Leave unspecified until milestone 2
+Con: milestone-1 CLI scenes and posters have no revision id, so page 1's figures are not reproducible by the stated rule.
+
+State: approved
+Actual answer: A (user reply "D12: A", 2026-10-18)
+Accepted scope: scene files are JSON (serde_json) with a canonical form (sorted keys, shortest round-trip floats, no NaN or infinity, `schema_version`, unknown fields rejected); revision id = BLAKE3 of the canonical bytes, computed by one Rust function exposed to WASM; `scene` crate paragraph amended.
+History: none
+
+### R9: Test tooling for the `web` crate
+Finding: T1, P2, confidence 8/10, docs/designs/warp-sim.md:100 and :149, reviewer Claude (plan-eng-review)
+Plan baseline: Rust crates test with `cargo test` (built in); the SymPy referee is a Python job; the `web` crate (component, editor, pages) names no test runner or browser-automation tool. No test files exist in the repository (git ls-files: 0).
+Runtime evidence: no code exists. node 24 and bun 1.3 are installed locally.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R9 TS unit runner | none | vitest for TypeScript glue (canonical-id parity with Rust on fixtures, component props and state) | none; TS tested only through the browser |
+| R9 browser E2E | none | Playwright against the built static site: poster-first load, WebGPU-absent fallback, lazy activation, play/pause/scrub determinism; WebGPU-dependent cases run locally only (D7 B), WebGPU-absent cases run in CI | none |
+| GPU evidence policy (D7 B) | local-only | unchanged | unchanged |
+Question D13:
+D13 — Test tooling for the component, editor and pages
+Project/branch/task: warp-sim, `web` crate from milestone 1.
+ELI10: The Rust side has a test runner built in. The browser side (the embeddable component and later the editor) has none unless one is chosen. Without one, "WebGPU absent shows the poster" and "scrubbing to the same time gives the same frame" are checked by hand every release.
+Stakes if we pick wrong: the fallback path, which is what most readers on older browsers see, breaks silently on a page deploy.
+Recommendation: A because both tools are the standard pair for Vite and React projects and the WebGPU-absent cases run headless in CI without a GPU.
+Completeness: A=10/10, B=4/10
+Header: Web test tooling
+Options:
+A) vitest plus Playwright (recommended)
+vitest for TypeScript units (including the Rust-versus-TS canonical revision id parity test on committed fixtures); Playwright for the built site: poster-first render, WebGPU-absent fallback with its label, lazy activation on scroll, one live canvas at a time, and scrub determinism; WebGPU cases tagged local-only. Human ~2 days / CC ~20 min to set up. Con: two more dev dependencies and a browser download in CI.
+B) No web test tooling
+Manual checks before each deploy. Con: the fallback path has no automated coverage and the parity of revision ids between CLI and editor is unverified.
+
+State: approved
+Actual answer: A (user reply "D13: A", 2026-10-18)
+Accepted scope: vitest for TypeScript units (including Rust-versus-WASM revision-id parity on committed fixtures) and Playwright against the built static site (poster-first, WebGPU-absent fallback with label, lazy activation, one live canvas, scrub determinism); WebGPU-dependent cases tagged local-only per D7 B; Distribution Plan CI paragraph amended.
+History: none
+
+### R10: Freshness check for committed GPU evidence
+Finding: T2, P2, confidence 8/10, docs/designs/warp-sim.md:199 (as amended by D7 B) and :193, reviewer Claude (plan-eng-review)
+Plan baseline: GPU tests are local-only; the committed heatmap poster and error-atlas rows from the development machine are the GPU evidence, regenerated before merging any shader change (D7 B). Nothing checks that a committed poster was produced from the current shader and scene.
+Runtime evidence: no code exists.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R10 evidence freshness | none | every poster and atlas row carries metadata (scene revision id, shader source hash, adapter name, commit); a CI check fails when a committed poster's shader hash or scene revision id differs from the current tree | no check; the review process is trusted |
+| GPU evidence policy (D7 B) | local-only | unchanged | unchanged |
+Question D14:
+D14 — Should CI verify that committed GPU posters are current?
+Project/branch/task: warp-sim, CI and the `diff` outputs.
+ELI10: You chose to keep GPU tests off CI. The committed heatmap is then the proof that the shader still agrees with the oracle. A proof is only worth something if it was made from the shader in the tree. Stamping each poster with the shader hash and scene revision id, and having CI compare those stamps to the current tree, makes a stale poster a red build without needing a GPU.
+Stakes if we pick wrong: a shader change merges with yesterday's heatmap as its evidence and the published page shows a figure that no longer matches the code.
+Recommendation: A because it is a hash comparison, costs nothing in CI, and is the only automated teeth the D7 B shortcut has.
+Completeness: A=10/10, B=5/10
+Header: Poster freshness
+Options:
+A) Stamp posters, check in CI (recommended)
+`diff` writes PNG text chunks and an atlas sidecar with scene revision id, shader hash, adapter, commit; a CI step recomputes the shader hash and scene ids and fails on mismatch. Human ~half a day / CC ~10 min. Con: every shader edit requires regenerating posters locally before the build is green.
+B) No freshness check
+Con: the GPU evidence can silently go stale.
+
+State: approved
+Actual answer: A (user reply "D14: A", 2026-10-18)
+Accepted scope: `diff` stamps every poster (PNG text chunks) and atlas row (sidecar) with scene revision id, shader source hash, adapter name and commit; a CI step recomputes the shader hash and scene revision ids and fails on mismatch; `diff` crate paragraph and CI paragraph amended.
+History: none
