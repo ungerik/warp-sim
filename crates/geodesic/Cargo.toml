@@ -10,3 +10,4 @@ publish.workspace = true
 
 [dependencies]
 metric.workspace = true
+serde.workspace = true

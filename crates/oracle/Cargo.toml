@@ -11,3 +11,5 @@ publish.workspace = true
 [dependencies]
 metric.workspace = true
 geodesic.workspace = true
+serde.workspace = true
+thiserror.workspace = true
