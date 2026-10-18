@@ -8,6 +8,15 @@
 //! k^t. Termination classes are shared with the WGSL integrator and the
 //! diagnostics texture.
 
+pub mod dopri5;
+mod integrate;
+
+pub use dopri5::Tolerances;
+pub use integrate::{
+    Kind, Limits, MAX_STEP_OVER_R, RayState, Trace, complete_time_component, constraint_drift,
+    integrate, rhs,
+};
+
 use serde::{Deserialize, Serialize};
 
 /// How a ray ended, or that it is still in flight.

@@ -27,3 +27,18 @@ jobs:
         run: cargo test --workspace
       - name: wasm32 build of the web crate
         run: cargo build --target wasm32-unknown-unknown -p web
+
+  referee:
+    name: SymPy referee
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install referee requirements
+        run: pip install -r referee/requirements.txt
+      - name: Catalogue of Spacetimes transcription
+        run: python referee/catalogue/check_catalogue.py
+      - name: Metric fixtures are current
+        run: python referee/sympy_referee.py --check
