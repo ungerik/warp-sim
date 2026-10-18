@@ -1,0 +1,487 @@
+//! `warp-sim render`: scene file in, PNG still and probe-ray dump out.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use render::AdapterSummary;
+use scene::RevisionId;
+
+use crate::adapter;
+use crate::checkpoint::CheckpointStore;
+use crate::error::CliError;
+use crate::files;
+use crate::job::{self, JobInputs};
+use crate::output::{self, DumpHeader};
+use crate::pipeline::{self, Event, Options, PipelineError, Plan, TileSource};
+use crate::report::Reporter;
+
+#[derive(Args, Clone, Debug)]
+pub struct RenderArgs {
+    /// Scene file (JSON, schema_version 1).
+    pub scene: PathBuf,
+    /// Output PNG [default: <scene-stem>.png in the current directory].
+    #[arg(short = 'o', long = "output", value_name = "PNG")]
+    pub output: Option<PathBuf>,
+    /// Probe-ray dump [default: <output-stem>.probes.json next to the PNG].
+    #[arg(long, value_name = "JSON")]
+    pub probes: Option<PathBuf>,
+    /// Tile edge in pixels.
+    #[arg(long, value_name = "PIXELS", default_value_t = 32,
+          value_parser = clap::value_parser!(u32).range(1..=16384))]
+    pub tile_size: u32,
+    /// Checkpoint directory for finished tiles [default: <output>.tiles];
+    /// deleted after a successful render.
+    #[arg(long, value_name = "DIR")]
+    pub checkpoint_dir: Option<PathBuf>,
+    /// Worker threads [default: one per CPU].
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=4096))]
+    pub threads: Option<u32>,
+    /// Ignore (and overwrite) existing checkpointed tiles.
+    #[arg(long)]
+    pub no_resume: bool,
+    /// Do not look for a GPU adapter.
+    #[arg(long)]
+    pub oracle_only: bool,
+}
+
+/// What the environment contributes: test hooks and the build identity.
+#[derive(Clone, Debug)]
+pub struct Env {
+    /// `WARP_SIM_NO_ADAPTER=1`: behave as if there were no GPU adapter.
+    pub no_adapter: bool,
+    /// `WARP_SIM_TEST_ABORT_AFTER_TILES=N`: exit 1 after N checkpointed
+    /// tiles (simulates a kill).
+    pub abort_after: Option<usize>,
+    /// See `job::build_identity`.
+    pub build: [u8; 32],
+}
+
+impl Env {
+    pub fn from_process() -> Result<Self, CliError> {
+        let no_adapter = std::env::var_os("WARP_SIM_NO_ADAPTER").is_some_and(|v| v == "1");
+        let abort_after = match std::env::var("WARP_SIM_TEST_ABORT_AFTER_TILES") {
+            Ok(value) if !value.is_empty() => Some(value.parse().map_err(|_| {
+                CliError::Usage(format!(
+                    "WARP_SIM_TEST_ABORT_AFTER_TILES must be a tile count, got {value:?}"
+                ))
+            })?),
+            _ => None,
+        };
+        Ok(Self {
+            no_adapter,
+            abort_after,
+            build: job::build_identity(),
+        })
+    }
+}
+
+/// Output locations after applying the defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    pub png: PathBuf,
+    pub probes: PathBuf,
+    pub checkpoint_dir: PathBuf,
+}
+
+impl Paths {
+    pub fn resolve(args: &RenderArgs) -> Result<Self, CliError> {
+        let png = match &args.output {
+            Some(path) => path.clone(),
+            None => {
+                let stem = args.scene.file_stem().unwrap_or("render".as_ref());
+                let mut name = stem.to_owned();
+                name.push(".png");
+                PathBuf::from(name)
+            }
+        };
+        let probes = match &args.probes {
+            Some(path) => path.clone(),
+            None => {
+                let mut name = png.file_stem().unwrap_or("render".as_ref()).to_owned();
+                name.push(".probes.json");
+                png.with_file_name(name)
+            }
+        };
+        let checkpoint_dir = match &args.checkpoint_dir {
+            Some(path) => path.clone(),
+            None => {
+                let mut dir = OsString::from(png.as_os_str());
+                dir.push(".tiles");
+                PathBuf::from(dir)
+            }
+        };
+        if png == probes {
+            return Err(CliError::Usage(format!(
+                "the PNG and the probe dump would both be written to {}",
+                png.display()
+            )));
+        }
+        Ok(Self {
+            png,
+            probes,
+            checkpoint_dir,
+        })
+    }
+}
+
+/// Runs the command with the oracle and the real adapter probe.
+pub fn run(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Result<(), CliError> {
+    execute(
+        args,
+        env,
+        reporter,
+        job::build,
+        adapter::probe_without_panicking,
+    )
+}
+
+/// The command with the tile source and the adapter probe injected.
+pub fn execute<S: TileSource>(
+    args: &RenderArgs,
+    env: &Env,
+    reporter: &Reporter,
+    build: impl FnOnce(&JobInputs, RevisionId) -> Result<S, Vec<scene::Issue>>,
+    probe: impl FnOnce() -> Option<AdapterSummary>,
+) -> Result<(), CliError> {
+    let paths = Paths::resolve(args)?;
+    let text = fs::read_to_string(&args.scene)
+        .map_err(|err| CliError::runtime(format_args!("reading {}", args.scene.display()), err))?;
+    let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
+        file: args.scene.clone(),
+        issues,
+    };
+    let scene = scene::parse(&text).map_err(|err| invalid(err.issues().to_vec()))?;
+    let revision = scene::revision_id(&text).map_err(|err| invalid(err.issues().to_vec()))?;
+    let inputs = job::inputs(&scene);
+    let source = build(&inputs, revision).map_err(invalid)?;
+    let scene_name = file_name(&args.scene);
+
+    reporter.line(format_args!(
+        "scene {scene_name}, revision {revision}, {}x{} pixels",
+        scene.camera.width, scene.camera.height
+    ));
+    reporter.line(adapter::detect(args.oracle_only, env.no_adapter, probe).message());
+
+    for path in [&paths.png, &paths.probes] {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|err| {
+                CliError::runtime(format_args!("creating {}", parent.display()), err)
+            })?;
+        }
+    }
+    let settings_hash = job::settings_hash(&inputs, &env.build);
+    let store = CheckpointStore::open(&paths.checkpoint_dir, *revision.as_bytes(), settings_hash)
+        .map_err(|err| {
+        CliError::runtime(
+            format_args!(
+                "opening checkpoint directory {}",
+                paths.checkpoint_dir.display()
+            ),
+            err,
+        )
+    })?;
+
+    let plan = Plan {
+        width: scene.camera.width,
+        height: scene.camera.height,
+        tile_size: args.tile_size,
+        revision: *revision.as_bytes(),
+    };
+    let options = Options {
+        resume: !args.no_resume,
+        abort_after: env.abort_after,
+    };
+    let on_event = |event: Event| report_event(reporter, event);
+    let render = || pipeline::render(&source, &plan, &store, &options, &on_event);
+    let rendered = match args.threads {
+        Some(threads) => rayon::ThreadPoolBuilder::new()
+            .num_threads(threads as usize)
+            .build()
+            .map_err(|err| CliError::runtime("starting worker threads", err))?
+            .install(render),
+        None => render(),
+    }
+    .map_err(|err| match err {
+        PipelineError::Aborted(checkpointed) => CliError::Aborted { checkpointed },
+        other => CliError::Runtime(other.to_string()),
+    })?;
+
+    let png = output::png_bytes(
+        &rendered.rgba,
+        plan.width,
+        plan.height,
+        &revision,
+        &scene_name,
+    )
+    .map_err(|err| CliError::runtime("encoding PNG", err))?;
+    files::write_atomic(&paths.png, &png)
+        .map_err(|err| CliError::runtime(format_args!("writing {}", paths.png.display()), err))?;
+    let header = DumpHeader {
+        revision: &revision,
+        scene_name: &scene_name,
+        width: plan.width,
+        height: plan.height,
+        settings: &inputs.settings,
+    };
+    let dump = output::probe_dump_bytes(&header, &rendered.probes);
+    files::write_atomic(&paths.probes, &dump).map_err(|err| {
+        CliError::runtime(format_args!("writing {}", paths.probes.display()), err)
+    })?;
+
+    if let Err(err) = store.remove() {
+        reporter.line(format_args!(
+            "warning: could not delete checkpoint directory {}: {err}",
+            paths.checkpoint_dir.display()
+        ));
+    }
+    reporter.line(format_args!(
+        "wrote {} and {}",
+        paths.png.display(),
+        paths.probes.display()
+    ));
+    Ok(())
+}
+
+fn report_event(reporter: &Reporter, event: Event) {
+    match event {
+        Event::Resumed {
+            resumed,
+            total,
+            ignored,
+            first_reason,
+        } => {
+            reporter.line(format_args!("resumed {resumed} of {total} tiles"));
+            if let Some(reason) = first_reason {
+                reporter.line(format_args!(
+                    "ignored {ignored} unusable checkpoint tile(s), first: {reason}"
+                ));
+            }
+        }
+        Event::TileDone { done, total } => reporter.progress(done, total),
+        Event::CheckpointFailed(reason) => reporter.line(format_args!(
+            "warning: cannot write tile checkpoints ({reason}); continuing without"
+        )),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::tests::FakeSource;
+    use crate::report;
+    use crate::test_support::TempDir;
+
+    fn tiny_scene(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/scenes/schwarzschild-default.json");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+        value["camera"]["width"] = 32.into();
+        value["camera"]["height"] = 18.into();
+        edit(&mut value);
+        let path = dir.join("tiny.json");
+        fs::write(&path, value.to_string()).unwrap();
+        path
+    }
+
+    fn args(dir: &Path, scene: PathBuf) -> RenderArgs {
+        RenderArgs {
+            scene,
+            output: Some(dir.join("out/tiny.png")),
+            probes: None,
+            tile_size: 8,
+            checkpoint_dir: None,
+            threads: Some(2),
+            no_resume: false,
+            oracle_only: false,
+        }
+    }
+
+    fn env() -> Env {
+        Env {
+            no_adapter: true,
+            abort_after: None,
+            build: [1; 32],
+        }
+    }
+
+    fn fake(_: &JobInputs, revision: RevisionId) -> Result<FakeSource, Vec<scene::Issue>> {
+        Ok(FakeSource::new(*revision.as_bytes()))
+    }
+
+    fn no_probe() -> Option<AdapterSummary> {
+        panic!("the adapter must not be probed in tests")
+    }
+
+    #[test]
+    fn default_paths() {
+        let mut a = args(Path::new("x"), PathBuf::from("scenes/bh.json"));
+        a.output = None;
+        let paths = Paths::resolve(&a).unwrap();
+        assert_eq!(paths.png, PathBuf::from("bh.png"));
+        assert_eq!(paths.probes, PathBuf::from("bh.probes.json"));
+        assert_eq!(paths.checkpoint_dir, PathBuf::from("bh.png.tiles"));
+
+        a.output = Some(PathBuf::from("renders/still.png"));
+        let paths = Paths::resolve(&a).unwrap();
+        assert_eq!(paths.probes, PathBuf::from("renders/still.probes.json"));
+        assert_eq!(
+            paths.checkpoint_dir,
+            PathBuf::from("renders/still.png.tiles")
+        );
+
+        a.probes = Some(PathBuf::from("renders/still.png"));
+        assert!(matches!(Paths::resolve(&a), Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn renders_outputs_and_removes_checkpoints() {
+        let dir = TempDir::new("cmd-render");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(log.contains("no adapter, oracle only"), "{log}");
+        assert!(log.contains("resumed 0 of 12 tiles"), "{log}");
+
+        let png = fs::read(dir.path().join("out/tiny.png")).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        let dump: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("out/tiny.probes.json")).unwrap())
+                .unwrap();
+        assert_eq!(dump["scene"], "tiny.json");
+        assert_eq!(dump["width"], 32);
+        assert_eq!(dump["probes"].as_array().unwrap().len(), 257);
+        let revision = scene::revision_id(&fs::read_to_string(&a.scene).unwrap()).unwrap();
+        assert_eq!(dump["revision"], revision.to_string());
+        assert!(!dir.path().join("out/tiny.png.tiles").exists());
+    }
+
+    #[test]
+    fn resume_after_abort_writes_identical_bytes() {
+        let dir = TempDir::new("cmd-resume");
+        let scene = tiny_scene(dir.path(), |_| {});
+        let a = args(dir.path(), scene);
+        let (reporter, _) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let png = fs::read(dir.path().join("out/tiny.png")).unwrap();
+        let dump = fs::read(dir.path().join("out/tiny.probes.json")).unwrap();
+        fs::remove_dir_all(dir.path().join("out")).unwrap();
+
+        let aborting = Env {
+            abort_after: Some(5),
+            ..env()
+        };
+        let err = execute(&a, &aborting, &reporter, fake, no_probe).unwrap_err();
+        assert!(
+            matches!(err, CliError::Aborted { checkpointed: 5 }),
+            "{err}"
+        );
+        assert_eq!(err.exit_code(), 1);
+        assert!(!dir.path().join("out/tiny.png").exists());
+        let saved = fs::read_dir(dir.path().join("out/tiny.png.tiles"))
+            .unwrap()
+            .count();
+        assert_eq!(saved, 5);
+
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(
+            log.contains(&format!("resumed {saved} of 12 tiles")),
+            "{log}"
+        );
+        assert_eq!(fs::read(dir.path().join("out/tiny.png")).unwrap(), png);
+        assert_eq!(
+            fs::read(dir.path().join("out/tiny.probes.json")).unwrap(),
+            dump
+        );
+    }
+
+    #[test]
+    fn invalid_scene_reports_every_path() {
+        let dir = TempDir::new("cmd-invalid");
+        let scene = tiny_scene(dir.path(), |v| {
+            v["entities"][0]["mass"] = (-1.0).into();
+            v["camera"]["vertical_fov_deg"] = 0.0.into();
+        });
+        let (reporter, _) = Reporter::buffer();
+        let err = execute(&args(dir.path(), scene), &env(), &reporter, fake, no_probe).unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        let message = err.to_string();
+        assert!(
+            message.contains("entities[0] (bh).mass: must be finite and > 0"),
+            "{message}"
+        );
+        assert!(message.contains("camera.vertical_fov_deg"), "{message}");
+    }
+
+    #[test]
+    fn job_errors_are_scene_errors() {
+        let dir = TempDir::new("cmd-joberr");
+        let scene = tiny_scene(dir.path(), |_| {});
+        let (reporter, _) = Reporter::buffer();
+        let reject = |_: &JobInputs, _: RevisionId| -> Result<FakeSource, _> {
+            Err(vec![scene::Issue {
+                path: "camera".into(),
+                message: "rejected by the oracle: no".into(),
+            }])
+        };
+        let err = execute(
+            &args(dir.path(), scene),
+            &env(),
+            &reporter,
+            reject,
+            no_probe,
+        )
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("camera: rejected by the oracle"));
+    }
+
+    #[test]
+    fn missing_scene_file_is_a_runtime_error() {
+        let dir = TempDir::new("cmd-missing");
+        let (reporter, _) = Reporter::buffer();
+        let err = execute(
+            &args(dir.path(), dir.path().join("nope.json")),
+            &env(),
+            &reporter,
+            fake,
+            no_probe,
+        )
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 1);
+        assert!(err.to_string().contains("nope.json"));
+    }
+
+    #[test]
+    fn adapter_found_is_reported() {
+        let dir = TempDir::new("cmd-adapter");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let (reporter, buffer) = Reporter::buffer();
+        let found = || {
+            Some(AdapterSummary {
+                name: "Test GPU".into(),
+                backend: "Metal".into(),
+                device_type: "IntegratedGpu".into(),
+            })
+        };
+        let env = Env {
+            no_adapter: false,
+            ..env()
+        };
+        execute(&a, &env, &reporter, fake, found).unwrap();
+        let log = report::text(&buffer);
+        assert!(log.contains("adapter: Test GPU"), "{log}");
+        assert!(log.contains("task T4"), "{log}");
+    }
+}

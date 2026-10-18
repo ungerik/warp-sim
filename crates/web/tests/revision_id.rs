@@ -23,6 +23,10 @@ const FIXTURES: &[(&str, &str)] = &[
         "schwarzschild-default.json",
         include_str!("../../../fixtures/scenes/schwarzschild-default.json"),
     ),
+    (
+        "schwarzschild-tiny.json",
+        include_str!("../../../fixtures/scenes/schwarzschild-tiny.json"),
+    ),
 ];
 
 #[wasm_bindgen_test(unsupported = test)]
