@@ -1,0 +1,13 @@
+[package]
+name = "render"
+description = "wgpu f32 compute renderer with persistent ray state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+metric.workspace = true
+geodesic.workspace = true

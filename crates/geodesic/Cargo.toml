@@ -1,0 +1,12 @@
+[package]
+name = "geodesic"
+description = "Non-affine geodesic integration in coordinate time, termination classes and the Dormand-Prince stepper."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+metric.workspace = true

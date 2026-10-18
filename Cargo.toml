@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/metric",
+    "crates/geodesic",
+    "crates/oracle",
+    "crates/render",
+    "crates/scene",
+    "crates/diff",
+    "crates/layers",
+    "crates/fit",
+    "crates/metric-compiler",
+    "crates/cli",
+    "crates/server",
+    "crates/web",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ungerik/warp-sim"
+publish = false
+
+[workspace.dependencies]
+# Workspace crates
+metric = { path = "crates/metric" }
+geodesic = { path = "crates/geodesic" }
+oracle = { path = "crates/oracle" }
+render = { path = "crates/render" }
+scene = { path = "crates/scene" }
+diff = { path = "crates/diff" }
+layers = { path = "crates/layers" }
+fit = { path = "crates/fit" }
+metric-compiler = { path = "crates/metric-compiler" }
+
+# External
+blake3 = "1.8"
+clap = { version = "4.6", features = ["derive"] }
+libm = "0.2"
+ode_solvers = "0.6.2"
+png = "0.18"
+pollster = "0.4"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
+wasm-bindgen = "=0.2.129"
+wgpu = "30"
+
+[profile.test]
+# The oracle's referee tests integrate thousands of rays at 1e-12 tolerance.
+opt-level = 2

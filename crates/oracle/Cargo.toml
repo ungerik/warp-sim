@@ -1,0 +1,13 @@
+[package]
+name = "oracle"
+description = "CPU f64 reference renderer: a pure tile function over the geodesic integrator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+metric.workspace = true
+geodesic.workspace = true

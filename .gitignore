@@ -147,3 +147,11 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Rust
+/target/
+
+# Python (SymPy referee)
+__pycache__/
+*.pyc
+/referee/.venv/
