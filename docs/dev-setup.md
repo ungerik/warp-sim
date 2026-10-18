@@ -36,7 +36,10 @@ The symbolic referee (`referee/`) runs in its own virtual environment:
 uv venv referee/.venv --python 3.13
 uv pip install --python referee/.venv/bin/python -r referee/requirements.txt
 referee/.venv/bin/python -c "import sympy; print(sympy.__version__)"
+referee/.venv/bin/python referee/sympy_referee.py --check
 ```
+
+How the referee chain works and when to regenerate fixtures: `referee/README.md`.
 
 ## GPU tests
 
