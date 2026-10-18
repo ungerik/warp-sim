@@ -89,6 +89,20 @@ fn json_syntax_errors_exit_2_with_a_path() {
 }
 
 #[test]
+fn non_utf8_file_is_an_invalid_scene() {
+    let dir = TempDir::new("validate-latin1");
+    let path = dir.path().join("latin1.json");
+    std::fs::write(&path, b"{\"name\": \"caf\xe9\"}").unwrap();
+    let output = run(warp_sim().arg("validate").arg(&path));
+    assert_exit(&output, 2);
+    assert!(
+        stderr(&output).contains("(root): not UTF-8 text"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn missing_file_exits_1() {
     let dir = TempDir::new("validate-missing");
     let output = run(warp_sim().arg("validate").arg(dir.path().join("nope.json")));

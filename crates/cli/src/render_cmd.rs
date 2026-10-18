@@ -146,8 +146,7 @@ pub fn execute<S: TileSource>(
     probe: impl FnOnce() -> Option<AdapterSummary>,
 ) -> Result<(), CliError> {
     let paths = Paths::resolve(args)?;
-    let text = fs::read_to_string(&args.scene)
-        .map_err(|err| CliError::runtime(format_args!("reading {}", args.scene.display()), err))?;
+    let text = files::read_scene(&args.scene)?;
     let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
         file: args.scene.clone(),
         issues,

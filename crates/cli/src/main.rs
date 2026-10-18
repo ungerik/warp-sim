@@ -86,8 +86,7 @@ fn main() -> ExitCode {
 
 /// Prints the scene's revision id on stdout.
 fn validate(path: &Path) -> Result<(), CliError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|err| CliError::runtime(format_args!("reading {}", path.display()), err))?;
+    let text = files::read_scene(path)?;
     let id = scene::revision_id(&text).map_err(|err| CliError::InvalidScene {
         file: path.to_owned(),
         issues: err.issues().to_vec(),

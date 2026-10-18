@@ -1,8 +1,25 @@
-//! Atomic file writes: a reader never sees a partial output or checkpoint.
+//! File access: reading scene files, and atomic writes so a reader never
+//! sees a partial output or checkpoint.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use crate::error::CliError;
+
+/// Reads a scene file. An unreadable file is a runtime error (exit 1); a
+/// file that is not UTF-8 is an invalid scene (exit 2), since JSON is UTF-8.
+pub fn read_scene(path: &Path) -> Result<String, CliError> {
+    let bytes = fs::read(path)
+        .map_err(|err| CliError::runtime(format_args!("reading {}", path.display()), err))?;
+    String::from_utf8(bytes).map_err(|err| CliError::InvalidScene {
+        file: path.to_owned(),
+        issues: vec![scene::Issue {
+            path: scene::ROOT_PATH.to_owned(),
+            message: format!("not UTF-8 text: {err}"),
+        }],
+    })
+}
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over
 /// `path`. A process killed mid-write leaves at most a stray temporary file
