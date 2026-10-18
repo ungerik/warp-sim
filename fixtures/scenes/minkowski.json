@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "minkowski",
+  "entities": [],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [0.0, -30.0, 0.0],
+    "look_at": [0.0, 0.0, 0.0],
+    "up": [0.0, 0.0, 1.0],
+    "vertical_fov_deg": 60.0,
+    "width": 320,
+    "height": 180
+  }
+}

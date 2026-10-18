@@ -1,0 +1,4 @@
+# `cargo test --target wasm32-unknown-unknown -p web` runs the web crate's
+# wasm-bindgen tests in Node (wasm-bindgen-cli 0.2.129, docs/dev-setup.md).
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

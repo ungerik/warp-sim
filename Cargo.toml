@@ -45,12 +45,16 @@ ode_solvers = "0.6.2"
 png = "0.18"
 pollster = "0.4"
 rayon = "1.12"
+ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_path_to_error = "0.1"
 sha2 = "0.11"
 thiserror = "2"
 # wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
 wasm-bindgen = "=0.2.129"
+# Pins wasm-bindgen =0.2.129; bump together with it.
+wasm-bindgen-test = "=0.3.79"
 wgpu = "30"
 
 [workspace.lints.clippy]

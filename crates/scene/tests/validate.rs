@@ -1,0 +1,292 @@
+//! Validation rules: one failing case per rule (and the boundary values
+//! that pass), every failure reported with its path.
+
+mod common;
+
+use common::{assert_has_issue, assert_only_issue, fixture, issues, with};
+use serde_json::json;
+
+#[test]
+fn committed_fixtures_are_valid() {
+    for name in ["schwarzschild-default.json", "minkowski.json"] {
+        if let Err(err) = scene::parse(&fixture(name)) {
+            panic!("{name}: {err}");
+        }
+    }
+}
+
+#[test]
+fn entity_id_must_not_be_empty() {
+    assert_only_issue(
+        &with(|v| v["entities"][0]["id"] = json!("")),
+        "entities[0].id",
+        "must not be empty",
+    );
+}
+
+#[test]
+fn entity_ids_must_be_unique() {
+    let json = with(|v| {
+        let bh = v["entities"][0].clone();
+        v["entities"].as_array_mut().unwrap().push(bh);
+    });
+    assert_has_issue(
+        &json,
+        "entities[1] (bh).id",
+        "duplicate id `bh`, already used by entities[0]",
+    );
+}
+
+#[test]
+fn at_most_one_black_hole() {
+    let json = with(|v| {
+        let mut second = v["entities"][0].clone();
+        second["id"] = json!("bh2");
+        v["entities"].as_array_mut().unwrap().push(second);
+    });
+    assert_only_issue(
+        &json,
+        "entities[1] (bh2)",
+        "at most one black_hole per scene in milestone 1, already have entities[0] (bh)",
+    );
+}
+
+#[test]
+fn black_hole_mass_must_be_positive() {
+    for mass in [0.0, -1.0] {
+        assert_only_issue(
+            &with(|v| v["entities"][0]["mass"] = json!(mass)),
+            "entities[0] (bh).mass",
+            "must be finite and > 0",
+        );
+    }
+}
+
+#[test]
+fn black_hole_spin_must_be_zero() {
+    assert_only_issue(
+        &with(|v| v["entities"][0]["spin"] = json!(0.5)),
+        "entities[0] (bh).spin",
+        "must be 0 in milestone 1",
+    );
+    // −0.0 is zero.
+    assert!(scene::parse(&with(|v| v["entities"][0]["spin"] = json!(-0.0))).is_ok());
+}
+
+#[test]
+fn black_hole_must_sit_at_the_origin() {
+    assert_only_issue(
+        &with(|v| v["entities"][0]["position"] = json!([1.0, 0.0, 0.0])),
+        "entities[0] (bh).position",
+        "must be the origin",
+    );
+}
+
+#[test]
+fn vertical_fov_must_be_in_open_interval() {
+    for fov in [0.0, -10.0, 180.0, 200.0] {
+        assert_only_issue(
+            &with(|v| v["camera"]["vertical_fov_deg"] = json!(fov)),
+            "camera.vertical_fov_deg",
+            "must be in (0, 180)",
+        );
+    }
+}
+
+#[test]
+fn image_size_must_be_in_range() {
+    assert_only_issue(
+        &with(|v| v["camera"]["width"] = json!(0)),
+        "camera.width",
+        "must be in 1..=16384",
+    );
+    assert_only_issue(
+        &with(|v| v["camera"]["width"] = json!(16385)),
+        "camera.width",
+        "must be in 1..=16384",
+    );
+    assert_only_issue(
+        &with(|v| v["camera"]["height"] = json!(0)),
+        "camera.height",
+        "must be in 1..=16384",
+    );
+}
+
+#[test]
+fn look_at_must_differ_from_position() {
+    assert_only_issue(
+        &with(|v| v["camera"]["look_at"] = json!([0.0, -30.0, 0.0])),
+        "camera.look_at",
+        "must differ from camera.position",
+    );
+}
+
+#[test]
+fn up_must_not_be_parallel_to_the_view_direction() {
+    // The view direction of the fixture is +y.
+    for up in [json!([0.0, 1.0, 0.0]), json!([0.0, -2.0, 0.0])] {
+        assert_only_issue(
+            &with(|v| v["camera"]["up"] = up.clone()),
+            "camera.up",
+            "must not be parallel to the view direction",
+        );
+    }
+    assert_only_issue(
+        &with(|v| v["camera"]["up"] = json!([0.0, 0.0, 0.0])),
+        "camera.up",
+        "non-zero",
+    );
+}
+
+#[test]
+fn camera_must_be_strictly_outside_the_horizon() {
+    // r = 2M is the horizon itself: no static observer there.
+    for y in [-1.5, -2.0] {
+        assert_only_issue(
+            &with(|v| v["camera"]["position"] = json!([0.0, y, 0.0])),
+            "camera.position",
+            "must lie strictly outside the horizon r = 2M = 2.0",
+        );
+    }
+    // Flat spacetime has no horizon.
+    let flat = with(|v| {
+        v["entities"] = json!([]);
+        v["camera"]["position"] = json!([0.0, -1.0, 0.0]);
+    });
+    assert!(scene::parse(&flat).is_ok());
+}
+
+#[test]
+fn camera_must_be_inside_the_sky() {
+    assert_only_issue(
+        &with(|v| v["camera"]["position"] = json!([0.0, -20000.0, 0.0])),
+        "camera.position",
+        "must lie inside the sky sphere r_sky = 10000.0",
+    );
+    assert_only_issue(
+        &with(|v| v["sky"]["r_sky"] = json!(30.0)),
+        "camera.position",
+        "must lie inside the sky sphere",
+    );
+}
+
+#[test]
+fn sky_must_lie_outside_the_horizon() {
+    let json = with(|v| v["sky"]["r_sky"] = json!(1.5));
+    assert_has_issue(
+        &json,
+        "sky.r_sky",
+        "must exceed the horizon radius 2M = 2.0",
+    );
+    assert_has_issue(&json, "camera.position", "inside the sky sphere");
+
+    let flat = with(|v| {
+        v["entities"] = json!([]);
+        v["sky"]["r_sky"] = json!(0.0);
+    });
+    assert_has_issue(&flat, "sky.r_sky", "must be finite and > 0");
+}
+
+#[test]
+fn tolerances_must_be_in_range() {
+    for field in ["rtol", "atol"] {
+        for value in [0.0, -1e-12, 1e-2] {
+            assert_only_issue(
+                &with(|v| v["oracle"][field] = json!(value)),
+                &format!("oracle.{field}"),
+                "must be in (0, 1e-3]",
+            );
+        }
+    }
+}
+
+#[test]
+fn capture_delta_must_be_in_range() {
+    for value in [0.0, 0.5, -0.1] {
+        assert_only_issue(
+            &with(|v| v["oracle"]["capture_delta"] = json!(value)),
+            "oracle.capture_delta",
+            "must be in (0, 0.5)",
+        );
+    }
+}
+
+#[test]
+fn max_steps_must_be_at_least_one() {
+    assert_only_issue(
+        &with(|v| v["oracle"]["max_steps"] = json!(0)),
+        "oracle.max_steps",
+        "at least 1",
+    );
+}
+
+#[test]
+fn null_tolerance_must_be_positive() {
+    for value in [0.0, -1e-9] {
+        assert_only_issue(
+            &with(|v| v["oracle"]["null_tolerance"] = json!(value)),
+            "oracle.null_tolerance",
+            "must be finite and > 0",
+        );
+    }
+}
+
+#[test]
+fn boundary_values_pass() {
+    let json = with(|v| {
+        v["camera"]["vertical_fov_deg"] = json!(179.9);
+        v["camera"]["width"] = json!(16384);
+        v["camera"]["height"] = json!(1);
+        v["camera"]["position"] = json!([0.0, -2.000001, 0.0]);
+        v["oracle"]["rtol"] = json!(1e-3);
+        v["oracle"]["atol"] = json!(5e-324);
+        v["oracle"]["capture_delta"] = json!(0.499);
+        v["oracle"]["max_steps"] = json!(1);
+    });
+    if let Err(err) = scene::parse(&json) {
+        panic!("{err}");
+    }
+}
+
+#[test]
+fn every_failure_is_reported_not_just_the_first() {
+    let json = with(|v| {
+        v["entities"][0]["mass"] = json!(-1.0);
+        v["entities"][0]["spin"] = json!(0.9);
+        v["camera"]["vertical_fov_deg"] = json!(0.0);
+        v["camera"]["width"] = json!(0);
+        v["oracle"]["rtol"] = json!(0.0);
+        v["oracle"]["max_steps"] = json!(0);
+    });
+    let found = issues(&json);
+    let paths: Vec<&str> = found.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "entities[0] (bh).mass",
+            "entities[0] (bh).spin",
+            "camera.vertical_fov_deg",
+            "camera.width",
+            "oracle.rtol",
+            "oracle.max_steps",
+        ],
+        "{found:#?}"
+    );
+}
+
+/// "Summed lapse not positive" (the design's third named scene error)
+/// cannot occur with milestone-1 entities: the only metric is Schwarzschild
+/// in Kerr-Schild form, whose lapse 1/sqrt(1 + 2M/r) is positive everywhere
+/// for M > 0. The check arrives with lapse lobes in milestone 3, as one more
+/// function in the validator's rule list. Until then a heavy black hole
+/// with the camera just outside its horizon validates.
+#[test]
+fn no_lapse_rule_is_needed_in_milestone_1() {
+    let json = with(|v| {
+        v["entities"][0]["mass"] = json!(100.0);
+        v["camera"]["position"] = json!([0.0, -200.5, 0.0]);
+    });
+    if let Err(err) = scene::parse(&json) {
+        panic!("{err}");
+    }
+}
