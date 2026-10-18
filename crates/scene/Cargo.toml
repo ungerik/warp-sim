@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 blake3.workspace = true
 # The canonical float format (shortest round-trip digits, ties to even, ryu
@@ -15,8 +18,9 @@ blake3.workspace = true
 # from ryu to zmij.
 ryu.workspace = true
 serde.workspace = true
-# float_roundtrip: parse every decimal literal to the nearest f64, so the
-# canonical form re-prints exactly what a correct parser (JSON.parse) reads.
+# float_roundtrip: every decimal literal parses to the nearest f64, so the
+# canonical form re-prints what JSON.parse reads. The workspace enables it
+# too; it is repeated because revision ids depend on it.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_path_to_error.workspace = true
 thiserror.workspace = true

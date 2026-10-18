@@ -10,9 +10,6 @@
 //! Every comparison is written as `!(valid condition)` so a NaN produced by
 //! arithmetic on extreme inputs fails the check instead of passing it.
 
-// The negated comparisons are the NaN-safe form described above.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
-
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{BlackHole, Entity};
