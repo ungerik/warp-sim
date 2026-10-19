@@ -6,9 +6,9 @@
 //! path. The canonical form ([`canonical_json`]; rules in the `canonical`
 //! module) is the validated scene written with sorted keys, no whitespace
 //! and shortest round-trip floats, and the revision id is the BLAKE3 hash of
-//! its bytes. [`revision_id`] is the only function that computes ids: the
-//! CLI calls it natively and the editor through the `web` crate's WASM
-//! export, so they cannot disagree.
+//! its bytes. [`parse_with_revision`] is the only function that computes
+//! ids: the CLI calls it natively and the editor (through [`revision_id`])
+//! via the `web` crate's WASM export, so they cannot disagree.
 //!
 //! Schema version 1 (milestone 1):
 //!
@@ -55,23 +55,39 @@ pub use validate::{
 /// back from the canonical text, so values such as −0.0 are already
 /// normalised and two scenes with the same revision id are equal.
 pub fn parse(json: &str) -> Result<Scene, SceneError> {
-    let scene = parse_and_validate(json)?;
-    let canonical = canonical::to_string(&scene).map_err(internal)?;
-    parse_and_validate(&canonical)
-        .map_err(|err| internal(format!("canonical form does not re-parse: {err}")))
+    parse_canonical(json).map(|(scene, _)| scene)
 }
 
-/// The scene's revision id: BLAKE3 of its canonical bytes. The one id
-/// function shared by the CLI and (through WASM) the editor.
+/// [`parse`] and [`revision_id`] in one pass: the validated scene and its
+/// revision id, BLAKE3 of its canonical bytes. The one id function shared by
+/// the CLI and (through WASM) the editor.
+pub fn parse_with_revision(json: &str) -> Result<(Scene, RevisionId), SceneError> {
+    let (scene, canonical) = parse_canonical(json)?;
+    Ok((
+        scene,
+        RevisionId(*blake3::hash(canonical.as_bytes()).as_bytes()),
+    ))
+}
+
+/// The scene's revision id (see [`parse_with_revision`]).
 pub fn revision_id(json: &str) -> Result<RevisionId, SceneError> {
-    let canonical = canonical_json(json)?;
-    Ok(RevisionId(*blake3::hash(canonical.as_bytes()).as_bytes()))
+    parse_with_revision(json).map(|(_, id)| id)
 }
 
 /// The canonical JSON text of a scene: the bytes the revision id hashes.
 pub fn canonical_json(json: &str) -> Result<String, SceneError> {
-    let scene = parse(json)?;
-    canonical::to_string(&scene).map_err(internal)
+    parse_canonical(json).map(|(_, canonical)| canonical)
+}
+
+/// The validated scene, read back from its canonical text, and that text.
+/// The canonical form is a fixed point (re-parsing and re-writing it gives
+/// the same bytes), so it is written once.
+fn parse_canonical(json: &str) -> Result<(Scene, String), SceneError> {
+    let scene = parse_and_validate(json)?;
+    let canonical = canonical::to_string(&scene).map_err(internal)?;
+    let scene = parse_and_validate(&canonical)
+        .map_err(|err| internal(format!("canonical form does not re-parse: {err}")))?;
+    Ok((scene, canonical))
 }
 
 fn parse_and_validate(json: &str) -> Result<Scene, SceneError> {

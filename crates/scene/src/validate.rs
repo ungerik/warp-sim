@@ -43,10 +43,11 @@ pub const MAX_TOLERANCE: f64 = 1e-3;
 pub const MAX_SKY_RADIUS: f64 = 1e16;
 
 /// Smallest accepted black-hole mass and sky radius (the oracle enforces the
-/// same bound). The integrator's step limits scale with the scene, but
-/// squared coordinates below about 1e-154 underflow in f64, so lengths stay
-/// far above that.
-pub const MIN_LENGTH: f64 = 1e-100;
+/// same bound). The integrator's step limits scale with the scene, but the
+/// GPU integrator works in f32, whose r·r falls below the smallest normal
+/// f32 (about 1.2e-38) for r below about 1e-19, so lengths stay far above
+/// that, as [`MAX_SKY_RADIUS`] stays far below the overflow.
+pub const MIN_LENGTH: f64 = 1e-16;
 
 /// `up` counts as parallel to the view direction when the sine of the angle
 /// between them is at most this.
@@ -156,8 +157,8 @@ fn camera_view(draft: &Draft, issues: &mut Vec<Issue>) {
             issues.push(Issue::new("camera.up", "must be a non-zero vector"));
         } else {
             let sine = norm(&cross(
-                &scale(&camera.up, 1.0 / up_len),
-                &scale(&forward, 1.0 / forward_len),
+                &div(&camera.up, up_len),
+                &div(&forward, forward_len),
             ));
             if !(sine > PARALLEL_SINE) {
                 issues.push(Issue::new(
@@ -199,7 +200,7 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
     let (Some(camera), Some(sky)) = (&draft.camera, &draft.sky) else {
         return;
     };
-    let distance = norm(&camera.position);
+    let distance = radius(&camera.position);
     if let Some(r_h) = horizon_radius(draft)
         && r_h > 0.0
         && !(distance > r_h)
@@ -229,7 +230,7 @@ fn too_small(path: String, length: f64) -> Issue {
     Issue::new(
         path,
         format!(
-            "must be at least {} (smaller lengths underflow in f64 arithmetic), got {}",
+            "must be at least {} (smaller lengths underflow in the f32 GPU integrator), got {}",
             format_f64(MIN_LENGTH),
             format_f64(length)
         ),
@@ -344,8 +345,10 @@ fn sub(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn scale(a: &[f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
+/// `a / s`. Dividing, not multiplying by 1/s, which overflows to infinity
+/// for a subnormal `s`.
+fn div(a: &[f64; 3], s: f64) -> [f64; 3] {
+    [a[0] / s, a[1] / s, a[2] / s]
 }
 
 fn cross(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
@@ -364,6 +367,17 @@ fn norm(a: &[f64; 3]) -> f64 {
     }
     let sum: f64 = a.iter().map(|c| (c / largest) * (c / largest)).sum();
     largest * sum.sqrt()
+}
+
+/// The camera's distance from the origin as the oracle computes it: the
+/// expression of `metric::spatial_norm` (this crate does not depend on
+/// `metric`), so both compare the same value with the horizon and the sky
+/// radius, to the bit. [`norm`] can differ from it in the last digit. Where
+/// the sum of squares overflows (components beyond about 1e154, far outside
+/// any sky sphere) the scaled norm stands in, for a readable message.
+fn radius(p: &[f64; 3]) -> f64 {
+    let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    if r.is_finite() { r } else { norm(p) }
 }
 
 fn format_vec(a: &[f64; 3]) -> String {

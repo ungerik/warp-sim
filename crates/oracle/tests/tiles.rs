@@ -489,3 +489,37 @@ fn largest_accepted_sky_packs_to_a_finite_f32() {
     );
     assert!(p.r_sky.is_finite() && (p.r_sky * p.r_sky).is_finite());
 }
+
+/// The smallest mass the oracle (and the scene validator) accepts packs into
+/// the f32 GPU parameters as a normal value whose square is normal too, so
+/// the WGSL `mass / (r * r)` near the horizon neither sees flat space nor
+/// divides by zero.
+#[test]
+fn smallest_accepted_mass_packs_to_a_normal_f32() {
+    let p = metric::wgsl::SceneParams::new(
+        &Analytic::Schwarzschild {
+            mass: oracle::MIN_LENGTH,
+        },
+        metric::TracingDirection::BackwardNull,
+        oracle::MIN_LENGTH * 1e4,
+        0.01,
+        [0; 32],
+    );
+    let mass = p.entities[0].p0[0];
+    assert!(mass.is_normal() && (mass * mass).is_normal(), "{mass:e}");
+    assert!(p.r_sky.is_normal());
+}
+
+/// A mass below the f32 range would pack as zero, which the GPU reads as
+/// flat space: packing it panics instead.
+#[test]
+#[should_panic(expected = "no normal f32 value")]
+fn masses_without_an_f32_value_are_not_packed() {
+    metric::wgsl::SceneParams::new(
+        &Analytic::Schwarzschild { mass: 1e-50 },
+        metric::TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+}

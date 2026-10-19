@@ -1,9 +1,14 @@
 //! Scene to oracle job: the one place the CLI maps scene fields onto the
 //! oracle's inputs.
 
+use std::path::Path;
+
 use metric::Analytic;
 use oracle::{Camera, Job, JobError, Settings};
 use scene::{RevisionId, Scene};
+
+use crate::error::CliError;
+use crate::files;
 
 /// Everything `oracle::Job::new` takes besides the revision.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +54,39 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         camera,
         settings,
     }
+}
+
+/// A scene file after every check that runs before tracing.
+pub struct Loaded<S> {
+    pub scene: Scene,
+    pub revision: RevisionId,
+    pub inputs: JobInputs,
+    pub source: S,
+}
+
+/// Reads and validates the scene file at `path` and builds its tile source
+/// with `build`: the checks `validate` and `render` share, so `validate`
+/// never accepts a scene `render` rejects. Every rejection is an invalid
+/// scene (exit 2) naming the file.
+pub fn load<S>(
+    path: &Path,
+    build: impl FnOnce(&JobInputs, RevisionId) -> Result<S, Vec<scene::Issue>>,
+) -> Result<Loaded<S>, CliError> {
+    let text = files::read_scene(path)?;
+    let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
+        file: path.to_owned(),
+        issues,
+    };
+    let (scene, revision) =
+        scene::parse_with_revision(&text).map_err(|err| invalid(err.issues().to_vec()))?;
+    let inputs = inputs(&scene);
+    let source = build(&inputs, revision).map_err(invalid)?;
+    Ok(Loaded {
+        scene,
+        revision,
+        inputs,
+        source,
+    })
 }
 
 /// Builds the oracle job. A `JobError` means the scene validator let
@@ -206,9 +244,17 @@ mod tests {
         let base: serde_json::Value =
             serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
         type Edit = fn(&mut serde_json::Value);
-        let edits: [(&str, Edit); 10] = [
+        let edits: [(&str, Edit); 12] = [
             ("tiny up", |v| {
                 v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e-13])
+            }),
+            ("subnormal up", |v| {
+                v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e-310])
+            }),
+            ("subnormal view vector", |v| {
+                v["entities"] = serde_json::json!([]);
+                v["camera"]["position"] = serde_json::json!([0.0, 0.0, 0.0]);
+                v["camera"]["look_at"] = serde_json::json!([0.0, 1e-310, 0.0]);
             }),
             ("huge up", |v| {
                 v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e300])
@@ -252,6 +298,44 @@ mod tests {
                 panic!("{label}: the oracle rejects a validated scene: {issues:?}");
             }
         }
+    }
+
+    /// The validator and the oracle compare the same camera radius, so on
+    /// the horizon and the sky sphere, to the last digit, they accept the
+    /// same positions: a camera the oracle refuses is the validator's to
+    /// report, with its message, and the editor sees it too.
+    #[test]
+    fn validator_and_oracle_draw_the_horizon_and_the_sky_alike() {
+        let base = fixture("schwarzschild-default.json");
+        let base_inputs = inputs(&scene::parse(&base).unwrap());
+        let mut value: serde_json::Value = serde_json::from_str(&base).unwrap();
+        let mut disagreements = Vec::new();
+        for boundary in [2.0, base_inputs.settings.r_sky] {
+            for i in 0..200 {
+                // Directions spread over the sphere (a golden-angle spiral),
+                // up perpendicular to each.
+                let z = 1.0 - (2 * i + 1) as f64 / 200.0;
+                let (sin, cos) = (i as f64 * 2.399_963_229_728_653).sin_cos();
+                let s = (1.0 - z * z).sqrt();
+                let up = [-s * sin, s * cos, 0.0];
+                for ulps in -3..=3 {
+                    let r = f64::from_bits(boundary.to_bits().wrapping_add_signed(ulps));
+                    let position = [s * cos * r, s * sin * r, z * r];
+                    value["camera"]["position"] = serde_json::json!(position);
+                    value["camera"]["up"] = serde_json::json!(up);
+                    let validated = scene::parse(&value.to_string()).is_ok();
+                    let mut job = base_inputs.clone();
+                    job.camera.position = [0.0, position[0], position[1], position[2]];
+                    job.camera.forward = position.map(|c| -c);
+                    job.camera.up = up;
+                    let built = build(&job, RevisionId([0; 32])).is_ok();
+                    if validated != built {
+                        disagreements.push((position, validated, built));
+                    }
+                }
+            }
+        }
+        assert!(disagreements.is_empty(), "{disagreements:?}");
     }
 
     #[test]

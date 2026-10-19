@@ -13,7 +13,7 @@ pub mod sky;
 
 use camera::CameraFrame;
 use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
-use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner};
+use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner, spatial_norm};
 use serde::{Deserialize, Serialize};
 
 /// Pinhole camera carried by a static observer (the stationarity frame of
@@ -100,9 +100,11 @@ pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 /// below that.
 pub const MAX_SKY_RADIUS: f64 = 1e16;
 
-/// Smallest accepted black-hole mass and sky radius: squared coordinates
-/// below about 1e-154 underflow in f64, so lengths stay far above that.
-pub const MIN_LENGTH: f64 = 1e-100;
+/// Smallest accepted black-hole mass and sky radius, shared with the f32 GPU
+/// integrator: its r·r falls below the smallest normal f32 (about 1.2e-38)
+/// for r below about 1e-19, so lengths stay far above that, as the sky
+/// sphere stays far below the overflow.
+pub const MIN_LENGTH: f64 = 1e-16;
 
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -178,8 +180,7 @@ impl Job {
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
         let frame = CameraFrame::new(&provider, &camera)?;
-        let p = camera.position;
-        if (p[1] * p[1] + p[2] * p[2] + p[3] * p[3]).sqrt() >= s.r_sky {
+        if spatial_norm(&camera.position) >= s.r_sky {
             return Err(JobError::Camera(
                 "camera must be inside the sky sphere".to_string(),
             ));
@@ -209,8 +210,7 @@ impl Job {
         match self.metric {
             Analytic::Schwarzschild { mass } => mass,
             Analytic::Minkowski => {
-                let p = self.camera.position;
-                let r = (p[1] * p[1] + p[2] * p[2] + p[3] * p[3]).sqrt();
+                let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }
             }
         }
@@ -322,21 +322,33 @@ pub struct TileOutput {
 
 /// Renders one tile. Pure: depends only on `job` and `tile`.
 pub fn render_tile(job: &Job, tile: Tile) -> TileOutput {
-    let mut rgba = Vec::with_capacity((tile.width * tile.height) as usize);
-    let mut pixels = Vec::with_capacity(rgba.capacity());
-    for py in tile.y..tile.y + tile.height {
-        for px in tile.x..tile.x + tile.width {
-            let record = trace_pixel(job, px, py);
-            rgba.push(pixel_color(&record));
-            pixels.push(record);
-        }
-    }
+    let mut pixels = Vec::with_capacity(tile.width as usize * tile.height as usize);
+    let rgba = render_tile_with(job, tile, |_, _, record| pixels.push(record));
     TileOutput {
         tile,
         revision: job.revision,
         rgba,
         pixels,
     }
+}
+
+/// The colours of [`render_tile`], handing each pixel's coordinates and
+/// record to `visit` (row-major, as the colours) instead of keeping them: a
+/// caller that needs a few records does not hold one for every pixel.
+pub fn render_tile_with(
+    job: &Job,
+    tile: Tile,
+    mut visit: impl FnMut(u32, u32, PixelRecord),
+) -> Vec<[u8; 4]> {
+    let mut rgba = Vec::with_capacity(tile.width as usize * tile.height as usize);
+    for py in tile.y..tile.y + tile.height {
+        for px in tile.x..tile.x + tile.width {
+            let record = trace_pixel(job, px, py);
+            rgba.push(pixel_color(&record));
+            visit(px, py, record);
+        }
+    }
+    rgba
 }
 
 /// Traces the ray through the centre of pixel (`px`, `py`); (0, 0) is the
@@ -355,7 +367,7 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
     let mut exit_direction = [0.0; 3];
     let mut frequency_ratio = 0.0;
     if trace.class == TerminationClass::Sky {
-        let n = (k[1] * k[1] + k[2] * k[2] + k[3] * k[3]).sqrt();
+        let n = spatial_norm(&k);
         exit_direction = [k[1] / n, k[2] / n, k[3] / n];
         // ν_camera / ν_sky = g(k,u)_camera / g(k,u)_sky with g(k,u)_camera = 1.
         if let Some(xi) = metric.stationarity_frame(&x) {

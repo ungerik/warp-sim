@@ -14,6 +14,7 @@
 
 use crate::{
     Chart, Christoffel, ChristoffelSymbols, ETA, KerrSchildOrientation, Mat4, MetricProvider, Vec4,
+    spatial_norm,
 };
 
 /// A Schwarzschild black hole of mass `mass` at the spatial origin.
@@ -49,17 +50,12 @@ impl Schwarzschild {
 
     /// Kerr-Schild data at `x`: (r, n = x⃗/r, f = 2M/r, l_μ).
     fn ks(&self, x: &Vec4) -> (f64, [f64; 3], f64, Vec4) {
-        let r = radius(x);
+        let r = spatial_norm(x);
         let n = [x[1] / r, x[2] / r, x[3] / r];
         let s = self.orientation.sign();
         let f = 2.0 * self.mass / r;
         (r, n, f, [1.0, s * n[0], s * n[1], s * n[2]])
     }
-}
-
-/// Euclidean radius of the spatial part of `x`.
-pub(crate) fn radius(x: &Vec4) -> f64 {
-    (x[1] * x[1] + x[2] * x[2] + x[3] * x[3]).sqrt()
 }
 
 impl MetricProvider for Schwarzschild {
@@ -114,17 +110,17 @@ impl MetricProvider for Schwarzschild {
     }
 
     fn valid(&self, x: &Vec4) -> bool {
-        let r = radius(x);
+        let r = spatial_norm(x);
         x[0].is_finite() && r.is_finite() && r > 0.0
     }
 
     /// ∂_t is a Killing vector in both orientations; it is timelike for r > 2M.
     fn stationarity_frame(&self, x: &Vec4) -> Option<Vec4> {
-        (radius(x) > self.horizon_radius()).then_some([1.0, 0.0, 0.0, 0.0])
+        (spatial_norm(x) > self.horizon_radius()).then_some([1.0, 0.0, 0.0, 0.0])
     }
 
     fn inside_horizon(&self, x: &Vec4, delta: f64) -> bool {
-        radius(x) < self.horizon_radius() * (1.0 - delta)
+        spatial_norm(x) < self.horizon_radius() * (1.0 - delta)
     }
 }
 

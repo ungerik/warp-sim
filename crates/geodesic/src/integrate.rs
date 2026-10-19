@@ -1,7 +1,7 @@
 //! The integration loop: coordinate-time Dormand-Prince steps with the
 //! termination checks of [`TerminationClass`].
 
-use metric::{MetricProvider, Vec4, inner};
+use metric::{MetricProvider, Vec4, inner, spatial_norm};
 
 use crate::TerminationClass;
 use crate::dopri5::{self, Controller, State, Tolerances};
@@ -191,13 +191,14 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
         .max_by(|p, q| p.abs().total_cmp(&q.abs()))
 }
 
-fn spatial_norm(x: &Vec4) -> f64 {
-    (x[1] * x[1] + x[2] * x[2] + x[3] * x[3]).sqrt()
+/// Euclidean radius of a packed state's position.
+fn radius(y: &State) -> f64 {
+    spatial_norm(&[y[0], y[1], y[2], y[3]])
 }
 
 /// d|x⃗|/dt from a state and its derivative.
 fn radial_rate(y: &State, dydt: &State) -> f64 {
-    let r = (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt();
+    let r = radius(y);
     (y[1] * dydt[1] + y[2] * dydt[2] + y[3] * dydt[3]) / r
 }
 
@@ -306,8 +307,7 @@ where
     let mut y = start.pack();
     y[0] = 0.0;
     let mut f = rhs_fn(&y);
-    let h_cap =
-        |y: &State| MAX_STEP_OVER_R * (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt().max(unit);
+    let h_cap = |y: &State| MAX_STEP_OVER_R * radius(y).max(unit);
     let mut h = dopri5::initial_step(&mut rhs_fn, &y, &f, direction, h_cap(&y), unit, tol);
     let mut controller = Controller::default();
 
@@ -354,8 +354,8 @@ where
         {
             y1[0] = tau_end;
         }
-        let r0 = (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt();
-        let r1 = (y1[1] * y1[1] + y1[2] * y1[2] + y1[3] * y1[3]).sqrt();
+        let r0 = radius(&y);
+        let r1 = radius(&y1);
         // Outward means dr/dλ = x⃗·k⃗/r > 0; dr/dt has the opposite sign on
         // backward rays.
         let outward = y1[1] * y1[5] + y1[2] * y1[6] + y1[3] * y1[7] > 0.0;
@@ -372,7 +372,7 @@ where
         }
 
         trace.steps += 1;
-        let r1 = (y1[1] * y1[1] + y1[2] * y1[2] + y1[3] * y1[3]).sqrt();
+        let r1 = radius(&y1);
         let v0 = radial_rate(&y, &f);
         let v1 = radial_rate(&y1, &f1);
         // A periapsis lies inside the step when r decreases at its start and
@@ -431,7 +431,6 @@ fn locate_sky_crossing(
     r_sky: f64,
     tol: Tolerances,
 ) -> (State, State, f64) {
-    let radius = |s: &State| (s[1] * s[1] + s[2] * s[2] + s[3] * s[3]).sqrt();
     let r0 = radius(y);
     let h = full.2;
     // Bracket in units of the full step: r < r_sky at `lo`, r ≥ r_sky at `hi`.

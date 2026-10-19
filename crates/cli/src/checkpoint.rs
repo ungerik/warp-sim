@@ -2,9 +2,11 @@
 //! directory, so a killed render resumes where it stopped.
 //!
 //! Each render keeps its tiles in its own subdirectory of the checkpoint
-//! directory, `r<revision>-s<settings>` (the first 16 hex digits of the scene
-//! revision id and of the settings hash), so renders sharing a checkpoint
-//! directory never overwrite or delete each other's tiles. One file per
+//! directory, `r<revision>-s<settings>-o<output>` (the first 16 hex digits of
+//! the scene revision id, of the settings hash and of the [`output_id`] of
+//! the PNG), so renders sharing a checkpoint directory never overwrite or
+//! delete each other's tiles: two renders with one subdirectory write one
+//! PNG, and its output lock keeps them from running at once. One file per
 //! tile, `tile-x<x>-y<y>-w<w>-h<h>.bin`, written atomically (temporary file,
 //! then rename). Little-endian layout:
 //!
@@ -197,6 +199,28 @@ fn pixel_count(tile: Tile) -> usize {
     tile.width as usize * tile.height as usize
 }
 
+/// Identifies the PNG a render writes: its directory resolved (symbolic
+/// links, `.` and `..`) and its file name as given, hashed. A PNG named in
+/// two spellings the file system treats as one (case, Unicode normalisation)
+/// gets two ids, so its renders do not resume across spellings, but never
+/// share a subdirectory with another PNG's.
+pub fn output_id(png: &Path) -> [u8; 32] {
+    let dir = match png.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let dir = fs::canonicalize(dir)
+        .or_else(|_| std::path::absolute(dir))
+        .unwrap_or_else(|_| dir.to_owned());
+    let mut hasher = blake3::Hasher::new();
+    for part in [dir.as_os_str(), png.file_name().unwrap_or_default()] {
+        let bytes = part.as_encoded_bytes();
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    *hasher.finalize().as_bytes()
+}
+
 /// The checkpoint directory of one render.
 pub struct CheckpointStore {
     /// The checkpoint directory as checked by [`prepare_dir`].
@@ -211,13 +235,18 @@ pub struct CheckpointStore {
 
 impl CheckpointStore {
     /// Opens (creating it if needed) the checkpoint directory for a render
-    /// of `revision` under `settings`.
-    pub fn open(dir: &Path, revision: [u8; 32], settings: [u8; 32]) -> io::Result<Self> {
+    /// of `revision` under `settings` into the PNG `output` ([`output_id`]).
+    pub fn open(
+        dir: &Path,
+        revision: [u8; 32],
+        settings: [u8; 32],
+        output: [u8; 32],
+    ) -> io::Result<Self> {
         // Without a trailing separator or `.`: `link/` would otherwise name
         // the directory a symbolic link points to, past the symlink check.
         let base: PathBuf = dir.components().collect();
         let created_base = prepare_dir(&base)?;
-        let dir = base.join(namespace(&revision, &settings));
+        let dir = base.join(namespace(&revision, &settings, &output));
         // Inside a private directory: only this user can have made it.
         create_private_dir(&dir)?;
         if !fs::symlink_metadata(&dir)?.is_dir() {
@@ -250,16 +279,25 @@ impl CheckpointStore {
     }
 
     /// The subdirectories of other renders (another scene revision, other
-    /// settings or another build) in the checkpoint directory. Their tiles
-    /// are never read.
+    /// settings, another build or another PNG) in the checkpoint directory.
+    /// Their tiles are never read.
     pub fn other_renders(&self) -> io::Result<Vec<PathBuf>> {
-        let own = self.dir.file_name();
+        self.others(false)
+    }
+
+    /// [`Self::other_renders`]; with `same_output` only those into this
+    /// render's PNG.
+    fn others(&self, same_output: bool) -> io::Result<Vec<PathBuf>> {
+        let own = self.dir.file_name().unwrap_or_default().to_string_lossy();
+        let own_output = namespace_output(&own);
         let mut others = Vec::new();
         for entry in fs::read_dir(&self.base)? {
             let entry = entry?;
             let name = entry.file_name();
-            if Some(name.as_os_str()) != own
-                && is_namespace(&name.to_string_lossy())
+            let name = name.to_string_lossy();
+            if let Some(output) = namespace_output(&name)
+                && name != own
+                && (!same_output || Some(output) == own_output)
                 && entry.file_type()?.is_dir()
             {
                 others.push(entry.path());
@@ -360,8 +398,8 @@ impl CheckpointStore {
 
     /// Deletes this render's tile files (and stray temporary files) and its
     /// subdirectory. With `owned` (the output's default checkpoint
-    /// directory) also those of the other renders, which can only be older
-    /// renders of the same output. Then the checkpoint directory itself if
+    /// directory) also those of older renders of the same PNG; renders into
+    /// another PNG keep theirs. Then the checkpoint directory itself if
     /// that left it empty and it is `owned` or this render created it; a
     /// directory the user made (`--checkpoint-dir "$PWD"`) stays. Unrelated
     /// files are never touched, and a directory holding one is kept. An entry
@@ -370,7 +408,7 @@ impl CheckpointStore {
     pub fn remove(&self, owned: bool) -> io::Result<()> {
         let mut renders = vec![self.dir.clone()];
         if owned {
-            renders.extend(self.other_renders()?);
+            renders.extend(self.others(true)?);
         }
         let mut first_error = None;
         for dir in &renders {
@@ -386,20 +424,26 @@ impl CheckpointStore {
     }
 }
 
-/// `r<16 hex>-s<16 hex>`: the subdirectory of the render of `revision` under
-/// `settings`.
-fn namespace(revision: &[u8; 32], settings: &[u8; 32]) -> String {
+/// `r<16 hex>-s<16 hex>-o<16 hex>`: the subdirectory of the render of
+/// `revision` under `settings` into the PNG `output`.
+fn namespace(revision: &[u8; 32], settings: &[u8; 32], output: &[u8; 32]) -> String {
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    format!("r{}-s{}", hex(&revision[..8]), hex(&settings[..8]))
+    format!(
+        "r{}-s{}-o{}",
+        hex(&revision[..8]),
+        hex(&settings[..8]),
+        hex(&output[..8])
+    )
 }
 
-/// Whether `name` is a render subdirectory name as [`namespace`] writes it.
-fn is_namespace(name: &str) -> bool {
+/// The output part of a render subdirectory name as [`namespace`] writes it;
+/// `None` for any other name.
+fn namespace_output(name: &str) -> Option<&str> {
     let hex16 =
         |s: &str| s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    name.strip_prefix('r')
-        .and_then(|rest| rest.split_once("-s"))
-        .is_some_and(|(revision, settings)| hex16(revision) && hex16(settings))
+    let (revision, rest) = name.strip_prefix('r')?.split_once("-s")?;
+    let (settings, output) = rest.split_once("-o")?;
+    (hex16(revision) && hex16(settings) && hex16(output)).then_some(output)
 }
 
 /// Deletes the tile and temporary files of one render subdirectory, then the
@@ -650,9 +694,10 @@ mod tests {
         height: 4,
     };
     const PROBES: &[(u32, u32)] = &[(33, 16), (39, 18)];
+    const OUTPUT: [u8; 32] = [3; 32];
 
     fn store(dir: &TempDir) -> CheckpointStore {
-        CheckpointStore::open(&dir.path().join("ckpt"), [1; 32], [2; 32]).unwrap()
+        CheckpointStore::open(&dir.path().join("ckpt"), [1; 32], [2; 32], OUTPUT).unwrap()
     }
 
     #[test]
@@ -677,16 +722,16 @@ mod tests {
     fn mismatching_header_is_rejected() {
         let dir = TempDir::new("ckpt-mismatch");
         let path = dir.path().join("ckpt");
-        let writer = CheckpointStore::open(&path, [1; 32], [2; 32]).unwrap();
+        let writer = CheckpointStore::open(&path, [1; 32], [2; 32], OUTPUT).unwrap();
         writer.save(&sample(TILE, PROBES)).unwrap();
 
         // A file copied into the directory of another render.
-        let other_revision = CheckpointStore::open(&path, [9; 32], [2; 32]).unwrap();
+        let other_revision = CheckpointStore::open(&path, [9; 32], [2; 32], OUTPUT).unwrap();
         fs::copy(writer.path_of(TILE), other_revision.path_of(TILE)).unwrap();
         let err = other_revision.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("revision"), "{err}");
 
-        let other_settings = CheckpointStore::open(&path, [1; 32], [9; 32]).unwrap();
+        let other_settings = CheckpointStore::open(&path, [1; 32], [9; 32], OUTPUT).unwrap();
         fs::copy(writer.path_of(TILE), other_settings.path_of(TILE)).unwrap();
         let err = other_settings.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("settings"), "{err}");
@@ -867,12 +912,12 @@ mod tests {
         let dir = TempDir::new("ckpt-keep");
         let mine = dir.path().join("mine");
         fs::DirBuilder::new().mode(0o700).create(&mine).unwrap();
-        let store = CheckpointStore::open(&mine, [1; 32], [2; 32]).unwrap();
+        let store = CheckpointStore::open(&mine, [1; 32], [2; 32], OUTPUT).unwrap();
         store.save(&sample(TILE, PROBES)).unwrap();
         store.remove(false).unwrap();
         assert_eq!(fs::read_dir(&mine).unwrap().count(), 0, "tiles left");
 
-        let store = CheckpointStore::open(&mine, [1; 32], [2; 32]).unwrap();
+        let store = CheckpointStore::open(&mine, [1; 32], [2; 32], OUTPUT).unwrap();
         store.remove(true).unwrap();
         assert!(!mine.exists(), "an owned directory is removed once empty");
     }
@@ -886,7 +931,7 @@ mod tests {
         let dir = TempDir::new("ckpt-shared");
         let a = store(&dir);
         a.save(&sample(TILE, PROBES)).unwrap();
-        let b = CheckpointStore::open(a.base(), [9; 32], [2; 32]).unwrap();
+        let b = CheckpointStore::open(a.base(), [9; 32], [2; 32], OUTPUT).unwrap();
         assert_eq!(b.load(TILE, PROBES), Ok(None));
         b.save(&sample(TILE, PROBES)).unwrap();
         assert!(matches!(a.load(TILE, PROBES), Ok(Some(_))));
@@ -897,13 +942,53 @@ mod tests {
         assert!(matches!(a.load(TILE, PROBES), Ok(Some(_))));
         assert_eq!(a.other_renders().unwrap(), Vec::<PathBuf>::new());
 
-        let c = CheckpointStore::open(a.base(), [8; 32], [2; 32]).unwrap();
+        // Pruning takes older renders of the same PNG only: a render of the
+        // same scene into another PNG keeps its tiles.
+        let c = CheckpointStore::open(a.base(), [8; 32], [2; 32], OUTPUT).unwrap();
         c.save(&sample(TILE, PROBES)).unwrap();
+        let d = CheckpointStore::open(a.base(), [1; 32], [2; 32], [4; 32]).unwrap();
+        d.save(&sample(TILE, PROBES)).unwrap();
+        assert_ne!(d.dir(), a.dir());
+        assert_eq!(a.other_renders().unwrap().len(), 2);
         a.remove(true).unwrap();
-        assert!(
-            !a.base().exists(),
-            "pruned the other render, then the directory"
+        assert!(!c.dir().exists(), "the older render was pruned");
+        assert!(matches!(d.load(TILE, PROBES), Ok(Some(_))));
+        d.remove(true).unwrap();
+        assert!(!a.base().exists(), "the last render removed the directory");
+    }
+
+    /// The output id follows the PNG's file, not the spelling of its
+    /// directory.
+    #[test]
+    fn output_ids_name_the_png() {
+        let dir = TempDir::new("ckpt-output-id");
+        let png = dir.path().join("out.png");
+        assert_eq!(output_id(&png), output_id(&dir.path().join("./out.png")));
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        assert_eq!(
+            output_id(&png),
+            output_id(&dir.path().join("sub/../out.png"))
         );
+        assert_ne!(output_id(&png), output_id(&dir.path().join("other.png")));
+        assert_ne!(output_id(&png), output_id(&dir.path().join("sub/out.png")));
+    }
+
+    #[test]
+    fn namespaces_name_revision_settings_and_output() {
+        let name = namespace(&[0xab; 32], &[1; 32], &[0xff; 32]);
+        assert_eq!(
+            name,
+            "rabababababababab-s0101010101010101-offffffffffffffff"
+        );
+        assert_eq!(namespace_output(&name), Some("ffffffffffffffff"));
+        for other in [
+            "rabababababababab-s0101010101010101",
+            "rabababababababab-s0101010101010101-offff",
+            "xabababababababab-s0101010101010101-offffffffffffffff",
+            "rABABABABABABABAB-s0101010101010101-offffffffffffffff",
+        ] {
+            assert_eq!(namespace_output(other), None, "{other}");
+        }
     }
 
     /// A new checkpoint directory is private; an existing one that others can
@@ -916,10 +1001,11 @@ mod tests {
 
         let dir = TempDir::new("ckpt-perms");
         let fresh = dir.path().join("fresh/tiles");
-        CheckpointStore::open(&fresh, [1; 32], [2; 32]).unwrap();
+        CheckpointStore::open(&fresh, [1; 32], [2; 32], OUTPUT).unwrap();
         let mode = fs::metadata(&fresh).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "mode {mode:o}");
-        CheckpointStore::open(&fresh, [1; 32], [2; 32]).expect("own private directory reopens");
+        CheckpointStore::open(&fresh, [1; 32], [2; 32], OUTPUT)
+            .expect("own private directory reopens");
 
         // Writable by the group or by everyone: refused, with the fix that
         // keeps the tiles; after it the directory opens.
@@ -927,7 +1013,7 @@ mod tests {
         fs::create_dir(&shared).unwrap();
         for mode in [0o777, 0o775, 0o770, 0o720, 0o757, 0o703] {
             fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).unwrap();
-            match CheckpointStore::open(&shared, [1; 32], [2; 32]) {
+            match CheckpointStore::open(&shared, [1; 32], [2; 32], OUTPUT) {
                 Err(err) => {
                     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
                     assert!(err.to_string().contains("chmod 700"), "{err}");
@@ -936,11 +1022,12 @@ mod tests {
             }
         }
         fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
-        CheckpointStore::open(&shared, [1; 32], [2; 32]).expect("0755 is not writable by others");
+        CheckpointStore::open(&shared, [1; 32], [2; 32], OUTPUT)
+            .expect("0755 is not writable by others");
 
         let file = dir.path().join("plain-file");
         fs::write(&file, b"x").unwrap();
-        assert!(CheckpointStore::open(&file, [1; 32], [2; 32]).is_err());
+        assert!(CheckpointStore::open(&file, [1; 32], [2; 32], OUTPUT).is_err());
 
         // A symbolic link is refused even when it points to a private
         // directory of the current user: it could be re-pointed later.
@@ -949,7 +1036,7 @@ mod tests {
         std::os::unix::fs::symlink(&fresh, dir.path().join("link")).unwrap();
         for spelling in ["link", "link/", "link/."] {
             let path = PathBuf::from(format!("{}/{spelling}", dir.path().display()));
-            match CheckpointStore::open(&path, [1; 32], [2; 32]) {
+            match CheckpointStore::open(&path, [1; 32], [2; 32], OUTPUT) {
                 Err(err) => assert!(
                     err.to_string().contains("symbolic link"),
                     "{spelling}: {err}"
@@ -965,7 +1052,7 @@ mod tests {
         if unsafe { libc::geteuid() } != 0 {
             let foreign = Path::new("/usr");
             let before = fs::read_dir(foreign).unwrap().count();
-            match CheckpointStore::open(foreign, [1; 32], [2; 32]) {
+            match CheckpointStore::open(foreign, [1; 32], [2; 32], OUTPUT) {
                 Err(err) => {
                     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
                     assert!(err.to_string().contains("owned by another user"), "{err}");
@@ -985,7 +1072,7 @@ mod tests {
         let store = store(&dir);
         store.save(&sample(TILE, PROBES)).unwrap();
         // A tile of another revision copied into this render's directory.
-        let other = CheckpointStore::open(store.base(), [9; 32], [2; 32]).unwrap();
+        let other = CheckpointStore::open(store.base(), [9; 32], [2; 32], OUTPUT).unwrap();
         let other_tile = Tile { x: 8, ..TILE };
         other.save(&sample(other_tile, PROBES)).unwrap();
         fs::copy(other.path_of(other_tile), store.path_of(other_tile)).unwrap();

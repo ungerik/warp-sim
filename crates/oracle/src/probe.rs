@@ -17,7 +17,7 @@
 //! pairing creeps along the future horizon in this chart (decision D15).
 
 use geodesic::{Kind, Limits, RayState, TerminationClass, complete_time_component, integrate};
-use metric::MetricProvider;
+use metric::{MetricProvider, spatial_norm};
 
 /// Which leg of the orbit a probe starts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +103,8 @@ pub fn trace_equatorial<M: MetricProvider + ?Sized>(
     });
     let x = trace.state.x;
     let k = trace.state.k;
+    let r = spatial_norm(&x);
     let r2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
-    let r = r2.sqrt();
     Some(ProbeResult {
         class: trace.class,
         swept_azimuth: swept,

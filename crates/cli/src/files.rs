@@ -94,30 +94,29 @@ fn sync(file: &fs::File) -> io::Result<()> {
 
 /// Held while a render writes its outputs: a second render of the same PNG
 /// refuses to start instead of interleaving its outputs and checkpoint
-/// cleanup with this one's. The lock file, `.<png name>.lock` next to the
-/// PNG, is removed when the guard drops.
+/// cleanup with this one's. The lock file ([`lock_path`]) is removed when the
+/// guard drops.
 pub struct OutputLock {
     #[cfg(unix)]
     path: PathBuf,
     #[cfg(unix)]
-    _file: fs::File,
+    file: fs::File,
 }
 
 impl Drop for OutputLock {
     fn drop(&mut self) {
         // Unlinked while still held; a waiting process re-checks the path.
+        // Only if the path still names the locked file: a file renamed over
+        // it since is someone's data, not the lock.
         #[cfg(unix)]
-        let _ = fs::remove_file(&self.path);
+        if names_file(&self.path, &self.file) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
-/// Takes the output lock of `png` without waiting. `Ok(None)` means another
-/// process holds it.
-#[cfg(unix)]
-pub fn lock_output(png: &Path) -> io::Result<Option<OutputLock>> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-
+/// The lock file of `png`: `.<png name>.lock` next to it.
+pub fn lock_path(png: &Path) -> io::Result<PathBuf> {
     let name = png.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -127,7 +126,27 @@ pub fn lock_output(png: &Path) -> io::Result<Option<OutputLock>> {
     let mut lock_name = std::ffi::OsString::from(".");
     lock_name.push(name);
     lock_name.push(".lock");
-    let path = png.with_file_name(lock_name);
+    Ok(png.with_file_name(lock_name))
+}
+
+/// Whether `path` (not followed if a symbolic link) is the open `file`.
+#[cfg(unix)]
+fn names_file(path: &Path, file: &fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::symlink_metadata(path), file.metadata()) {
+        (Ok(now), Ok(held)) => (now.dev(), now.ino()) == (held.dev(), held.ino()),
+        _ => false,
+    }
+}
+
+/// Takes the output lock of `png` without waiting. `Ok(None)` means another
+/// process holds it.
+#[cfg(unix)]
+pub fn lock_output(png: &Path) -> io::Result<Option<OutputLock>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = lock_path(png)?;
     // The holder unlinks the file before releasing it, so a lock taken on a
     // file no longer at the path is retried on the new one.
     for _ in 0..16 {
@@ -146,11 +165,8 @@ pub fn lock_output(png: &Path) -> io::Result<Option<OutputLock>> {
                 _ => Err(err),
             };
         }
-        let held = file.metadata()?;
-        if let Ok(now) = fs::symlink_metadata(&path)
-            && (now.dev(), now.ino()) == (held.dev(), held.ino())
-        {
-            return Ok(Some(OutputLock { path, _file: file }));
+        if names_file(&path, &file) {
+            return Ok(Some(OutputLock { path, file }));
         }
     }
     Err(io::Error::other(format!(
@@ -270,6 +286,22 @@ mod tests {
         drop(first);
         assert!(!dir.path().join(".out.png.lock").exists());
         assert!(lock_output(&png).unwrap().is_some());
+    }
+
+    /// The guard deletes its own lock file only: a file renamed over the
+    /// lock's name while it is held (an output the file system maps onto
+    /// that name) stays.
+    #[cfg(unix)]
+    #[test]
+    fn output_lock_never_deletes_a_file_that_replaced_it() {
+        let dir = crate::test_support::TempDir::new("files-lock-replaced");
+        let png = dir.path().join("out.png");
+        let lock = lock_output(&png).unwrap().expect("free lock");
+        let path = lock_path(&png).unwrap();
+        assert_eq!(path, dir.path().join(".out.png.lock"));
+        write_atomic(&path, b"probe dump").unwrap();
+        drop(lock);
+        assert_eq!(fs::read(&path).unwrap(), b"probe dump");
     }
 
     #[test]

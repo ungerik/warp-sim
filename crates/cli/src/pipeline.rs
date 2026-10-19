@@ -33,26 +33,25 @@ pub trait TileSource: Sync {
 }
 
 impl TileSource for oracle::Job {
-    /// Traces pixel by pixel instead of calling `oracle::render_tile`, which
-    /// keeps a record (about 136 bytes) for every pixel: a large tile would
-    /// hold hundreds of megabytes of records only to drop all but a few.
+    /// Keeps the records of the probe pixels only, unlike
+    /// `oracle::render_tile`, which keeps one (about 136 bytes) for every
+    /// pixel: a large tile would hold hundreds of megabytes of records only
+    /// to drop all but a few. The probes are row-major like the pixels, so a
+    /// cursor finds each one; a probe out of order goes missing, which
+    /// `TileRecord::from_render` reports.
     fn render_tile(&self, tile: Tile, probes: &[(u32, u32)]) -> TileRender {
-        let mut rgba = Vec::with_capacity(tile.width as usize * tile.height as usize);
-        let mut kept = HashMap::new();
-        for py in tile.y..tile.y + tile.height {
-            for px in tile.x..tile.x + tile.width {
-                let record = oracle::trace_pixel(self, px, py);
-                rgba.push(oracle::pixel_color(&record));
-                if probes.contains(&(px, py)) {
-                    kept.insert((px, py), record);
-                }
+        let mut wanted = probes.iter().peekable();
+        let mut kept = Vec::with_capacity(probes.len());
+        let rgba = oracle::render_tile_with(self, tile, |px, py, record| {
+            while wanted.next_if_eq(&&(px, py)).is_some() {
+                kept.push(record.clone());
             }
-        }
+        });
         TileRender {
             tile,
             revision: self.revision(),
             rgba,
-            probes: probes.iter().filter_map(|p| kept.get(p).cloned()).collect(),
+            probes: kept,
         }
     }
 }
@@ -274,7 +273,7 @@ mod tests {
     }
 
     fn open(dir: &TempDir) -> CheckpointStore {
-        CheckpointStore::open(&dir.path().join("tiles"), REVISION, [4; 32]).unwrap()
+        CheckpointStore::open(&dir.path().join("tiles"), REVISION, [4; 32], [6; 32]).unwrap()
     }
 
     fn resume() -> Options {
@@ -526,7 +525,7 @@ mod tests {
         }
 
         // Another settings hash (another build): nothing is reused.
-        let other = CheckpointStore::open(store.base(), REVISION, [5; 32]).unwrap();
+        let other = CheckpointStore::open(store.base(), REVISION, [5; 32], [6; 32]).unwrap();
         let source = FakeSource::new(REVISION);
         let out = render(&source, &plan, &other, &resume(), &quiet).unwrap();
         assert_eq!(out.resumed, 0);

@@ -51,6 +51,10 @@ pub struct SceneParams {
 impl SceneParams {
     /// Packs an analytic metric and the termination settings for an
     /// integrator tracing in `direction`.
+    ///
+    /// Panics if the mass or `r_sky` has no normal f32 value (a cast to zero
+    /// would render flat space, one to infinity nothing at all); the scene
+    /// validator's length bounds keep both far inside the f32 range.
     pub fn new(
         metric: &Analytic,
         direction: TracingDirection,
@@ -58,6 +62,10 @@ impl SceneParams {
         capture_delta: f64,
         revision: [u8; 32],
     ) -> Self {
+        assert!(
+            (r_sky as f32).is_normal(),
+            "r_sky {r_sky} has no normal f32 value"
+        );
         let (chunks, _) = revision.as_chunks::<4>();
         let words: [u32; 4] = std::array::from_fn(|i| u32::from_le_bytes(chunks[i]));
         let mut params = Self {
@@ -69,6 +77,10 @@ impl SceneParams {
             entities: [EntityParams::default(); MAX_ENTITIES],
         };
         if let Analytic::Schwarzschild { mass } = *metric {
+            assert!(
+                (mass as f32).is_normal(),
+                "Schwarzschild mass {mass} has no normal f32 value"
+            );
             params.entity_count = 1;
             params.entities[0] = EntityParams {
                 kind: ENTITY_SCHWARZSCHILD,

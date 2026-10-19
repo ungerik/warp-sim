@@ -63,7 +63,7 @@ fn black_hole_mass_must_be_positive() {
 }
 
 /// Lengths far below 1 are fine (the integrator scales with the scene) down
-/// to scene::MIN_LENGTH, below which squared coordinates underflow.
+/// to scene::MIN_LENGTH, below which squared coordinates underflow in f32.
 #[test]
 fn lengths_must_not_underflow() {
     let scaled = |s: f64| {
@@ -74,13 +74,13 @@ fn lengths_must_not_underflow() {
         })
     };
     assert!(scene::parse(&scaled(scene::MIN_LENGTH)).is_ok());
-    let found = issues(&scaled(1e-162));
+    let found = issues(&scaled(1e-21));
     let paths: Vec<&str> = found.iter().map(|i| i.path.as_str()).collect();
     assert_eq!(paths, ["entities[0] (bh).mass", "sky.r_sky"], "{found:#?}");
     assert!(
         found
             .iter()
-            .all(|i| i.message.contains("must be at least 1e-100")),
+            .all(|i| i.message.contains("must be at least 1e-16")),
         "{found:#?}"
     );
 }
@@ -159,6 +159,15 @@ fn up_must_not_be_parallel_to_the_view_direction() {
         "camera.up",
         "non-zero",
     );
+    // Subnormal lengths are lengths: perpendicular vectors stay
+    // perpendicular however short they are.
+    assert!(scene::parse(&with(|v| v["camera"]["up"] = json!([0.0, 0.0, 1e-310]))).is_ok());
+    let tiny_view = with(|v| {
+        v["entities"] = json!([]);
+        v["camera"]["position"] = json!([0.0, 0.0, 0.0]);
+        v["camera"]["look_at"] = json!([0.0, 1e-310, 0.0]);
+    });
+    assert!(scene::parse(&tiny_view).is_ok());
 }
 
 #[test]
@@ -171,6 +180,17 @@ fn camera_must_be_strictly_outside_the_horizon() {
             "must lie strictly outside the horizon r = 2M = 2.0",
         );
     }
+    // The plain radius of this position is 2.0, its overflow-safe scaled
+    // norm one digit above. The oracle compares the plain radius, so the
+    // validator must reject the camera too, not leave it to the oracle.
+    assert_only_issue(
+        &with(|v| {
+            v["camera"]["position"] =
+                json!([-1.4490969289235531, 1.3674003844996112, 0.1741673880341651])
+        }),
+        "camera.position",
+        "must lie strictly outside the horizon r = 2M = 2.0, got |position| = 2.0",
+    );
     // Flat spacetime has no horizon.
     let flat = with(|v| {
         v["entities"] = json!([]);

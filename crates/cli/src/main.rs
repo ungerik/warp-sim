@@ -90,14 +90,7 @@ fn main() -> ExitCode {
 /// `render` runs before tracing: the scene validator and the oracle's job
 /// construction, so `validate` never accepts a scene `render` rejects.
 fn validate(path: &Path) -> Result<(), CliError> {
-    let text = files::read_scene(path)?;
-    let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
-        file: path.to_owned(),
-        issues,
-    };
-    let scene = scene::parse(&text).map_err(|err| invalid(err.issues().to_vec()))?;
-    let id = scene::revision_id(&text).map_err(|err| invalid(err.issues().to_vec()))?;
-    job::build(&job::inputs(&scene), id).map_err(invalid)?;
+    let id = job::load(path, job::build)?.revision;
     // A closed stdout (`warp-sim validate s.json | true`) is a runtime
     // error, not a panic.
     writeln!(std::io::stdout().lock(), "{id}")

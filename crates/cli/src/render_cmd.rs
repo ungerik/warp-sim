@@ -9,7 +9,7 @@ use render::AdapterSummary;
 use scene::RevisionId;
 
 use crate::adapter;
-use crate::checkpoint::CheckpointStore;
+use crate::checkpoint::{self, CheckpointStore};
 use crate::error::CliError;
 use crate::files;
 use crate::job::{self, JobInputs};
@@ -92,6 +92,9 @@ pub struct Paths {
     pub png: PathBuf,
     pub probes: PathBuf,
     pub checkpoint_dir: PathBuf,
+    /// The PNG's output lock file (`files::lock_path`), deleted after the
+    /// render.
+    pub lock: PathBuf,
 }
 
 impl Paths {
@@ -133,13 +136,16 @@ impl Paths {
                 )));
             }
         }
-        // No two of the scene, the PNG, the probe dump and the checkpoint
-        // directory may name the same file, however the paths are spelled.
+        let lock = files::lock_path(&png).map_err(|err| CliError::Usage(err.to_string()))?;
+        // No two of the scene, the PNG, the probe dump, the checkpoint
+        // directory and the lock file may name the same file, however the
+        // paths are spelled.
         let named = [
             ("the scene", &args.scene),
             ("the PNG", &png),
             ("the probe dump", &probes),
             ("the checkpoint directory", &checkpoint_dir),
+            ("the PNG's lock file", &lock),
         ];
         for (i, (a_name, a)) in named.iter().enumerate() {
             for (b_name, b) in &named[i + 1..] {
@@ -155,6 +161,7 @@ impl Paths {
             png,
             probes,
             checkpoint_dir,
+            lock,
         })
     }
 }
@@ -258,15 +265,12 @@ pub fn execute<S: TileSource>(
     probe: impl FnOnce() -> Option<AdapterSummary>,
 ) -> Result<(), CliError> {
     let paths = Paths::resolve(args)?;
-    let text = files::read_scene(&args.scene)?;
-    let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
-        file: args.scene.clone(),
-        issues,
-    };
-    let scene = scene::parse(&text).map_err(|err| invalid(err.issues().to_vec()))?;
-    let revision = scene::revision_id(&text).map_err(|err| invalid(err.issues().to_vec()))?;
-    let inputs = job::inputs(&scene);
-    let source = build(&inputs, revision).map_err(invalid)?;
+    let job::Loaded {
+        scene,
+        revision,
+        inputs,
+        source,
+    } = job::load(&args.scene, build)?;
     let scene_name = file_name(&args.scene);
 
     reporter.line(format_args!(
@@ -293,8 +297,13 @@ pub fn execute<S: TileSource>(
             ))
         })?;
     let settings_hash = job::settings_hash(&inputs, &env.build);
-    let store = CheckpointStore::open(&paths.checkpoint_dir, *revision.as_bytes(), settings_hash)
-        .map_err(|err| {
+    let store = CheckpointStore::open(
+        &paths.checkpoint_dir,
+        *revision.as_bytes(),
+        settings_hash,
+        checkpoint::output_id(&paths.png),
+    )
+    .map_err(|err| {
         CliError::runtime(
             format_args!(
                 "opening checkpoint directory {}",
@@ -319,7 +328,8 @@ pub fn execute<S: TileSource>(
     if others > 0 {
         reporter.line(format_args!(
             "checkpoint directory {} also holds the tiles of {others} other render(s) \
-             (another scene revision, other settings or another build); they are not reused",
+             (another scene revision, other settings, another build or another PNG); \
+             they are not reused",
             shown(store.base())
         ));
     }
@@ -374,20 +384,26 @@ pub fn execute<S: TileSource>(
     };
     let dump = output::probe_dump_bytes(&header, &rendered.probes)
         .map_err(|err| CliError::runtime("encoding the probe dump", err))?;
-    // With the PNG on disk its identity is known: a probe dump path that the
-    // file system maps onto it (Unicode normalisation) is caught here, before
-    // the dump replaces the PNG. The checkpoints stay for the rerun.
-    if same_path(&paths.png, &paths.probes) {
-        return Err(CliError::Usage(format!(
-            "the PNG and the probe dump would both be {}; wrote the PNG only",
-            shown(&paths.png)
-        )));
+    // With the PNG and its lock file on disk their identities are known: a
+    // probe dump path that the file system maps onto either (Unicode
+    // normalisation) is caught here, before the dump replaces it. The
+    // checkpoints stay for the rerun.
+    for (name, path) in [
+        ("the PNG", &paths.png),
+        ("the PNG's lock file", &paths.lock),
+    ] {
+        if same_path(path, &paths.probes) {
+            return Err(CliError::Usage(format!(
+                "{name} and the probe dump would both be {}; wrote the PNG only",
+                shown(path)
+            )));
+        }
     }
     files::write_durable(&paths.probes, &dump)
         .map_err(|err| CliError::runtime(format_args!("writing {}", shown(&paths.probes)), err))?;
 
-    // The default directory belongs to this output, so the other renders in
-    // it are older renders of the same PNG; an explicit one may be shared.
+    // The default directory belongs to this output, so older renders of the
+    // same PNG in it are pruned; an explicit one may be shared.
     let default_dir = args.checkpoint_dir.is_none();
     if let Err(err) = store.remove(default_dir) {
         reporter.line(format_args!(
@@ -530,6 +546,35 @@ mod tests {
         }
     }
 
+    /// The PNG's lock file is deleted after the render, so neither the scene
+    /// nor the probe dump may be it.
+    #[test]
+    fn the_lock_file_is_neither_the_scene_nor_the_probe_dump() {
+        let mut a = args(Path::new("x"), PathBuf::from("s.json"));
+        a.output = Some(PathBuf::from("renders/out.png"));
+        assert_eq!(
+            Paths::resolve(&a).unwrap().lock,
+            PathBuf::from("renders/.out.png.lock")
+        );
+        a.probes = Some(PathBuf::from("renders/./.out.png.lock"));
+        match Paths::resolve(&a) {
+            Err(CliError::Usage(message)) => assert!(
+                message.contains("the probe dump and the PNG's lock file would both be"),
+                "{message}"
+            ),
+            other => panic!("{other:?}"),
+        }
+        a.probes = None;
+        a.scene = PathBuf::from("renders/.out.png.lock");
+        match Paths::resolve(&a) {
+            Err(CliError::Usage(message)) => assert!(
+                message.contains("the scene and the PNG's lock file would both be"),
+                "{message}"
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// An existing output that is not a regular file (a device, a FIFO) is
     /// refused: the final rename would replace it, or fail after the render.
     #[cfg(unix)]
@@ -607,6 +652,35 @@ mod tests {
             log.contains("warning: --tile-size 64 gives 1 tile(s) for 4 worker threads"),
             "{log}"
         );
+    }
+
+    /// Renders of one scene into two PNGs keep their tiles apart in a shared
+    /// checkpoint directory: finishing one leaves the other's tiles for its
+    /// resume.
+    #[test]
+    fn renders_into_other_pngs_keep_their_tiles_in_a_shared_directory() {
+        let dir = TempDir::new("cmd-shared-dir");
+        let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        a.checkpoint_dir = Some(dir.path().join("ck"));
+        let mut b = a.clone();
+        b.output = Some(dir.path().join("out/other.png"));
+        let aborting = Env {
+            abort_after: Some(5),
+            ..env()
+        };
+        let (reporter, _) = Reporter::buffer();
+        execute(&a, &aborting, &reporter, fake, no_probe).unwrap_err();
+
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&b, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(log.contains("resumed 0 of 12 tiles"), "{log}");
+        assert!(log.contains("kept the tiles of 1 other render(s)"), "{log}");
+
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(log.contains("resumed 5 of 12 tiles"), "{log}");
     }
 
     /// A failed output write at the end of a render keeps every checkpointed

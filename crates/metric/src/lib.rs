@@ -200,6 +200,14 @@ pub const ETA: Mat4 = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+/// Euclidean norm √(x² + y² + z²) of the spatial part of a 4-vector. For a
+/// position it is the coordinate radius r that every horizon, sky and step
+/// check compares, computed by this one expression so that all of them see
+/// the same value to the bit.
+pub fn spatial_norm(v: &Vec4) -> f64 {
+    (v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt()
+}
+
 /// g(a, b) = g_μν a^μ b^ν.
 pub fn inner(g: &Mat4, a: &Vec4, b: &Vec4) -> f64 {
     let mut sum = 0.0;

@@ -49,3 +49,17 @@ fn golden_ids_parse_as_revision_ids() {
         assert_eq!(id.to_string(), hex);
     }
 }
+
+/// The one-pass entry point the CLI uses gives the scene `parse` gives and
+/// the id `revision_id` (the editor's) gives.
+#[test]
+fn parse_with_revision_is_parse_and_revision_id() {
+    let golden: BTreeMap<String, String> = serde_json::from_str(&fixture(GOLDEN)).unwrap();
+    for name in golden.keys() {
+        let text = fixture(name);
+        let (scene, id) = scene::parse_with_revision(&text).unwrap();
+        assert_eq!(scene, scene::parse(&text).unwrap(), "{name}");
+        assert_eq!(id, scene::revision_id(&text).unwrap(), "{name}");
+        assert_eq!(id.to_string(), golden[name], "{name}");
+    }
+}
