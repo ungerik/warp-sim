@@ -32,3 +32,9 @@ Licensed under either of
 
 at your option. GPL tools (Gyoto and others) are used only as external
 validation programs and are never linked; see `docs/designs/warp-sim.md`.
+
+Exceptions: `fixtures/gyoto/generate_probe_rays.py` is GPL-3.0-or-later
+because it imports Gyoto's Python bindings; it is a stand-alone fixture
+generator, never built into or linked with warp-sim, and the probe-ray JSON
+it writes is data. `fixtures/bruneton/` holds samples of Eric Bruneton's
+precomputed tables under BSD-3-Clause; see `fixtures/bruneton/LICENSE`.
