@@ -3,13 +3,14 @@
 //! convergence row, termination classes, null-constraint monitoring and the
 //! shadow edge seen by a static camera.
 
+mod common;
+
 use std::f64::consts::PI;
 
-use geodesic::{Limits, TerminationClass, Tolerances};
-use metric::{Analytic, AnalyticProvider, TracingDirection};
+use common::{MASS, limits, provider};
+use geodesic::{TerminationClass, Tolerances};
+use metric::Analytic;
 use oracle::{Camera, Job, Settings, probe, referee, trace_ray};
-
-const MASS: f64 = 1.0;
 
 /// The milestone-1 probe impact parameters (in M); b_c(1 + 1e-3) is first.
 fn probe_impact_parameters() -> Vec<f64> {
@@ -19,18 +20,6 @@ fn probe_impact_parameters() -> Vec<f64> {
         5.25, 5.5, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0, 50.0, 100.0, 200.0, 500.0, 1000.0,
     ]);
     b
-}
-
-fn provider() -> AnalyticProvider {
-    Analytic::Schwarzschild { mass: MASS }.provider(TracingDirection::BackwardNull)
-}
-
-/// Limits at the oracle's design tolerances (premise 9) for a given sky.
-fn limits(r_sky: f64) -> Limits {
-    Limits {
-        r_sky,
-        ..Settings::default().limits()
-    }
 }
 
 /// Deflection from a probe ray that starts and ends on the sky sphere: the

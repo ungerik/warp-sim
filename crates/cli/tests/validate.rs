@@ -2,18 +2,17 @@
 
 mod common;
 
-use common::{TempDir, assert_exit, fixture, run, scene_with, stderr, stdout, warp_sim};
+use common::{
+    TempDir, assert_exit, fixture, golden_revision, run, scene_with, stderr, stdout, warp_sim,
+};
 use serde_json::json;
 
 #[test]
 fn prints_the_golden_revision_id() {
-    let golden: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(fixture("revision-ids.json")).unwrap())
-            .unwrap();
     for name in ["schwarzschild-default.json", "minkowski.json"] {
         let output = run(warp_sim().arg("validate").arg(fixture(name)));
         assert_exit(&output, 0);
-        assert_eq!(stdout(&output).trim_end(), golden[name], "{name}");
+        assert_eq!(stdout(&output).trim_end(), golden_revision(name), "{name}");
     }
 }
 

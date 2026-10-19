@@ -58,7 +58,6 @@ pub fn inputs(scene: &Scene) -> JobInputs {
 
 /// A scene file after every check that runs before tracing.
 pub struct Loaded<S> {
-    pub scene: Scene,
     pub revision: RevisionId,
     pub inputs: JobInputs,
     pub source: S,
@@ -82,7 +81,6 @@ pub fn load<S>(
     let inputs = inputs(&scene);
     let source = build(&inputs, revision).map_err(invalid)?;
     Ok(Loaded {
-        scene,
         revision,
         inputs,
         source,
@@ -172,9 +170,7 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> String {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/scenes")
-            .join(name);
+        let path = crate::test_support::fixture(name);
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
@@ -233,8 +229,6 @@ mod tests {
         assert_eq!(oracle.max_steps, defaults.max_steps);
         assert_eq!(oracle.null_tolerance, defaults.null_tolerance);
         assert_eq!(scene::NULL_TOLERANCE_FACTOR, oracle::NULL_TOLERANCE_FACTOR);
-        assert_eq!(scene::MAX_SKY_RADIUS, oracle::MAX_SKY_RADIUS);
-        assert_eq!(scene::MIN_LENGTH, oracle::MIN_LENGTH);
     }
 
     /// Scenes at the edges of what the validator accepts still build an

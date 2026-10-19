@@ -1,28 +1,17 @@
 //! The oracle against the committed external referee fixtures: the Gyoto
 //! probe-ray fixture (D2, D16) and Bruneton's deflection tables.
 
-use geodesic::{Limits, TerminationClass};
-use metric::{Analytic, AnalyticProvider, TracingDirection};
-use oracle::probe::{self, Leg};
-use oracle::{Settings, referee};
-use serde::Deserialize;
+mod common;
 
-const MASS: f64 = 1.0;
+use common::{MASS, limits, provider};
+use geodesic::TerminationClass;
+use oracle::probe::{self, Leg, plane_angle};
+use oracle::referee;
+use serde::Deserialize;
 
 fn fixture(path: &str) -> String {
     let full = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("reading {full}: {e}"))
-}
-
-fn provider() -> AnalyticProvider {
-    Analytic::Schwarzschild { mass: MASS }.provider(TracingDirection::BackwardNull)
-}
-
-fn limits(r_sky: f64) -> Limits {
-    Limits {
-        r_sky,
-        ..Settings::default().limits()
-    }
 }
 
 fn rel(a: f64, b: f64) -> f64 {
@@ -192,11 +181,6 @@ struct InverseRadiusParameters {
 struct InverseRadiusValue {
     stored: String,
     reference_m_units: String,
-}
-
-/// Signed angle from `a` to `b` in the equatorial plane.
-fn plane_angle(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1])
 }
 
 /// u = 1/r of the ray with impact parameter `b` after it has swept azimuth

@@ -19,6 +19,7 @@ pub mod wgsl;
 
 pub use minkowski::Minkowski;
 pub use schwarzschild::Schwarzschild;
+pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
 
 /// A 4-vector (contravariant components unless stated otherwise).
 pub type Vec4 = [f64; 4];

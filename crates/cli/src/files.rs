@@ -1,6 +1,7 @@
 //! File access: reading scene files, and atomic writes so a reader never
 //! sees a partial output or checkpoint.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
@@ -15,9 +16,7 @@ use crate::error::CliError;
 /// as browsers do when the editor reads the same file, so both see the same
 /// text and revision id.
 pub fn read_scene(path: &Path) -> Result<String, CliError> {
-    let bytes = fs::read(path).map_err(|err| {
-        CliError::runtime(format_args!("reading {}", crate::report::shown(path)), err)
-    })?;
+    let bytes = fs::read(path).map_err(|err| CliError::io("reading", path, err))?;
     let mut text = String::from_utf8(bytes).map_err(|err| CliError::InvalidScene {
         file: path.to_owned(),
         issues: vec![scene::Issue {
@@ -33,7 +32,7 @@ pub fn read_scene(path: &Path) -> Result<String, CliError> {
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over
 /// `path`. A process killed mid-write leaves at most a stray temporary file
-/// (see [`is_temp_file_of`]), never a truncated `path`.
+/// (see [`temp_target`]), never a truncated `path`.
 ///
 /// The temporary file is created exclusively (`create_new`, which also
 /// refuses a symbolic link planted at that name) under an unpredictable
@@ -66,13 +65,27 @@ fn write_via_temp(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
         // The rename itself lives in the directory. Best effort: the output
         // is in place either way, and some file systems cannot sync a
         // directory at all.
-        let parent = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        let _ = fs::File::open(parent).and_then(|dir| sync(&dir));
+        let _ = fs::File::open(parent_dir(path)).and_then(|dir| sync(&dir));
     }
     Ok(())
+}
+
+/// The directory holding `path`: its parent, `.` for a bare file name.
+pub fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+/// The last component of `path`, which must name a file.
+fn file_name(path: &Path) -> io::Result<&OsStr> {
+    path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} has no file name", crate::report::shown(path)),
+        )
+    })
 }
 
 /// `sync_all`. On macOS that is the full flush `F_FULLFSYNC`, which some
@@ -117,14 +130,8 @@ impl Drop for OutputLock {
 
 /// The lock file of `png`: `.<png name>.lock` next to it.
 pub fn lock_path(png: &Path) -> io::Result<PathBuf> {
-    let name = png.file_name().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} has no file name", crate::report::shown(png)),
-        )
-    })?;
-    let mut lock_name = std::ffi::OsString::from(".");
-    lock_name.push(name);
+    let mut lock_name = OsString::from(".");
+    lock_name.push(file_name(png)?);
     lock_name.push(".lock");
     Ok(png.with_file_name(lock_name))
 }
@@ -210,12 +217,7 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, fs::File)> {
 /// system's random source) makes the name unpredictable to other users.
 fn temp_path(path: &Path) -> io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} has no file name", crate::report::shown(path)),
-        )
-    })?;
+    let name = file_name(path)?;
     let pid = std::process::id();
     let nonce = RandomState::new().hash_one(COUNTER.fetch_add(1, Ordering::Relaxed));
     Ok(path.with_file_name(format!(
@@ -224,13 +226,11 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
     )))
 }
 
-/// Whether `file_name` is a temporary file [`write_atomic`] made for a file
-/// named `target_name` (by any process).
-pub fn is_temp_file_of(file_name: &str, target_name: &str) -> bool {
-    file_name
-        .strip_prefix('.')
-        .and_then(|rest| rest.strip_prefix(target_name))
-        .is_some_and(|rest| rest.starts_with(".tmp-"))
+/// The name of the file a temporary file named `file_name` was made for by
+/// [`write_atomic`] (in any process); `None` if it is no such file.
+pub fn temp_target(file_name: &str) -> Option<&str> {
+    let (target, _) = file_name.strip_prefix('.')?.split_once(".tmp-")?;
+    Some(target)
 }
 
 #[cfg(test)]
@@ -256,9 +256,8 @@ mod tests {
     #[test]
     fn scene_files_with_a_byte_order_mark_read_as_without() {
         let dir = crate::test_support::TempDir::new("files-bom");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/scenes/schwarzschild-tiny.json");
-        let plain = fs::read_to_string(fixture).unwrap();
+        let plain =
+            fs::read_to_string(crate::test_support::fixture("schwarzschild-tiny.json")).unwrap();
         let bom = dir.path().join("bom.json");
         fs::write(&bom, format!("\u{FEFF}{plain}")).unwrap();
         let text = read_scene(&bom).unwrap();
@@ -318,10 +317,10 @@ mod tests {
     fn recognises_its_temp_files() {
         let tmp = temp_path(Path::new("dir/tile.bin")).unwrap();
         let tmp_name = tmp.file_name().unwrap().to_str().unwrap();
-        assert!(is_temp_file_of(tmp_name, "tile.bin"));
-        assert!(is_temp_file_of(".tile.bin.tmp-123", "tile.bin"));
-        assert!(!is_temp_file_of("tile.bin", "tile.bin"));
-        assert!(!is_temp_file_of(".other.bin.tmp-1", "tile.bin"));
+        assert_eq!(temp_target(tmp_name), Some("tile.bin"));
+        assert_eq!(temp_target(".tile.bin.tmp-123"), Some("tile.bin"));
+        assert_eq!(temp_target("tile.bin"), None);
+        assert_eq!(temp_target(".tile.bin"), None);
     }
 
     /// A symbolic link planted at a temporary name is never followed: the

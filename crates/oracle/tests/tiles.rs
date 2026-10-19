@@ -16,6 +16,16 @@ fn camera(width: u32, height: u32) -> Camera {
     }
 }
 
+/// A Schwarzschild (M = 1) job at the default settings.
+fn schwarzschild(camera: Camera) -> Result<Job, JobError> {
+    Job::new(
+        Analytic::Schwarzschild { mass: 1.0 },
+        camera,
+        Settings::default(),
+        [0; 32],
+    )
+}
+
 fn schwarzschild_job(width: u32, height: u32) -> Job {
     Job::new(
         Analytic::Schwarzschild { mass: 1.0 },
@@ -33,22 +43,7 @@ fn bits(r: &PixelRecord) -> Vec<u64> {
         r.steps as u64,
         r.rhs_evaluations as u64,
     ];
-    out.extend(r.exit_direction.iter().map(|v| v.to_bits()));
-    out.extend(
-        [
-            r.travel_time,
-            r.frequency_ratio,
-            r.max_null_drift,
-            r.min_radius,
-        ]
-        .map(f64::to_bits),
-    );
-    out.extend(
-        r.final_position
-            .iter()
-            .chain(r.final_momentum.iter())
-            .map(|v| v.to_bits()),
-    );
+    out.extend(r.floats().map(f64::to_bits));
     out
 }
 
@@ -172,13 +167,7 @@ fn results_do_not_depend_on_the_camera_time() {
     let job_at = |t: f64| {
         let mut cam = camera(9, 5);
         cam.position[0] = t;
-        Job::new(
-            Analytic::Schwarzschild { mass: 1.0 },
-            cam,
-            Settings::default(),
-            [0; 32],
-        )
-        .unwrap()
+        schwarzschild(cam).unwrap()
     };
     let (early, late) = (job_at(0.0), job_at(1e12));
     for py in 0..5 {
@@ -232,91 +221,27 @@ fn invalid_metric_and_settings_are_errors_not_panics() {
 /// `JobError` (web workers will call it without the scene validator in front).
 #[test]
 fn every_job_guard_is_an_error_not_a_hang() {
-    let s = Settings::default;
     // Each guard names the field it rejects; the CLI turns it into the scene
     // path of the issue.
-    let settings_cases = [
-        (Settings { r_sky: 0.0, ..s() }, "r_sky"),
-        (
-            Settings {
-                r_sky: oracle::MIN_LENGTH / 10.0,
-                ..s()
-            },
-            "r_sky",
-        ),
-        (
-            Settings {
-                r_sky: f64::NAN,
-                ..s()
-            },
-            "r_sky",
-        ),
-        (
-            Settings {
-                r_sky: f64::INFINITY,
-                ..s()
-            },
-            "r_sky",
-        ),
-        (
-            Settings {
-                r_sky: 1e200,
-                ..s()
-            },
-            "r_sky",
-        ),
-        (
-            Settings {
-                capture_delta: -0.1,
-                ..s()
-            },
-            "capture_delta",
-        ),
-        (
-            Settings {
-                capture_delta: 1.0,
-                ..s()
-            },
-            "capture_delta",
-        ),
-        (
-            Settings {
-                capture_delta: f64::NAN,
-                ..s()
-            },
-            "capture_delta",
-        ),
-        (Settings { rtol: 0.0, ..s() }, "rtol"),
-        (
-            Settings {
-                atol: f64::INFINITY,
-                ..s()
-            },
-            "atol",
-        ),
-        (
-            Settings {
-                rtol: f64::NAN,
-                ..s()
-            },
-            "rtol",
-        ),
-        (
-            Settings {
-                max_steps: 0,
-                ..s()
-            },
-            "max_steps",
-        ),
-        (
-            Settings {
-                null_tolerance: f64::NAN,
-                ..s()
-            },
-            "null_tolerance",
-        ),
+    type Edit = fn(&mut Settings);
+    let settings_cases: [(&str, Edit); 13] = [
+        ("r_sky", |s| s.r_sky = 0.0),
+        ("r_sky", |s| s.r_sky = oracle::MIN_LENGTH / 10.0),
+        ("r_sky", |s| s.r_sky = f64::NAN),
+        ("r_sky", |s| s.r_sky = f64::INFINITY),
+        ("r_sky", |s| s.r_sky = 1e200),
+        ("capture_delta", |s| s.capture_delta = -0.1),
+        ("capture_delta", |s| s.capture_delta = 1.0),
+        ("capture_delta", |s| s.capture_delta = f64::NAN),
+        ("rtol", |s| s.rtol = 0.0),
+        ("atol", |s| s.atol = f64::INFINITY),
+        ("rtol", |s| s.rtol = f64::NAN),
+        ("max_steps", |s| s.max_steps = 0),
+        ("null_tolerance", |s| s.null_tolerance = f64::NAN),
     ];
-    for (settings, expected) in settings_cases {
+    for (expected, edit) in settings_cases {
+        let mut settings = Settings::default();
+        edit(&mut settings);
         match Job::new(Analytic::Minkowski, camera(4, 4), settings.clone(), [0; 32]) {
             Err(JobError::Settings { field, .. }) => assert_eq!(field, expected, "{settings:?}"),
             other => panic!("{settings:?}: {other:?}"),
@@ -335,7 +260,7 @@ fn every_job_guard_is_an_error_not_a_hang() {
     for (i, edit) in camera_cases.into_iter().enumerate() {
         let mut c = camera(4, 4);
         edit(&mut c);
-        let err = Job::new(Analytic::Minkowski, c, s(), [0; 32]).unwrap_err();
+        let err = Job::new(Analytic::Minkowski, c, Settings::default(), [0; 32]).unwrap_err();
         assert!(
             matches!(err, JobError::Camera(_)),
             "camera case {i}: {err:?}"
@@ -348,24 +273,12 @@ fn every_job_guard_is_an_error_not_a_hang() {
 /// from them as from unit vectors.
 #[test]
 fn camera_vector_scale_does_not_matter() {
-    let reference = Job::new(
-        Analytic::Schwarzschild { mass: 1.0 },
-        camera(9, 5),
-        Settings::default(),
-        [0; 32],
-    )
-    .unwrap();
+    let reference = schwarzschild(camera(9, 5)).unwrap();
     for factor in [1e-13, 1e-150, 1e150, 1e300] {
         let mut c = camera(9, 5);
         c.up = c.up.map(|v| v * factor);
         c.forward = c.forward.map(|v| v * factor);
-        let job = Job::new(
-            Analytic::Schwarzschild { mass: 1.0 },
-            c,
-            Settings::default(),
-            [0; 32],
-        )
-        .unwrap_or_else(|e| panic!("factor {factor:e}: {e:?}"));
+        let job = schwarzschild(c).unwrap_or_else(|e| panic!("factor {factor:e}: {e:?}"));
         for (px, py) in [(0, 0), (4, 2), (8, 4)] {
             let (a, b) = (trace_pixel(&reference, px, py), trace_pixel(&job, px, py));
             assert_eq!(a.class, b.class, "factor {factor:e}, pixel ({px}, {py})");
@@ -385,13 +298,7 @@ fn camera_vector_scale_does_not_matter() {
 fn camera_inside_the_horizon_is_rejected() {
     let mut cam = camera(4, 4);
     cam.position = [0.0, 0.0, -1.5, 0.0];
-    let err = Job::new(
-        Analytic::Schwarzschild { mass: 1.0 },
-        cam,
-        Settings::default(),
-        [0; 32],
-    )
-    .unwrap_err();
+    let err = schwarzschild(cam).unwrap_err();
     assert!(matches!(err, JobError::Camera(_)), "{err:?}");
 }
 
@@ -399,13 +306,7 @@ fn camera_inside_the_horizon_is_rejected() {
 fn camera_outside_the_sky_is_rejected() {
     let mut cam = camera(4, 4);
     cam.position = [0.0, 0.0, -2e4, 0.0];
-    let err = Job::new(
-        Analytic::Schwarzschild { mass: 1.0 },
-        cam,
-        Settings::default(),
-        [0; 32],
-    )
-    .unwrap_err();
+    let err = schwarzschild(cam).unwrap_err();
     assert!(matches!(err, JobError::Camera(_)), "{err:?}");
 }
 

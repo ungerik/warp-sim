@@ -106,10 +106,7 @@ pub(crate) fn parse(json: &str) -> Result<(Draft, Vec<Issue>), Vec<Issue>> {
             ));
         }
     }
-    let name = match root.get("name") {
-        None => Some(String::new()),
-        Some(value) => block::<String>(value, "name", &mut issues),
-    };
+    let name = optional_block::<String>(&root, "name", &mut issues);
     let (entities, entities_complete) = entities(root.get("entities"), &mut issues);
     let camera = match root.get("camera") {
         None => {

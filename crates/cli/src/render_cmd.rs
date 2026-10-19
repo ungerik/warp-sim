@@ -137,57 +137,56 @@ impl Paths {
             }
         }
         let lock = files::lock_path(&png).map_err(|err| CliError::Usage(err.to_string()))?;
-        // No two of the scene, the PNG, the probe dump, the checkpoint
-        // directory and the lock file may name the same file, however the
-        // paths are spelled.
+        let paths = Self {
+            png,
+            probes,
+            checkpoint_dir,
+            lock,
+        };
+        paths.ensure_distinct(&args.scene, "")?;
+        Ok(paths)
+    }
+
+    /// Refuses two of the scene, the PNG, the probe dump, the checkpoint
+    /// directory and the lock file that name the same file, however the
+    /// paths are spelled; `note` ends the message. Neither path needs to
+    /// exist yet (outputs are created after the first check): each is
+    /// resolved component by component, and the part below its deepest
+    /// existing directory is compared lexically and case-folded, because the
+    /// default file systems of macOS and Windows ignore case. Two new names
+    /// differing only in case therefore count as the same file even where
+    /// the file system would keep them apart.
+    fn ensure_distinct(&self, scene: &Path, note: &str) -> Result<(), CliError> {
         let named = [
-            ("the scene", &args.scene),
-            ("the PNG", &png),
-            ("the probe dump", &probes),
-            ("the checkpoint directory", &checkpoint_dir),
-            ("the PNG's lock file", &lock),
+            ("the scene", scene),
+            ("the PNG", &self.png),
+            ("the probe dump", &self.probes),
+            ("the checkpoint directory", &self.checkpoint_dir),
+            ("the PNG's lock file", &self.lock),
         ];
+        let keys = named.map(|(_, path)| FileKey::of(path));
         for (i, (a_name, a)) in named.iter().enumerate() {
-            for (b_name, b) in &named[i + 1..] {
-                if same_path(a, b) {
+            for (j, (b_name, b)) in named.iter().enumerate().skip(i + 1) {
+                let same = match (&keys[i], &keys[j]) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => std::path::absolute(a).ok() == std::path::absolute(b).ok(),
+                };
+                if same {
                     return Err(CliError::Usage(format!(
-                        "{a_name} and {b_name} would both be {}",
+                        "{a_name} and {b_name} would both be {}{note}",
                         shown(b)
                     )));
                 }
             }
         }
-        Ok(Self {
-            png,
-            probes,
-            checkpoint_dir,
-            lock,
-        })
+        Ok(())
     }
 }
 
-/// Whether two paths name the same file, however they are spelled. Neither
-/// path needs to exist yet (outputs are created after the check): each is
-/// resolved component by component, and the part below its deepest existing
-/// directory is compared lexically and case-folded, because the default file
-/// systems of macOS and Windows ignore case. Two new names differing only in
-/// case therefore count as the same file even where the file system would
-/// keep them apart.
-fn same_path(a: &Path, b: &Path) -> bool {
-    match (FileKey::of(a), FileKey::of(b)) {
-        (Some(a), Some(b)) => a == b,
-        _ => std::path::absolute(a).ok() == std::path::absolute(b).ok(),
-    }
-}
-
+/// A path's deepest existing file or directory and the components below it
+/// still to be created, case-folded (none for an existing path).
 #[derive(Debug, PartialEq, Eq)]
-enum FileKey {
-    /// An existing file or directory.
-    Existing(Node),
-    /// A path still to be created: its deepest existing directory and the
-    /// remaining components, case-folded.
-    New(Node, Vec<String>),
-}
+struct FileKey(Node, Vec<String>);
 
 /// A file system object: device and inode on unix, the case-folded
 /// canonical path elsewhere.
@@ -236,12 +235,7 @@ impl FileKey {
                 }
             }
         }
-        let node = node(&existing)?;
-        Some(if rest.is_empty() {
-            Self::Existing(node)
-        } else {
-            Self::New(node, rest)
-        })
+        Some(Self(node(&existing)?, rest))
     }
 }
 
@@ -266,30 +260,25 @@ pub fn execute<S: TileSource>(
 ) -> Result<(), CliError> {
     let paths = Paths::resolve(args)?;
     let job::Loaded {
-        scene,
         revision,
         inputs,
         source,
     } = job::load(&args.scene, build)?;
     let scene_name = file_name(&args.scene);
+    let (width, height) = (inputs.camera.width, inputs.camera.height);
 
     reporter.line(format_args!(
-        "scene {}, revision {revision}, {}x{} pixels",
+        "scene {}, revision {revision}, {width}x{height} pixels",
         scene::Escaped(&scene_name),
-        scene.camera.width,
-        scene.camera.height
     ));
     reporter.line(adapter::detect(args.oracle_only, env.no_adapter, probe).message());
 
     for path in [&paths.png, &paths.probes] {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent).map_err(|err| {
-                CliError::runtime(format_args!("creating {}", shown(parent)), err)
-            })?;
-        }
+        let parent = files::parent_dir(path);
+        fs::create_dir_all(parent).map_err(|err| CliError::io("creating", parent, err))?;
     }
     let _lock = files::lock_output(&paths.png)
-        .map_err(|err| CliError::runtime(format_args!("locking {}", shown(&paths.png)), err))?
+        .map_err(|err| CliError::io("locking", &paths.png, err))?
         .ok_or_else(|| {
             CliError::Runtime(format!(
                 "another warp-sim render is writing {}; wait for it to finish",
@@ -303,26 +292,11 @@ pub fn execute<S: TileSource>(
         settings_hash,
         checkpoint::output_id(&paths.png),
     )
-    .map_err(|err| {
-        CliError::runtime(
-            format_args!(
-                "opening checkpoint directory {}",
-                shown(&paths.checkpoint_dir)
-            ),
-            err,
-        )
-    })?;
+    .map_err(|err| CliError::io("opening checkpoint directory", &paths.checkpoint_dir, err))?;
 
     // Names the file system treats as one (Unicode normalisation, case)
     // resolve to the same directory now that it exists.
-    for (name, path) in [("the PNG", &paths.png), ("the probe dump", &paths.probes)] {
-        if same_path(path, &paths.checkpoint_dir) {
-            return Err(CliError::Usage(format!(
-                "{name} and the checkpoint directory would both be {}",
-                shown(path)
-            )));
-        }
-    }
+    paths.ensure_distinct(&args.scene, "")?;
 
     let others = store.other_renders().unwrap_or_default().len();
     if others > 0 {
@@ -335,10 +309,9 @@ pub fn execute<S: TileSource>(
     }
 
     let plan = Plan {
-        width: scene.camera.width,
-        height: scene.camera.height,
+        width,
+        height,
         tile_size: args.tile_size,
-        revision: *revision.as_bytes(),
     };
     let threads = args
         .threads
@@ -374,7 +347,7 @@ pub fn execute<S: TileSource>(
     )
     .map_err(|err| CliError::runtime("encoding PNG", err))?;
     files::write_durable(&paths.png, &png)
-        .map_err(|err| CliError::runtime(format_args!("writing {}", shown(&paths.png)), err))?;
+        .map_err(|err| CliError::io("writing", &paths.png, err))?;
     let header = DumpHeader {
         revision: &revision,
         scene_name: &scene_name,
@@ -388,19 +361,9 @@ pub fn execute<S: TileSource>(
     // probe dump path that the file system maps onto either (Unicode
     // normalisation) is caught here, before the dump replaces it. The
     // checkpoints stay for the rerun.
-    for (name, path) in [
-        ("the PNG", &paths.png),
-        ("the PNG's lock file", &paths.lock),
-    ] {
-        if same_path(path, &paths.probes) {
-            return Err(CliError::Usage(format!(
-                "{name} and the probe dump would both be {}; wrote the PNG only",
-                shown(path)
-            )));
-        }
-    }
+    paths.ensure_distinct(&args.scene, "; wrote the PNG only")?;
     files::write_durable(&paths.probes, &dump)
-        .map_err(|err| CliError::runtime(format_args!("writing {}", shown(&paths.probes)), err))?;
+        .map_err(|err| CliError::io("writing", &paths.probes, err))?;
 
     // The default directory belongs to this output, so older renders of the
     // same PNG in it are pruned; an explicit one may be shared.
@@ -470,15 +433,12 @@ fn file_name(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::report;
-    use crate::test_support::{FakeSource, TempDir, tile_files};
+    use crate::test_support::{FakeSource, TempDir, fixture, tile_files};
 
+    /// Writes the 32×18 Schwarzschild fixture, edited, to `dir/tiny.json`.
     fn tiny_scene(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/scenes/schwarzschild-default.json");
-        let mut value: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
-        value["camera"]["width"] = 32.into();
-        value["camera"]["height"] = 18.into();
+        let text = fs::read_to_string(fixture("schwarzschild-tiny.json")).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
         edit(&mut value);
         let path = dir.join("tiny.json");
         fs::write(&path, value.to_string()).unwrap();
@@ -512,6 +472,21 @@ mod tests {
 
     fn no_probe() -> Option<AdapterSummary> {
         panic!("the adapter must not be probed in tests")
+    }
+
+    /// Runs the command with the fake source; returns its status lines.
+    #[track_caller]
+    fn run(a: &RenderArgs, env: &Env) -> String {
+        let (reporter, buffer) = Reporter::buffer();
+        execute(a, env, &reporter, fake, no_probe).unwrap();
+        report::text(&buffer)
+    }
+
+    /// Runs the command with the fake source; returns its error.
+    #[track_caller]
+    fn run_err(a: &RenderArgs, env: &Env) -> CliError {
+        let (reporter, _) = Reporter::buffer();
+        execute(a, env, &reporter, fake, no_probe).unwrap_err()
     }
 
     #[test]
@@ -599,7 +574,6 @@ mod tests {
             width,
             height,
             tile_size,
-            revision: [0; 32],
         };
         let warning = tile_size_warning(&plan(960, 540, 2048), 18).expect("one tile, 18 threads");
         assert!(
@@ -624,13 +598,12 @@ mod tests {
         let held = files::lock_output(a.output.as_ref().unwrap())
             .unwrap()
             .unwrap();
-        let (reporter, _) = Reporter::buffer();
-        let err = execute(&a, &env(), &reporter, fake, no_probe).unwrap_err();
+        let err = run_err(&a, &env());
         assert_eq!(err.exit_code(), 1, "{err}");
         assert!(err.to_string().contains("another warp-sim render"), "{err}");
         assert!(!dir.path().join("out/tiny.png.tiles").exists());
         drop(held);
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        run(&a, &env());
         assert!(!dir.path().join("out/.tiny.png.lock").exists());
     }
 
@@ -645,9 +618,7 @@ mod tests {
         let mut a = args(dir.path(), scene);
         a.tile_size = 64;
         a.threads = Some(4);
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(
             log.contains("warning: --tile-size 64 gives 1 tile(s) for 4 worker threads"),
             "{log}"
@@ -668,18 +639,13 @@ mod tests {
             abort_after: Some(5),
             ..env()
         };
-        let (reporter, _) = Reporter::buffer();
-        execute(&a, &aborting, &reporter, fake, no_probe).unwrap_err();
+        run_err(&a, &aborting);
 
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&b, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&b, &env());
         assert!(log.contains("resumed 0 of 12 tiles"), "{log}");
         assert!(log.contains("kept the tiles of 1 other render(s)"), "{log}");
 
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(log.contains("resumed 5 of 12 tiles"), "{log}");
     }
 
@@ -700,15 +666,12 @@ mod tests {
         fs::create_dir(&locked).unwrap();
         a.probes = Some(locked.join("tiny.probes.json"));
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-        let (reporter, _) = Reporter::buffer();
-        let err = execute(&a, &env(), &reporter, fake, no_probe).unwrap_err();
+        let err = run_err(&a, &env());
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(err.exit_code(), 1, "{err}");
         assert_eq!(tile_files(&dir.path().join("out/tiny.png.tiles")), 12);
 
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(log.contains("resumed 12 of 12 tiles"), "{log}");
     }
 
@@ -716,9 +679,7 @@ mod tests {
     fn renders_outputs_and_removes_checkpoints() {
         let dir = TempDir::new("cmd-render");
         let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(log.contains("no adapter, oracle only"), "{log}");
         assert!(log.contains("resumed 0 of 12 tiles"), "{log}");
 
@@ -740,8 +701,7 @@ mod tests {
         let dir = TempDir::new("cmd-resume");
         let scene = tiny_scene(dir.path(), |_| {});
         let a = args(dir.path(), scene);
-        let (reporter, _) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        run(&a, &env());
         let png = fs::read(dir.path().join("out/tiny.png")).unwrap();
         let dump = fs::read(dir.path().join("out/tiny.probes.json")).unwrap();
         fs::remove_dir_all(dir.path().join("out")).unwrap();
@@ -750,7 +710,7 @@ mod tests {
             abort_after: Some(5),
             ..env()
         };
-        let err = execute(&a, &aborting, &reporter, fake, no_probe).unwrap_err();
+        let err = run_err(&a, &aborting);
         assert!(
             matches!(err, CliError::Aborted { checkpointed: 5 }),
             "{err}"
@@ -760,9 +720,7 @@ mod tests {
         let saved = tile_files(&dir.path().join("out/tiny.png.tiles"));
         assert_eq!(saved, 5);
 
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(
             log.contains(&format!("resumed {saved} of 12 tiles")),
             "{log}"
@@ -783,9 +741,7 @@ mod tests {
         let named = dir.path().join("a\u{7}b\u{202e}.json");
         fs::rename(&scene, &named).unwrap();
         let a = args(dir.path(), named);
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(
             !log.contains('\u{7}') && !log.contains('\u{202e}'),
             "{log:?}"
@@ -798,9 +754,7 @@ mod tests {
         let named = dir.path().join("x\nwarp-sim: wrote fake.png.json");
         fs::rename(&scene, &named).unwrap();
         let a = args(dir.path(), named);
-        let (reporter, buffer) = Reporter::buffer();
-        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
-        let log = report::text(&buffer);
+        let log = run(&a, &env());
         assert!(
             !log.lines()
                 .any(|line| line.starts_with("warp-sim: wrote fake")),
@@ -819,8 +773,7 @@ mod tests {
             v["entities"][0]["mass"] = (-1.0).into();
             v["camera"]["vertical_fov_deg"] = 0.0.into();
         });
-        let (reporter, _) = Reporter::buffer();
-        let err = execute(&args(dir.path(), scene), &env(), &reporter, fake, no_probe).unwrap_err();
+        let err = run_err(&args(dir.path(), scene), &env());
         assert_eq!(err.exit_code(), 2);
         let message = err.to_string();
         assert!(
@@ -856,15 +809,7 @@ mod tests {
     #[test]
     fn missing_scene_file_is_a_runtime_error() {
         let dir = TempDir::new("cmd-missing");
-        let (reporter, _) = Reporter::buffer();
-        let err = execute(
-            &args(dir.path(), dir.path().join("nope.json")),
-            &env(),
-            &reporter,
-            fake,
-            no_probe,
-        )
-        .unwrap_err();
+        let err = run_err(&args(dir.path(), dir.path().join("nope.json")), &env());
         assert_eq!(err.exit_code(), 1);
         assert!(err.to_string().contains("nope.json"));
     }

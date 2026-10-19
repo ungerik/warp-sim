@@ -76,6 +76,11 @@ pub fn equatorial_start<M: MetricProvider + ?Sized>(
     Some(RayState { x, k })
 }
 
+/// Signed angle from `a` to `b` in the equatorial plane.
+pub fn plane_angle(a: [f64; 2], b: [f64; 2]) -> f64 {
+    libm::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
+}
+
 /// Traces an equatorial probe ray until it terminates.
 pub fn trace_equatorial<M: MetricProvider + ?Sized>(
     metric: &M,
@@ -86,9 +91,6 @@ pub fn trace_equatorial<M: MetricProvider + ?Sized>(
     limits: &Limits,
 ) -> Option<ProbeResult> {
     let start = equatorial_start(metric, mass, b, r_start, leg)?;
-    let angle = |a: [f64; 2], b: [f64; 2]| {
-        libm::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
-    };
     let mut previous_x = [start.x[1], start.x[2]];
     let mut previous_k = [start.k[1], start.k[2]];
     let mut swept = 0.0;
@@ -96,8 +98,8 @@ pub fn trace_equatorial<M: MetricProvider + ?Sized>(
     let trace = integrate(metric, start, Kind::Null, limits, |state| {
         let x = [state.x[1], state.x[2]];
         let k = [state.k[1], state.k[2]];
-        swept += angle(previous_x, x);
-        turning += angle(previous_k, k);
+        swept += plane_angle(previous_x, x);
+        turning += plane_angle(previous_k, k);
         previous_x = x;
         previous_k = k;
     });

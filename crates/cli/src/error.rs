@@ -1,7 +1,7 @@
 //! Command errors and their exit codes.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Exit code of a successful command.
 pub const EXIT_OK: u8 = 0;
@@ -43,6 +43,11 @@ fn issue_lines(issues: &[scene::Issue]) -> String {
 impl CliError {
     pub fn runtime(context: impl fmt::Display, err: impl fmt::Display) -> Self {
         Self::Runtime(format!("{context}: {err}"))
+    }
+
+    /// A failed file operation: `<doing> <path>: <err>`.
+    pub fn io(doing: &str, path: &Path, err: impl fmt::Display) -> Self {
+        Self::runtime(format_args!("{doing} {}", crate::report::shown(path)), err)
     }
 
     pub fn exit_code(&self) -> u8 {

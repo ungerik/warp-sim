@@ -95,16 +95,7 @@ impl Default for Settings {
 /// tolerance.
 pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 
-/// Largest accepted sky radius, shared with the f32 GPU integrator: its
-/// `length(x)` = √(x·x) overflows near 1.8e19, so the sky sphere stays far
-/// below that.
-pub const MAX_SKY_RADIUS: f64 = 1e16;
-
-/// Smallest accepted black-hole mass and sky radius, shared with the f32 GPU
-/// integrator: its r·r falls below the smallest normal f32 (about 1.2e-38)
-/// for r below about 1e-19, so lengths stay far above that, as the sky
-/// sphere stays far below the overflow.
-pub const MIN_LENGTH: f64 = 1e-16;
+pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
 
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -171,12 +162,14 @@ impl Job {
                 &format!("must be at least {NULL_TOLERANCE_FACTOR:e} × max(rtol, atol)"),
             );
         }
-        if let Analytic::Schwarzschild { mass } = metric
-            && !(mass.is_finite() && mass >= MIN_LENGTH)
-        {
-            return Err(JobError::Metric(format!(
-                "Schwarzschild mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
-            )));
+        // Exhaustive, so a new metric cannot skip its parameter check.
+        match metric {
+            Analytic::Schwarzschild { mass } if !(mass.is_finite() && mass >= MIN_LENGTH) => {
+                return Err(JobError::Metric(format!(
+                    "Schwarzschild mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
+                )));
+            }
+            Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
         let frame = CameraFrame::new(&provider, &camera)?;
@@ -256,6 +249,17 @@ pub struct Tile {
     pub height: u32,
 }
 
+impl Tile {
+    pub fn pixel_count(self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    /// Whether pixel (`px`, `py`) lies inside the tile.
+    pub fn contains(self, px: u32, py: u32) -> bool {
+        (self.x..self.x + self.width).contains(&px) && (self.y..self.y + self.height).contains(&py)
+    }
+}
+
 /// Splits a `width`×`height` image into row-major tiles of at most
 /// `tile_size`×`tile_size` pixels.
 pub fn tiles(width: u32, height: u32, tile_size: u32) -> Vec<Tile> {
@@ -278,6 +282,13 @@ pub fn tiles(width: u32, height: u32, tile_size: u32) -> Vec<Tile> {
         y += h;
     }
     out
+}
+
+/// Index of the tile holding pixel (`px`, `py`) in [`tiles`]`(width, _,
+/// tile_size)` order.
+pub fn tile_index(width: u32, tile_size: u32, px: u32, py: u32) -> usize {
+    let per_row = width.div_ceil(tile_size) as usize;
+    (py / tile_size) as usize * per_row + (px / tile_size) as usize
 }
 
 /// The traced result of one pixel.
@@ -308,6 +319,58 @@ pub struct PixelRecord {
     pub final_momentum: [f64; 4],
 }
 
+impl PixelRecord {
+    /// The number of floats in [`Self::floats`].
+    pub const FLOAT_COUNT: usize = 15;
+
+    /// Every float of the record in declaration order: exit_direction,
+    /// travel_time, frequency_ratio, max_null_drift, min_radius,
+    /// final_position, final_momentum.
+    pub fn floats(&self) -> [f64; Self::FLOAT_COUNT] {
+        let [d0, d1, d2] = self.exit_direction;
+        let [x0, x1, x2, x3] = self.final_position;
+        let [k0, k1, k2, k3] = self.final_momentum;
+        [
+            d0,
+            d1,
+            d2,
+            self.travel_time,
+            self.frequency_ratio,
+            self.max_null_drift,
+            self.min_radius,
+            x0,
+            x1,
+            x2,
+            x3,
+            k0,
+            k1,
+            k2,
+            k3,
+        ]
+    }
+
+    /// The record with these counts and [`Self::floats`].
+    pub fn from_floats(
+        class: TerminationClass,
+        steps: u32,
+        rhs_evaluations: u32,
+        f: [f64; Self::FLOAT_COUNT],
+    ) -> Self {
+        Self {
+            class,
+            steps,
+            rhs_evaluations,
+            exit_direction: [f[0], f[1], f[2]],
+            travel_time: f[3],
+            frequency_ratio: f[4],
+            max_null_drift: f[5],
+            min_radius: f[6],
+            final_position: [f[7], f[8], f[9], f[10]],
+            final_momentum: [f[11], f[12], f[13], f[14]],
+        }
+    }
+}
+
 /// The output of [`render_tile`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TileOutput {
@@ -322,7 +385,7 @@ pub struct TileOutput {
 
 /// Renders one tile. Pure: depends only on `job` and `tile`.
 pub fn render_tile(job: &Job, tile: Tile) -> TileOutput {
-    let mut pixels = Vec::with_capacity(tile.width as usize * tile.height as usize);
+    let mut pixels = Vec::with_capacity(tile.pixel_count());
     let rgba = render_tile_with(job, tile, |_, _, record| pixels.push(record));
     TileOutput {
         tile,
@@ -340,7 +403,7 @@ pub fn render_tile_with(
     tile: Tile,
     mut visit: impl FnMut(u32, u32, PixelRecord),
 ) -> Vec<[u8; 4]> {
-    let mut rgba = Vec::with_capacity(tile.width as usize * tile.height as usize);
+    let mut rgba = Vec::with_capacity(tile.pixel_count());
     for py in tile.y..tile.y + tile.height {
         for px in tile.x..tile.x + tile.width {
             let record = trace_pixel(job, px, py);
@@ -431,6 +494,25 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&c| c == 1));
+    }
+
+    #[test]
+    fn tile_index_matches_tiles() {
+        let (w, h, size) = (37, 18, 8);
+        let all = tiles(w, h, size);
+        for py in 0..h {
+            for px in 0..w {
+                assert!(all[tile_index(w, size, px, py)].contains(px, py));
+            }
+        }
+    }
+
+    #[test]
+    fn floats_round_trip() {
+        let f: [f64; PixelRecord::FLOAT_COUNT] = std::array::from_fn(|i| i as f64 + 0.5);
+        let record = PixelRecord::from_floats(TerminationClass::Sky, 3, 4, f);
+        assert_eq!(record.floats(), f);
+        assert_eq!(record.final_momentum, [11.5, 12.5, 13.5, 14.5]);
     }
 
     #[test]

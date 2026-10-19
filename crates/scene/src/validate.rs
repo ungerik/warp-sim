@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
+
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{BlackHole, Entity};
@@ -36,18 +38,6 @@ pub const MAX_IMAGE_SIDE: u32 = 16_384;
 
 /// Largest step-control tolerance (`rtol`, `atol`).
 pub const MAX_TOLERANCE: f64 = 1e-3;
-
-/// Largest accepted `sky.r_sky` (the oracle enforces the same bound). The
-/// GPU integrator works in f32, whose `length(x)` = √(x·x) overflows near
-/// 1.8e19, so the sky sphere stays far below that.
-pub const MAX_SKY_RADIUS: f64 = 1e16;
-
-/// Smallest accepted black-hole mass and sky radius (the oracle enforces the
-/// same bound). The integrator's step limits scale with the scene, but the
-/// GPU integrator works in f32, whose r·r falls below the smallest normal
-/// f32 (about 1.2e-38) for r below about 1e-19, so lengths stay far above
-/// that, as [`MAX_SKY_RADIUS`] stays far below the overflow.
-pub const MIN_LENGTH: f64 = 1e-16;
 
 /// `up` counts as parallel to the view direction when the sine of the angle
 /// between them is at most this.
@@ -271,8 +261,10 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
     let Some(oracle) = &draft.oracle else {
         return;
     };
+    let mut step_tolerances_valid = true;
     for (field, value) in [("rtol", oracle.rtol), ("atol", oracle.atol)] {
         if !(value > 0.0 && value <= MAX_TOLERANCE) {
+            step_tolerances_valid = false;
             issues.push(Issue::new(
                 format!("oracle.{field}"),
                 format!(
@@ -297,9 +289,6 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
         ));
     }
     let tolerance = oracle.null_tolerance;
-    let step_tolerances_valid = [oracle.rtol, oracle.atol]
-        .iter()
-        .all(|&v| v > 0.0 && v <= MAX_TOLERANCE);
     let step_tolerance = oracle.rtol.max(oracle.atol);
     if !(tolerance > 0.0 && tolerance.is_finite()) {
         issues.push(Issue::new(
@@ -369,14 +358,14 @@ fn norm(a: &[f64; 3]) -> f64 {
     largest * sum.sqrt()
 }
 
-/// The camera's distance from the origin as the oracle computes it: the
-/// expression of `metric::spatial_norm` (this crate does not depend on
-/// `metric`), so both compare the same value with the horizon and the sky
-/// radius, to the bit. [`norm`] can differ from it in the last digit. Where
-/// the sum of squares overflows (components beyond about 1e154, far outside
-/// any sky sphere) the scaled norm stands in, for a readable message.
+/// The camera's distance from the origin as the oracle computes it
+/// (`metric::spatial_norm`), so both compare the same value with the horizon
+/// and the sky radius, to the bit. [`norm`] can differ from it in the last
+/// digit. Where the sum of squares overflows (components beyond about
+/// 1e154, far outside any sky sphere) the scaled norm stands in, for a
+/// readable message.
 fn radius(p: &[f64; 3]) -> f64 {
-    let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let r = metric::spatial_norm(&[0.0, p[0], p[1], p[2]]);
     if r.is_finite() { r } else { norm(p) }
 }
 

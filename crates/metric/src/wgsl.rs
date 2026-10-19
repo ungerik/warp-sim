@@ -18,6 +18,17 @@ pub const METRIC_WGSL: &str = include_str!("../shaders/metric.wgsl");
 /// (`scene::MAX_SCENE_ENTITIES`, 64).
 pub const MAX_ENTITIES: usize = 8;
 
+/// Largest accepted sky radius, enforced by the scene validator and the
+/// oracle: the f32 integrator's `length(x)` = √(x·x) overflows near 1.8e19,
+/// so the sky sphere stays far below that.
+pub const MAX_SKY_RADIUS: f64 = 1e16;
+
+/// Smallest accepted black-hole mass and sky radius, enforced by the scene
+/// validator and the oracle: the f32 integrator's r·r falls below the
+/// smallest normal f32 (about 1.2e-38) for r below about 1e-19, so lengths
+/// stay far above that, as the sky sphere stays far below the overflow.
+pub const MIN_LENGTH: f64 = 1e-16;
+
 /// `EntityParams.kind` values.
 pub const ENTITY_NONE: u32 = 0;
 pub const ENTITY_SCHWARZSCHILD: u32 = 1;
@@ -54,7 +65,8 @@ impl SceneParams {
     ///
     /// Panics if the mass or `r_sky` has no normal f32 value (a cast to zero
     /// would render flat space, one to infinity nothing at all); the scene
-    /// validator's length bounds keep both far inside the f32 range.
+    /// validator's length bounds ([`MIN_LENGTH`], [`MAX_SKY_RADIUS`]) keep
+    /// both far inside the f32 range.
     pub fn new(
         metric: &Analytic,
         direction: TracingDirection,

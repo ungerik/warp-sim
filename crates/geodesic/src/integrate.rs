@@ -317,17 +317,16 @@ where
             break;
         }
         let mut h_try = h.abs().min(h_cap(&y)) * direction;
-        let mut lands_on_t_end = false;
-        if let Some(tau_end) = tau_end
+        // (t_end, tau_end) when this step is clipped to end on t_end.
+        let mut landing = None;
+        if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
             && (y[0] + h_try - tau_end) * direction >= 0.0
         {
             h_try = tau_end - y[0];
-            lands_on_t_end = true;
+            landing = Some((t_end, tau_end));
         }
         if h_try.abs() <= 64.0 * f64::EPSILON * y[0].abs().max(unit) {
-            if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
-                && lands_on_t_end
-            {
+            if let Some((t_end, tau_end)) = landing {
                 // The remaining interval is below the step floor: t_end is reached.
                 trace.state.x[0] = t_end;
                 trace.elapsed = tau_end;
@@ -349,9 +348,7 @@ where
         let mut h_taken = h_try;
         let mut sky = false;
         let mut located = false;
-        if let Some(tau_end) = tau_end
-            && lands_on_t_end
-        {
+        if let Some((_, tau_end)) = landing {
             y1[0] = tau_end;
         }
         let r0 = radius(&y);
@@ -389,8 +386,7 @@ where
         f = f1;
         h = h_next;
         let mut state = RayState::unpack(&absolute(&y));
-        if let Some(t_end) = limits.t_end
-            && lands_on_t_end
+        if let Some((t_end, _)) = landing
             && !located
         {
             // Only an unshortened step ends exactly on t_end; a sky crossing
@@ -409,7 +405,7 @@ where
             trace.class = TerminationClass::Sky;
             break;
         }
-        if lands_on_t_end {
+        if landing.is_some() {
             break;
         }
     }

@@ -36,6 +36,13 @@ impl Drop for TempDir {
     }
 }
 
+/// `fixtures/scenes/<name>`.
+pub fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/scenes")
+        .join(name)
+}
+
 /// The tile files under a checkpoint directory, summed over its render
 /// subdirectories.
 pub fn tile_files(checkpoint_dir: &Path) -> usize {

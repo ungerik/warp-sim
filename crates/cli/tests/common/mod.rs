@@ -50,6 +50,14 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The golden revision id of `fixtures/scenes/<name>`
+/// (`fixtures/scenes/revision-ids.json`).
+pub fn golden_revision(name: &str) -> String {
+    let text = fs::read_to_string(fixture("revision-ids.json")).expect("golden ids");
+    let golden: serde_json::Value = serde_json::from_str(&text).expect("golden ids parse");
+    golden[name].as_str().expect("golden id").to_owned()
+}
+
 /// Writes the tiny (32×18) Schwarzschild fixture, edited, to `dir/name`.
 pub fn scene_with(dir: &Path, name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
     let text = fs::read_to_string(fixture("schwarzschild-tiny.json")).expect("fixture");

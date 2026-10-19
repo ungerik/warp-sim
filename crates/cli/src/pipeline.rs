@@ -56,13 +56,12 @@ impl TileSource for oracle::Job {
     }
 }
 
-/// What to render.
+/// What to render; the scene revision is the store's.
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub width: u32,
     pub height: u32,
     pub tile_size: u32,
-    pub revision: [u8; 32],
 }
 
 /// How to render it.
@@ -175,7 +174,7 @@ pub fn render<S: TileSource>(
             let tile = tiles[i];
             let rendered = source.render_tile(tile, &probes_per_tile[i]);
             let record =
-                TileRecord::from_render(rendered, tile, &plan.revision, &probes_per_tile[i])
+                TileRecord::from_render(rendered, tile, store.revision(), &probes_per_tile[i])
                     .map_err(|reason| PipelineError::BadTile { tile, reason })?;
             let mut last_before_abort = false;
             if let Some(limit) = options.abort_after {
@@ -221,7 +220,7 @@ pub fn render<S: TileSource>(
         .map(|(px, py)| match probe_records.get(&(px, py)) {
             Some(record) => Ok((px, py, record.clone())),
             None => Err(PipelineError::BadTile {
-                tile: tiles[tile_index(plan, px, py)],
+                tile: tiles[oracle::tile_index(plan.width, plan.tile_size, px, py)],
                 reason: format!("no record for probe pixel ({px}, {py})"),
             }),
         })
@@ -242,16 +241,9 @@ fn probes_by_tile(plan: &Plan, tiles: &[Tile]) -> Vec<Vec<(u32, u32)>> {
         .map(|(px, py)| (py, px))
         .collect();
     for (py, px) in distinct {
-        per_tile[tile_index(plan, px, py)].push((px, py));
+        per_tile[oracle::tile_index(plan.width, plan.tile_size, px, py)].push((px, py));
     }
     per_tile
-}
-
-/// Index of the tile holding pixel (`px`, `py`) in `oracle::tiles` order
-/// (row-major tiles of `tile_size`, the last row and column clipped).
-fn tile_index(plan: &Plan, px: u32, py: u32) -> usize {
-    let per_row = plan.width.div_ceil(plan.tile_size) as usize;
-    (py / plan.tile_size) as usize * per_row + (px / plan.tile_size) as usize
 }
 
 #[cfg(test)]
@@ -268,7 +260,6 @@ mod tests {
             width: 37,
             height: 18,
             tile_size: 8,
-            revision: REVISION,
         }
     }
 
@@ -283,7 +274,32 @@ mod tests {
         }
     }
 
+    /// Resumes, then stops after `n` checkpointed tiles.
+    fn aborting(n: usize) -> Options {
+        Options {
+            resume: true,
+            abort_after: Some(n),
+        }
+    }
+
     fn quiet(_: Event) {}
+
+    /// Renders with a fresh fake source, reporting nothing.
+    fn run(
+        plan: &Plan,
+        store: &CheckpointStore,
+        options: &Options,
+    ) -> Result<Rendered, PipelineError> {
+        render(&FakeSource::new(REVISION), plan, store, options, &quiet)
+    }
+
+    #[track_caller]
+    fn expect_abort(result: Result<Rendered, PipelineError>, n: usize) {
+        match result {
+            Err(PipelineError::Aborted(k)) if k == n => {}
+            other => panic!("expected abort after {n} tiles, got {other:?}"),
+        }
+    }
 
     /// Images smaller than 32 pixels repeat probe pixels; every entry of
     /// `oracle::probe_pixels` stays in the dump, in order, through an
@@ -294,7 +310,6 @@ mod tests {
             width: 5,
             height: 3,
             tile_size: 2,
-            revision: REVISION,
         };
         let expected: Vec<_> = oracle::probe_pixels(5, 3)
             .into_iter()
@@ -303,28 +318,8 @@ mod tests {
         assert_eq!(expected.len(), 257);
 
         let dir = TempDir::new("pipe-tiny");
-        let aborted = Options {
-            resume: true,
-            abort_after: Some(2),
-        };
-        match render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &open(&dir),
-            &aborted,
-            &quiet,
-        ) {
-            Err(PipelineError::Aborted(2)) => {}
-            other => panic!("expected abort after 2 tiles, got {other:?}"),
-        }
-        let out = render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &open(&dir),
-            &resume(),
-            &quiet,
-        )
-        .unwrap();
+        expect_abort(run(&plan, &open(&dir), &aborting(2)), 2);
+        let out = run(&plan, &open(&dir), &resume()).unwrap();
         assert_eq!(out.resumed, 2);
         assert_eq!(out.probes, expected);
     }
@@ -354,24 +349,9 @@ mod tests {
     fn abort_then_resume_gives_identical_output() {
         let dir = TempDir::new("pipe-resume");
         let plan = plan();
-        let reference = render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &open(&TempDir::new("pipe-resume-ref")),
-            &resume(),
-            &quiet,
-        )
-        .unwrap();
+        let reference = run(&plan, &open(&TempDir::new("pipe-resume-ref")), &resume()).unwrap();
 
-        let aborted = Options {
-            resume: true,
-            abort_after: Some(4),
-        };
-        let first = FakeSource::new(REVISION);
-        match render(&first, &plan, &open(&dir), &aborted, &quiet) {
-            Err(PipelineError::Aborted(4)) => {}
-            other => panic!("expected abort after 4 tiles, got {other:?}"),
-        }
+        expect_abort(run(&plan, &open(&dir), &aborting(4)), 4);
         let saved = tile_files(&dir.path().join("tiles"));
         assert_eq!(saved, 4);
 
@@ -405,14 +385,7 @@ mod tests {
     fn no_resume_renders_everything() {
         let dir = TempDir::new("pipe-noresume");
         let plan = plan();
-        render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &open(&dir),
-            &resume(),
-            &quiet,
-        )
-        .unwrap();
+        run(&plan, &open(&dir), &resume()).unwrap();
         let source = FakeSource::new(REVISION);
         let out = render(&source, &plan, &open(&dir), &Options::default(), &quiet).unwrap();
         assert_eq!(out.resumed, 0);
@@ -425,21 +398,8 @@ mod tests {
     fn abort_after_a_resume_keeps_old_and_new_tiles() {
         let dir = TempDir::new("pipe-double-abort");
         let plan = plan();
-        let abort = |n| Options {
-            resume: true,
-            abort_after: Some(n),
-        };
         for n in [4, 3] {
-            match render(
-                &FakeSource::new(REVISION),
-                &plan,
-                &open(&dir),
-                &abort(n),
-                &quiet,
-            ) {
-                Err(PipelineError::Aborted(k)) if k == n => {}
-                other => panic!("expected abort after {n} tiles, got {other:?}"),
-            }
+            expect_abort(run(&plan, &open(&dir), &aborting(n)), n);
         }
         assert_eq!(tile_files(&dir.path().join("tiles")), 7);
         let source = FakeSource::new(REVISION);
@@ -460,27 +420,13 @@ mod tests {
         let tiles = oracle::tiles(plan.width, plan.height, plan.tile_size);
         let path = store.path_of(tiles[0]);
         std::fs::write(&path, b"WARPTILE").unwrap();
-        let killed = Options {
-            resume: true,
-            abort_after: Some(0),
-        };
-        assert!(matches!(
-            render(&FakeSource::new(REVISION), &plan, &store, &killed, &quiet),
-            Err(PipelineError::Aborted(0))
-        ));
+        expect_abort(run(&plan, &store, &aborting(0)), 0);
         assert_eq!(std::fs::read(&path).unwrap(), b"WARPTILE");
-        let out = render(&FakeSource::new(REVISION), &plan, &store, &resume(), &quiet).unwrap();
+        let out = run(&plan, &store, &resume()).unwrap();
         assert_eq!(out.resumed, 0);
 
         std::fs::write(&path, b"WARPTILE").unwrap();
-        render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &store,
-            &Options::default(),
-            &quiet,
-        )
-        .unwrap();
+        run(&plan, &store, &Options::default()).unwrap();
         let probes = probes_by_tile(&plan, &tiles);
         assert!(matches!(store.load(tiles[0], &probes[0]), Ok(Some(_))));
     }
@@ -490,8 +436,7 @@ mod tests {
         let dir = TempDir::new("pipe-corrupt");
         let plan = plan();
         let store = open(&dir);
-        let reference =
-            render(&FakeSource::new(REVISION), &plan, &store, &resume(), &quiet).unwrap();
+        let reference = run(&plan, &store, &resume()).unwrap();
 
         let tiles = oracle::tiles(plan.width, plan.height, plan.tile_size);
         let path = store.path_of(tiles[3]);
@@ -538,14 +483,7 @@ mod tests {
     fn checkpoint_write_failure_warns_once_and_renders_on() {
         let plan = plan();
         let reference_dir = TempDir::new("pipe-unwritable-ref");
-        let reference = render(
-            &FakeSource::new(REVISION),
-            &plan,
-            &open(&reference_dir),
-            &resume(),
-            &quiet,
-        )
-        .unwrap();
+        let reference = run(&plan, &open(&reference_dir), &resume()).unwrap();
 
         let dir = TempDir::new("pipe-unwritable");
         let store = open(&dir);
@@ -628,17 +566,5 @@ mod tests {
         let dir = TempDir::new("pipe-broken");
         let err = render(&Broken, &plan(), &open(&dir), &resume(), &quiet).unwrap_err();
         assert!(matches!(err, PipelineError::BadTile { .. }), "{err}");
-    }
-
-    #[test]
-    fn tile_index_matches_oracle_tiles() {
-        let plan = plan();
-        let tiles = oracle::tiles(plan.width, plan.height, plan.tile_size);
-        for py in 0..plan.height {
-            for px in 0..plan.width {
-                let t = tiles[tile_index(&plan, px, py)];
-                assert!(px >= t.x && px < t.x + t.width && py >= t.y && py < t.y + t.height);
-            }
-        }
     }
 }

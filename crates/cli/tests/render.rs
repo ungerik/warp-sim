@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{TempDir, assert_exit, fixture, run, scene_with, stderr, warp_sim};
+use common::{TempDir, assert_exit, fixture, golden_revision, run, scene_with, stderr, warp_sim};
 use serde_json::json;
 
 /// BLAKE3 of the probe dump of `fixtures/scenes/schwarzschild-tiny.json`.
@@ -91,10 +91,8 @@ fn no_adapter_renders_oracle_outputs_and_exits_0() {
             .find(|t| t.keyword == key)
             .map(|t| t.text.clone())
     };
-    let golden: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(fixture("revision-ids.json")).unwrap()).unwrap();
-    let revision = golden["schwarzschild-tiny.json"].as_str().unwrap();
-    assert_eq!(text("warp-sim:revision").as_deref(), Some(revision));
+    let revision = golden_revision("schwarzschild-tiny.json");
+    assert_eq!(text("warp-sim:revision"), Some(revision.clone()));
     assert_eq!(
         text("warp-sim:scene").as_deref(),
         Some("schwarzschild-tiny.json")

@@ -47,8 +47,8 @@ use crate::pipeline::TileRender;
 pub const MAGIC: [u8; 8] = *b"WARPTILE";
 pub const FORMAT_VERSION: u32 = 1;
 const HEADER_LEN: usize = 8 + 4 + 32 + 32 + 16 + 8 + 32;
-/// Five u32 and fifteen f64 per probe record.
-const PROBE_LEN: usize = 5 * 4 + 15 * 8;
+/// Five u32 and the f64s of [`PixelRecord::floats`] per probe record.
+const PROBE_LEN: usize = 5 * 4 + PixelRecord::FLOAT_COUNT * 8;
 
 /// A finished tile as checkpointed: enough to rebuild its part of the PNG
 /// and of the probe dump bit for bit.
@@ -76,7 +76,7 @@ impl TileRecord {
         if render.revision != *revision {
             return Err("render_tile returned a different revision".to_owned());
         }
-        let count = pixel_count(tile);
+        let count = tile.pixel_count();
         if render.rgba.len() != count || render.probes.len() != probes.len() {
             return Err(format!(
                 "expected {count} colours and {} probe records, got {} and {}",
@@ -85,14 +85,8 @@ impl TileRecord {
                 render.probes.len()
             ));
         }
-        for &(px, py) in probes {
-            let inside = px >= tile.x
-                && px < tile.x + tile.width
-                && py >= tile.y
-                && py < tile.y + tile.height;
-            if !inside {
-                return Err(format!("probe pixel ({px}, {py}) is outside the tile"));
-            }
+        if let Some((px, py)) = probes.iter().find(|&&(px, py)| !tile.contains(px, py)) {
+            return Err(format!("probe pixel ({px}, {py}) is outside the tile"));
         }
         Ok(Self {
             tile,
@@ -125,7 +119,7 @@ impl TileRecord {
             ] {
                 out.extend_from_slice(&value.to_le_bytes());
             }
-            for value in record_floats(record) {
+            for value in record.floats() {
                 out.extend_from_slice(&value.to_bits().to_le_bytes());
             }
         }
@@ -135,7 +129,7 @@ impl TileRecord {
     fn decode_payload(tile: Tile, payload: &[u8]) -> Result<Self, String> {
         let mut reader = Reader::new(payload);
         let rgba = reader
-            .take(pixel_count(tile) * 4)?
+            .take(tile.pixel_count() * 4)?
             .as_chunks::<4>()
             .0
             .to_vec();
@@ -152,51 +146,15 @@ impl TileRecord {
                 .ok_or_else(|| format!("unknown termination class code {code}"))?;
             let steps = reader.u32()?;
             let rhs_evaluations = reader.u32()?;
-            let mut f = [0.0; 15];
+            let mut f = [0.0; PixelRecord::FLOAT_COUNT];
             for value in &mut f {
                 *value = reader.f64()?;
             }
-            let record = PixelRecord {
-                class,
-                steps,
-                rhs_evaluations,
-                exit_direction: [f[0], f[1], f[2]],
-                travel_time: f[3],
-                frequency_ratio: f[4],
-                max_null_drift: f[5],
-                min_radius: f[6],
-                final_position: [f[7], f[8], f[9], f[10]],
-                final_momentum: [f[11], f[12], f[13], f[14]],
-            };
+            let record = PixelRecord::from_floats(class, steps, rhs_evaluations, f);
             probes.push(((px, py), record));
         }
         Ok(Self { tile, rgba, probes })
     }
-}
-
-/// The fifteen floats of a record, in checkpoint order.
-fn record_floats(r: &PixelRecord) -> [f64; 15] {
-    [
-        r.exit_direction[0],
-        r.exit_direction[1],
-        r.exit_direction[2],
-        r.travel_time,
-        r.frequency_ratio,
-        r.max_null_drift,
-        r.min_radius,
-        r.final_position[0],
-        r.final_position[1],
-        r.final_position[2],
-        r.final_position[3],
-        r.final_momentum[0],
-        r.final_momentum[1],
-        r.final_momentum[2],
-        r.final_momentum[3],
-    ]
-}
-
-fn pixel_count(tile: Tile) -> usize {
-    tile.width as usize * tile.height as usize
 }
 
 /// Identifies the PNG a render writes: its directory resolved (symbolic
@@ -205,10 +163,7 @@ fn pixel_count(tile: Tile) -> usize {
 /// gets two ids, so its renders do not resume across spellings, but never
 /// share a subdirectory with another PNG's.
 pub fn output_id(png: &Path) -> [u8; 32] {
-    let dir = match png.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
+    let dir = files::parent_dir(png);
     let dir = fs::canonicalize(dir)
         .or_else(|_| std::path::absolute(dir))
         .unwrap_or_else(|_| dir.to_owned());
@@ -270,6 +225,11 @@ impl CheckpointStore {
     /// The checkpoint directory (the parent of this render's subdirectory).
     pub fn base(&self) -> &Path {
         &self.base
+    }
+
+    /// The scene revision id this render's tiles are written for.
+    pub fn revision(&self) -> &[u8; 32] {
+        &self.revision
     }
 
     /// This render's subdirectory, holding its tiles.
@@ -341,7 +301,7 @@ impl CheckpointStore {
     /// `Err(reason)` if there is one that cannot be reused (corrupt,
     /// truncated, another revision or settings, another probe set).
     pub fn load(&self, tile: Tile, probes: &[(u32, u32)]) -> Result<Option<TileRecord>, String> {
-        let size = HEADER_LEN + pixel_count(tile) * 4 + 4 + probes.len() * PROBE_LEN;
+        let size = HEADER_LEN + tile.pixel_count() * 4 + 4 + probes.len() * PROBE_LEN;
         let bytes = match read_tile_file(&self.path_of(tile), size as u64) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -410,17 +370,15 @@ impl CheckpointStore {
         if owned {
             renders.extend(self.others(true)?);
         }
-        let mut first_error = None;
-        for dir in &renders {
-            if let Err(err) = clear_render_dir(dir) {
-                first_error.get_or_insert(err);
-            }
+        // `fold` visits every entry and keeps the first error.
+        renders
+            .iter()
+            .map(|dir| clear_render_dir(dir))
+            .fold(Ok(()), Result::and)?;
+        if owned || self.created_base {
+            remove_dir_if_empty(&self.base)?;
         }
-        match first_error {
-            Some(err) => Err(err),
-            None if owned || self.created_base => remove_dir_if_empty(&self.base),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -449,23 +407,16 @@ fn namespace_output(name: &str) -> Option<&str> {
 /// Deletes the tile and temporary files of one render subdirectory, then the
 /// subdirectory if that left it empty.
 fn clear_render_dir(dir: &Path) -> io::Result<()> {
-    let mut first_error = None;
-    for entry in fs::read_dir(dir)? {
-        let removed = entry.and_then(|entry| {
+    fs::read_dir(dir)?
+        .map(|entry| -> io::Result<()> {
+            let entry = entry?;
             if is_checkpoint_file(&entry.file_name().to_string_lossy()) {
-                fs::remove_file(entry.path())
-            } else {
-                Ok(())
+                fs::remove_file(entry.path())?;
             }
-        });
-        if let Err(err) = removed {
-            first_error.get_or_insert(err);
-        }
-    }
-    match first_error {
-        Some(err) => Err(err),
-        None => remove_dir_if_empty(dir),
-    }
+            Ok(())
+        })
+        .fold(Ok(()), Result::and)?;
+    remove_dir_if_empty(dir)
 }
 
 fn remove_dir_if_empty(dir: &Path) -> io::Result<()> {
@@ -512,9 +463,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 fn prepare_dir(dir: &Path) -> io::Result<bool> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
-    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
+    fs::create_dir_all(files::parent_dir(dir))?;
     match fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => return Ok(true),
         Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
@@ -621,12 +570,7 @@ fn is_checkpoint_file(name: &str) -> bool {
             height,
         }) == name
     }
-    if tile(name) {
-        return true;
-    }
-    name.strip_prefix('.')
-        .and_then(|rest| rest.split_once(".tmp-"))
-        .is_some_and(|(target, _)| tile(target) && files::is_temp_file_of(name, target))
+    tile(name) || files::temp_target(name).is_some_and(tile)
 }
 
 /// Bounds-checked little-endian reads.
@@ -674,7 +618,7 @@ mod tests {
     use crate::test_support::{TempDir, record_for};
 
     fn sample(tile: Tile, probes: &[(u32, u32)]) -> TileRecord {
-        let rgba = (0..pixel_count(tile))
+        let rgba = (0..tile.pixel_count())
             .map(|i| [i as u8, (i >> 8) as u8, tile.x as u8, 255])
             .collect();
         TileRecord {
@@ -799,7 +743,7 @@ mod tests {
         store.save(&sample(TILE, PROBES)).unwrap();
         let path = store.path_of(TILE);
         let good = fs::read(&path).unwrap();
-        let count_at = HEADER_LEN + pixel_count(TILE) * 4;
+        let count_at = HEADER_LEN + TILE.pixel_count() * 4;
         let with_checksum = |mut bytes: Vec<u8>| {
             let sum = *blake3::hash(&bytes[HEADER_LEN..]).as_bytes();
             bytes[HEADER_LEN - 32..HEADER_LEN].copy_from_slice(&sum);
@@ -850,7 +794,7 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         let mut huge = fs::read(&target).unwrap();
-        huge.resize(HEADER_LEN + pixel_count(TILE) * (4 + PROBE_LEN) + 5, 0);
+        huge.resize(HEADER_LEN + TILE.pixel_count() * (4 + PROBE_LEN) + 5, 0);
         fs::write(&path, &huge).unwrap();
         let err = store.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("more than a checkpoint"), "{err}");
