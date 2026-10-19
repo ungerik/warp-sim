@@ -252,7 +252,7 @@ impl CheckpointStore {
     /// `Err(reason)` if there is one that cannot be reused (corrupt,
     /// truncated, another revision or settings, another probe set).
     pub fn load(&self, tile: Tile, probes: &[(u32, u32)]) -> Result<Option<TileRecord>, String> {
-        let bytes = match fs::read(self.path_of(tile)) {
+        let bytes = match read_tile_file(&self.path_of(tile), tile) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.to_string()),
@@ -308,15 +308,25 @@ impl CheckpointStore {
 
     /// Deletes this program's files from the checkpoint directory (tiles and
     /// stray temporary files), then the directory itself if that left it
-    /// empty. Unrelated files are never touched.
+    /// empty. Unrelated files are never touched. An entry that cannot be
+    /// deleted does not stop the others; the first error is returned and the
+    /// directory kept.
     pub fn remove(&self) -> io::Result<()> {
+        let mut first_error = None;
         for entry in fs::read_dir(&self.dir)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if is_checkpoint_file(&name) {
-                fs::remove_file(entry.path())?;
+            let removed = entry.and_then(|entry| {
+                if is_checkpoint_file(&entry.file_name().to_string_lossy()) {
+                    fs::remove_file(entry.path())
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(err) = removed {
+                first_error.get_or_insert(err);
             }
+        }
+        if let Some(err) = first_error {
+            return Err(err);
         }
         match fs::remove_dir(&self.dir) {
             Ok(()) => Ok(()),
@@ -329,40 +339,58 @@ impl CheckpointStore {
 
 /// Creates the checkpoint directory private to the current user, or checks
 /// that an existing one is safe to read tiles from and write them to: owned
-/// by the current user and not writable by everyone. Another user could
+/// by the current user and writable by nobody else. Another user could
 /// otherwise plant tiles or links in it (for example a default `out.png.tiles`
-/// pre-created in a shared directory).
+/// pre-created in a shared directory). A directory this call creates is
+/// private by construction (mkdir cannot succeed on an existing entry), so
+/// only one that already exists is checked: after the creation attempt and
+/// on the directory entry itself, so neither a directory swapped in meanwhile
+/// nor a symbolic link gets past it.
 #[cfg(unix)]
 fn prepare_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
-    match fs::metadata(dir) {
-        Ok(meta) => {
-            // SAFETY: geteuid has no preconditions and cannot fail.
-            let euid = unsafe { libc::geteuid() };
-            if !meta.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("{} exists and is not a directory", dir.display()),
-                ));
-            }
-            if meta.uid() != euid || meta.mode() & 0o002 != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!(
-                        "{} is owned by another user or writable by everyone; choose another --checkpoint-dir",
-                        dir.display()
-                    ),
-                ));
-            }
-            Ok(())
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir),
-        Err(err) => Err(err),
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
     }
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return Ok(()),
+        Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+        Err(_) => {}
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    let refuse = |kind: io::ErrorKind, why: &str| {
+        Err(io::Error::new(kind, format!("{} {why}", dir.display())))
+    };
+    if meta.file_type().is_symlink() {
+        return refuse(
+            io::ErrorKind::AlreadyExists,
+            "is a symbolic link; pass the directory it points to",
+        );
+    }
+    if !meta.is_dir() {
+        return refuse(
+            io::ErrorKind::AlreadyExists,
+            "exists and is not a directory",
+        );
+    }
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    if meta.uid() != euid {
+        return refuse(
+            io::ErrorKind::PermissionDenied,
+            "is owned by another user; choose a --checkpoint-dir of your own",
+        );
+    }
+    if meta.mode() & 0o022 != 0 {
+        let fix = format!(
+            "is writable by other users, who could plant tiles in it; its tiles are kept: \
+             run `chmod 700 {}` and render again to resume from them",
+            dir.display()
+        );
+        return refuse(io::ErrorKind::PermissionDenied, &fix);
+    }
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -370,31 +398,61 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+/// Reads a tile checkpoint file without following a symbolic link or blocking
+/// on a FIFO, and only if it is a regular file no larger than any checkpoint
+/// of `tile` can be (every pixel a probe), so a planted link to `/dev/zero`
+/// or a huge file cannot exhaust memory.
+fn read_tile_file(path: &Path, tile: Tile) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    let largest = (HEADER_LEN + pixel_count(tile) * (4 + PROBE_LEN) + 4) as u64;
+    if !meta.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    if meta.len() > largest {
+        return Err(io::Error::other(format!(
+            "{} bytes, more than a checkpoint of this tile can hold",
+            meta.len()
+        )));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(largest + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// A tile file name exactly as [`CheckpointStore::file_name`] writes it,
 /// `tile-x<u32>-y<u32>-w<u32>-h<u32>.bin` for any tile grid, or a temporary
 /// file of one. A user file that merely looks similar (`tile-notes.bin`) is
 /// not ours and is never deleted.
 fn is_checkpoint_file(name: &str) -> bool {
+    /// Parses the four numbers and writes the name back: equal only for a
+    /// name `file_name` produces (no sign, no leading zeros, right letters).
     fn tile(name: &str) -> bool {
-        let Some(fields) = name
+        let numbers: Vec<u32> = name
             .strip_prefix("tile-")
             .and_then(|n| n.strip_suffix(".bin"))
-        else {
+            .into_iter()
+            .flat_map(|fields| fields.split('-'))
+            .filter_map(|part| part.get(1..)?.parse().ok())
+            .collect();
+        let [x, y, width, height] = numbers[..] else {
             return false;
         };
-        let parts: Vec<&str> = fields.split('-').collect();
-        parts.len() == 4
-            && parts
-                .iter()
-                .zip(["x", "y", "w", "h"])
-                .all(|(part, prefix)| {
-                    part.strip_prefix(prefix).is_some_and(|digits| {
-                        !digits.is_empty()
-                            && digits.bytes().all(|b| b.is_ascii_digit())
-                            && digits.parse::<u32>().is_ok()
-                            && (digits == "0" || !digits.starts_with('0'))
-                    })
-                })
+        CheckpointStore::file_name(Tile {
+            x,
+            y,
+            width,
+            height,
+        }) == name
     }
     if tile(name) {
         return true;
@@ -444,25 +502,9 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::test_support::TempDir;
-
-    pub(crate) fn record_for(px: u32, py: u32) -> PixelRecord {
-        let f = f64::from(px) + f64::from(py) / 1000.0;
-        PixelRecord {
-            class: TerminationClass::ALL[(px + py) as usize % TerminationClass::ALL.len()],
-            steps: px * 7 + py,
-            rhs_evaluations: px * 13 + py,
-            exit_direction: [f, -f, 1.0 / (f + 1.0)],
-            travel_time: f * 1e3 + 0.1,
-            frequency_ratio: 1.0 + f * 1e-9,
-            max_null_drift: f * 1e-14,
-            min_radius: 3.0 + f,
-            final_position: [-f, f, 2.0 * f, 1e4],
-            final_momentum: [-1.0, f.sin(), f.cos(), -0.0],
-        }
-    }
+    use crate::test_support::{TempDir, record_for};
 
     fn sample(tile: Tile, probes: &[(u32, u32)]) -> TileRecord {
         let rgba = (0..pixel_count(tile))
@@ -572,6 +614,84 @@ pub(crate) mod tests {
         );
     }
 
+    /// A payload that passes the checksum but does not decode (an unknown
+    /// termination class, a probe count that does not fit) is rejected with
+    /// its reason, never a panic.
+    #[test]
+    fn malformed_payload_behind_a_valid_checksum_is_rejected() {
+        let dir = TempDir::new("ckpt-malformed");
+        let store = store(&dir);
+        store.save(&sample(TILE, PROBES)).unwrap();
+        let path = store.path_of(TILE);
+        let good = fs::read(&path).unwrap();
+        let count_at = HEADER_LEN + pixel_count(TILE) * 4;
+        let with_checksum = |mut bytes: Vec<u8>| {
+            let sum = *blake3::hash(&bytes[HEADER_LEN..]).as_bytes();
+            bytes[HEADER_LEN - 32..HEADER_LEN].copy_from_slice(&sum);
+            bytes
+        };
+
+        let mut bad_class = good.clone();
+        bad_class[count_at + 4 + 8] = 99;
+        fs::write(&path, with_checksum(bad_class)).unwrap();
+        let err = store.load(TILE, PROBES).unwrap_err();
+        assert!(err.contains("unknown termination class code 99"), "{err}");
+
+        let mut bad_count = good;
+        bad_count[count_at] = 3;
+        fs::write(&path, with_checksum(bad_count)).unwrap();
+        let err = store.load(TILE, PROBES).unwrap_err();
+        assert!(err.contains("3 probe records do not fit"), "{err}");
+    }
+
+    /// A tile file that is a symbolic link, a FIFO or larger than any
+    /// checkpoint of its tile is refused without reading it.
+    #[cfg(unix)]
+    #[test]
+    fn tile_files_are_read_only_when_regular_and_small() {
+        let dir = TempDir::new("ckpt-special");
+        let store = store(&dir);
+        store.save(&sample(TILE, PROBES)).unwrap();
+        let path = store.path_of(TILE);
+        let target = dir.path().join("elsewhere.bin");
+        fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(store.load(TILE, PROBES).is_err(), "followed a symlink");
+
+        fs::remove_file(&path).unwrap();
+        let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid NUL-terminated path; mkfifo has no other preconditions.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let err = store.load(TILE, PROBES).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+
+        fs::remove_file(&path).unwrap();
+        let mut huge = fs::read(&target).unwrap();
+        huge.resize(HEADER_LEN + pixel_count(TILE) * (4 + PROBE_LEN) + 5, 0);
+        fs::write(&path, &huge).unwrap();
+        let err = store.load(TILE, PROBES).unwrap_err();
+        assert!(err.contains("more than a checkpoint"), "{err}");
+    }
+
+    /// Cleanup does not stop at an entry it cannot delete: every other own
+    /// tile goes, the error is reported and the directory stays.
+    #[test]
+    fn remove_continues_past_an_undeletable_entry() {
+        let dir = TempDir::new("ckpt-undeletable");
+        let store = store(&dir);
+        // remove_file fails on a directory.
+        fs::create_dir(store.path_of(Tile { x: 0, ..TILE })).unwrap();
+        for x in [8, 16, 24, 32, 40] {
+            store.save(&sample(Tile { x, ..TILE }, &[])).unwrap();
+        }
+        assert!(store.remove().is_err());
+        let left: Vec<_> = fs::read_dir(store.dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [std::ffi::OsString::from("tile-x0-y16-w8-h4.bin")]);
+    }
+
     #[test]
     fn remove_deletes_own_files_only() {
         let dir = TempDir::new("ckpt-remove");
@@ -610,17 +730,35 @@ pub(crate) mod tests {
         assert_eq!(mode & 0o777, 0o700, "mode {mode:o}");
         CheckpointStore::open(&fresh, [1; 32], [2; 32]).expect("own private directory reopens");
 
+        // Writable by the group or by everyone: refused, with the fix that
+        // keeps the tiles; after it the directory opens.
         let shared = dir.path().join("shared");
         fs::create_dir(&shared).unwrap();
-        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
-        match CheckpointStore::open(&shared, [1; 32], [2; 32]) {
-            Err(err) => assert_eq!(err.kind(), io::ErrorKind::PermissionDenied),
-            Ok(_) => panic!("a world-writable directory was accepted"),
+        for mode in [0o777, 0o775, 0o770, 0o720] {
+            fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).unwrap();
+            match CheckpointStore::open(&shared, [1; 32], [2; 32]) {
+                Err(err) => {
+                    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+                    assert!(err.to_string().contains("chmod 700"), "{err}");
+                }
+                Ok(_) => panic!("mode {mode:o} was accepted"),
+            }
         }
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
+        CheckpointStore::open(&shared, [1; 32], [2; 32]).expect("0755 is not writable by others");
 
         let file = dir.path().join("plain-file");
         fs::write(&file, b"x").unwrap();
         assert!(CheckpointStore::open(&file, [1; 32], [2; 32]).is_err());
+
+        // A symbolic link is refused even when it points to a private
+        // directory of the current user: it could be re-pointed later.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&fresh, &link).unwrap();
+        match CheckpointStore::open(&link, [1; 32], [2; 32]) {
+            Err(err) => assert!(err.to_string().contains("symbolic link"), "{err}"),
+            Ok(_) => panic!("a symlinked checkpoint directory was accepted"),
+        }
     }
 
     /// Cleanup deletes every tile file this program writes, whether current,

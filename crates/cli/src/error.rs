@@ -13,20 +13,31 @@ pub const EXIT_INVALID_SCENE: u8 = 2;
 pub const EXIT_USAGE: u8 = 64;
 
 /// Why a command failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum CliError {
     /// The scene file was rejected; every issue carries its path.
+    #[error("warp-sim: invalid scene {}:{}", .file.display(), issue_lines(.issues))]
     InvalidScene {
         file: PathBuf,
         issues: Vec<scene::Issue>,
     },
     /// A bad combination of arguments or test-hook value found after
     /// parsing (clap reports the rest itself).
+    #[error("warp-sim: {0}")]
     Usage(String),
     /// I/O or another runtime failure.
+    #[error("warp-sim: {0}")]
     Runtime(String),
     /// `WARP_SIM_TEST_ABORT_AFTER_TILES` stopped the render (simulated kill).
+    #[error(
+        "warp-sim: aborted after {checkpointed} checkpointed tiles (WARP_SIM_TEST_ABORT_AFTER_TILES)"
+    )]
     Aborted { checkpointed: usize },
+}
+
+/// One indented line per issue.
+fn issue_lines(issues: &[scene::Issue]) -> String {
+    issues.iter().map(|issue| format!("\n  {issue}")).collect()
 }
 
 impl CliError {
@@ -42,27 +53,6 @@ impl CliError {
         }
     }
 }
-
-impl fmt::Display for CliError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidScene { file, issues } => {
-                write!(f, "warp-sim: invalid scene {}:", file.display())?;
-                for issue in issues {
-                    write!(f, "\n  {issue}")?;
-                }
-                Ok(())
-            }
-            Self::Usage(message) | Self::Runtime(message) => write!(f, "warp-sim: {message}"),
-            Self::Aborted { checkpointed } => write!(
-                f,
-                "warp-sim: aborted after {checkpointed} checkpointed tiles (WARP_SIM_TEST_ABORT_AFTER_TILES)"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for CliError {}
 
 #[cfg(test)]
 mod tests {

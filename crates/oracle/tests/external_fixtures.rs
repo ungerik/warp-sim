@@ -1,7 +1,7 @@
 //! The oracle against the committed external referee fixtures: the Gyoto
 //! probe-ray fixture (D2, D16) and Bruneton's deflection tables.
 
-use geodesic::{Limits, TerminationClass, Tolerances};
+use geodesic::{Limits, TerminationClass};
 use metric::{Analytic, AnalyticProvider, TracingDirection};
 use oracle::probe::{self, Leg};
 use oracle::{Settings, referee};
@@ -19,17 +19,9 @@ fn provider() -> AnalyticProvider {
 }
 
 fn limits(r_sky: f64) -> Limits {
-    let s = Settings::default();
     Limits {
-        tolerances: Tolerances {
-            rtol: s.rtol,
-            atol: s.atol,
-        },
         r_sky,
-        capture_delta: s.capture_delta,
-        max_steps: s.max_steps,
-        null_tolerance: s.null_tolerance,
-        t_end: None,
+        ..Settings::default().limits()
     }
 }
 

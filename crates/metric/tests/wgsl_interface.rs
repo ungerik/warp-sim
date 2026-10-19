@@ -127,6 +127,7 @@ fn scene_params_pack_the_backward_chart() {
         std::array::from_fn(|i| i as u8),
     );
     assert_eq!(p.ks_sign, -1.0);
+    assert_eq!((p.r_sky, p.capture_delta), (1e4, 0.01));
     assert_eq!(p.entity_count, 1);
     assert_eq!(p.entities[0].kind, metric::wgsl::ENTITY_SCHWARZSCHILD);
     assert_eq!(p.entities[0].p0[0], 2.5);
@@ -144,4 +145,44 @@ fn scene_params_pack_the_backward_chart() {
     );
     assert_eq!((flat.entity_count, flat.ks_sign), (0, 1.0));
     assert_eq!(bytemuck::bytes_of(&flat).len(), 544);
+}
+
+/// The largest sky the scene validator and the oracle accept
+/// (`scene::MAX_SKY_RADIUS`, 1e16; the metric crate does not depend on
+/// either) packs to a finite f32 whose square stays finite, so the WGSL
+/// `length(x)` of a point on the sky sphere does not overflow.
+#[test]
+fn largest_accepted_sky_packs_to_a_finite_f32() {
+    let p = SceneParams::new(
+        &Analytic::Schwarzschild { mass: 1.0 },
+        TracingDirection::BackwardNull,
+        1e16,
+        0.01,
+        [0; 32],
+    );
+    assert!(p.r_sky.is_finite() && (p.r_sky * p.r_sky).is_finite());
+}
+
+/// The entity kind codes and the entity capacity are spelled out on both
+/// sides; renumbering one side would make the GPU see flat space.
+#[test]
+fn entity_constants_match_rust() {
+    let m = module();
+    let value = |name: &str| {
+        let (_, constant) = m
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("const {name} not found"));
+        match m.global_expressions[constant.init] {
+            naga::Expression::Literal(naga::Literal::U32(v)) => v,
+            ref other => panic!("const {name} is not a u32 literal: {other:?}"),
+        }
+    };
+    assert_eq!(value("ENTITY_NONE"), metric::wgsl::ENTITY_NONE);
+    assert_eq!(
+        value("ENTITY_SCHWARZSCHILD"),
+        metric::wgsl::ENTITY_SCHWARZSCHILD
+    );
+    assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 }

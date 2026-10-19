@@ -26,9 +26,10 @@ impl Issue {
 }
 
 impl fmt::Display for Issue {
-    /// `path: message`, with control characters (which a scene file can
-    /// carry in ids and keys) escaped so they never reach a terminal or the
-    /// editor raw.
+    /// `path: message`, with control characters and the invisible
+    /// characters that reorder or break lines (which a scene file can carry
+    /// in ids and keys) escaped so they never reach a terminal or the editor
+    /// raw.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_escaped(f, &self.path)?;
         f.write_str(": ")?;
@@ -37,8 +38,21 @@ impl fmt::Display for Issue {
 }
 
 fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    // Bidirectional marks, embeddings, overrides and isolates (the
+    // "Trojan Source" characters) and the Unicode line and paragraph
+    // separators, besides the C0/C1 control characters.
+    let invisible = |c: char| {
+        matches!(
+            c,
+            '\u{061C}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+        )
+    };
     for c in text.chars() {
-        if c.is_control() {
+        if c.is_control() || invisible(c) {
             write!(f, "{}", c.escape_default())?;
         } else {
             write!(f, "{c}")?;

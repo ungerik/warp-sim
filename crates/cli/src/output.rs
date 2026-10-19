@@ -97,7 +97,7 @@ pub fn probe_dump_bytes(header: &DumpHeader<'_>, probes: &[(u32, u32, PixelRecor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checkpoint::tests::record_for;
+    use crate::test_support::record_for;
 
     fn revision() -> RevisionId {
         RevisionId([0xab; 32])

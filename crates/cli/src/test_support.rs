@@ -4,6 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use geodesic::TerminationClass;
+use oracle::{PixelRecord, Tile, TileOutput};
+
+use crate::pipeline::TileSource;
+
 /// A fresh directory under the system temp dir, removed on drop.
 pub struct TempDir(PathBuf);
 
@@ -28,5 +33,64 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A distinct, deterministic record for pixel (px, py), covering every
+/// termination class and a −0.0.
+pub fn record_for(px: u32, py: u32) -> PixelRecord {
+    let f = f64::from(px) + f64::from(py) / 1000.0;
+    PixelRecord {
+        class: TerminationClass::ALL[(px + py) as usize % TerminationClass::ALL.len()],
+        steps: px * 7 + py,
+        rhs_evaluations: px * 13 + py,
+        exit_direction: [f, -f, 1.0 / (f + 1.0)],
+        travel_time: f * 1e3 + 0.1,
+        frequency_ratio: 1.0 + f * 1e-9,
+        max_null_drift: f * 1e-14,
+        min_radius: 3.0 + f,
+        final_position: [-f, f, 2.0 * f, 1e4],
+        final_momentum: [-1.0, f.sin(), f.cos(), -0.0],
+    }
+}
+
+/// Deterministic fake oracle: colour and record are functions of the
+/// pixel coordinates. Counts the tiles it renders.
+pub struct FakeSource {
+    pub revision: [u8; 32],
+    pub rendered: AtomicUsize,
+}
+
+impl FakeSource {
+    pub fn new(revision: [u8; 32]) -> Self {
+        Self {
+            revision,
+            rendered: AtomicUsize::new(0),
+        }
+    }
+}
+
+/// The colour [`FakeSource`] gives pixel (px, py).
+pub fn colour(px: u32, py: u32) -> [u8; 4] {
+    [px as u8, py as u8, (px * 3 + py * 5) as u8, 255]
+}
+
+impl TileSource for FakeSource {
+    fn render_tile(&self, tile: Tile) -> TileOutput {
+        self.rendered.fetch_add(1, Ordering::SeqCst);
+        let mut rgba = Vec::new();
+        let mut pixels = Vec::new();
+        for py in tile.y..tile.y + tile.height {
+            for px in tile.x..tile.x + tile.width {
+                rgba.push(colour(px, py));
+                pixels.push(record_for(px, py));
+            }
+        }
+        TileOutput {
+            tile,
+            revision: self.revision,
+            rgba,
+            pixels,
+        }
     }
 }

@@ -118,6 +118,7 @@ fn usage_errors_exit_64() {
         &["validate"],
         &["render"],
         &["render", "s.json", "--tile-size", "0"],
+        &["render", "s.json", "--tile-size", "7"],
         &["render", "s.json", "--threads", "zero"],
         &["render", "s.json", "--bogus"],
     ];

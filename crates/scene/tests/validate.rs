@@ -185,11 +185,12 @@ fn sky_must_lie_outside_the_horizon() {
         v["sky"]["r_sky"] = json!(0.0);
     });
     assert_has_issue(&flat, "sky.r_sky", "must be in (0, ");
-    // Radii overflow near 1.3e154, so the sky sphere is capped far below.
+    // The f32 GPU integrator overflows radii near 1.8e19, so the sky sphere
+    // is capped far below.
     let huge = with(|v| {
-        v["sky"]["r_sky"] = json!(1e200);
+        v["sky"]["r_sky"] = json!(1e20);
     });
-    assert_has_issue(&huge, "sky.r_sky", "must be in (0, 1e100]");
+    assert_has_issue(&huge, "sky.r_sky", "must be in (0, 1e16]");
 }
 
 #[test]
@@ -325,27 +326,41 @@ fn scene_error_text_is_one_issue_per_line() {
     assert!(lines[1].starts_with("camera.width: "), "{text}");
 }
 
-/// Control characters a scene file carries in ids or keys are escaped in the
-/// error text, so they never reach a terminal or the editor raw.
+/// Control characters and the invisible characters that reorder or break
+/// lines, carried in ids or keys, are escaped in the error text, so they
+/// never reach a terminal or the editor raw.
 #[test]
 fn error_text_escapes_control_characters() {
     let json = with(|v| {
         v["entities"][0]["id"] = json!("a\u{7}\u{8}\u{1b}[2Jb");
         v["entities"][0]["mass"] = json!(-1.0);
         v["bogus\u{8}key"] = json!(1);
+        v["rtl\u{202E}\u{2066}\u{200F}\u{2028}key"] = json!(1);
     });
     let text = scene::revision_id(&json).unwrap_err().to_string();
-    assert!(
-        !text.chars().any(|c| c.is_control() && c != '\n'),
-        "raw control characters in {text:?}"
-    );
+    let raw = |c: char| {
+        (c.is_control() && c != '\n')
+            || matches!(c, '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    assert!(!text.chars().any(raw), "raw characters in {text:?}");
     assert!(text.contains("a\\u{7}\\u{8}\\u{1b}[2Jb"), "{text}");
+    assert!(
+        text.contains("rtl\\u{202e}\\u{2066}\\u{200f}\\u{2028}key"),
+        "{text}"
+    );
 }
 
 /// The entity list is capped before any per-entity work.
 #[test]
 fn entity_count_is_capped() {
-    let many: Vec<_> = (0..=scene::MAX_ENTITIES)
+    // Exactly the cap is accepted: only the black-hole count rule fires.
+    let at_cap: Vec<_> = (0..scene::MAX_SCENE_ENTITIES)
+        .map(|i| json!({"kind": "black_hole", "id": format!("e{i}"), "mass": 1.0, "spin": 0.0, "position": [0.0, 0.0, 0.0]}))
+        .collect();
+    let found = issues(&with(|v| v["entities"] = json!(at_cap)));
+    assert!(!found.iter().any(|i| i.path == "entities"), "{found:#?}");
+
+    let many: Vec<_> = (0..=scene::MAX_SCENE_ENTITIES)
         .map(|i| json!({"kind": "black_hole", "id": format!("e{i}"), "mass": 1.0, "spin": 0.0, "position": [0.0, 0.0, 0.0]}))
         .collect();
     let json = with(|v| v["entities"] = json!(many));
@@ -354,8 +369,8 @@ fn entity_count_is_capped() {
         "entities",
         &format!(
             "at most {} entities, got {}",
-            scene::MAX_ENTITIES,
-            scene::MAX_ENTITIES + 1
+            scene::MAX_SCENE_ENTITIES,
+            scene::MAX_SCENE_ENTITIES + 1
         ),
     );
 }

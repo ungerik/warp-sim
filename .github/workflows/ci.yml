@@ -24,21 +24,21 @@ jobs:
       # Third-party actions are pinned to commit SHAs (tag in the comment).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: cargo check
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --locked
       - name: cargo fmt
         run: cargo fmt --all --check
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: wasm32 build of the web crate
-        run: cargo build --target wasm32-unknown-unknown -p web
+        run: cargo build --target wasm32-unknown-unknown -p web --locked
       - name: Install wasm-bindgen-cli (must match the wasm-bindgen crate)
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
           tool: wasm-bindgen-cli@0.2.129
       - name: Rust/WASM revision-id parity (Node)
-        run: cargo test --target wasm32-unknown-unknown -p web
+        run: cargo test --target wasm32-unknown-unknown -p web --locked
 
   referee:
     name: SymPy referee
@@ -50,8 +50,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      # requirements.txt is the hashed lock compiled from requirements.in.
       - name: Install referee requirements
-        run: pip install -r referee/requirements.txt
+        run: pip install --require-hashes -r referee/requirements.txt
       - name: Catalogue of Spacetimes transcription
         run: python referee/catalogue/check_catalogue.py
       - name: Metric fixtures are current

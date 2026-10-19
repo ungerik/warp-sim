@@ -205,7 +205,7 @@ fn renders_are_deterministic_and_match_the_golden_probe_dump() {
         .arg(&scene)
         .arg("-o")
         .arg(second.path().join("still.png"))
-        .args(["--oracle-only", "--threads", "1", "--tile-size", "5"]);
+        .args(["--oracle-only", "--threads", "1", "--tile-size", "13"]);
     assert_exit(&run(&mut other_tiling), 0);
     let (png_a, dump_a) = outputs(first.path());
     let (png_b, dump_b) = outputs(second.path());
@@ -234,34 +234,81 @@ fn default_output_paths() {
 }
 
 /// No output may overwrite the input scene or another output, however the
-/// path is spelled: each collision is a usage error (exit 64) that writes
-/// nothing and leaves the scene intact.
+/// path is spelled, and whether or not its directory exists yet: each
+/// collision is a usage error (exit 64) that writes nothing and leaves the
+/// scene intact.
 #[test]
 fn outputs_never_overwrite_the_scene_or_each_other() {
     let dir = TempDir::new("render-collisions");
     let scene = scene_with(dir.path(), "scene.json", |_| {});
     let original = fs::read(&scene).unwrap();
-    let respelled = dir.path().join(".").join("scene.json");
-    let cases: [(&str, Vec<std::ffi::OsString>); 4] = [
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    let at = |rel: &str| std::ffi::OsString::from(dir.path().join(rel));
+    let mut cases: Vec<(&str, Vec<std::ffi::OsString>)> = vec![
         ("-o scene", vec!["-o".into(), scene.clone().into()]),
-        ("-o ./scene", vec!["-o".into(), respelled.clone().into()]),
+        ("-o ./scene", vec!["-o".into(), at("./scene.json")]),
+        (
+            "-o sub/../scene",
+            vec!["-o".into(), at("sub/../scene.json")],
+        ),
+        (
+            "-o through a directory still to be created",
+            vec!["-o".into(), at("new/deeper/../../scene.json")],
+        ),
+        // Relative to the working directory, against the absolute scene path.
+        ("-o relative scene", vec!["-o".into(), "scene.json".into()]),
         (
             "--probes scene",
             vec!["--probes".into(), scene.clone().into()],
         ),
         (
+            "--checkpoint-dir scene",
+            vec!["--checkpoint-dir".into(), scene.clone().into()],
+        ),
+        (
             "--probes equal to -o",
             vec![
                 "-o".into(),
-                dir.path().join("out.png").into(),
+                at("out.png"),
                 "--probes".into(),
-                dir.path().join(".").join("out.png").into(),
+                at("./out.png"),
+            ],
+        ),
+        (
+            "--probes equal to -o in a new directory",
+            vec![
+                "-o".into(),
+                at("nd/a.png"),
+                "--probes".into(),
+                at("nd/../nd/a.png"),
+            ],
+        ),
+        (
+            "--probes equal to -o up to case",
+            vec!["-o".into(), at("ci.png"), "--probes".into(), at("CI.PNG")],
+        ),
+        (
+            "--checkpoint-dir equal to -o",
+            vec![
+                "-o".into(),
+                at("out.png"),
+                "--checkpoint-dir".into(),
+                at("sub/../out.png"),
             ],
         ),
     ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("link")).unwrap();
+        cases.push((
+            "-o through a symlink",
+            vec!["-o".into(), at("link/scene.json")],
+        ));
+    }
     for (label, extra) in cases {
         let mut command = warp_sim();
         command
+            .current_dir(dir.path())
             .arg("render")
             .arg(&scene)
             .args(&extra)
@@ -278,9 +325,49 @@ fn outputs_never_overwrite_the_scene_or_each_other() {
             original,
             "{label}: scene changed"
         );
+        for written in ["out.png", "nd", "ci.png", "new"] {
+            assert!(
+                !dir.path().join(written).exists(),
+                "{label}: wrote {written}"
+            );
+        }
+    }
+}
+
+/// An output path that can only be a directory is refused before rendering,
+/// instead of failing after the last tile and leaving a hidden `.tiles`
+/// checkpoint directory behind.
+#[test]
+fn directory_outputs_are_refused_before_rendering() {
+    let dir = TempDir::new("render-directory-outputs");
+    let scene = scene_with(dir.path(), "scene.json", |_| {});
+    fs::create_dir(dir.path().join("renders")).unwrap();
+    let cases: [(&str, &[&str]); 5] = [
+        ("-o existing directory", &["-o", "renders"]),
+        ("-o trailing separator", &["-o", "renders/"]),
+        ("-o new directory", &["-o", "fresh/"]),
+        ("-o .", &["-o", "."]),
+        ("--probes existing directory", &["--probes", "renders"]),
+    ];
+    for (label, extra) in cases {
+        let output = run(warp_sim()
+            .current_dir(dir.path())
+            .arg("render")
+            .arg(&scene)
+            .args(extra)
+            .arg("--oracle-only"));
+        assert_exit(&output, 64);
         assert!(
-            !dir.path().join("out.png").exists(),
-            "{label}: wrote an output"
+            stderr(&output).contains("must name a file"),
+            "{label}: {}",
+            stderr(&output)
         );
+        assert_eq!(
+            fs::read_dir(dir.path().join("renders")).unwrap().count(),
+            0,
+            "{label}: wrote into renders/"
+        );
+        assert!(!dir.path().join("fresh").exists(), "{label}");
+        assert!(!dir.path().join("scene.png").exists(), "{label}");
     }
 }

@@ -63,7 +63,7 @@ pub fn sky_color(d: &[f64; 3]) -> [u8; 4] {
     }
     let n = cell_number(d);
     let (lat, lon) = (n / LON_CELLS, n % LON_CELLS);
-    let base = PALETTE[(lon % 12) as usize];
+    let base = PALETTE[lon as usize % PALETTE.len()];
     let scale = if (lat + lon) % 2 == 0 { 1.0 } else { 0.55 };
     [
         (base[0] as f64 * scale) as u8,

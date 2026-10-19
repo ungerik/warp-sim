@@ -25,9 +25,19 @@ pub fn periapsis(b: f64, m: f64) -> Option<f64> {
 
 /// Carlson's symmetric elliptic integral R_F(x, y, z) by the duplication
 /// theorem (Carlson 1995, Numer. Algorithms 10, 13), to full f64 precision.
+/// NaN outside its domain (finite, non-negative arguments with at most one
+/// zero), so a broken referee input fails a test instead of hanging it.
 pub fn carlson_rf(x: f64, y: f64, z: f64) -> f64 {
+    let args = [x, y, z];
+    let in_domain = args.iter().all(|v| v.is_finite() && *v >= 0.0)
+        && args.iter().filter(|v| **v == 0.0).count() <= 1;
+    if !in_domain {
+        return f64::NAN;
+    }
     let (mut x, mut y, mut z) = (x, y, z);
-    loop {
+    // Each duplication shrinks the spread fourfold; 100 is far beyond what
+    // any f64 input needs.
+    for _ in 0..100 {
         let a = (x + y + z) / 3.0;
         let dx = 1.0 - x / a;
         let dy = 1.0 - y / a;
@@ -44,6 +54,7 @@ pub fn carlson_rf(x: f64, y: f64, z: f64) -> f64 {
         y = 0.25 * (y + lambda);
         z = 0.25 * (z + lambda);
     }
+    f64::NAN
 }
 
 /// Complete elliptic integral of the first kind K(m), parameter m = k².
@@ -170,6 +181,19 @@ mod tests {
         assert!((elliptic_f(0.7, 0.0) - 0.7).abs() < 1e-15);
         // F(π/2 | m) = K(m).
         assert!((elliptic_f(PI / 2.0, 0.3) - elliptic_k(0.3)).abs() < 1e-15);
+    }
+
+    /// Inputs outside R_F's domain return NaN at once instead of looping:
+    /// a NaN argument used to hang the duplication loop, whose exit test
+    /// drops NaNs.
+    #[test]
+    fn elliptic_integrals_reject_inputs_outside_their_domain() {
+        assert!(carlson_rf(0.0, f64::NAN, 1.0).is_nan());
+        assert!(carlson_rf(-1.0, 1.0, 1.0).is_nan());
+        assert!(carlson_rf(0.0, 0.0, 1.0).is_nan());
+        assert!(carlson_rf(1.0, f64::INFINITY, 1.0).is_nan());
+        assert!(elliptic_k(1.0).is_nan());
+        assert!(darwin_deflection(f64::INFINITY, 1.0).is_none_or(f64::is_nan));
     }
 
     #[test]

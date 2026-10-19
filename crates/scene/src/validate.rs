@@ -37,9 +37,10 @@ pub const MAX_IMAGE_SIDE: u32 = 16_384;
 /// Largest step-control tolerance (`rtol`, `atol`).
 pub const MAX_TOLERANCE: f64 = 1e-3;
 
-/// Largest accepted `sky.r_sky` (the oracle enforces the same bound: radii
-/// computed as √(x² + y² + z²) overflow near 1.3e154).
-pub const MAX_SKY_RADIUS: f64 = 1e100;
+/// Largest accepted `sky.r_sky` (the oracle enforces the same bound). The
+/// GPU integrator works in f32, whose `length(x)` = √(x·x) overflows near
+/// 1.8e19, so the sky sphere stays far below that.
+pub const MAX_SKY_RADIUS: f64 = 1e16;
 
 /// `up` counts as parallel to the view direction when the sine of the angle
 /// between them is at most this.

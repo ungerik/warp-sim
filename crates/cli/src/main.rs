@@ -161,5 +161,10 @@ mod tests {
             let err = Cli::try_parse_from(["warp-sim", "render", "s.json", flag, "0"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::ValueValidation);
         }
+        // Tiles below 8 pixels are refused; 8 is the smallest accepted.
+        let parse =
+            |size| Cli::try_parse_from(["warp-sim", "render", "s.json", "--tile-size", size]);
+        assert_eq!(parse("7").unwrap_err().kind(), ErrorKind::ValueValidation);
+        assert!(parse("8").is_ok());
     }
 }

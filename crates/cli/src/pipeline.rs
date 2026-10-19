@@ -221,52 +221,11 @@ fn tile_index(plan: &Plan, px: u32, py: u32) -> usize {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::checkpoint::tests::record_for;
-    use crate::test_support::TempDir;
-
-    /// Deterministic fake oracle: colour and record are functions of the
-    /// pixel coordinates. Counts the tiles it renders.
-    pub(crate) struct FakeSource {
-        pub revision: [u8; 32],
-        pub rendered: AtomicUsize,
-    }
-
-    impl FakeSource {
-        pub(crate) fn new(revision: [u8; 32]) -> Self {
-            Self {
-                revision,
-                rendered: AtomicUsize::new(0),
-            }
-        }
-    }
-
-    pub(crate) fn colour(px: u32, py: u32) -> [u8; 4] {
-        [px as u8, py as u8, (px * 3 + py * 5) as u8, 255]
-    }
-
-    impl TileSource for FakeSource {
-        fn render_tile(&self, tile: Tile) -> TileOutput {
-            self.rendered.fetch_add(1, Ordering::SeqCst);
-            let mut rgba = Vec::new();
-            let mut pixels = Vec::new();
-            for py in tile.y..tile.y + tile.height {
-                for px in tile.x..tile.x + tile.width {
-                    rgba.push(colour(px, py));
-                    pixels.push(record_for(px, py));
-                }
-            }
-            TileOutput {
-                tile,
-                revision: self.revision,
-                rgba,
-                pixels,
-            }
-        }
-    }
+    use crate::test_support::{FakeSource, TempDir, colour, record_for};
 
     const REVISION: [u8; 32] = [3; 32];
 
@@ -424,6 +383,75 @@ pub(crate) mod tests {
         let out = render(&source, &plan, &open(&dir), &Options::default(), &quiet).unwrap();
         assert_eq!(out.resumed, 0);
         assert_eq!(source.rendered.load(Ordering::SeqCst), 15);
+    }
+
+    /// A render killed after resuming keeps the resumed tiles and adds
+    /// exactly the newly finished ones; the next resume reuses both.
+    #[test]
+    fn abort_after_a_resume_keeps_old_and_new_tiles() {
+        let dir = TempDir::new("pipe-double-abort");
+        let plan = plan();
+        let abort = |n| Options {
+            resume: true,
+            abort_after: Some(n),
+        };
+        for n in [4, 3] {
+            match render(
+                &FakeSource::new(REVISION),
+                &plan,
+                &open(&dir),
+                &abort(n),
+                &quiet,
+            ) {
+                Err(PipelineError::Aborted(k)) if k == n => {}
+                other => panic!("expected abort after {n} tiles, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("tiles")).unwrap().count(),
+            7
+        );
+        let source = FakeSource::new(REVISION);
+        let out = render(&source, &plan, &open(&dir), &resume(), &quiet).unwrap();
+        assert_eq!(
+            (out.resumed, source.rendered.load(Ordering::SeqCst)),
+            (7, 8)
+        );
+    }
+
+    /// An unusable tile file survives a kill untouched and is never reused;
+    /// without resume it is not even read, just overwritten with a good tile.
+    #[test]
+    fn unusable_tiles_are_kept_through_an_abort_and_replaced_without_resume() {
+        let dir = TempDir::new("pipe-unusable");
+        let plan = plan();
+        let store = open(&dir);
+        let tiles = oracle::tiles(plan.width, plan.height, plan.tile_size);
+        let path = store.path_of(tiles[0]);
+        std::fs::write(&path, b"WARPTILE").unwrap();
+        let killed = Options {
+            resume: true,
+            abort_after: Some(0),
+        };
+        assert!(matches!(
+            render(&FakeSource::new(REVISION), &plan, &store, &killed, &quiet),
+            Err(PipelineError::Aborted(0))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"WARPTILE");
+        let out = render(&FakeSource::new(REVISION), &plan, &store, &resume(), &quiet).unwrap();
+        assert_eq!(out.resumed, 0);
+
+        std::fs::write(&path, b"WARPTILE").unwrap();
+        render(
+            &FakeSource::new(REVISION),
+            &plan,
+            &store,
+            &Options::default(),
+            &quiet,
+        )
+        .unwrap();
+        let probes = probes_by_tile(&plan, &tiles);
+        assert!(matches!(store.load(tiles[0], &probes[0]), Ok(Some(_))));
     }
 
     #[test]

@@ -14,7 +14,8 @@ use crate::{Analytic, KerrSchildOrientation, TracingDirection};
 pub const METRIC_WGSL: &str = include_str!("../shaders/metric.wgsl");
 
 /// Capacity of the entity array in [`SceneParams`]; equals `MAX_ENTITIES` in
-/// the WGSL module.
+/// the WGSL module. Smaller than the scene file's cap
+/// (`scene::MAX_SCENE_ENTITIES`, 64).
 pub const MAX_ENTITIES: usize = 8;
 
 /// `EntityParams.kind` values.

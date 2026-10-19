@@ -170,8 +170,10 @@ fn schema_version(root: &Map<String, Value>) -> Result<(), Vec<Issue>> {
 
 /// Most entities a scene may list. Milestone 1 accepts at most one black
 /// hole; the cap keeps per-entity work bounded for any scene a file or the
-/// editor hands over.
-pub const MAX_ENTITIES: usize = 64;
+/// editor hands over. It is not the GPU's capacity
+/// (`metric::wgsl::MAX_ENTITIES`, 8): the renderer must reject or split a
+/// scene with more metric sources than that.
+pub const MAX_SCENE_ENTITIES: usize = 64;
 
 fn entities(value: Option<&Value>, issues: &mut Vec<Issue>) -> (Vec<LocatedEntity>, bool) {
     let items = match value {
@@ -191,10 +193,10 @@ fn entities(value: Option<&Value>, issues: &mut Vec<Issue>) -> (Vec<LocatedEntit
             return (Vec::new(), false);
         }
     };
-    if items.len() > MAX_ENTITIES {
+    if items.len() > MAX_SCENE_ENTITIES {
         issues.push(Issue::new(
             "entities",
-            format!("at most {MAX_ENTITIES} entities, got {}", items.len()),
+            format!("at most {MAX_SCENE_ENTITIES} entities, got {}", items.len()),
         ));
         return (Vec::new(), false);
     }

@@ -31,8 +31,8 @@ revision-id parity test in Node through `wasm-bindgen-test-runner`
 
 When bumping `wasm-bindgen` (root `Cargo.toml`, together with
 `wasm-bindgen-test`), bump the CLI version in the same commit everywhere it
-is named: this file, `.github/workflows/ci.yml`, `.cargo/config.toml` and
-`AGENTS.md`.
+is named: this file, `.github/workflows/ci.yml`, `.cargo/config.toml`,
+`AGENTS.md` and `.gstack/pregate.json`.
 
 ## SymPy referee
 
@@ -43,6 +43,13 @@ uv venv referee/.venv --python 3.13
 uv pip install --python referee/.venv/bin/python -r referee/requirements.txt
 referee/.venv/bin/python -c "import sympy; print(sympy.__version__)"
 referee/.venv/bin/python referee/sympy_referee.py --check
+```
+
+`referee/requirements.txt` is a hashed lock compiled from
+`referee/requirements.in`; after changing a pin there, recompile it:
+
+```sh
+cd referee && uv pip compile requirements.in --generate-hashes --python-version 3.13 -o requirements.txt
 ```
 
 How the referee chain works and when to regenerate fixtures: `referee/README.md`.

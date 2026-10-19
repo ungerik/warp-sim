@@ -183,13 +183,16 @@ impl Controller {
 }
 
 /// Hairer's initial step guess for a fifth-order method, signed by
-/// `direction` and capped at `h_max`. Performs one right-hand-side evaluation.
+/// `direction` and capped at `h_max`. Its fallback steps (1e-6 in Hairer's
+/// code) are multiples of the length unit `unit`. Performs one
+/// right-hand-side evaluation.
 pub fn initial_step(
     rhs: &mut impl FnMut(&State) -> State,
     y0: &State,
     f0: &State,
     direction: f64,
     h_max: f64,
+    unit: f64,
     tol: Tolerances,
 ) -> f64 {
     let mut dnf = 0.0;
@@ -200,7 +203,7 @@ pub fn initial_step(
         dny += (y0[i] / sk) * (y0[i] / sk);
     }
     let mut h = if dnf <= 1e-10 || dny <= 1e-10 {
-        1e-6
+        1e-6 * unit
     } else {
         (dny / dnf).sqrt() * 0.01
     };
@@ -219,7 +222,7 @@ pub fn initial_step(
     let der2 = der2.sqrt() / h.abs();
     let der12 = der2.max(dnf.sqrt());
     let h1 = if der12 <= 1e-15 {
-        (h.abs() * 1e-3).max(1e-6)
+        (h.abs() * 1e-3).max(1e-6 * unit)
     } else {
         libm::pow(0.01 / der12, 0.2)
     };
@@ -227,7 +230,7 @@ pub fn initial_step(
     if h.is_finite() && h > 0.0 {
         h * direction
     } else {
-        1e-6 * direction
+        1e-6 * unit * direction
     }
 }
 
@@ -257,5 +260,55 @@ mod tests {
         assert!(!ok && h5 == -0.1 * h4, "non-finite error: {h5}");
         let (ok, h6) = c.decide(1e-9, h5);
         assert!(ok && h6 == h5, "negative h after a rejection grew: {h6}");
+    }
+
+    /// The cached-log controller against the DOPRI5 formula written with
+    /// `pow`: h_new = h / clamp(err^EXPO1 / facold^BETA / SAFE, FACC2, FACC1)
+    /// with facold = max(err, 1e-4) of the previous accepted step, through
+    /// accepts above and below the floor, rejections and a non-finite error
+    /// right after a rejection.
+    #[test]
+    fn controller_matches_the_textbook_formula() {
+        let mut c = Controller::default();
+        let (mut facold, mut rejected, mut h) = (FACOLD_FLOOR, false, 0.7_f64);
+        for err in [
+            0.5,
+            0.9,
+            2.0,
+            f64::NAN,
+            0.8,
+            0.3,
+            1e-5,
+            0.6,
+            3.0,
+            0.2,
+            1e-9,
+            0.05,
+        ] {
+            let (ok, h_ref) = if !err.is_finite() {
+                rejected = true;
+                (false, h * FACC2)
+            } else if err <= 1.0 {
+                let fac =
+                    (libm::pow(err, EXPO1) / libm::pow(facold, BETA) / SAFE).clamp(FACC2, FACC1);
+                let mut h_new = h / fac;
+                if rejected && h_new.abs() > h.abs() {
+                    h_new = h;
+                }
+                facold = err.max(FACOLD_FLOOR);
+                rejected = false;
+                (true, h_new)
+            } else {
+                rejected = true;
+                (false, h / FACC1.min(libm::pow(err, EXPO1) / SAFE))
+            };
+            let (got_ok, got_h) = c.decide(err, h);
+            assert_eq!(got_ok, ok, "err {err}");
+            assert!(
+                (got_h - h_ref).abs() <= 1e-14 * h_ref.abs(),
+                "err {err}: {got_h} vs {h_ref}"
+            );
+            h = got_h;
+        }
     }
 }

@@ -59,6 +59,25 @@ pub struct Settings {
     pub null_tolerance: f64,
 }
 
+impl Settings {
+    /// The integration limits these settings imply, in scene units of order
+    /// 1 (`length_unit` 1) and without a stop time.
+    pub fn limits(&self) -> Limits {
+        Limits {
+            tolerances: Tolerances {
+                rtol: self.rtol,
+                atol: self.atol,
+            },
+            r_sky: self.r_sky,
+            capture_delta: self.capture_delta,
+            max_steps: self.max_steps,
+            null_tolerance: self.null_tolerance,
+            t_end: None,
+            length_unit: 1.0,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -76,17 +95,22 @@ impl Default for Settings {
 /// tolerance.
 pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 
-/// Largest accepted sky radius. Radii are computed as √(x² + y² + z²), which
-/// overflows near 1.3e154, so the sky sphere stays far below that.
-pub const MAX_SKY_RADIUS: f64 = 1e100;
+/// Largest accepted sky radius, shared with the f32 GPU integrator: its
+/// `length(x)` = √(x·x) overflows near 1.8e19, so the sky sphere stays far
+/// below that.
+pub const MAX_SKY_RADIUS: f64 = 1e16;
 
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum JobError {
     #[error("camera: {0}")]
     Camera(String),
-    #[error("settings: {0}")]
-    Settings(String),
+    /// `field` names the offending [`Settings`] field.
+    #[error("settings.{field}: {message}")]
+    Settings {
+        field: &'static str,
+        message: String,
+    },
     #[error("metric: {0}")]
     Metric(String),
 }
@@ -112,23 +136,31 @@ impl Job {
         revision: [u8; 32],
     ) -> Result<Self, JobError> {
         let s = &settings;
-        let settings_err = |msg: &str| Err(JobError::Settings(msg.to_string()));
+        let settings_err = |field, message: &str| {
+            Err(JobError::Settings {
+                field,
+                message: message.to_owned(),
+            })
+        };
         if !(s.r_sky > 0.0 && s.r_sky <= MAX_SKY_RADIUS) {
-            return settings_err(&format!("r_sky must be in (0, {MAX_SKY_RADIUS:e}]"));
+            return settings_err("r_sky", &format!("must be in (0, {MAX_SKY_RADIUS:e}]"));
         }
         if !(s.capture_delta >= 0.0 && s.capture_delta < 1.0) {
-            return settings_err("capture_delta must be in [0, 1)");
+            return settings_err("capture_delta", "must be in [0, 1)");
         }
-        if !(s.rtol > 0.0 && s.atol > 0.0 && s.rtol.is_finite() && s.atol.is_finite()) {
-            return settings_err("rtol and atol must be finite and positive");
+        for (field, tolerance) in [("rtol", s.rtol), ("atol", s.atol)] {
+            if !(tolerance > 0.0 && tolerance.is_finite()) {
+                return settings_err(field, "must be finite and positive");
+            }
         }
         if s.max_steps == 0 {
-            return settings_err("max_steps must be at least 1");
+            return settings_err("max_steps", "must be at least 1");
         }
         if !(s.null_tolerance >= NULL_TOLERANCE_FACTOR * s.rtol.max(s.atol)) {
-            return settings_err(&format!(
-                "null_tolerance must be at least {NULL_TOLERANCE_FACTOR:e} × max(rtol, atol)"
-            ));
+            return settings_err(
+                "null_tolerance",
+                &format!("must be at least {NULL_TOLERANCE_FACTOR:e} × max(rtol, atol)"),
+            );
         }
         if let Analytic::Schwarzschild { mass } = metric
             && !(mass.is_finite() && mass > 0.0)
@@ -157,17 +189,23 @@ impl Job {
 
     /// The integration limits the job's settings imply.
     pub fn limits(&self) -> Limits {
-        let s = &self.settings;
         Limits {
-            tolerances: Tolerances {
-                rtol: s.rtol,
-                atol: s.atol,
-            },
-            r_sky: s.r_sky,
-            capture_delta: s.capture_delta,
-            max_steps: s.max_steps,
-            null_tolerance: s.null_tolerance,
-            t_end: None,
+            length_unit: self.length_unit(),
+            ..self.settings.limits()
+        }
+    }
+
+    /// The scene's unit of length for the integrator's absolute step limits:
+    /// the black hole's mass, or in flat space the camera's distance from the
+    /// origin (1 at the origin).
+    pub fn length_unit(&self) -> f64 {
+        match self.metric {
+            Analytic::Schwarzschild { mass } => mass,
+            Analytic::Minkowski => {
+                let p = self.camera.position;
+                let r = (p[1] * p[1] + p[2] * p[2] + p[3] * p[3]).sqrt();
+                if r > 0.0 { r } else { 1.0 }
+            }
         }
     }
 

@@ -2,10 +2,10 @@
 //! sees a partial output or checkpoint.
 
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::CliError;
 
@@ -68,8 +68,8 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, fs::File)> {
 }
 
 /// `.<name>.tmp-<pid>-<nonce>` next to `path`. The pid keeps concurrent
-/// processes apart; the nonce (a hash of the pid, a counter and the clock)
-/// makes the name unpredictable to other users.
+/// processes apart; the nonce (a counter hashed with keys from the operating
+/// system's random source) makes the name unpredictable to other users.
 fn temp_path(path: &Path) -> io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or_else(|| {
@@ -79,19 +79,10 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
         )
     })?;
     let pid = std::process::id();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(&pid.to_le_bytes());
-    hasher.update(&COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    hasher.update(&nanos.to_le_bytes());
-    let nonce = hasher.finalize().to_hex();
+    let nonce = RandomState::new().hash_one(COUNTER.fetch_add(1, Ordering::Relaxed));
     Ok(path.with_file_name(format!(
-        ".{}.tmp-{pid}-{}",
-        name.to_string_lossy(),
-        &nonce[..16]
+        ".{}.tmp-{pid}-{nonce:016x}",
+        name.to_string_lossy()
     )))
 }
 

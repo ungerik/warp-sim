@@ -71,22 +71,33 @@ pub struct Limits {
     /// tracing direction counts as already reached. `None` integrates until
     /// termination.
     pub t_end: Option<f64>,
+    /// The scene's unit of length L (for example the black-hole mass). The
+    /// integrator's absolute step limits are multiples of it: the step floor
+    /// near the start, the step cap near the origin and the initial-step
+    /// fallbacks. A scene scaled by s with L scaled by s therefore traces the
+    /// same rays instead of collapsing into STEP_UNDERFLOW at small s.
+    /// Anything but a finite positive value counts as 1.
+    pub length_unit: f64,
 }
 
-/// A coarse safety cap: steps never exceed this multiple of max(r, 1). At the
-/// oracle's tolerances the error control limits the step long before the cap
-/// does; the cap matters only for loose tolerances, and the absolute length 1
-/// assumes scene units of order M.
+/// A coarse safety cap: steps never exceed this multiple of max(r, L) with L
+/// the length unit. At the oracle's tolerances the error control limits the
+/// step long before the cap does; the cap matters only for loose tolerances.
 pub const MAX_STEP_OVER_R: f64 = 1.0;
 
 /// The outcome of an integration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trace {
     pub class: TerminationClass,
-    /// Final state (on the sky sphere for SKY, at `t_end` for ACTIVE).
+    /// Final state. For SKY: on the sky sphere, or, for a ray that starts on
+    /// or beyond it, the start state when it moves outward there and else the
+    /// first accepted state that moves outward beyond the sphere. For ACTIVE:
+    /// at `t_end`, or the start state when `t_end` is not ahead of the start
+    /// in the tracing direction.
     pub state: RayState,
-    /// Coordinate time elapsed, t_end − t_start, accumulated as the
-    /// integration variable itself (negative for backward rays). Unlike
+    /// Coordinate time elapsed, t_final − t_start, accumulated as the
+    /// integration variable itself (negative for backward rays, 0 when no
+    /// step was taken). Unlike
     /// `state.x[0] − start.x[0]` it keeps full precision when the start time
     /// is large.
     pub elapsed: f64,
@@ -285,12 +296,17 @@ where
         return trace;
     }
 
+    let unit = if limits.length_unit.is_finite() && limits.length_unit > 0.0 {
+        limits.length_unit
+    } else {
+        1.0
+    };
     let mut y = start.pack();
     y[0] = 0.0;
     let mut f = rhs_fn(&y);
     let h_cap =
-        |y: &State| MAX_STEP_OVER_R * (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt().max(1.0);
-    let mut h = dopri5::initial_step(&mut rhs_fn, &y, &f, direction, h_cap(&y), tol);
+        |y: &State| MAX_STEP_OVER_R * (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt().max(unit);
+    let mut h = dopri5::initial_step(&mut rhs_fn, &y, &f, direction, h_cap(&y), unit, tol);
     let mut controller = Controller::default();
 
     loop {
@@ -306,7 +322,7 @@ where
             h_try = tau_end - y[0];
             lands_on_t_end = true;
         }
-        if h_try.abs() <= 64.0 * f64::EPSILON * y[0].abs().max(1.0) {
+        if h_try.abs() <= 64.0 * f64::EPSILON * y[0].abs().max(unit) {
             if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
                 && lands_on_t_end
             {
@@ -330,23 +346,29 @@ where
         let mut f1 = trial.dydt;
         let mut h_taken = h_try;
         let mut sky = false;
+        let mut located = false;
         if let Some(tau_end) = tau_end
             && lands_on_t_end
         {
             y1[0] = tau_end;
         }
+        let r0 = (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt();
         let r1 = (y1[1] * y1[1] + y1[2] * y1[2] + y1[3] * y1[3]).sqrt();
         // Outward means dr/dλ = x⃗·k⃗/r > 0; dr/dt has the opposite sign on
         // backward rays.
         let outward = y1[1] * y1[5] + y1[2] * y1[6] + y1[3] * y1[7] > 0.0;
         if r1 >= limits.r_sky && outward {
-            (y1, f1, h_taken) =
-                locate_sky_crossing(&mut rhs_fn, &y, &f, (y1, f1, h_try), limits.r_sky, tol);
+            // Only a step that starts inside the sphere crosses it; a ray
+            // that started beyond it ends at the step's own end state.
+            if r0 < limits.r_sky {
+                (y1, f1, h_taken) =
+                    locate_sky_crossing(&mut rhs_fn, &y, &f, (y1, f1, h_try), limits.r_sky, tol);
+                located = true;
+            }
             sky = true;
         }
 
         trace.steps += 1;
-        let r0 = (y[1] * y[1] + y[2] * y[2] + y[3] * y[3]).sqrt();
         let r1 = (y1[1] * y1[1] + y1[2] * y1[2] + y1[3] * y1[3]).sqrt();
         let v0 = radial_rate(&y, &f);
         let v1 = radial_rate(&y1, &f1);
@@ -366,7 +388,7 @@ where
         let mut state = RayState::unpack(&absolute(&y));
         if let Some(t_end) = limits.t_end
             && lands_on_t_end
-            && !sky
+            && !located
         {
             // Only an unshortened step ends exactly on t_end; a sky crossing
             // located inside it keeps the crossing's own time.
@@ -392,10 +414,10 @@ where
     trace
 }
 
-/// Re-takes the step from `y` with Newton iteration on the step size so that
-/// it ends on r = r_sky, safeguarded by bisection: the iterate stays inside
-/// the bracket (0, h] in which r crosses r_sky, and a Newton step that would
-/// leave it is replaced by the bracket midpoint. `full` is the accepted step
+/// Re-takes the step from `y` (inside the sphere) with Newton iteration on
+/// the step size so that it ends on r = r_sky, safeguarded by bisection: the
+/// iterate stays inside the bracket (0, h] in which r crosses r_sky, and a
+/// Newton step that would leave it is replaced by the bracket midpoint. `full` is the accepted step
 /// (end state, derivative, size h) that crossed the sphere. Returns the end
 /// state, its derivative and the step size taken.
 fn locate_sky_crossing(

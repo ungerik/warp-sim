@@ -27,9 +27,10 @@ pub struct RenderArgs {
     /// Probe-ray dump [default: <output-stem>.probes.json next to the PNG].
     #[arg(long, value_name = "JSON")]
     pub probes: Option<PathBuf>,
-    /// Tile edge in pixels.
-    #[arg(long, value_name = "PIXELS", default_value_t = 32,
-          value_parser = clap::value_parser!(u32).range(1..=16384))]
+    /// Tile edge in pixels; each tile renders on one thread and is one
+    /// checkpoint file.
+    #[arg(long, value_name = "PIXELS", default_value_t = DEFAULT_TILE_SIZE,
+          value_parser = clap::value_parser!(u32).range(MIN_TILE_SIZE as i64..=16384))]
     pub tile_size: u32,
     /// Checkpoint directory for finished tiles [default: <output>.tiles];
     /// deleted after a successful render.
@@ -45,6 +46,12 @@ pub struct RenderArgs {
     #[arg(long)]
     pub oracle_only: bool,
 }
+
+const DEFAULT_TILE_SIZE: u32 = 32;
+/// Every tile is its own checkpoint file: below 8 pixels the file system,
+/// not the oracle, sets the pace (about 6× slower at 2, and millions of files
+/// for a full-HD still at 1).
+const MIN_TILE_SIZE: u32 = 8;
 
 /// What the environment contributes: test hooks and the build identity.
 #[derive(Clone, Debug)]
@@ -112,6 +119,20 @@ impl Paths {
                 PathBuf::from(dir)
             }
         };
+        // Both outputs are written only after the render, so a path that can
+        // never hold a file is refused before any work.
+        for (option, path) in [("-o", &png), ("--probes", &probes)] {
+            let trailing_separator = path
+                .as_os_str()
+                .to_string_lossy()
+                .ends_with(std::path::is_separator);
+            if path.file_name().is_none() || trailing_separator || path.is_dir() {
+                return Err(CliError::Usage(format!(
+                    "{option} {} must name a file, not a directory",
+                    path.display()
+                )));
+            }
+        }
         // No two of the scene, the PNG, the probe dump and the checkpoint
         // directory may name the same file, however the paths are spelled.
         let named = [
@@ -138,24 +159,83 @@ impl Paths {
     }
 }
 
-/// Whether two paths name the same file: compared after resolving the
-/// parent directory (symlinks included) when it exists, and lexically
-/// otherwise.
+/// Whether two paths name the same file, however they are spelled. Neither
+/// path needs to exist yet (outputs are created after the check): each is
+/// resolved component by component, and the part below its deepest existing
+/// directory is compared lexically and case-folded, because the default file
+/// systems of macOS and Windows ignore case. Two new names differing only in
+/// case therefore count as the same file even where the file system would
+/// keep them apart.
 fn same_path(a: &Path, b: &Path) -> bool {
-    fn identity(p: &Path) -> PathBuf {
-        if let Ok(full) = std::fs::canonicalize(p) {
-            return full;
-        }
-        let parent = match p.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        match (std::fs::canonicalize(parent), p.file_name()) {
-            (Ok(dir), Some(name)) => dir.join(name),
-            _ => std::path::absolute(p).unwrap_or_else(|_| p.to_owned()),
-        }
+    match (FileKey::of(a), FileKey::of(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => std::path::absolute(a).ok() == std::path::absolute(b).ok(),
     }
-    identity(a) == identity(b)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FileKey {
+    /// An existing file or directory.
+    Existing(Node),
+    /// A path still to be created: its deepest existing directory and the
+    /// remaining components, case-folded.
+    New(Node, Vec<String>),
+}
+
+/// A file system object: device and inode on unix, the case-folded
+/// canonical path elsewhere.
+#[cfg(unix)]
+type Node = (u64, u64);
+#[cfg(not(unix))]
+type Node = String;
+
+#[cfg(unix)]
+fn node(canonical: &Path) -> Option<Node> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(canonical).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn node(canonical: &Path) -> Option<Node> {
+    Some(canonical.to_string_lossy().to_lowercase())
+}
+
+impl FileKey {
+    fn of(path: &Path) -> Option<Self> {
+        use std::path::Component;
+        let mut existing = PathBuf::new();
+        let mut rest: Vec<String> = Vec::new();
+        for component in std::path::absolute(path).ok()?.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => existing.push(component),
+                Component::CurDir => {}
+                // `existing` is canonical, so its parent is the real one; the
+                // components below it do not exist and cannot be symlinks.
+                Component::ParentDir => {
+                    if rest.pop().is_none() {
+                        existing.pop();
+                    }
+                }
+                Component::Normal(name) => {
+                    match rest
+                        .is_empty()
+                        .then(|| fs::canonicalize(existing.join(name)).ok())
+                        .flatten()
+                    {
+                        Some(canonical) => existing = canonical,
+                        None => rest.push(name.to_string_lossy().to_lowercase()),
+                    }
+                }
+            }
+        }
+        let node = node(&existing)?;
+        Some(if rest.is_empty() {
+            Self::Existing(node)
+        } else {
+            Self::New(node, rest)
+        })
+    }
 }
 
 /// Runs the command with the oracle and the real adapter probe.
@@ -220,6 +300,12 @@ pub fn execute<S: TileSource>(
         tile_size: args.tile_size,
         revision: *revision.as_bytes(),
     };
+    let threads = args
+        .threads
+        .map_or_else(rayon::current_num_threads, |n| n as usize);
+    if let Some(warning) = tile_size_warning(&plan, threads) {
+        reporter.line(warning);
+    }
     let options = Options {
         resume: !args.no_resume,
         abort_after: env.abort_after,
@@ -275,6 +361,20 @@ pub fn execute<S: TileSource>(
     Ok(())
 }
 
+/// Tiles are the only unit of parallelism: warns when the tile size leaves
+/// worker threads idle although the default tile size would not.
+fn tile_size_warning(plan: &Plan, threads: usize) -> Option<String> {
+    let count = |size| oracle::tiles(plan.width, plan.height, size).len();
+    let tiles = count(plan.tile_size);
+    (tiles < threads && tiles < count(DEFAULT_TILE_SIZE)).then(|| {
+        format!(
+            "warning: --tile-size {} gives {tiles} tile(s) for {threads} worker threads; \
+             each tile renders on one thread, so a smaller tile size renders faster",
+            plan.tile_size
+        )
+    })
+}
+
 fn report_event(reporter: &Reporter, event: Event) {
     match event {
         Event::Resumed {
@@ -306,9 +406,8 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::tests::FakeSource;
     use crate::report;
-    use crate::test_support::TempDir;
+    use crate::test_support::{FakeSource, TempDir};
 
     fn tiny_scene(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -371,6 +470,67 @@ mod tests {
 
         a.probes = Some(PathBuf::from("renders/still.png"));
         assert!(matches!(Paths::resolve(&a), Err(CliError::Usage(_))));
+
+        for output in ["renders/", ".", "..", "/"] {
+            a.output = Some(PathBuf::from(output));
+            a.probes = None;
+            match Paths::resolve(&a) {
+                Err(CliError::Usage(message)) => {
+                    assert!(message.contains("must name a file"), "{output}: {message}")
+                }
+                other => panic!("{output}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn large_tiles_that_idle_threads_are_warned_about() {
+        let plan = |width, height, tile_size| Plan {
+            width,
+            height,
+            tile_size,
+            revision: [0; 32],
+        };
+        let warning = tile_size_warning(&plan(960, 540, 2048), 18).expect("one tile, 18 threads");
+        assert!(
+            warning.contains("gives 1 tile(s) for 18 worker threads"),
+            "{warning}"
+        );
+        assert!(tile_size_warning(&plan(1920, 1080, 512), 18).is_some());
+        // Enough tiles, or no more at the default size: no warning.
+        assert_eq!(tile_size_warning(&plan(960, 540, 32), 18), None);
+        assert_eq!(tile_size_warning(&plan(960, 540, 2048), 1), None);
+        assert_eq!(tile_size_warning(&plan(32, 18, 64), 18), None);
+    }
+
+    /// A failed output write at the end of a render keeps every checkpointed
+    /// tile, so the rerun resumes instead of starting over.
+    #[cfg(unix)]
+    #[test]
+    fn failed_output_write_keeps_checkpoints() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root writes into read-only directories
+        }
+        let dir = TempDir::new("cmd-write-fails");
+        let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        a.probes = Some(locked.join("tiny.probes.json"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        let (reporter, _) = Reporter::buffer();
+        let err = execute(&a, &env(), &reporter, fake, no_probe).unwrap_err();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(err.exit_code(), 1, "{err}");
+        let tiles = fs::read_dir(dir.path().join("out/tiny.png.tiles")).unwrap();
+        assert_eq!(tiles.count(), 12);
+
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(log.contains("resumed 12 of 12 tiles"), "{log}");
     }
 
     #[test]

@@ -216,7 +216,16 @@ fn invalid_metric_and_settings_are_errors_not_panics() {
         ..Settings::default()
     };
     let err = Job::new(Analytic::Minkowski, camera(4, 4), s, [0; 32]).unwrap_err();
-    assert!(matches!(err, JobError::Settings(_)), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            JobError::Settings {
+                field: "null_tolerance",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
 }
 
 /// Every guard of `Job::new` turns an out-of-range setting or camera into a
@@ -272,7 +281,7 @@ fn every_job_guard_is_an_error_not_a_hang() {
         let err =
             Job::new(Analytic::Minkowski, camera(4, 4), settings.clone(), [0; 32]).unwrap_err();
         assert!(
-            matches!(err, JobError::Settings(_)),
+            matches!(err, JobError::Settings { .. }),
             "{settings:?}: {err:?}"
         );
     }
@@ -369,4 +378,62 @@ fn up_parallel_to_forward_is_rejected() {
     cam.up = [0.0, 2.0, 0.0];
     let err = Job::new(Analytic::Minkowski, cam, Settings::default(), [0; 32]).unwrap_err();
     assert!(matches!(err, JobError::Camera(_)), "{err:?}");
+}
+
+/// A scene in other units (mass, camera and sky scaled by s, tolerances
+/// unchanged) traces the same rays as at unit scale: same termination
+/// classes and exit directions. The integrator's step limits used to be
+/// absolute lengths, so every ray of a scene scaled to 1e-14 ended in
+/// STEP_UNDERFLOW without a single step.
+#[test]
+fn scaled_scenes_trace_the_same_rays() {
+    let (w, h) = (12, 7);
+    let job_at = |s: f64| {
+        let mut c = camera(w, h);
+        c.position = c.position.map(|v| v * s);
+        let settings = Settings {
+            r_sky: 1e4 * s,
+            ..Settings::default()
+        };
+        Job::new(Analytic::Schwarzschild { mass: s }, c, settings, [7; 32]).unwrap()
+    };
+    let unit = job_at(1.0);
+    let reference: Vec<PixelRecord> = (0..h)
+        .flat_map(|py| (0..w).map(move |px| (px, py)))
+        .map(|(px, py)| trace_pixel(&unit, px, py))
+        .collect();
+    for s in [1e-14, 1e-13, 1e10] {
+        let scaled = job_at(s);
+        assert_eq!(scaled.length_unit(), s);
+        for (i, a) in reference.iter().enumerate() {
+            let (px, py) = (i as u32 % w, i as u32 / w);
+            let b = trace_pixel(&scaled, px, py);
+            assert_eq!(a.class, b.class, "s = {s}, pixel ({px}, {py}): {b:?}");
+            let diff = a
+                .exit_direction
+                .iter()
+                .zip(&b.exit_direction)
+                .map(|(p, q)| (p - q).abs())
+                .fold(0.0, f64::max);
+            assert!(
+                diff < 1e-8,
+                "s = {s}, pixel ({px}, {py}): direction off by {diff:e}"
+            );
+        }
+    }
+}
+
+/// Flat space has no mass to set the scale: the camera's distance from the
+/// origin does, or 1 at the origin.
+#[test]
+fn flat_space_length_unit_is_the_camera_distance() {
+    let job = |position| {
+        let c = Camera {
+            position,
+            ..camera(4, 4)
+        };
+        Job::new(Analytic::Minkowski, c, Settings::default(), [0; 32]).unwrap()
+    };
+    assert_eq!(job([0.0, 0.0, -30.0, 0.0]).length_unit(), 30.0);
+    assert_eq!(job([0.0; 4]).length_unit(), 1.0);
 }

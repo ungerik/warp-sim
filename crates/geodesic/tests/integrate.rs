@@ -94,6 +94,7 @@ fn limits() -> Limits {
         max_steps: 100_000,
         null_tolerance: 1e-6,
         t_end: None,
+        length_unit: 1.0,
     }
 }
 
@@ -247,6 +248,29 @@ fn failure_classes_are_reported_where_they_occur() {
     let x = trace.state.x[1];
     assert!(x <= 1.0 && x > 1.0 - 1e-9, "stopped at x = {x}");
 
+    // A ray that starts beyond the sky moving inward, with its periapsis
+    // (r = 120) still outside r_sky = 100, ends SKY at the first state moving
+    // outward again, never at a pre-periapsis state.
+    let trace = integrate(
+        &WalledFlat(Wall::None),
+        RayState {
+            x: [0.0, 120.0, -300.0, 0.0],
+            k: [1.0, 0.0, 1.0, 0.0],
+        },
+        Kind::Null,
+        &limits(),
+        |_| {},
+    );
+    let s = trace.state;
+    assert_eq!(trace.class, TerminationClass::Sky, "{trace:?}");
+    assert!(
+        s.x[1] * s.k[1] + s.x[2] * s.k[2] + s.x[3] * s.k[3] >= 0.0,
+        "inward final state {s:?}"
+    );
+    // The periapsis was passed (min_radius is a Hermite estimate inside a
+    // step as long as r; the old pre-periapsis stop reported 172.5).
+    assert!((trace.min_radius - 120.0).abs() < 2.0, "{trace:?}");
+
     // A start inside the horizon is captured without stepping.
     let schwarzschild =
         Analytic::Schwarzschild { mass: 1.0 }.provider(TracingDirection::BackwardNull);
@@ -300,11 +324,50 @@ fn t_end_is_reached_exactly_and_never_mislabels_a_crossing() {
     assert_eq!(trace.state.x[0], 5.0);
     assert!((trace.state.x[1] - 5.0).abs() < 1e-12);
 
-    // r_sky = 1 is crossed at t = 1, inside the step that would end at t = 1e3.
-    let trace = run(1e3, 1.0);
+    // r_sky = 1 is crossed at t = 1, inside the step that is clipped to land
+    // on t_end = 1.000001 (steps are capped at max(r, 1) = 1).
+    let trace = run(1.000001, 1.0);
     assert_eq!(trace.class, TerminationClass::Sky);
     assert!((trace.state.radius() - 1.0).abs() < 1e-12);
-    assert_eq!(trace.state.x[0], start.x[0] + trace.elapsed);
+    assert_eq!(trace.state.x[0], start.x[0] + trace.elapsed, "{trace:?}");
+}
+
+/// With t_end set, every other termination still wins over reaching it: a
+/// failing state check on the step that lands on t_end, collapsing steps
+/// before it, and an exhausted step budget.
+#[test]
+fn t_end_never_hides_another_termination() {
+    use TerminationClass::*;
+    let at = |t_end: f64, max_steps: u32| Limits {
+        t_end: Some(t_end),
+        max_steps,
+        ..limits()
+    };
+    let run = |wall: Wall, l: &Limits| {
+        integrate(&WalledFlat(wall), towards_wall(), Kind::Null, l, |_| {})
+    };
+
+    // The step that lands on t_end = 1.1 is the first one past the wall at x = 1.
+    for (wall, class) in [
+        (Wall::Invalid, InvalidMetric),
+        (Wall::OutOfDomain, OutOfDomain),
+        (Wall::DriftingHorizon, NullDriftExceeded),
+    ] {
+        let trace = run(wall, &at(1.1, 100_000));
+        assert_eq!((trace.class, trace.state.x[0]), (class, 1.1), "{wall:?}");
+    }
+    let no_drift_check = Limits {
+        null_tolerance: f64::INFINITY,
+        ..at(1.1, 100_000)
+    };
+    assert_eq!(run(Wall::DriftingHorizon, &no_drift_check).class, Captured);
+
+    assert_eq!(
+        run(Wall::SingularAcceleration, &at(5.0, 100_000)).class,
+        StepUnderflow
+    );
+    let trace = run(Wall::None, &at(50.0, 3));
+    assert_eq!((trace.class, trace.steps), (MaxSteps, 3));
 }
 
 /// k^t completion returns a root of g(k,k) = norm with the requested time

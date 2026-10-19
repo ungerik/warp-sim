@@ -53,7 +53,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
 
 /// Builds the oracle job. A `JobError` means the scene validator let
 /// through something the oracle rejects; it is reported like a scene error
-/// (exit 2), under `camera` or `oracle`.
+/// (exit 2), under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
 pub fn build(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene::Issue>> {
     Job::new(
         inputs.metric,
@@ -66,12 +66,16 @@ pub fn build(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene:
 
 fn job_error_issue(err: &JobError) -> scene::Issue {
     let (path, message) = match err {
-        JobError::Camera(message) => ("camera", message),
-        JobError::Settings(message) => ("oracle", message),
-        JobError::Metric(message) => ("entities", message),
+        JobError::Camera(message) => ("camera".to_owned(), message),
+        JobError::Settings {
+            field: "r_sky",
+            message,
+        } => ("sky.r_sky".to_owned(), message),
+        JobError::Settings { field, message } => (format!("oracle.{field}"), message),
+        JobError::Metric(message) => ("entities".to_owned(), message),
     };
     scene::Issue {
-        path: path.to_owned(),
+        path,
         message: format!("rejected by the oracle: {message}"),
     }
 }
@@ -207,7 +211,7 @@ mod tests {
                 v["camera"]["vertical_fov_deg"] = serde_json::json!(179.9)
             }),
             ("largest sky", |v| {
-                v["sky"]["r_sky"] = serde_json::json!(1e100)
+                v["sky"]["r_sky"] = serde_json::json!(scene::MAX_SKY_RADIUS)
             }),
             ("loosest tolerances", |v| {
                 v["oracle"]["rtol"] = serde_json::json!(1e-3);
@@ -237,10 +241,12 @@ mod tests {
         let issue = job_error_issue(&JobError::Camera("inside the horizon".into()));
         assert_eq!(issue.path, "camera");
         assert!(issue.message.contains("inside the horizon"));
-        assert_eq!(
-            job_error_issue(&JobError::Settings("x".into())).path,
-            "oracle"
-        );
+        let settings = |field| JobError::Settings {
+            field,
+            message: "x".into(),
+        };
+        assert_eq!(job_error_issue(&settings("rtol")).path, "oracle.rtol");
+        assert_eq!(job_error_issue(&settings("r_sky")).path, "sky.r_sky");
     }
 
     #[test]

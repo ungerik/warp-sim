@@ -91,15 +91,15 @@ def christoffel(g, X, at=None):
     return G
 
 
-def transcribed_christoffel(chart, ns, names, which="checked"):
-    """Gamma from the JSON; 'checked' uses the erratum where present, 'printed' the printed form."""
+def transcribed_christoffel(chart, ns, names):
+    """Gamma from the JSON, with the erratum where present (check_chart checks the printed form separately)."""
     G = [[[sp.Integer(0)] * 4 for _ in range(4)] for _ in range(4)]
     index = {n: i for i, n in enumerate(names)}
     for entry in chart["christoffel"]:
         a = index[entry["upper"]]
         b, c = (index[x] for x in entry["lower"])
         expr = entry["sympy"]
-        if which == "checked" and "erratum" in entry:
+        if "erratum" in entry:
             expr = entry["erratum"]["sympy"]
         G[a][b][c] = G[a][c][b] = parse(expr, ns)
     return G

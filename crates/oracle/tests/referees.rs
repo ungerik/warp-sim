@@ -27,17 +27,9 @@ fn provider() -> AnalyticProvider {
 
 /// Limits at the oracle's design tolerances (premise 9) for a given sky.
 fn limits(r_sky: f64) -> Limits {
-    let s = Settings::default();
     Limits {
-        tolerances: Tolerances {
-            rtol: s.rtol,
-            atol: s.atol,
-        },
         r_sky,
-        capture_delta: s.capture_delta,
-        max_steps: s.max_steps,
-        null_tolerance: s.null_tolerance,
-        t_end: None,
+        ..Settings::default().limits()
     }
 }
 
