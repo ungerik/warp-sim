@@ -1,0 +1,83 @@
+{
+  "$schema": "https://github.com/garrytan/gstack/docs/pregate.md#pregate-v1",
+  "strays": {
+    "allow": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT",
+      "rust-toolchain.toml",
+      "crates/oracle/src/probe.rs",
+      "crates",
+      "fixtures",
+      "referee",
+      ".cargo",
+      ".github",
+      ".gstack"
+    ]
+  },
+  "dependencies": {
+    "crates/**": [],
+    "Cargo.toml": [],
+    "Cargo.lock": [],
+    ".cargo/**": [],
+    "rust-toolchain.toml": [],
+    "fixtures/**": [],
+    "referee/**": [],
+    ".github/**": [],
+    ".gitignore": [],
+    ".gstack/pregate.json": [],
+    "LICENSE-*": []
+  },
+  "guards": [
+    {
+      "id": "cargo-test",
+      "when": [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".cargo/**",
+        "rust-toolchain.toml",
+        "fixtures/**",
+        "referee/fixtures/**",
+        "referee/metrics/**"
+      ],
+      "command": "cargo test --workspace --locked",
+      "fix": "run cargo test --workspace and fix the failing tests",
+      "timeout_s": 1800
+    },
+    {
+      "id": "cargo-lint",
+      "when": [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml"
+      ],
+      "command": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "fix": "run cargo fmt --all and fix the clippy findings",
+      "timeout_s": 1800
+    },
+    {
+      "id": "wasm-parity",
+      "when": [
+        "crates/scene/**",
+        "crates/web/**",
+        "fixtures/scenes/**",
+        "Cargo.lock",
+        ".cargo/**"
+      ],
+      "command": "cargo test --target wasm32-unknown-unknown -p web --locked",
+      "fix": "install wasm-bindgen-cli 0.2.129 (docs/dev-setup.md) and fix the Rust/WASM revision-id mismatch",
+      "timeout_s": 1200
+    },
+    {
+      "id": "sympy-referee",
+      "when": [
+        "referee/**",
+        "crates/metric/**"
+      ],
+      "command": "referee/.venv/bin/python referee/catalogue/check_catalogue.py && referee/.venv/bin/python referee/sympy_referee.py --check",
+      "fix": "set up referee/.venv (docs/dev-setup.md), run referee/sympy_referee.py and commit the regenerated fixture",
+      "timeout_s": 600
+    }
+  ]
+}
