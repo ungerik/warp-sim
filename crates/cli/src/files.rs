@@ -15,8 +15,9 @@ use crate::error::CliError;
 /// as browsers do when the editor reads the same file, so both see the same
 /// text and revision id.
 pub fn read_scene(path: &Path) -> Result<String, CliError> {
-    let bytes = fs::read(path)
-        .map_err(|err| CliError::runtime(format_args!("reading {}", path.display()), err))?;
+    let bytes = fs::read(path).map_err(|err| {
+        CliError::runtime(format_args!("reading {}", crate::report::shown(path)), err)
+    })?;
     let mut text = String::from_utf8(bytes).map_err(|err| CliError::InvalidScene {
         file: path.to_owned(),
         issues: vec![scene::Issue {
@@ -54,7 +55,7 @@ fn write_via_temp(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     let (tmp, mut file) = create_temp(path)?;
     let written = file
         .write_all(bytes)
-        .and_then(|()| if durable { file.sync_all() } else { Ok(()) });
+        .and_then(|()| if durable { sync(&file) } else { Ok(()) });
     drop(file);
     if let Err(err) = written.and_then(|()| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp);
@@ -62,14 +63,106 @@ fn write_via_temp(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     }
     #[cfg(unix)]
     if durable {
-        // The rename itself lives in the directory.
+        // The rename itself lives in the directory. Best effort: the output
+        // is in place either way, and some file systems cannot sync a
+        // directory at all.
         let parent = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        fs::File::open(parent)?.sync_all()?;
+        let _ = fs::File::open(parent).and_then(|dir| sync(&dir));
     }
     Ok(())
+}
+
+/// `sync_all`. On macOS that is the full flush `F_FULLFSYNC`, which some
+/// network and FUSE file systems reject; a plain `fsync` is what they offer,
+/// so it is tried next (as SQLite does). Elsewhere `sync_all` already is
+/// `fsync`, and retrying a failed one could report success for lost data.
+fn sync(file: &fs::File) -> io::Result<()> {
+    let result = file.sync_all();
+    #[cfg(target_vendor = "apple")]
+    if result.is_err() {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a valid open descriptor; fsync has no other preconditions.
+        if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+    }
+    result
+}
+
+/// Held while a render writes its outputs: a second render of the same PNG
+/// refuses to start instead of interleaving its outputs and checkpoint
+/// cleanup with this one's. The lock file, `.<png name>.lock` next to the
+/// PNG, is removed when the guard drops.
+pub struct OutputLock {
+    #[cfg(unix)]
+    path: PathBuf,
+    #[cfg(unix)]
+    _file: fs::File,
+}
+
+impl Drop for OutputLock {
+    fn drop(&mut self) {
+        // Unlinked while still held; a waiting process re-checks the path.
+        #[cfg(unix)]
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Takes the output lock of `png` without waiting. `Ok(None)` means another
+/// process holds it.
+#[cfg(unix)]
+pub fn lock_output(png: &Path) -> io::Result<Option<OutputLock>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let name = png.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} has no file name", crate::report::shown(png)),
+        )
+    })?;
+    let mut lock_name = std::ffi::OsString::from(".");
+    lock_name.push(name);
+    lock_name.push(".lock");
+    let path = png.with_file_name(lock_name);
+    // The holder unlinks the file before releasing it, so a lock taken on a
+    // file no longer at the path is retried on the new one.
+    for _ in 0..16 {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)?;
+        // SAFETY: a valid open descriptor; flock has no other preconditions.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            let err = io::Error::last_os_error();
+            return match err.kind() {
+                io::ErrorKind::WouldBlock => Ok(None),
+                _ => Err(err),
+            };
+        }
+        let held = file.metadata()?;
+        if let Ok(now) = fs::symlink_metadata(&path)
+            && (now.dev(), now.ino()) == (held.dev(), held.ino())
+        {
+            return Ok(Some(OutputLock { path, _file: file }));
+        }
+    }
+    Err(io::Error::other(format!(
+        "lock file {} keeps being replaced",
+        crate::report::shown(&path)
+    )))
+}
+
+/// No advisory locks here: renders of the same output are not serialised.
+#[cfg(not(unix))]
+pub fn lock_output(_png: &Path) -> io::Result<Option<OutputLock>> {
+    Ok(Some(OutputLock {}))
 }
 
 /// Creates `.<name>.tmp-<pid>-<nonce>` next to `path`, retrying on the
@@ -89,7 +182,10 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, fs::File)> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        format!("no free temporary file name next to {}", path.display()),
+        format!(
+            "no free temporary file name next to {}",
+            crate::report::shown(path)
+        ),
     ))
 }
 
@@ -101,7 +197,7 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{} has no file name", path.display()),
+            format!("{} has no file name", crate::report::shown(path)),
         )
     })?;
     let pid = std::process::id();
@@ -159,6 +255,21 @@ mod tests {
         let twice = dir.path().join("twice.json");
         fs::write(&twice, format!("\u{FEFF}\u{FEFF}{plain}")).unwrap();
         assert!(read_scene(&twice).unwrap().starts_with('\u{FEFF}'));
+    }
+
+    /// One render at a time per output: the second lock attempt fails while
+    /// the first is held, and the lock file goes with the guard.
+    #[cfg(unix)]
+    #[test]
+    fn output_lock_is_exclusive_and_cleaned_up() {
+        let dir = crate::test_support::TempDir::new("files-lock");
+        let png = dir.path().join("out.png");
+        let first = lock_output(&png).unwrap().expect("free lock");
+        assert!(dir.path().join(".out.png.lock").exists());
+        assert!(lock_output(&png).unwrap().is_none(), "second holder");
+        drop(first);
+        assert!(!dir.path().join(".out.png.lock").exists());
+        assert!(lock_output(&png).unwrap().is_some());
     }
 
     #[test]

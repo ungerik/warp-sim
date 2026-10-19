@@ -16,7 +16,7 @@ pub const EXIT_USAGE: u8 = 64;
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
     /// The scene file was rejected; every issue carries its path.
-    #[error("warp-sim: invalid scene {}:{}", .file.display(), issue_lines(.issues))]
+    #[error("warp-sim: invalid scene {}:{}", crate::report::shown(.file), issue_lines(.issues))]
     InvalidScene {
         file: PathBuf,
         issues: Vec<scene::Issue>,

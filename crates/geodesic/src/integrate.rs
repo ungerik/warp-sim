@@ -260,7 +260,8 @@ where
     };
     let mut evaluations: u32 = 0;
     let mut rhs_fn = |y: &State| {
-        evaluations += 1;
+        // Saturating: a budget near u32::MAX steps must not wrap the count.
+        evaluations = evaluations.saturating_add(1);
         rhs(metric, &absolute(y))
     };
 

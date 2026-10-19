@@ -26,6 +26,7 @@ mod report;
 #[cfg(test)]
 mod test_support;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -97,8 +98,10 @@ fn validate(path: &Path) -> Result<(), CliError> {
     let scene = scene::parse(&text).map_err(|err| invalid(err.issues().to_vec()))?;
     let id = scene::revision_id(&text).map_err(|err| invalid(err.issues().to_vec()))?;
     job::build(&job::inputs(&scene), id).map_err(invalid)?;
-    println!("{id}");
-    Ok(())
+    // A closed stdout (`warp-sim validate s.json | true`) is a runtime
+    // error, not a panic.
+    writeln!(std::io::stdout().lock(), "{id}")
+        .map_err(|err| CliError::runtime("writing the revision id to stdout", err))
 }
 
 #[cfg(test)]

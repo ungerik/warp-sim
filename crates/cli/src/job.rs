@@ -102,16 +102,30 @@ pub fn settings_hash(inputs: &JobInputs, build_identity: &[u8; 32]) -> [u8; 32] 
 }
 
 /// Identifies the running build: the package version and the BLAKE3 hash
-/// of the executable. Falls back to the version alone if the executable
-/// cannot be read.
+/// of the executable.
 pub fn build_identity() -> [u8; 32] {
+    let executable = std::env::current_exe().and_then(std::fs::read).ok();
+    identity_of(executable.as_deref())
+}
+
+/// The build identity of an executable with these bytes. Unknown bytes (an
+/// unreadable executable) give an identity unique to this process: the
+/// version alone would let two different builds reuse each other's tiles,
+/// so such a render resumes nothing rather than risk it.
+fn identity_of(executable: Option<&[u8]>) -> [u8; 32] {
+    use std::hash::{BuildHasher, RandomState};
+
     let mut hasher = blake3::Hasher::new();
     hasher.update(concat!("warp-sim ", env!("CARGO_PKG_VERSION"), "\0").as_bytes());
-    if let Ok(exe) = std::env::current_exe()
-        && let Ok(contents) = std::fs::read(exe)
-    {
-        hasher.update(&contents);
-    }
+    match executable {
+        Some(contents) => hasher.update(contents),
+        None => {
+            for word in 0..4u8 {
+                hasher.update(&RandomState::new().hash_one(word).to_le_bytes());
+            }
+            hasher.update(b"unreadable executable")
+        }
+    };
     *hasher.finalize().as_bytes()
 }
 
@@ -273,6 +287,16 @@ mod tests {
             let issues = build(&inputs, RevisionId([0; 32])).unwrap_err();
             assert_eq!(issues[0].path, path, "{issues:?}");
         }
+    }
+
+    /// Builds are told apart by their bytes; an executable that cannot be
+    /// read never shares an identity, not even with itself on the next run.
+    #[test]
+    fn build_identity_never_falls_back_to_the_version_alone() {
+        assert_eq!(identity_of(Some(b"build a")), identity_of(Some(b"build a")));
+        assert_ne!(identity_of(Some(b"build a")), identity_of(Some(b"build b")));
+        assert_ne!(identity_of(None), identity_of(None));
+        assert_ne!(identity_of(None), identity_of(Some(b"")));
     }
 
     #[test]

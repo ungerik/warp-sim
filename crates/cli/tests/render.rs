@@ -186,7 +186,7 @@ fn edited_scene_does_not_reuse_stale_tiles() {
 
 /// Two scenes rendered with one explicit --checkpoint-dir keep their tiles
 /// apart: the second render neither reuses nor deletes the first one's, and
-/// the first still resumes afterwards.
+/// the first still resumes afterwards. A directory the user named stays.
 #[test]
 fn renders_sharing_a_checkpoint_dir_keep_each_others_tiles() {
     let dir = TempDir::new("render-shared-ckpt");
@@ -220,10 +220,8 @@ fn renders_sharing_a_checkpoint_dir_keep_each_others_tiles() {
         "{}",
         stderr(&resumed)
     );
-    assert!(
-        !shared.exists(),
-        "the last render's cleanup left the directory"
-    );
+    // The last render did not create the directory, so it stays, empty.
+    assert_eq!(fs::read_dir(&shared).unwrap().count(), 0);
 }
 
 #[test]
@@ -383,6 +381,34 @@ fn outputs_never_overwrite_the_scene_or_each_other() {
             );
         }
     }
+}
+
+/// On macOS the file system treats names that differ only in Unicode
+/// normalisation as one file. The probe dump never replaces the PNG through
+/// such an alias: the clash is caught once the PNG exists, and the
+/// checkpoints stay for the rerun.
+#[cfg(target_os = "macos")]
+#[test]
+fn normalisation_aliases_never_overwrite_the_png() {
+    let dir = TempDir::new("render-nfd");
+    let scene = scene_with(dir.path(), "scene.json", |_| {});
+    let output = run(warp_sim()
+        .arg("render")
+        .arg(&scene)
+        .arg("-o")
+        .arg(dir.path().join("caf\u{e9}.png"))
+        .arg("--probes")
+        .arg(dir.path().join("cafe\u{301}.png"))
+        .arg("--oracle-only"));
+    assert_exit(&output, 64);
+    assert!(
+        stderr(&output).contains("would both be"),
+        "{}",
+        stderr(&output)
+    );
+    let png = fs::read(dir.path().join("caf\u{e9}.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG"), "the PNG was replaced");
+    assert_eq!(tile_files(&dir.path().join("caf\u{e9}.png.tiles")), 1);
 }
 
 /// An output path that can only be a directory is refused before rendering,

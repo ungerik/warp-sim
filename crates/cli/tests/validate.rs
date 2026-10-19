@@ -137,3 +137,22 @@ fn help_and_version_exit_0() {
         assert!(stdout(&output).contains("warp-sim"), "{flag}");
     }
 }
+
+/// A closed stdout is reported as a runtime error (exit 1, or 0 when the
+/// revision id still fit into the pipe before it closed), never a panic.
+#[test]
+fn closed_stdout_is_not_a_panic() {
+    let scene = fixture("schwarzschild-tiny.json");
+    let mut child = warp_sim()
+        .arg("validate")
+        .arg(&scene)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn warp-sim");
+    drop(child.stdout.take());
+    let output = child.wait_with_output().expect("wait");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert!(matches!(output.status.code(), Some(0 | 1)), "{output:?}");
+}

@@ -201,6 +201,8 @@ fn pixel_count(tile: Tile) -> usize {
 pub struct CheckpointStore {
     /// The checkpoint directory as checked by [`prepare_dir`].
     base: PathBuf,
+    /// Whether this render created `base`.
+    created_base: bool,
     /// This render's subdirectory of `base`, holding its tiles.
     dir: PathBuf,
     revision: [u8; 32],
@@ -214,18 +216,22 @@ impl CheckpointStore {
         // Without a trailing separator or `.`: `link/` would otherwise name
         // the directory a symbolic link points to, past the symlink check.
         let base: PathBuf = dir.components().collect();
-        prepare_dir(&base)?;
+        let created_base = prepare_dir(&base)?;
         let dir = base.join(namespace(&revision, &settings));
         // Inside a private directory: only this user can have made it.
         create_private_dir(&dir)?;
         if !fs::symlink_metadata(&dir)?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("{} exists and is not a directory", dir.display()),
+                format!(
+                    "{} exists and is not a directory",
+                    crate::report::shown(&dir)
+                ),
             ));
         }
         Ok(Self {
             base,
+            created_base,
             dir,
             revision,
             settings,
@@ -353,14 +359,17 @@ impl CheckpointStore {
     }
 
     /// Deletes this render's tile files (and stray temporary files) and its
-    /// subdirectory; with `prune_others` also those of the other renders.
-    /// Then the checkpoint directory itself if that left it empty. Unrelated
+    /// subdirectory. With `owned` (the output's default checkpoint
+    /// directory) also those of the other renders, which can only be older
+    /// renders of the same output. Then the checkpoint directory itself if
+    /// that left it empty and it is `owned` or this render created it; a
+    /// directory the user made (`--checkpoint-dir "$PWD"`) stays. Unrelated
     /// files are never touched, and a directory holding one is kept. An entry
     /// that cannot be deleted does not stop the others; the first error is
     /// returned.
-    pub fn remove(&self, prune_others: bool) -> io::Result<()> {
+    pub fn remove(&self, owned: bool) -> io::Result<()> {
         let mut renders = vec![self.dir.clone()];
-        if prune_others {
+        if owned {
             renders.extend(self.other_renders()?);
         }
         let mut first_error = None;
@@ -371,7 +380,8 @@ impl CheckpointStore {
         }
         match first_error {
             Some(err) => Err(err),
-            None => remove_dir_if_empty(&self.base),
+            None if owned || self.created_base => remove_dir_if_empty(&self.base),
+            None => Ok(()),
         }
     }
 }
@@ -452,21 +462,26 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 /// after the check, since later tile I/O goes by path. And it reads mode
 /// bits only: on macOS an inheritable ACL on a parent can grant others write
 /// access that the mode does not show (`ls -le`; `chmod -N` removes it).
+///
+/// Returns whether this call created the directory.
 #[cfg(unix)]
-fn prepare_dir(dir: &Path) -> io::Result<()> {
+fn prepare_dir(dir: &Path) -> io::Result<bool> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
     if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
     match fs::DirBuilder::new().mode(0o700).create(dir) {
-        Ok(()) => return Ok(()),
+        Ok(()) => return Ok(true),
         Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
         Err(_) => {}
     }
     let meta = fs::symlink_metadata(dir)?;
     let refuse = |kind: io::ErrorKind, why: &str| {
-        Err(io::Error::new(kind, format!("{} {why}", dir.display())))
+        Err(io::Error::new(
+            kind,
+            format!("{} {why}", crate::report::shown(dir)),
+        ))
     };
     if meta.file_type().is_symlink() {
         return refuse(
@@ -492,16 +507,18 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
         let fix = format!(
             "is writable by other users, who could plant tiles in it; its tiles are kept: \
              run `chmod 700 {}` and render again to resume from them",
-            dir.display()
+            crate::report::shown(dir)
         );
         return refuse(io::ErrorKind::PermissionDenied, &fix);
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(not(unix))]
-fn prepare_dir(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)
+fn prepare_dir(dir: &Path) -> io::Result<bool> {
+    let existed = dir.is_dir();
+    fs::create_dir_all(dir)?;
+    Ok(!existed)
 }
 
 /// Reads a tile checkpoint file without following a symbolic link or blocking
@@ -837,6 +854,27 @@ mod tests {
             .collect();
         assert_eq!(left, ["notes.txt"]);
         assert!(store.base().join("README").exists());
+    }
+
+    /// A checkpoint directory that existed before the render (the user's,
+    /// such as `--checkpoint-dir "$PWD"`) is emptied of tiles but kept; an
+    /// owned one (the output's default) is removed once empty.
+    #[cfg(unix)]
+    #[test]
+    fn remove_keeps_a_directory_it_did_not_create() {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let dir = TempDir::new("ckpt-keep");
+        let mine = dir.path().join("mine");
+        fs::DirBuilder::new().mode(0o700).create(&mine).unwrap();
+        let store = CheckpointStore::open(&mine, [1; 32], [2; 32]).unwrap();
+        store.save(&sample(TILE, PROBES)).unwrap();
+        store.remove(false).unwrap();
+        assert_eq!(fs::read_dir(&mine).unwrap().count(), 0, "tiles left");
+
+        let store = CheckpointStore::open(&mine, [1; 32], [2; 32]).unwrap();
+        store.remove(true).unwrap();
+        assert!(!mine.exists(), "an owned directory is removed once empty");
     }
 
     /// Renders sharing a checkpoint directory keep their tiles apart: the

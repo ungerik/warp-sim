@@ -15,7 +15,7 @@ use crate::files;
 use crate::job::{self, JobInputs};
 use crate::output::{self, DumpHeader};
 use crate::pipeline::{self, Event, Options, PipelineError, Plan, TileSource};
-use crate::report::Reporter;
+use crate::report::{Reporter, shown};
 
 #[derive(Args, Clone, Debug)]
 pub struct RenderArgs {
@@ -123,13 +123,13 @@ impl Paths {
             if matches!(last, "" | "." | "..") || path.is_dir() {
                 return Err(CliError::Usage(format!(
                     "{option} {} must name a file, not a directory",
-                    path.display()
+                    shown(path)
                 )));
             }
             if fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
                 return Err(CliError::Usage(format!(
                     "{option} {} exists and is not a regular file",
-                    path.display()
+                    shown(path)
                 )));
             }
         }
@@ -146,7 +146,7 @@ impl Paths {
                 if same_path(a, b) {
                     return Err(CliError::Usage(format!(
                         "{a_name} and {b_name} would both be {}",
-                        b.display()
+                        shown(b)
                     )));
                 }
             }
@@ -270,36 +270,57 @@ pub fn execute<S: TileSource>(
     let scene_name = file_name(&args.scene);
 
     reporter.line(format_args!(
-        "scene {scene_name}, revision {revision}, {}x{} pixels",
-        scene.camera.width, scene.camera.height
+        "scene {}, revision {revision}, {}x{} pixels",
+        scene::Escaped(&scene_name),
+        scene.camera.width,
+        scene.camera.height
     ));
     reporter.line(adapter::detect(args.oracle_only, env.no_adapter, probe).message());
 
     for path in [&paths.png, &paths.probes] {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|err| {
-                CliError::runtime(format_args!("creating {}", parent.display()), err)
+                CliError::runtime(format_args!("creating {}", shown(parent)), err)
             })?;
         }
     }
+    let _lock = files::lock_output(&paths.png)
+        .map_err(|err| CliError::runtime(format_args!("locking {}", shown(&paths.png)), err))?
+        .ok_or_else(|| {
+            CliError::Runtime(format!(
+                "another warp-sim render is writing {}; wait for it to finish",
+                shown(&paths.png)
+            ))
+        })?;
     let settings_hash = job::settings_hash(&inputs, &env.build);
     let store = CheckpointStore::open(&paths.checkpoint_dir, *revision.as_bytes(), settings_hash)
         .map_err(|err| {
         CliError::runtime(
             format_args!(
                 "opening checkpoint directory {}",
-                paths.checkpoint_dir.display()
+                shown(&paths.checkpoint_dir)
             ),
             err,
         )
     })?;
+
+    // Names the file system treats as one (Unicode normalisation, case)
+    // resolve to the same directory now that it exists.
+    for (name, path) in [("the PNG", &paths.png), ("the probe dump", &paths.probes)] {
+        if same_path(path, &paths.checkpoint_dir) {
+            return Err(CliError::Usage(format!(
+                "{name} and the checkpoint directory would both be {}",
+                shown(path)
+            )));
+        }
+    }
 
     let others = store.other_renders().unwrap_or_default().len();
     if others > 0 {
         reporter.line(format_args!(
             "checkpoint directory {} also holds the tiles of {others} other render(s) \
              (another scene revision, other settings or another build); they are not reused",
-            store.base().display()
+            shown(store.base())
         ));
     }
 
@@ -343,7 +364,7 @@ pub fn execute<S: TileSource>(
     )
     .map_err(|err| CliError::runtime("encoding PNG", err))?;
     files::write_durable(&paths.png, &png)
-        .map_err(|err| CliError::runtime(format_args!("writing {}", paths.png.display()), err))?;
+        .map_err(|err| CliError::runtime(format_args!("writing {}", shown(&paths.png)), err))?;
     let header = DumpHeader {
         revision: &revision,
         scene_name: &scene_name,
@@ -351,10 +372,19 @@ pub fn execute<S: TileSource>(
         height: plan.height,
         settings: &inputs.settings,
     };
-    let dump = output::probe_dump_bytes(&header, &rendered.probes);
-    files::write_durable(&paths.probes, &dump).map_err(|err| {
-        CliError::runtime(format_args!("writing {}", paths.probes.display()), err)
-    })?;
+    let dump = output::probe_dump_bytes(&header, &rendered.probes)
+        .map_err(|err| CliError::runtime("encoding the probe dump", err))?;
+    // With the PNG on disk its identity is known: a probe dump path that the
+    // file system maps onto it (Unicode normalisation) is caught here, before
+    // the dump replaces the PNG. The checkpoints stay for the rerun.
+    if same_path(&paths.png, &paths.probes) {
+        return Err(CliError::Usage(format!(
+            "the PNG and the probe dump would both be {}; wrote the PNG only",
+            shown(&paths.png)
+        )));
+    }
+    files::write_durable(&paths.probes, &dump)
+        .map_err(|err| CliError::runtime(format_args!("writing {}", shown(&paths.probes)), err))?;
 
     // The default directory belongs to this output, so the other renders in
     // it are older renders of the same PNG; an explicit one may be shared.
@@ -362,18 +392,18 @@ pub fn execute<S: TileSource>(
     if let Err(err) = store.remove(default_dir) {
         reporter.line(format_args!(
             "warning: could not delete checkpoint directory {}: {err}",
-            paths.checkpoint_dir.display()
+            shown(&paths.checkpoint_dir)
         ));
     } else if !default_dir && others > 0 {
         reporter.line(format_args!(
             "kept the tiles of {others} other render(s) in {}",
-            store.base().display()
+            shown(store.base())
         ));
     }
     reporter.line(format_args!(
         "wrote {} and {}",
-        paths.png.display(),
-        paths.probes.display()
+        shown(&paths.png),
+        shown(&paths.probes)
     ));
     Ok(())
 }
@@ -538,6 +568,27 @@ mod tests {
         assert_eq!(tile_size_warning(&plan(32, 18, 64), 18), None);
     }
 
+    /// A second render of the same PNG refuses to start while the first holds
+    /// the output lock, and touches neither the outputs nor the checkpoints.
+    #[cfg(unix)]
+    #[test]
+    fn a_render_of_a_locked_output_refuses_to_start() {
+        let dir = TempDir::new("cmd-locked");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        fs::create_dir_all(dir.path().join("out")).unwrap();
+        let held = files::lock_output(a.output.as_ref().unwrap())
+            .unwrap()
+            .unwrap();
+        let (reporter, _) = Reporter::buffer();
+        let err = execute(&a, &env(), &reporter, fake, no_probe).unwrap_err();
+        assert_eq!(err.exit_code(), 1, "{err}");
+        assert!(err.to_string().contains("another warp-sim render"), "{err}");
+        assert!(!dir.path().join("out/tiny.png.tiles").exists());
+        drop(held);
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        assert!(!dir.path().join("out/.tiny.png.lock").exists());
+    }
+
     /// `execute` reports the warning with the thread count it renders with.
     #[test]
     fn execute_warns_when_tiles_leave_threads_idle() {
@@ -666,6 +717,25 @@ mod tests {
             "{log:?}"
         );
         assert!(log.contains("scene a\\u{7}b\\u{202e}.json"), "{log}");
+
+        // A newline in the name cannot start a fake status line.
+        let dir = TempDir::new("cmd-escape-newline");
+        let scene = tiny_scene(dir.path(), |_| {});
+        let named = dir.path().join("x\nwarp-sim: wrote fake.png.json");
+        fs::rename(&scene, &named).unwrap();
+        let a = args(dir.path(), named);
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(
+            !log.lines()
+                .any(|line| line.starts_with("warp-sim: wrote fake")),
+            "{log}"
+        );
+        assert!(
+            log.contains("scene x\\nwarp-sim: wrote fake.png.json"),
+            "{log}"
+        );
     }
 
     #[test]

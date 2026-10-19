@@ -71,7 +71,10 @@ struct Probe<'a> {
 /// and every float in shortest round-trip form, so the bytes are a
 /// checksum-able function of the records. One entry per
 /// `oracle::probe_pixels` pixel, in that order (duplicates kept).
-pub fn probe_dump_bytes(header: &DumpHeader<'_>, probes: &[(u32, u32, PixelRecord)]) -> Vec<u8> {
+pub fn probe_dump_bytes(
+    header: &DumpHeader<'_>,
+    probes: &[(u32, u32, PixelRecord)],
+) -> serde_json::Result<Vec<u8>> {
     let dump = Dump {
         revision: header.revision.to_string(),
         scene: header.scene_name,
@@ -87,11 +90,10 @@ pub fn probe_dump_bytes(header: &DumpHeader<'_>, probes: &[(u32, u32, PixelRecor
             })
             .collect(),
     };
-    // Serialising plain data into a Vec cannot fail; non-finite floats
-    // become null.
-    let mut bytes = serde_json::to_vec_pretty(&dump).unwrap_or_default();
+    // Non-finite floats become null.
+    let mut bytes = serde_json::to_vec_pretty(&dump)?;
     bytes.push(b'\n');
-    bytes
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -159,8 +161,8 @@ mod tests {
             settings: &settings,
         };
         let probes = vec![(1, 2, record_for(1, 2)), (1, 2, record_for(1, 2))];
-        let bytes = probe_dump_bytes(&header, &probes);
-        assert_eq!(bytes, probe_dump_bytes(&header, &probes));
+        let bytes = probe_dump_bytes(&header, &probes).unwrap();
+        assert_eq!(bytes, probe_dump_bytes(&header, &probes).unwrap());
         let text = String::from_utf8(bytes).unwrap();
         let keys: Vec<&str> = text
             .lines()

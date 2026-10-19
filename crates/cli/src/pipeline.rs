@@ -192,7 +192,7 @@ pub fn render<S: TileSource>(
             {
                 on_event(Event::CheckpointFailed(format!(
                     "{}: {err}",
-                    store.path_of(tile).display()
+                    crate::report::shown(&store.path_of(tile))
                 )));
             }
             if last_before_abort {

@@ -2,9 +2,17 @@
 
 use std::fmt::Display;
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::Mutex;
+
+/// A path as shown in messages: control and invisible characters escaped,
+/// newlines included, so a file name can neither fake nor break a status
+/// line.
+pub fn shown(path: &Path) -> String {
+    scene::Escaped(&path.to_string_lossy()).to_string()
+}
 
 /// Where status lines and progress go. Shared by the rayon workers.
 pub struct Reporter {
