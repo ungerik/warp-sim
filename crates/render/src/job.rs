@@ -1,0 +1,325 @@
+//! What one GPU render depends on, validated and packed into the f32
+//! parameter buffers.
+
+use metric::wgsl::SceneParams;
+use metric::{Analytic, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
+
+use crate::layout::RenderParams;
+
+/// The camera's backward pixel rays: the event and the orthonormal tetrad of
+/// its static observer, computed in f64 on the CPU (the oracle's camera
+/// frame, so both columns of the validation ladder start every pixel's ray
+/// from the same tetrad), and the pinhole projection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CameraRays {
+    /// Camera event (t, x, y, z) in the chart backward null rays use.
+    pub position: [f64; 4],
+    /// The static observer's 4-velocity.
+    pub u: [f64; 4],
+    /// Unit spatial vectors of the observer's rest space.
+    pub forward: [f64; 4],
+    pub right: [f64; 4],
+    pub up: [f64; 4],
+    /// tan(vertical field of view / 2).
+    pub tan_half_fov: f64,
+    /// width / height.
+    pub aspect: f64,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Integration settings of the f32 integrator. Separate from the oracle's:
+/// f32 resolves about 1.2e-7, so the oracle's 1e-12 tolerances cannot be met
+/// on the GPU.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct GpuSettings {
+    /// Relative and absolute tolerance of the Dormand-Prince step control.
+    pub rtol: f64,
+    pub atol: f64,
+    /// Largest allowed relative null-constraint drift |g(k,k)| / (α k^t)².
+    pub null_tolerance: f64,
+    /// Accepted-step budget per ray.
+    pub max_steps: u32,
+}
+
+impl Default for GpuSettings {
+    fn default() -> Self {
+        Self {
+            rtol: 1e-6,
+            atol: 1e-6,
+            null_tolerance: 1e-3,
+            max_steps: 100_000,
+        }
+    }
+}
+
+/// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
+/// control cannot be satisfied and every ray ends STEP_UNDERFLOW.
+pub const MIN_TOLERANCE: f64 = f32::EPSILON as f64;
+
+/// Everything a GPU render depends on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuJob {
+    pub metric: Analytic,
+    pub camera: CameraRays,
+    /// Sky sphere radius; rays crossing it outward terminate SKY.
+    pub r_sky: f64,
+    /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
+    pub capture_delta: f64,
+    /// The scene's unit of length (`geodesic::Limits::length_unit`).
+    pub length_unit: f64,
+    /// The scene revision id; its first word tags every ray and
+    /// diagnostics texel.
+    pub revision: [u8; 32],
+    pub settings: GpuSettings,
+}
+
+/// Why a [`GpuJob`] cannot be rendered.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{field}: {message}")]
+pub struct JobError {
+    pub field: &'static str,
+    pub message: String,
+}
+
+fn invalid<T>(field: &'static str, message: impl Into<String>) -> Result<T, JobError> {
+    Err(JobError {
+        field,
+        message: message.into(),
+    })
+}
+
+/// `v` as an f32 when it converts to a finite one.
+fn finite_f32(field: &'static str, v: f64) -> Result<f32, JobError> {
+    let f = v as f32;
+    if f.is_finite() {
+        Ok(f)
+    } else {
+        invalid(field, format!("{v} has no finite f32 value"))
+    }
+}
+
+/// `v` as an f32 when it is positive and converts to a normal f32.
+fn positive_f32(field: &'static str, v: f64) -> Result<f32, JobError> {
+    let f = v as f32;
+    if v > 0.0 && f.is_normal() {
+        Ok(f)
+    } else {
+        invalid(
+            field,
+            format!("{v} must be positive with a normal f32 value"),
+        )
+    }
+}
+
+fn vec4_f32(field: &'static str, v: &[f64; 4]) -> Result<[f32; 4], JobError> {
+    let mut out = [0.0; 4];
+    for (o, c) in out.iter_mut().zip(v) {
+        *o = finite_f32(field, *c)?;
+    }
+    Ok(out)
+}
+
+impl GpuJob {
+    /// The first word of the revision id (little-endian), as the shader
+    /// writes it into every ray and diagnostics texel.
+    pub fn revision_word(&self) -> u32 {
+        u32::from_le_bytes([
+            self.revision[0],
+            self.revision[1],
+            self.revision[2],
+            self.revision[3],
+        ])
+    }
+
+    /// Checks everything the f32 packing needs; the oracle's `Job::new`
+    /// has already checked the physics (camera outside any horizon, inside
+    /// the sky).
+    pub fn validate(&self) -> Result<(), JobError> {
+        let s = &self.settings;
+        for (field, tolerance) in [("settings.rtol", s.rtol), ("settings.atol", s.atol)] {
+            // `contains` is false for NaN as well.
+            if !(MIN_TOLERANCE..=0.1).contains(&tolerance) {
+                return invalid(field, format!("must be in [{MIN_TOLERANCE:e}, 0.1]"));
+            }
+        }
+        positive_f32("settings.null_tolerance", s.null_tolerance)?;
+        if s.max_steps == 0 {
+            return invalid("settings.max_steps", "must be at least 1");
+        }
+        if !(self.r_sky >= MIN_LENGTH && self.r_sky <= MAX_SKY_RADIUS) {
+            return invalid(
+                "r_sky",
+                format!("must be in [{MIN_LENGTH:e}, {MAX_SKY_RADIUS:e}]"),
+            );
+        }
+        if !(self.capture_delta >= 0.0 && self.capture_delta < 1.0) {
+            return invalid("capture_delta", "must be in [0, 1)");
+        }
+        positive_f32("length_unit", self.length_unit)?;
+        match self.metric {
+            Analytic::Schwarzschild { mass }
+                if !(mass >= MIN_LENGTH && (mass as f32).is_normal()) =>
+            {
+                return invalid(
+                    "metric",
+                    format!("Schwarzschild mass {mass} must be at least {MIN_LENGTH:e}"),
+                );
+            }
+            Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
+        }
+        let c = &self.camera;
+        if c.width == 0 || c.height == 0 {
+            return invalid("camera", "width and height must be positive");
+        }
+        let spatial = [0.0, c.position[1], c.position[2], c.position[3]];
+        vec4_f32("camera.position", &spatial)?;
+        if !(spatial_norm(&c.position) < self.r_sky) {
+            return invalid("camera.position", "must be inside the sky sphere");
+        }
+        for (field, v) in [
+            ("camera.u", &c.u),
+            ("camera.forward", &c.forward),
+            ("camera.right", &c.right),
+            ("camera.up", &c.up),
+        ] {
+            vec4_f32(field, v)?;
+        }
+        positive_f32("camera.tan_half_fov", c.tan_half_fov)?;
+        positive_f32("camera.aspect", c.aspect)?;
+        Ok(())
+    }
+
+    /// The `@group(1) @binding(1)` render parameters. Call after
+    /// [`Self::validate`].
+    pub fn render_params(&self) -> RenderParams {
+        let c = &self.camera;
+        let f = |v: &[f64; 4]| v.map(|x| x as f32);
+        RenderParams {
+            origin: [
+                0.0,
+                c.position[1] as f32,
+                c.position[2] as f32,
+                c.position[3] as f32,
+            ],
+            u: f(&c.u),
+            forward: f(&c.forward),
+            right: f(&c.right),
+            up: f(&c.up),
+            width: c.width,
+            height: c.height,
+            max_steps: self.settings.max_steps,
+            _pad0: 0,
+            tan_half_fov: c.tan_half_fov as f32,
+            aspect: c.aspect as f32,
+            rtol: self.settings.rtol as f32,
+            atol: self.settings.atol as f32,
+            null_tolerance: self.settings.null_tolerance as f32,
+            length_unit: self.length_unit as f32,
+            _pad1: 0.0,
+            _pad2: 0.0,
+        }
+    }
+
+    /// The metric's `@group(1) @binding(0)` scene parameters for backward
+    /// null rays (outgoing Kerr-Schild, decision D15). Call after
+    /// [`Self::validate`].
+    pub fn scene_params(&self) -> SceneParams {
+        SceneParams::new(
+            &self.metric,
+            TracingDirection::BackwardNull,
+            self.r_sky,
+            self.capture_delta,
+            self.revision,
+        )
+    }
+
+    /// Pixels in the image.
+    pub fn pixel_count(&self) -> u64 {
+        u64::from(self.camera.width) * u64::from(self.camera.height)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A camera at (0, −30, 0) looking at the origin, +z up, 60° vertical
+    /// field of view, with the flat-space tetrad (good enough for packing
+    /// and validation tests).
+    pub(crate) fn job() -> GpuJob {
+        GpuJob {
+            metric: Analytic::Schwarzschild { mass: 1.0 },
+            camera: CameraRays {
+                position: [5.0, 0.0, -30.0, 0.0],
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: [0.0, 0.0, 1.0, 0.0],
+                right: [0.0, 1.0, 0.0, 0.0],
+                up: [0.0, 0.0, 0.0, 1.0],
+                tan_half_fov: (30f64).to_radians().tan(),
+                aspect: 16.0 / 9.0,
+                width: 32,
+                height: 18,
+            },
+            r_sky: 1e4,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: std::array::from_fn(|i| i as u8 + 1),
+            settings: GpuSettings::default(),
+        }
+    }
+
+    #[test]
+    fn valid_job_packs_with_tau_zero_at_the_camera() {
+        let job = job();
+        job.validate().unwrap();
+        let p = job.render_params();
+        // The camera time is the time origin: τ = 0 whatever t_camera is.
+        assert_eq!(p.origin, [0.0, 0.0, -30.0, 0.0]);
+        assert_eq!((p.width, p.height, p.max_steps), (32, 18, 100_000));
+        assert_eq!((p.rtol, p.atol, p.null_tolerance), (1e-6, 1e-6, 1e-3));
+        assert_eq!(job.revision_word(), 0x0403_0201);
+        assert_eq!(job.scene_params().revision[0], job.revision_word());
+        assert_eq!(job.scene_params().ks_sign, -1.0);
+    }
+
+    /// Every rejection names its field.
+    #[test]
+    fn invalid_jobs_name_the_field() {
+        type Edit = fn(&mut GpuJob);
+        let cases: [(&str, Edit); 13] = [
+            ("settings.rtol", |j| j.settings.rtol = 1e-9),
+            ("settings.atol", |j| j.settings.atol = f64::NAN),
+            ("settings.null_tolerance", |j| {
+                j.settings.null_tolerance = 0.0
+            }),
+            ("settings.max_steps", |j| j.settings.max_steps = 0),
+            ("r_sky", |j| j.r_sky = 1e17),
+            ("capture_delta", |j| j.capture_delta = 1.0),
+            ("length_unit", |j| j.length_unit = 1e-50),
+            ("metric", |j| {
+                j.metric = Analytic::Schwarzschild { mass: 1e-20 }
+            }),
+            ("camera", |j| j.camera.height = 0),
+            ("camera.position", |j| j.camera.position[2] = -2e4),
+            ("camera.position", |j| j.camera.position[1] = 1e39),
+            ("camera.forward", |j| j.camera.forward[1] = f64::INFINITY),
+            ("camera.tan_half_fov", |j| j.camera.tan_half_fov = -1.0),
+        ];
+        for (field, edit) in cases {
+            let mut j = job();
+            edit(&mut j);
+            let err = j.validate().unwrap_err();
+            assert_eq!(err.field, field, "{err}");
+        }
+    }
+
+    /// A camera time beyond the f32 range is fine: only τ reaches the GPU.
+    #[test]
+    fn huge_camera_time_is_accepted() {
+        let mut j = job();
+        j.camera.position[0] = 1e300;
+        j.validate().unwrap();
+        assert_eq!(j.render_params().origin[0], 0.0);
+    }
+}

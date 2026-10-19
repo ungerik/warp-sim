@@ -3,8 +3,10 @@
 
 use std::path::Path;
 
-use metric::Analytic;
-use oracle::{Camera, Job, JobError, Settings};
+use geodesic::TerminationClass;
+use metric::{Analytic, TracingDirection};
+use oracle::{Camera, Job, JobError, PixelRecord, Settings};
+use render::{CameraRays, GpuJob, GpuRay, GpuSettings};
 use scene::{RevisionId, Scene};
 
 use crate::error::CliError;
@@ -100,6 +102,77 @@ pub fn build(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene:
     .map_err(|err| vec![job_error_issue(&err)])
 }
 
+/// The GPU column's job for the same inputs: the oracle's camera tetrad
+/// (both columns start each pixel's ray from the same f64 frame), the
+/// scene's sky and capture margin, the oracle's length unit, and the f32
+/// integrator's own `settings`.
+pub fn gpu_job(
+    inputs: &JobInputs,
+    revision: RevisionId,
+    settings: GpuSettings,
+) -> Result<GpuJob, Vec<scene::Issue>> {
+    let job = build(inputs, revision)?;
+    let t = job.camera_tetrad();
+    Ok(GpuJob {
+        metric: inputs.metric,
+        camera: CameraRays {
+            position: t.position,
+            u: t.u,
+            forward: t.forward,
+            right: t.right,
+            up: t.up,
+            tan_half_fov: t.tan_half_fov,
+            aspect: t.aspect,
+            width: inputs.camera.width,
+            height: inputs.camera.height,
+        },
+        r_sky: inputs.settings.r_sky,
+        capture_delta: inputs.settings.capture_delta,
+        length_unit: job.length_unit(),
+        revision: *revision.as_bytes(),
+        settings,
+    })
+}
+
+/// A GPU ray as an oracle record, so the two probe dumps compare field by
+/// field: the f32 final state widened to f64 with the camera time added back
+/// to τ, and the SKY observables evaluated on that state by
+/// `oracle::sky_observables`, the oracle's own definition. One field differs
+/// in meaning: the GPU re-projects the momentum onto the light cone after
+/// every step, so its `max_null_drift` is the largest drift one step
+/// introduced, where the oracle's is the drift accumulated along the ray.
+pub fn gpu_record(ray: &GpuRay, inputs: &JobInputs) -> Result<PixelRecord, String> {
+    let class = ray
+        .class()
+        .ok_or_else(|| format!("unknown termination class code {}", ray.status & 0xff))?;
+    let tau = f64::from(ray.x[0]);
+    let x = [
+        inputs.camera.position[0] + tau,
+        f64::from(ray.x[1]),
+        f64::from(ray.x[2]),
+        f64::from(ray.x[3]),
+    ];
+    let k = ray.k.map(f64::from);
+    let (exit_direction, frequency_ratio) = if class == TerminationClass::Sky {
+        let provider = inputs.metric.provider(TracingDirection::BackwardNull);
+        oracle::sky_observables(&provider, &x, &k)
+    } else {
+        ([0.0; 3], 0.0)
+    };
+    Ok(PixelRecord {
+        class,
+        steps: ray.steps,
+        rhs_evaluations: ray.rhs,
+        exit_direction,
+        travel_time: -tau,
+        frequency_ratio,
+        max_null_drift: f64::from(ray.max_drift),
+        min_radius: f64::from(ray.min_radius),
+        final_position: x,
+        final_momentum: k,
+    })
+}
+
 fn job_error_issue(err: &JobError) -> scene::Issue {
     let (path, message) = match err {
         JobError::Camera(message) => ("camera".to_owned(), message),
@@ -191,6 +264,81 @@ mod tests {
             }
         );
         assert_eq!(inputs.settings, Settings::default());
+    }
+
+    /// The GPU job carries the oracle's tetrad and the scene's sky, and
+    /// the camera ray it implies is the oracle's ray (to f64 rounding).
+    #[test]
+    fn gpu_job_uses_the_oracle_camera_frame() {
+        let scene = scene::parse(&fixture("schwarzschild-default.json")).unwrap();
+        let inputs = inputs(&scene);
+        let revision = RevisionId([9; 32]);
+        let gpu = gpu_job(&inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        assert_eq!(gpu.metric, inputs.metric);
+        assert_eq!((gpu.r_sky, gpu.capture_delta), (1e4, 0.01));
+        assert_eq!(gpu.revision, [9; 32]);
+        assert_eq!((gpu.camera.width, gpu.camera.height), (320, 180));
+        let job = build(&inputs, revision).unwrap();
+        let c = &gpu.camera;
+        let (a, b) = (0.3 * c.tan_half_fov * c.aspect, -0.7 * c.tan_half_fov);
+        let inv = 1.0 / (1.0 + a * a + b * b).sqrt();
+        let k: Vec<f64> = (0..4)
+            .map(|mu| (c.forward[mu] + a * c.right[mu] + b * c.up[mu]) * inv - c.u[mu])
+            .collect();
+        let oracle_k = job.ray_at(0.3, -0.7).k;
+        for mu in 0..4 {
+            assert!(
+                (k[mu] - oracle_k[mu]).abs() < 1e-15,
+                "{k:?} vs {oracle_k:?}"
+            );
+        }
+    }
+
+    /// A GPU ray becomes an oracle record: τ shifted back by the camera
+    /// time, travel time −τ, the SKY observables from the shared definition.
+    #[test]
+    fn gpu_rays_become_oracle_records() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+        value["camera"]["time"] = 100.0.into();
+        let inputs = inputs(&scene::parse(&value.to_string()).unwrap());
+        let ray = GpuRay {
+            x: [-1e4, 0.0, 1e4, 0.0],
+            k: [-1.0, 0.0, 2.0, 0.0],
+            min_radius: 3.5,
+            max_drift: 1e-5,
+            steps: 40,
+            rhs: 250,
+            status: TerminationClass::Sky.code(),
+            ..Default::default()
+        };
+        let record = gpu_record(&ray, &inputs).unwrap();
+        assert_eq!(record.class, TerminationClass::Sky);
+        assert_eq!(record.final_position, [100.0 - 1e4, 0.0, 1e4, 0.0]);
+        assert_eq!(record.travel_time, 1e4);
+        assert_eq!(record.exit_direction, [0.0, 1.0, 0.0]);
+        let provider = inputs.metric.provider(TracingDirection::BackwardNull);
+        let (_, ratio) =
+            oracle::sky_observables(&provider, &record.final_position, &record.final_momentum);
+        assert_eq!(record.frequency_ratio, ratio);
+        assert_eq!((record.steps, record.rhs_evaluations), (40, 250));
+        assert_eq!(record.min_radius, 3.5);
+
+        let captured = GpuRay {
+            status: TerminationClass::Captured.code(),
+            ..ray
+        };
+        let record = gpu_record(&captured, &inputs).unwrap();
+        assert_eq!(
+            (record.exit_direction, record.frequency_ratio),
+            ([0.0; 3], 0.0)
+        );
+        let garbage = GpuRay {
+            status: 0x77,
+            ..ray
+        };
+        assert!(gpu_record(&garbage, &inputs).unwrap_err().contains("119"));
     }
 
     #[test]

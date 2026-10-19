@@ -90,6 +90,18 @@
 **Priority:** P2
 **Depends on:** None.
 
+### GPU integrator settings from the command line
+
+**What:** `warp-sim render` flags (or a scene section, with a schema bump) for the GPU column's tolerances, null tolerance, step budget and dispatch budget, recorded in the GPU probe dump as today.
+
+**Why:** The GPU column always runs at `render::GpuSettings::default()` (rtol = atol = 1e-6, null tolerance 1e-3); an error-atlas row that sweeps the f32 tolerance needs to vary them without a rebuild.
+
+**Context:** `crates/cli/src/render_cmd.rs` `gpu_column`, `crates/render/src/job.rs` `GpuSettings`. The scene schema is part of the revision id, so a scene section needs `schema_version` 2; CLI flags do not.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The diff harness (task T5) deciding which sweeps the atlas needs.
+
 ### Stream finished tiles into the image buffer
 
 **What:** Blit each finished tile into the RGBA image as it completes instead of keeping every tile record until the end.
@@ -101,6 +113,32 @@
 **Effort:** S
 **Priority:** P3
 **Depends on:** None.
+
+## Renderer
+
+### Active-ray compaction between dispatches
+
+**What:** Compact the indices of still-active rays after each round (prefix sum or an atomic append list) so advance dispatches cover active rays only.
+
+**Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
+
+**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 5 ms and 3840×2160 in about 170 ms on an M5 Pro, so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** A scene with long-lived rays to measure on.
+
+### Non-blocking probe readback for the live canvas
+
+**What:** A probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of `Session::read_probes`, which waits for the GPU.
+
+**Why:** The CLI and the diff harness read probes once at the end; the embeddable component (task T8) wants live probe values without stalling a frame.
+
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** Task T8 (the web component).
 
 ## Metric compiler
 

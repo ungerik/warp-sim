@@ -46,7 +46,37 @@ fn normalized(g: &Mat4, v: &Vec4) -> Option<Vec4> {
     Some([v[0] / n, v[1] / n, v[2] / n, v[3] / n])
 }
 
+/// The camera's static observer u and orthonormal spatial triad, in the
+/// chart backward null rays use, with the pinhole projection: the pixel ray
+/// through normalised device coordinates (a, b) scaled by `tan_half_fov`
+/// (and `aspect` horizontally) is k = (forward + a right + b up)/√(1 + a² + b²) − u.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraTetrad {
+    /// Camera event (t, x, y, z).
+    pub position: Vec4,
+    pub u: Vec4,
+    pub forward: Vec4,
+    pub right: Vec4,
+    pub up: Vec4,
+    /// tan(vertical field of view / 2).
+    pub tan_half_fov: f64,
+    /// width / height.
+    pub aspect: f64,
+}
+
 impl CameraFrame {
+    pub(crate) fn tetrad(&self) -> CameraTetrad {
+        CameraTetrad {
+            position: self.position,
+            u: self.u,
+            forward: self.forward,
+            right: self.right,
+            up: self.up,
+            tan_half_fov: self.tan_half_fov,
+            aspect: self.aspect,
+        }
+    }
+
     pub(crate) fn new<M: MetricProvider + ?Sized>(
         metric: &M,
         camera: &Camera,

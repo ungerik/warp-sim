@@ -448,3 +448,67 @@ fn directory_outputs_are_refused_before_rendering() {
         assert!(!dir.path().join("scene.png").exists(), "{label}");
     }
 }
+
+/// With a GPU (local only, `WARP_GPU_TESTS=1`, decision D7 B): the GPU
+/// column is written next to the PNG, and its probe dump agrees with the
+/// oracle's: the same probes, the same classes outside the critical region
+/// (oracle ray reaching r < 3M(1 + 0.05)), and exit directions within half a
+/// pixel there.
+#[test]
+fn gpu_column_agrees_with_the_oracle_probes() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let dir = TempDir::new("render-gpu");
+    let output = run(&mut render(&fixture("schwarzschild-tiny.json"), dir.path()));
+    assert_exit(&output, 0);
+    let err = stderr(&output);
+    assert!(err.contains("adapter: "), "{err}");
+    assert!(err.contains("GPU column: 32x18 in"), "{err}");
+
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.path().join(name)).expect(name)).expect(name)
+    };
+    let oracle = read("still.probes.json");
+    let gpu = read("still.gpu.probes.json");
+    assert_eq!(gpu["revision"], oracle["revision"]);
+    assert!(gpu["adapter"]["name"].is_string());
+    let (oracle, gpu) = (
+        oracle["probes"].as_array().unwrap(),
+        gpu["probes"].as_array().unwrap(),
+    );
+    assert_eq!(gpu.len(), oracle.len());
+    let pixel_angle = 60f64.to_radians() / 18.0;
+    let mut compared = 0;
+    for (o, g) in oracle.iter().zip(gpu) {
+        assert_eq!((&o["px"], &o["py"]), (&g["px"], &g["py"]));
+        if o["min_radius"].as_f64().unwrap() < 3.15 {
+            continue;
+        }
+        assert_eq!(o["class"], g["class"], "probe ({}, {})", o["px"], o["py"]);
+        if o["class"] == "SKY" {
+            let d = |v: &serde_json::Value| -> Vec<f64> {
+                v["exit_direction"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_f64().unwrap())
+                    .collect()
+            };
+            let (a, b) = (d(o), d(g));
+            let cos: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            let pixels = cos.clamp(-1.0, 1.0).acos() / pixel_angle;
+            assert!(
+                pixels < 0.5,
+                "probe ({}, {}): {pixels} px",
+                o["px"],
+                o["py"]
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "only {compared} sky probes compared");
+    let png = fs::read(dir.path().join("still.gpu.png")).expect("GPU PNG");
+    assert!(png.starts_with(b"\x89PNG"));
+}

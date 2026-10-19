@@ -1,9 +1,10 @@
 // warp-sim metric module, milestone 1: Minkowski or Schwarzschild in
 // Cartesian Kerr-Schild coordinates, f32. A hand-written mirror of
-// crates/metric/src/schwarzschild.rs. Today only its interface and buffer
-// layout are checked (crates/metric/tests/wgsl_interface.rs, on the CPU via
-// naga); its numeric drift from the f64 Rust copy will be bounded by the
-// WGSL probe harness (task T4) and the diff ladder (task T5).
+// crates/metric/src/schwarzschild.rs. Its interface and buffer layout are
+// checked on the CPU via naga (crates/metric/tests/wgsl_interface.rs); its
+// numeric drift from the f64 Rust copy is bounded by the GPU probe harness
+// (crates/render/tests/gpu.rs, relative 1e-5, local only) and the diff
+// ladder (task T5).
 //
 // Provider interface (decision D8). The render pipeline concatenates this
 // module with an integrator module; the milestone-2 compiler emits modules
@@ -109,8 +110,10 @@ fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
 }
 
 fn metric_valid(x: vec4f) -> bool {
-    // NaN fails every comparison; 3.0e38 is just below the f32 maximum.
-    let finite = all(abs(x) < vec4f(3.0e38));
+    // Finite by bit pattern (exponent not all ones): wgpu compiles Metal
+    // shaders with fast math, under which NaN need not fail a comparison.
+    let exponent = bitcast<vec4u>(x) & vec4u(0x7f800000u);
+    let finite = all(exponent != vec4u(0x7f800000u));
     if (!has_black_hole()) {
         return finite;
     }

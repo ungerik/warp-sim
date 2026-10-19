@@ -1334,7 +1334,14 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "geodesic",
+ "metric",
+ "naga",
+ "oracle",
  "pollster",
+ "serde",
+ "thiserror",
  "wgpu",
 ]
 

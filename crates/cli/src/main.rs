@@ -7,6 +7,11 @@
 //! warp-sim validate <scene.json>
 //! ```
 //!
+//! With a GPU adapter (and without `--oracle-only`), `render` first renders
+//! the GPU column, the f32 renderer, and writes it next to the PNG as
+//! `<stem>.gpu.png` and `<stem>.gpu.probes.json`; a missing or failing GPU
+//! is reported and the oracle renders alone.
+//!
 //! Exit codes: 0 success; 1 runtime or I/O failure; 2 invalid scene (every
 //! issue on stderr with its path); 64 usage error.
 //!
@@ -37,7 +42,8 @@ use crate::error::{CliError, EXIT_OK, EXIT_USAGE};
 use crate::render_cmd::{Env, RenderArgs};
 use crate::report::Reporter;
 
-/// Curved-spacetime renderer: CPU oracle stills from scene files.
+/// Curved-spacetime renderer: CPU oracle stills, and GPU stills to compare
+/// them with, from scene files.
 #[derive(Parser, Debug)]
 #[command(name = "warp-sim", version)]
 struct Cli {
@@ -47,8 +53,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Render a still with the CPU oracle: PNG, probe-ray dump, resumable
-    /// tile checkpoints.
+    /// Render a still with the CPU oracle (PNG, probe-ray dump, resumable
+    /// tile checkpoints) and, with a GPU adapter, the GPU column next to it.
     Render(RenderArgs),
     /// Validate a scene file (the same checks `render` runs before tracing)
     /// and print its revision id.

@@ -1,0 +1,562 @@
+//! GPU tests, local only (decision D7 B): `WARP_GPU_TESTS=1 cargo test -p
+//! render --test gpu`. Without the variable every test returns at once (CI
+//! runners have no GPU); with it, a missing adapter fails the run.
+//!
+//! - the WGSL metric module against the f64 Rust metric, relative 1e-5;
+//! - the dispatch budget does not change any ray (N = 1 ≡ N = ∞), nor does
+//!   the batch size;
+//! - a revision published mid-flight: rays finish on the revision they
+//!   started on or end CANCELLED, and the diagnostics say which;
+//! - the f32 image against the f64 oracle on the default scene.
+
+use std::sync::OnceLock;
+
+use geodesic::TerminationClass;
+use metric::wgsl::SceneParams;
+use metric::{
+    Analytic, KerrSchildOrientation, MetricProvider, Minkowski, Schwarzschild, TracingDirection,
+};
+use oracle::{Camera, Job, Settings};
+use render::{
+    BatchReadback, CameraRays, EditPolicy, Frame, GpuJob, GpuRay, GpuSettings, Renderer,
+    SessionOptions,
+};
+
+fn renderer() -> Option<&'static Renderer> {
+    static RENDERER: OnceLock<Renderer> = OnceLock::new();
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return None;
+    }
+    Some(RENDERER.get_or_init(|| {
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"))
+    }))
+}
+
+/// The default scene's camera: (0, −30, 0) looking at the origin, +z up,
+/// 60° vertical field of view.
+fn oracle_job(width: u32, height: u32, mass: f64, revision: u8) -> Job {
+    Job::new(
+        Analytic::Schwarzschild { mass },
+        Camera {
+            position: [0.0, 0.0, -30.0, 0.0],
+            forward: [0.0, 30.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 60.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [revision; 32],
+    )
+    .expect("valid job")
+}
+
+/// The GPU job for the oracle job's scene, from the oracle's tetrad.
+fn gpu_job(job: &Job) -> GpuJob {
+    let t = job.camera_tetrad();
+    GpuJob {
+        metric: *job.metric(),
+        camera: CameraRays {
+            position: t.position,
+            u: t.u,
+            forward: t.forward,
+            right: t.right,
+            up: t.up,
+            tan_half_fov: t.tan_half_fov,
+            aspect: t.aspect,
+            width: job.camera().width,
+            height: job.camera().height,
+        },
+        r_sky: job.settings().r_sky,
+        capture_delta: job.settings().capture_delta,
+        length_unit: job.length_unit(),
+        revision: job.revision(),
+        settings: GpuSettings::default(),
+    }
+}
+
+/// Renders `job` and returns the frame and every pixel's final ray.
+fn render(r: &Renderer, job: &GpuJob, options: SessionOptions) -> (Frame, Vec<GpuRay>) {
+    let pixels = job.pixel_count() as usize;
+    let mut rays = vec![None; pixels];
+    let frame = r
+        .render(
+            job,
+            SessionOptions {
+                read_back_rays: true,
+                ..options
+            },
+            |batch: BatchReadback| {
+                for (i, ray) in batch.rays.into_iter().enumerate() {
+                    rays[batch.offset as usize + i] = Some(ray);
+                }
+            },
+        )
+        .expect("render");
+    let rays = rays
+        .into_iter()
+        .map(|r| r.expect("every pixel read back"))
+        .collect();
+    (frame, rays)
+}
+
+fn same_bits(a: &GpuRay, b: &GpuRay) -> bool {
+    bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
+}
+
+/// A small deterministic generator for sample points.
+struct Lcg(u64);
+
+impl Lcg {
+    fn unit(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn direction(&mut self) -> [f64; 3] {
+        let z = 2.0 * self.unit() - 1.0;
+        let phi = std::f64::consts::TAU * self.unit();
+        let s = (1.0 - z * z).sqrt();
+        [s * phi.cos(), s * phi.sin(), z]
+    }
+}
+
+/// max |a − b| / max |b|.
+fn relative_error(a: &[f64], b: &[f64]) -> f64 {
+    let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+    if scale == 0.0 { diff } else { diff / scale }
+}
+
+fn flat(m: &[[f64; 4]; 4]) -> Vec<f64> {
+    m.iter().flatten().copied().collect()
+}
+
+fn flat32(m: &[[f32; 4]; 4]) -> Vec<f64> {
+    m.iter().flatten().map(|&v| f64::from(v)).collect()
+}
+
+/// The WGSL metric module (metric_at, geodesic_accel, the flags) agrees
+/// with the hand-written f64 Rust metric to a relative 1e-5 in both
+/// Kerr-Schild orientations, evaluated at the same f32 inputs, from just
+/// outside the horizon to the default sky and inside the horizon.
+#[test]
+fn wgsl_metric_matches_the_f64_metric() {
+    let Some(r) = renderer() else { return };
+    const TOLERANCE: f64 = 1e-5;
+    let mass = 1.0;
+    let delta = 0.01;
+    let mut rng = Lcg(0x5eed);
+    let mut points = Vec::new();
+    for i in 0..600 {
+        // Radii log-spaced over [0.3 M, 1e4 M]; skip the capture threshold
+        // r_h(1 − δ), where a flag may flip on rounding.
+        let radius = 0.3 * (1e4f64 / 0.3).powf(i as f64 / 599.0);
+        if (radius / (2.0 * mass * (1.0 - delta)) - 1.0).abs() < 1e-4 {
+            continue;
+        }
+        let n = rng.direction();
+        let d = rng.direction();
+        let t = 200.0 * rng.unit() - 100.0;
+        let x = [t, radius * n[0], radius * n[1], radius * n[2]];
+        let k = [-(1.0 + rng.unit()), d[0], d[1], d[2]];
+        points.push((x.map(|v| v as f32), k.map(|v| v as f32)));
+    }
+    let mut worst = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (orientation, direction) in [
+        (
+            KerrSchildOrientation::Outgoing,
+            TracingDirection::BackwardNull,
+        ),
+        (
+            KerrSchildOrientation::Ingoing,
+            TracingDirection::ForwardTimelike,
+        ),
+    ] {
+        let params = SceneParams::new(
+            &Analytic::Schwarzschild { mass },
+            direction,
+            1e4,
+            delta,
+            [0; 32],
+        );
+        let reference = Schwarzschild::new(mass, orientation);
+        let samples = r.probe_metric(&params, &points).expect("probe");
+        for ((x, k), s) in points.iter().zip(&samples) {
+            let x = x.map(f64::from);
+            let k = k.map(f64::from);
+            let eg = relative_error(&flat32(&s.g), &flat(&reference.metric(&x)));
+            let ei = relative_error(&flat32(&s.g_inv), &flat(&reference.inverse_metric(&x)));
+            let a: Vec<f64> = s.accel.iter().map(|&v| f64::from(v)).collect();
+            let ea = relative_error(&a, &reference.geodesic_acceleration(&x, &k));
+            worst = (worst.0.max(eg), worst.1.max(ei), worst.2.max(ea));
+            assert!(
+                eg <= TOLERANCE && ei <= TOLERANCE && ea <= TOLERANCE,
+                "{orientation:?} at {x:?}: g {eg:e}, g_inv {ei:e}, accel {ea:e}"
+            );
+            assert_eq!(s.valid, reference.valid(&x), "valid at {x:?}");
+            assert!(s.in_domain);
+            assert_eq!(
+                s.inside_horizon,
+                reference.inside_horizon(&x, delta),
+                "inside_horizon at {x:?}"
+            );
+        }
+    }
+    eprintln!(
+        "worst relative error: g {:e}, g_inv {:e}, accel {:e}",
+        worst.0, worst.1, worst.2
+    );
+
+    // Flat space: η and no acceleration, valid everywhere it is finite.
+    let flat_params = SceneParams::new(
+        &Analytic::Minkowski,
+        TracingDirection::BackwardNull,
+        1e4,
+        delta,
+        [0; 32],
+    );
+    let samples = r.probe_metric(&flat_params, &points[..32]).expect("probe");
+    for ((x, _), s) in points.iter().zip(&samples) {
+        let x = x.map(f64::from);
+        assert_eq!(flat32(&s.g), flat(&Minkowski.metric(&x)));
+        assert_eq!(s.accel, [0.0; 4]);
+        assert!(s.valid && !s.inside_horizon);
+    }
+
+    // Non-finite positions are invalid (checked by bit pattern, so Metal's
+    // fast math cannot fold the test away).
+    let bad = [
+        ([f32::NAN, 5.0, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+        ([0.0, f32::INFINITY, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+        ([0.0, 5.0, f32::NAN, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+    ];
+    let params = SceneParams::new(
+        &Analytic::Schwarzschild { mass },
+        TracingDirection::BackwardNull,
+        1e4,
+        delta,
+        [0; 32],
+    );
+    for s in r.probe_metric(&params, &bad).expect("probe") {
+        assert!(!s.valid, "a non-finite position passed metric_valid");
+    }
+}
+
+/// N = 1 ≡ N = ∞: one trial per dispatch and an unlimited budget give the
+/// same rays bit for bit (state, FSAL stage, step size, controller, counts),
+/// the same image and the same diagnostics. Batches of 7 rays (not dividing
+/// the image) stitch to the same result as one batch.
+#[test]
+fn budget_and_batch_size_do_not_change_any_ray() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    let options = |budget, batch| SessionOptions {
+        rhs_budget: budget,
+        batch_size: batch,
+        rounds_per_submit: 8,
+        ..Default::default()
+    };
+    let (unbounded, rays) = render(r, &job, options(u32::MAX, None));
+    let (one_trial, rays_one) = render(r, &job, options(1, None));
+    let (batched, rays_batched) = render(r, &job, options(6 * 3, Some(7)));
+
+    let classes: Vec<_> = rays.iter().map(|r| r.class()).collect();
+    assert!(
+        classes
+            .iter()
+            .all(|c| c.is_some_and(TerminationClass::is_terminal))
+    );
+    assert!(classes.contains(&Some(TerminationClass::Sky)));
+    assert!(classes.contains(&Some(TerminationClass::Captured)));
+    for (i, ((a, b), c)) in rays.iter().zip(&rays_one).zip(&rays_batched).enumerate() {
+        assert!(same_bits(a, b), "pixel {i}: budget 1 differs\n{a:?}\n{b:?}");
+        assert!(
+            same_bits(a, c),
+            "pixel {i}: batches of 7 differ\n{a:?}\n{c:?}"
+        );
+    }
+    assert_eq!(unbounded, one_trial);
+    assert_eq!(unbounded, batched);
+    // A ray that needed many trials really was spread over many dispatches.
+    assert!(rays.iter().map(|r| r.rhs).max().unwrap() > render::TRIAL_COST * 20);
+}
+
+/// The diagnostics texel of every pixel matches its final ray: class,
+/// steps, right-hand-side evaluations, revision word; the probe readback
+/// returns the probe pixels' rays.
+#[test]
+fn diagnostics_and_probes_match_the_rays() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 2));
+    let probes = vec![(0, 0), (16, 9), (31, 17), (16, 9)];
+    let (frame, rays) = render(
+        r,
+        &job,
+        SessionOptions {
+            probes: probes.clone(),
+            batch_size: Some(100),
+            ..Default::default()
+        },
+    );
+    for (i, (ray, texel)) in rays.iter().zip(&frame.diagnostics).enumerate() {
+        assert_eq!(
+            *texel,
+            [ray.status & 0xff, ray.steps, ray.rhs, job.revision_word()],
+            "pixel {i}"
+        );
+        assert_eq!(ray.revision, job.revision_word());
+    }
+    assert_eq!(frame.probes.len(), probes.len());
+    for (&(px, py), probe) in probes.iter().zip(&frame.probes) {
+        assert!(
+            same_bits(probe, &rays[(py * 32 + px) as usize]),
+            "probe ({px}, {py})"
+        );
+    }
+}
+
+/// Steps a fresh session until its first batch is in flight, publishes
+/// `edit` with `policy` and finishes; returns every readback in arrival
+/// order and the frame.
+fn edit_mid_flight(
+    r: &Renderer,
+    first: &GpuJob,
+    edit: &GpuJob,
+    policy: EditPolicy,
+) -> (Vec<BatchReadback>, Frame) {
+    let mut session = r
+        .session(
+            first,
+            SessionOptions {
+                batch_size: Some(100),
+                read_back_rays: true,
+                ..Default::default()
+            },
+        )
+        .expect("session");
+    let mut readbacks = Vec::new();
+    while session.in_flight().is_none() {
+        readbacks.extend(session.step().expect("step").batches);
+    }
+    assert_eq!(session.in_flight().unwrap().generation, 0);
+    assert_eq!(session.publish(edit, policy).expect("publish"), 1);
+    assert!(session.pinned_revisions() <= 2);
+    let frame = loop {
+        let progress = session.step().expect("step");
+        assert!(session.pinned_revisions() <= 2);
+        readbacks.extend(progress.batches);
+        if progress.done {
+            assert_eq!(
+                session.pinned_revisions(),
+                1,
+                "only the latest stays pinned"
+            );
+            break session.read_frame().expect("frame");
+        }
+    };
+    (readbacks, frame)
+}
+
+/// Finish policy: the batch in flight when the edit lands completes on the
+/// old revision (every ray terminal, none cancelled, the old revision word);
+/// then every batch is traced on the new one, and the final diagnostics show
+/// only the new revision.
+#[test]
+fn edit_mid_flight_finishes_on_the_old_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 3));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 4));
+    let (readbacks, frame) = edit_mid_flight(r, &first, &edit, EditPolicy::Finish);
+
+    let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
+    assert_eq!(
+        old.len(),
+        1,
+        "exactly the batch in flight finishes on the old revision"
+    );
+    assert_eq!(old[0].revision, first.revision);
+    for ray in &old[0].rays {
+        assert_eq!(ray.revision, first.revision_word());
+        let class = ray.class().unwrap();
+        assert!(
+            class.is_terminal() && class != TerminationClass::Cancelled,
+            "{class:?}"
+        );
+    }
+    let new: Vec<_> = readbacks.iter().filter(|b| b.generation == 1).collect();
+    assert_eq!(new.len(), 6, "all 576 pixels again, in batches of 100");
+    assert!(
+        new.iter()
+            .all(|b| b.rays.iter().all(|r| r.revision == edit.revision_word()))
+    );
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| t[3] == edit.revision_word())
+    );
+    // The edit changed the picture: a heavier hole captures more rays.
+    let captured = |frame: &Frame| {
+        frame
+            .diagnostics
+            .iter()
+            .filter(|t| t[0] == TerminationClass::Captured.code())
+            .count()
+    };
+    let (unedited, _) = render(r, &first, SessionOptions::default());
+    assert!(captured(&frame) > captured(&unedited));
+}
+
+/// Cancel policy: the batch in flight ends with every active ray CANCELLED
+/// under the old revision word; the image is then traced on the new
+/// revision with no cancelled pixel left.
+#[test]
+fn edit_mid_flight_cancels_the_old_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 5));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 6));
+    let (readbacks, frame) = edit_mid_flight(r, &first, &edit, EditPolicy::Cancel);
+
+    let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
+    assert_eq!(old.len(), 1);
+    // Published right after the batch started: no advance dispatch ran, so
+    // every ray of it (none terminates at its start) is cancelled.
+    for ray in &old[0].rays {
+        assert_eq!(ray.class(), Some(TerminationClass::Cancelled));
+        assert_eq!(ray.revision, first.revision_word());
+    }
+    assert_eq!(readbacks.iter().filter(|b| b.generation == 1).count(), 6);
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| t[3] == edit.revision_word() && t[0] != TerminationClass::Cancelled.code())
+    );
+}
+
+/// The f32 image of the default scene (320×180) against the f64 oracle:
+/// the termination class agrees on every pixel outside the critical region
+/// (oracle ray reaching r < 3M(1 + 0.05), the milestone-1 mask), the sky
+/// exit directions agree within 0.5 px there (the provisional milestone-1
+/// acceptance line), and the sky colours agree almost everywhere. The
+/// numbers are printed for the error atlas; the diff harness (task T5) owns
+/// the full report.
+#[test]
+fn gpu_image_agrees_with_the_oracle() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (320, 180);
+    let oracle = oracle_job(width, height, 1.0, 7);
+    let job = gpu_job(&oracle);
+    let start = std::time::Instant::now();
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    let gpu_time = start.elapsed();
+
+    let pixel_angle = (60f64).to_radians() / f64::from(height);
+    let critical = 3.0 * 1.0 * (1.0 + 0.05);
+    let (mut masked, mut class_flips, mut colour_diffs, mut worst_px) = (0, 0, 0, 0.0_f64);
+    let mut displacements = Vec::new();
+    for py in 0..height {
+        for px in 0..width {
+            let i = (py * width + px) as usize;
+            let reference = oracle::trace_pixel(&oracle, px, py);
+            if reference.min_radius < critical {
+                masked += 1;
+                continue;
+            }
+            let gpu = &rays[i];
+            if gpu.class() != Some(reference.class) {
+                class_flips += 1;
+                continue;
+            }
+            if reference.class == TerminationClass::Sky {
+                let d = gpu.direction();
+                let e = reference.exit_direction;
+                let cos = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]).clamp(-1.0, 1.0);
+                let px_off = cos.acos() / pixel_angle;
+                worst_px = worst_px.max(px_off);
+                displacements.push(px_off);
+            }
+            let colour = oracle::pixel_color(&reference);
+            if frame.rgba[4 * i..4 * i + 4] != colour {
+                colour_diffs += 1;
+            }
+        }
+    }
+    displacements.sort_by(f64::total_cmp);
+    let p99 = displacements[displacements.len() * 99 / 100];
+    let outside = (width * height) as usize - masked;
+    eprintln!(
+        "GPU {width}x{height} in {gpu_time:?} on {}: masked {masked} ({:.2}%), class flips {class_flips}, \
+         displacement max {worst_px:.3e} px, p99 {p99:.3e} px, colour differences {colour_diffs}",
+        r.adapter().name,
+        100.0 * masked as f64 / (width * height) as f64,
+    );
+    assert_eq!(class_flips, 0, "class flips outside the critical region");
+    assert!(
+        worst_px < 0.5,
+        "displacement {worst_px} px outside the critical region"
+    );
+    assert!(
+        (colour_diffs as f64) < 0.01 * outside as f64,
+        "{colour_diffs} of {outside} colours differ"
+    );
+}
+
+/// Cameras just outside the horizon, looking outward, where k^t starts of
+/// order (1 − 2M/r)^(−1/2) and falls by orders of magnitude along each ray:
+/// without the per-step null re-projection the f32 constraint error reaches
+/// order one here and rays end NULL_DRIFT_EXCEEDED instead of CAPTURED. With
+/// it, the drift stays at the step tolerance, no ray fails, and every class
+/// matches the oracle except on the shadow edge itself.
+#[test]
+fn near_horizon_cameras_keep_the_light_cone() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (64, 36);
+    for radius in [2.000001, 2.001, 2.1] {
+        let oracle = Job::new(
+            Analytic::Schwarzschild { mass: 1.0 },
+            Camera {
+                position: [0.0, 0.0, -radius, 0.0],
+                forward: [0.0, -1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 120.0,
+                width,
+                height,
+            },
+            Settings::default(),
+            [8; 32],
+        )
+        .expect("valid job");
+        let (_, rays) = render(r, &gpu_job(&oracle), SessionOptions::default());
+        let mut flips = 0;
+        for py in 0..height {
+            for px in 0..width {
+                let gpu = &rays[(py * width + px) as usize];
+                assert_ne!(
+                    gpu.class(),
+                    Some(TerminationClass::NullDriftExceeded),
+                    "r = {radius}: pixel ({px}, {py})"
+                );
+                assert!(
+                    gpu.max_drift < 1e-4,
+                    "r = {radius}: drift {}",
+                    gpu.max_drift
+                );
+                if gpu.class() != Some(oracle::trace_pixel(&oracle, px, py).class) {
+                    flips += 1;
+                }
+            }
+        }
+        let pixels = (width * height) as usize;
+        eprintln!("camera at r = {radius} M: {flips} of {pixels} classes differ");
+        assert!(flips * 200 <= pixels, "r = {radius}: {flips} class flips");
+    }
+}

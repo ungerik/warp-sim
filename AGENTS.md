@@ -24,6 +24,7 @@ Key routing rules:
 Run before committing (CI runs the same; GPU tests are local-only per decision D7 B):
 
 - `cargo test --workspace --locked` — unit, referee and CLI end-to-end tests
+- `WARP_GPU_TESTS=1 cargo test -p render -p cli` — GPU tests (local only, decision D7 B; run before merging changes to `crates/render`, `crates/metric/shaders` or the camera)
 - `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings`
 - `cargo test --target wasm32-unknown-unknown -p web --locked` — Rust/WASM revision-id parity (needs wasm-bindgen-cli 0.2.129)
 - `referee/.venv/bin/python referee/catalogue/check_catalogue.py && referee/.venv/bin/python referee/sympy_referee.py --check` — SymPy referee (setup: `docs/dev-setup.md`)

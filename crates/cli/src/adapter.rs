@@ -1,100 +1,126 @@
-//! GPU adapter detection for the (future) GPU column. Never fails: a
-//! missing adapter, or a wgpu panic while probing, is "no adapter".
+//! GPU detection for the GPU column. Never fails: a missing adapter, a
+//! device that cannot be opened, or a wgpu panic while opening it is
+//! reported and the render goes on with the oracle only.
 
 use std::panic;
 
-use render::AdapterSummary;
+use render::{AdapterSummary, Frame, GpuJob, RenderError, Renderer, SessionOptions};
 
 /// The line printed when there is no GPU adapter.
 pub const NO_ADAPTER: &str = "no adapter, oracle only";
 
+/// The GPU column as the render command uses it; [`Renderer`] is the real
+/// one, tests use a fake.
+pub trait GpuColumn {
+    /// The adapter the column renders on.
+    fn adapter(&self) -> AdapterSummary;
+    /// Renders `job` to completion, keeping the final rays of `probes`.
+    fn render(&self, job: &GpuJob, probes: &[(u32, u32)]) -> Result<Frame, RenderError>;
+}
+
+impl GpuColumn for Renderer {
+    fn adapter(&self) -> AdapterSummary {
+        Renderer::adapter(self).clone()
+    }
+
+    fn render(&self, job: &GpuJob, probes: &[(u32, u32)]) -> Result<Frame, RenderError> {
+        let options = SessionOptions {
+            probes: probes.to_vec(),
+            ..Default::default()
+        };
+        Renderer::render(self, job, options, |_| {})
+    }
+}
+
 /// What the render command found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AdapterStatus {
+pub enum AdapterStatus<G> {
     /// `--oracle-only`: the adapter was not probed.
     Skipped,
     /// No usable adapter (or `WARP_SIM_NO_ADAPTER=1`).
     Missing,
-    /// An adapter exists; the GPU column itself is not built yet (task T4).
-    Found(AdapterSummary),
+    /// An adapter exists but its device could not be opened.
+    Unavailable(String),
+    /// A GPU to render the GPU column on.
+    Found(G),
 }
 
-impl AdapterStatus {
+impl<G: GpuColumn> AdapterStatus<G> {
     /// The status line for stderr.
     pub fn message(&self) -> String {
         match self {
             Self::Skipped => "oracle only (--oracle-only)".to_owned(),
             Self::Missing => NO_ADAPTER.to_owned(),
-            Self::Found(summary) => format!(
-                "adapter: {} ({}, {}); GPU column not built yet (task T4), oracle only",
-                summary.name, summary.backend, summary.device_type
-            ),
+            Self::Unavailable(reason) => format!("GPU unavailable ({reason}), oracle only"),
+            Self::Found(gpu) => {
+                let a = gpu.adapter();
+                format!("adapter: {} ({}, {})", a.name, a.backend, a.device_type)
+            }
         }
     }
 }
 
-/// Decides the adapter status. `probe` is only called when neither
+/// Decides the adapter status. `open` is only called when neither
 /// `oracle_only` nor `force_missing` is set.
-pub fn detect(
+pub fn detect<G>(
     oracle_only: bool,
     force_missing: bool,
-    probe: impl FnOnce() -> Option<AdapterSummary>,
-) -> AdapterStatus {
+    open: impl FnOnce() -> Result<G, RenderError>,
+) -> AdapterStatus<G> {
     if oracle_only {
         return AdapterStatus::Skipped;
     }
     if force_missing {
         return AdapterStatus::Missing;
     }
-    match probe() {
-        Some(summary) => AdapterStatus::Found(summary),
-        None => AdapterStatus::Missing,
+    match open() {
+        Ok(gpu) => AdapterStatus::Found(gpu),
+        Err(RenderError::NoAdapter) => AdapterStatus::Missing,
+        Err(err) => AdapterStatus::Unavailable(err.to_string()),
     }
 }
 
-/// `render::probe_adapter`, with a panic inside wgpu treated as "no
-/// adapter" (and its message suppressed: the status line says it all).
-pub fn probe_without_panicking() -> Option<AdapterSummary> {
+/// [`Renderer::new`], with a panic inside wgpu treated as an unavailable
+/// device (and its message suppressed: the status line says it all).
+pub fn open_without_panicking() -> Result<Renderer, RenderError> {
     let previous_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(render::probe_adapter);
+    let result = panic::catch_unwind(Renderer::new);
     panic::set_hook(previous_hook);
-    result.unwrap_or(None)
+    result.unwrap_or_else(|_| {
+        Err(RenderError::Device(
+            "wgpu panicked opening the device".into(),
+        ))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn summary() -> AdapterSummary {
-        AdapterSummary {
-            name: "Test GPU".into(),
-            backend: "Metal".into(),
-            device_type: "IntegratedGpu".into(),
-        }
-    }
+    use crate::test_support::FakeGpu;
 
     #[test]
     fn oracle_only_skips_the_probe() {
-        let status = detect(true, false, || panic!("must not probe"));
-        assert_eq!(status, AdapterStatus::Skipped);
+        let status = detect::<FakeGpu>(true, false, || panic!("must not probe"));
+        assert!(matches!(status, AdapterStatus::Skipped));
     }
 
     #[test]
     fn forced_missing_skips_the_probe() {
-        let status = detect(false, true, || panic!("must not probe"));
-        assert_eq!(status, AdapterStatus::Missing);
+        let status = detect::<FakeGpu>(false, true, || panic!("must not probe"));
+        assert!(matches!(status, AdapterStatus::Missing));
         assert_eq!(status.message(), "no adapter, oracle only");
     }
 
     #[test]
-    fn probe_result_decides() {
-        assert_eq!(detect(false, false, || None), AdapterStatus::Missing);
-        let found = detect(false, false, || Some(summary()));
-        assert_eq!(found, AdapterStatus::Found(summary()));
+    fn open_result_decides() {
+        let missing = detect::<FakeGpu>(false, false, || Err(RenderError::NoAdapter));
+        assert!(matches!(missing, AdapterStatus::Missing));
+        let broken = detect::<FakeGpu>(false, false, || Err(RenderError::Device("lost".into())));
         assert_eq!(
-            found.message(),
-            "adapter: Test GPU (Metal, IntegratedGpu); GPU column not built yet (task T4), oracle only"
+            broken.message(),
+            "GPU unavailable (GPU device: lost), oracle only"
         );
+        let found = detect(false, false, || Ok(FakeGpu::default()));
+        assert_eq!(found.message(), "adapter: Test GPU (Metal, IntegratedGpu)");
     }
 }

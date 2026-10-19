@@ -57,8 +57,21 @@ How the referee chain works and when to regenerate fixtures: `referee/README.md`
 ## GPU tests
 
 GPU tests and the validation ladder's GPU column run locally only (decision
-D7 B). They arrive with the renderer (task T4) and will be gated by
-`WARP_GPU_TESTS=1`; until then no test needs a GPU.
+D7 B): GitHub-hosted runners have no GPU. They are gated by
+`WARP_GPU_TESTS=1`; without it they return at once, and with it a missing
+adapter fails the run:
+
+```sh
+WARP_GPU_TESTS=1 cargo test -p render -p cli
+```
+
+They check the WGSL metric module against the f64 metric (relative 1e-5),
+that neither the dispatch budget nor the batch size changes any ray, the
+revision rules of an edit mid-flight, near-horizon cameras, and the GPU
+image and the CLI's GPU probe dump against the oracle. Run them before
+merging any change to `crates/render`, `crates/metric/shaders` or the
+camera code. Without a GPU, `cargo test -p render` still validates the
+assembled shaders and their buffer layouts with naga.
 
 ## Gyoto (one-time, for the probe-ray fixture)
 
