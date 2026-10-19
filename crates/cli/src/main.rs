@@ -49,7 +49,8 @@ enum Command {
     /// Render a still with the CPU oracle: PNG, probe-ray dump, resumable
     /// tile checkpoints.
     Render(RenderArgs),
-    /// Validate a scene file and print its revision id.
+    /// Validate a scene file (the same checks `render` runs before tracing)
+    /// and print its revision id.
     Validate {
         /// Scene file (JSON, schema_version 1).
         scene: PathBuf,
@@ -84,13 +85,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// Prints the scene's revision id on stdout.
+/// Prints the scene's revision id on stdout after running every check
+/// `render` runs before tracing: the scene validator and the oracle's job
+/// construction, so `validate` never accepts a scene `render` rejects.
 fn validate(path: &Path) -> Result<(), CliError> {
     let text = files::read_scene(path)?;
-    let id = scene::revision_id(&text).map_err(|err| CliError::InvalidScene {
+    let invalid = |issues: Vec<scene::Issue>| CliError::InvalidScene {
         file: path.to_owned(),
-        issues: err.issues().to_vec(),
-    })?;
+        issues,
+    };
+    let scene = scene::parse(&text).map_err(|err| invalid(err.issues().to_vec()))?;
+    let id = scene::revision_id(&text).map_err(|err| invalid(err.issues().to_vec()))?;
+    job::build(&job::inputs(&scene), id).map_err(invalid)?;
     println!("{id}");
     Ok(())
 }

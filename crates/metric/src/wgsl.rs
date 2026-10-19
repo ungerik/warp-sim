@@ -57,15 +57,8 @@ impl SceneParams {
         capture_delta: f64,
         revision: [u8; 32],
     ) -> Self {
-        let mut words = [0u32; 4];
-        for (i, w) in words.iter_mut().enumerate() {
-            *w = u32::from_le_bytes([
-                revision[4 * i],
-                revision[4 * i + 1],
-                revision[4 * i + 2],
-                revision[4 * i + 3],
-            ]);
-        }
+        let (chunks, _) = revision.as_chunks::<4>();
+        let words: [u32; 4] = std::array::from_fn(|i| u32::from_le_bytes(chunks[i]));
         let mut params = Self {
             revision: words,
             r_sky: r_sky as f32,

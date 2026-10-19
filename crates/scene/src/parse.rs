@@ -168,6 +168,11 @@ fn schema_version(root: &Map<String, Value>) -> Result<(), Vec<Issue>> {
     }
 }
 
+/// Most entities a scene may list. Milestone 1 accepts at most one black
+/// hole; the cap keeps per-entity work bounded for any scene a file or the
+/// editor hands over.
+pub const MAX_ENTITIES: usize = 64;
+
 fn entities(value: Option<&Value>, issues: &mut Vec<Issue>) -> (Vec<LocatedEntity>, bool) {
     let items = match value {
         Some(Value::Array(items)) => items,
@@ -186,6 +191,13 @@ fn entities(value: Option<&Value>, issues: &mut Vec<Issue>) -> (Vec<LocatedEntit
             return (Vec::new(), false);
         }
     };
+    if items.len() > MAX_ENTITIES {
+        issues.push(Issue::new(
+            "entities",
+            format!("at most {MAX_ENTITIES} entities, got {}", items.len()),
+        ));
+        return (Vec::new(), false);
+    }
     let mut parsed = Vec::with_capacity(items.len());
     let mut complete = true;
     for (index, item) in items.iter().enumerate() {

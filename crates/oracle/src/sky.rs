@@ -114,4 +114,51 @@ mod tests {
         ];
         assert_eq!(sky_color(&d), [20, 20, 20, 255]);
     }
+
+    /// Every failure class has its own flag colour, distinct from CAPTURED
+    /// black and from every colour the sky grid paints, so failed rays stay
+    /// visible in validation figures. The class list comes from
+    /// `TerminationClass::ALL`, so a new class is checked automatically.
+    #[test]
+    fn failure_flags_are_distinct_from_capture_and_sky() {
+        use std::collections::HashSet;
+
+        use TerminationClass::{Active, Cancelled, Captured, Sky};
+        let failures: Vec<_> = TerminationClass::ALL
+            .into_iter()
+            .filter(|c| !matches!(c, Active | Cancelled | Captured | Sky))
+            .collect();
+        assert_eq!(failures.len(), 6);
+        let captured = class_color(TerminationClass::Captured);
+        let mut flags = HashSet::new();
+        for &class in &failures {
+            let colour = class_color(class);
+            assert_ne!(colour, captured, "{class:?} looks captured");
+            assert!(flags.insert(colour), "{class:?} shares its flag colour");
+        }
+
+        // Every colour the sky shows, sampled every half degree between the
+        // grid lines and on them.
+        let mut sky = HashSet::new();
+        for i in 0..360 {
+            let theta = (0.25 + 0.5 * i as f64).to_radians();
+            for j in 0..720 {
+                let phi = (0.25 + 0.5 * j as f64).to_radians();
+                sky.insert(sky_color(&[
+                    theta.sin() * phi.cos(),
+                    theta.sin() * phi.sin(),
+                    theta.cos(),
+                ]));
+            }
+        }
+        assert!(sky.len() > 12, "only {} sky colours sampled", sky.len());
+        assert!(!sky.contains(&captured), "the sky paints CAPTURED black");
+        for &class in &failures {
+            let colour = class_color(class);
+            assert!(
+                !sky.contains(&colour),
+                "{class:?} flag {colour:?} is a sky colour"
+            );
+        }
+    }
 }

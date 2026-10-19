@@ -15,7 +15,7 @@ use serde_json::json;
 /// the bytes are the same on every platform. A change here means the oracle,
 /// the probe set or the dump format changed: check why, then update.
 const TINY_PROBE_DUMP_BLAKE3: &str =
-    "d5964b6297d2a33fb92ee3bf114347d0e7ad932d51b1e25bb0d27c45d07fddbf";
+    "a1d068680bc0e03d7b3e83a475238e5eb4c76a5a6378d3a8104afa983ab74043";
 
 fn render(scene: &Path, out_dir: &Path) -> std::process::Command {
     let mut command = warp_sim();
@@ -144,6 +144,37 @@ fn resume_after_kill_gives_identical_outputs() {
     assert!(!dir.path().join("still.png.tiles").exists());
 }
 
+/// After a killed render and an edit to the scene, the next render reuses no
+/// tile of the old revision, says why, and matches a fresh render.
+#[test]
+fn edited_scene_does_not_reuse_stale_tiles() {
+    let dir = TempDir::new("render-edited");
+    let scene = scene_with(dir.path(), "scene.json", |_| {});
+    let out = dir.path().join("out");
+    let killed = run(render(&scene, &out)
+        .arg("--oracle-only")
+        .env("WARP_SIM_TEST_ABORT_AFTER_TILES", "5"));
+    assert_exit(&killed, 1);
+
+    // The author edits the scene in place, then renders again.
+    scene_with(dir.path(), "scene.json", |v| {
+        v["entities"][0]["mass"] = json!(1.5)
+    });
+    let resumed = run(render(&scene, &out).arg("--oracle-only"));
+    assert_exit(&resumed, 0);
+    let err = stderr(&resumed);
+    assert!(err.contains("resumed 0 of 12 tiles"), "{err}");
+    assert!(
+        err.contains("ignored 5 unusable checkpoint tile(s)"),
+        "{err}"
+    );
+    assert!(err.contains("written for another scene revision"), "{err}");
+
+    let fresh = dir.path().join("fresh");
+    assert_exit(&run(render(&scene, &fresh).arg("--oracle-only")), 0);
+    assert_eq!(outputs(&out), outputs(&fresh));
+}
+
 #[test]
 fn no_resume_ignores_checkpoints() {
     let scene = fixture("schwarzschild-tiny.json");
@@ -200,4 +231,56 @@ fn default_output_paths() {
     assert!(dir.path().join("tiny-copy.probes.json").exists());
     assert!(!dir.path().join("tiny-copy.png.tiles").exists());
     assert!(scene.exists());
+}
+
+/// No output may overwrite the input scene or another output, however the
+/// path is spelled: each collision is a usage error (exit 64) that writes
+/// nothing and leaves the scene intact.
+#[test]
+fn outputs_never_overwrite_the_scene_or_each_other() {
+    let dir = TempDir::new("render-collisions");
+    let scene = scene_with(dir.path(), "scene.json", |_| {});
+    let original = fs::read(&scene).unwrap();
+    let respelled = dir.path().join(".").join("scene.json");
+    let cases: [(&str, Vec<std::ffi::OsString>); 4] = [
+        ("-o scene", vec!["-o".into(), scene.clone().into()]),
+        ("-o ./scene", vec!["-o".into(), respelled.clone().into()]),
+        (
+            "--probes scene",
+            vec!["--probes".into(), scene.clone().into()],
+        ),
+        (
+            "--probes equal to -o",
+            vec![
+                "-o".into(),
+                dir.path().join("out.png").into(),
+                "--probes".into(),
+                dir.path().join(".").join("out.png").into(),
+            ],
+        ),
+    ];
+    for (label, extra) in cases {
+        let mut command = warp_sim();
+        command
+            .arg("render")
+            .arg(&scene)
+            .args(&extra)
+            .arg("--oracle-only");
+        let output = run(&mut command);
+        assert_exit(&output, 64);
+        assert!(
+            stderr(&output).contains("would both be"),
+            "{label}: {}",
+            stderr(&output)
+        );
+        assert_eq!(
+            fs::read(&scene).unwrap(),
+            original,
+            "{label}: scene changed"
+        );
+        assert!(
+            !dir.path().join("out.png").exists(),
+            "{label}: wrote an output"
+        );
+    }
 }

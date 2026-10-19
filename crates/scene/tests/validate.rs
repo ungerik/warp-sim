@@ -184,7 +184,12 @@ fn sky_must_lie_outside_the_horizon() {
         v["entities"] = json!([]);
         v["sky"]["r_sky"] = json!(0.0);
     });
-    assert_has_issue(&flat, "sky.r_sky", "must be finite and > 0");
+    assert_has_issue(&flat, "sky.r_sky", "must be in (0, ");
+    // Radii overflow near 1.3e154, so the sky sphere is capped far below.
+    let huge = with(|v| {
+        v["sky"]["r_sky"] = json!(1e200);
+    });
+    assert_has_issue(&huge, "sky.r_sky", "must be in (0, 1e100]");
 }
 
 #[test]
@@ -194,7 +199,7 @@ fn tolerances_must_be_in_range() {
             assert_only_issue(
                 &with(|v| v["oracle"][field] = json!(value)),
                 &format!("oracle.{field}"),
-                "must be in (0, 1e-3]",
+                "must be in (0, 0.001]",
             );
         }
     }
@@ -299,4 +304,58 @@ fn no_lapse_rule_is_needed_in_milestone_1() {
     if let Err(err) = scene::parse(&json) {
         panic!("{err}");
     }
+}
+
+/// The error text the CLI prints and the WASM export throws: one
+/// `path: message` line per issue, in the order found.
+#[test]
+fn scene_error_text_is_one_issue_per_line() {
+    let json = with(|v| {
+        v["entities"][0]["mass"] = json!(-1.0);
+        v["camera"]["width"] = json!(0);
+    });
+    let err = scene::revision_id(&json).unwrap_err();
+    let text = err.to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), err.issues().len());
+    for (line, issue) in lines.iter().zip(err.issues()) {
+        assert_eq!(*line, format!("{}: {}", issue.path, issue.message));
+    }
+    assert!(lines[0].starts_with("entities[0] (bh).mass: "), "{text}");
+    assert!(lines[1].starts_with("camera.width: "), "{text}");
+}
+
+/// Control characters a scene file carries in ids or keys are escaped in the
+/// error text, so they never reach a terminal or the editor raw.
+#[test]
+fn error_text_escapes_control_characters() {
+    let json = with(|v| {
+        v["entities"][0]["id"] = json!("a\u{7}\u{8}\u{1b}[2Jb");
+        v["entities"][0]["mass"] = json!(-1.0);
+        v["bogus\u{8}key"] = json!(1);
+    });
+    let text = scene::revision_id(&json).unwrap_err().to_string();
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "raw control characters in {text:?}"
+    );
+    assert!(text.contains("a\\u{7}\\u{8}\\u{1b}[2Jb"), "{text}");
+}
+
+/// The entity list is capped before any per-entity work.
+#[test]
+fn entity_count_is_capped() {
+    let many: Vec<_> = (0..=scene::MAX_ENTITIES)
+        .map(|i| json!({"kind": "black_hole", "id": format!("e{i}"), "mass": 1.0, "spin": 0.0, "position": [0.0, 0.0, 0.0]}))
+        .collect();
+    let json = with(|v| v["entities"] = json!(many));
+    assert_only_issue(
+        &json,
+        "entities",
+        &format!(
+            "at most {} entities, got {}",
+            scene::MAX_ENTITIES,
+            scene::MAX_ENTITIES + 1
+        ),
+    );
 }

@@ -51,6 +51,11 @@ fn fixture_ids_match_the_golden_ids() {
 /// Only under WASM: constructing the `JsError` calls into JavaScript.
 #[wasm_bindgen_test]
 fn rejected_scene_throws() {
-    let json = FIXTURES[1].1.replace("\"mass\": 1.0", "\"mass\": -1.0");
+    let (_, text) = FIXTURES
+        .iter()
+        .find(|(name, _)| *name == "schwarzschild-default.json")
+        .expect("fixture present");
+    let json = text.replace("\"mass\": 1.0", "\"mass\": -1.0");
+    assert_ne!(json, *text, "the edit must change the scene");
     assert!(web::scene_revision_id(&json).is_err());
 }

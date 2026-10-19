@@ -10,6 +10,8 @@
 //! Every comparison is written as `!(valid condition)` so a NaN produced by
 //! arithmetic on extreme inputs fails the check instead of passing it.
 
+use std::collections::HashMap;
+
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{BlackHole, Entity};
@@ -35,6 +37,10 @@ pub const MAX_IMAGE_SIDE: u32 = 16_384;
 /// Largest step-control tolerance (`rtol`, `atol`).
 pub const MAX_TOLERANCE: f64 = 1e-3;
 
+/// Largest accepted `sky.r_sky` (the oracle enforces the same bound: radii
+/// computed as √(x² + y² + z²) overflow near 1.3e154).
+pub const MAX_SKY_RADIUS: f64 = 1e100;
+
 /// `up` counts as parallel to the view direction when the sine of the angle
 /// between them is at most this.
 const PARALLEL_SINE: f64 = 1e-9;
@@ -54,7 +60,7 @@ pub(crate) fn validate(draft: &Draft) -> Vec<Issue> {
 
 /// Entity ids are optional, non-empty and unique.
 fn entity_ids(draft: &Draft, issues: &mut Vec<Issue>) {
-    let mut seen: Vec<(&str, usize)> = Vec::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
     for located in &draft.entities {
         let Some(id) = located.entity.id() else {
             continue;
@@ -64,12 +70,14 @@ fn entity_ids(draft: &Draft, issues: &mut Vec<Issue>) {
             issues.push(Issue::new(path, "must not be empty (omit `id` instead)"));
             continue;
         }
-        match seen.iter().find(|(seen_id, _)| *seen_id == id) {
-            Some((_, first)) => issues.push(Issue::new(
+        match seen.get(id) {
+            Some(first) => issues.push(Issue::new(
                 path,
                 format!("duplicate id `{id}`, already used by entities[{first}]"),
             )),
-            None => seen.push((id, located.index)),
+            None => {
+                seen.insert(id, located.index);
+            }
         }
     }
 }
@@ -213,10 +221,14 @@ fn sky_radius(draft: &Draft, issues: &mut Vec<Issue>) {
         return;
     };
     let r_sky = sky.r_sky;
-    if !(r_sky.is_finite() && r_sky > 0.0) {
+    if !(r_sky > 0.0 && r_sky <= MAX_SKY_RADIUS) {
         issues.push(Issue::new(
             "sky.r_sky",
-            format!("must be finite and > 0, got {}", format_f64(r_sky)),
+            format!(
+                "must be in (0, {}], got {}",
+                format_f64(MAX_SKY_RADIUS),
+                format_f64(r_sky)
+            ),
         ));
     } else if let Some(r_h) = horizon_radius(draft)
         && !(r_sky > r_h)
@@ -240,7 +252,11 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
         if !(value > 0.0 && value <= MAX_TOLERANCE) {
             issues.push(Issue::new(
                 format!("oracle.{field}"),
-                format!("must be in (0, 1e-3], got {}", format_f64(value)),
+                format!(
+                    "must be in (0, {}], got {}",
+                    format_f64(MAX_TOLERANCE),
+                    format_f64(value)
+                ),
             ));
         }
     }

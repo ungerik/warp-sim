@@ -25,8 +25,14 @@ cargo install wasm-bindgen-cli --version 0.2.129 --locked
 cargo build --target wasm32-unknown-unknown -p web
 ```
 
-When bumping `wasm-bindgen` in the root `Cargo.toml`, bump the CLI version
-here and in CI in the same commit.
+`cargo test --target wasm32-unknown-unknown -p web` runs the Rust/WASM
+revision-id parity test in Node through `wasm-bindgen-test-runner`
+(`.cargo/config.toml`).
+
+When bumping `wasm-bindgen` (root `Cargo.toml`, together with
+`wasm-bindgen-test`), bump the CLI version in the same commit everywhere it
+is named: this file, `.github/workflows/ci.yml`, `.cargo/config.toml` and
+`AGENTS.md`.
 
 ## SymPy referee
 
@@ -44,7 +50,8 @@ How the referee chain works and when to regenerate fixtures: `referee/README.md`
 ## GPU tests
 
 GPU tests and the validation ladder's GPU column run locally only (decision
-D7 B). They are skipped unless `WARP_GPU_TESTS=1` is set.
+D7 B). They arrive with the renderer (task T4) and will be gated by
+`WARP_GPU_TESTS=1`; until then no test needs a GPU.
 
 ## Gyoto (one-time, for the probe-ray fixture)
 

@@ -146,13 +146,14 @@ fn scattered_probe_rays_match_dop853() {
     }
 }
 
-/// A captured probe ray followed through the past horizon to r ≈ 1.2 M,
+/// A captured probe ray followed through the past horizon to r ≈ 1.3 M,
 /// which outgoing Kerr-Schild covers regularly (decision D15).
 #[test]
 fn captured_probe_ray_matches_dop853_through_the_horizon() {
     let metric = provider();
     let start = probe_start(&metric, 4.0, 1e3);
-    // Find the coordinate time at which the ray first reaches r < 1.2 M.
+    // Find the coordinate time at which the ray first reaches r < 1.3 M
+    // (inside the horizon, before the r < 1.2 M capture fires).
     let mut t_inside = None;
     let limits = Limits {
         tolerances: Tolerances {

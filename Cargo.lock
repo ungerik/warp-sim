@@ -267,6 +267,7 @@ dependencies = [
  "blake3",
  "clap",
  "geodesic",
+ "libc",
  "metric",
  "oracle",
  "png",
@@ -1333,8 +1334,6 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
- "geodesic",
- "metric",
  "pollster",
  "wgpu",
 ]

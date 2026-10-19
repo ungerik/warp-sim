@@ -124,13 +124,17 @@ fn scene_params_pack_the_backward_chart() {
         TracingDirection::BackwardNull,
         1e4,
         0.01,
-        [1; 32],
+        std::array::from_fn(|i| i as u8),
     );
     assert_eq!(p.ks_sign, -1.0);
     assert_eq!(p.entity_count, 1);
     assert_eq!(p.entities[0].kind, metric::wgsl::ENTITY_SCHWARZSCHILD);
     assert_eq!(p.entities[0].p0[0], 2.5);
-    assert_eq!(p.revision[0], 0x0101_0101);
+    // The first 16 revision bytes as little-endian words, in order.
+    assert_eq!(
+        p.revision,
+        [0x0302_0100, 0x0706_0504, 0x0b0a_0908, 0x0f0e_0d0c]
+    );
     let flat = SceneParams::new(
         &Analytic::Minkowski,
         TracingDirection::ForwardTimelike,

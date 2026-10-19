@@ -43,8 +43,9 @@ pub use error::{Issue, ROOT_PATH, SceneError};
 pub use model::{
     BlackHole, Camera, CameraModel, Entity, OracleSettings, SCHEMA_VERSION, Scene, Sky, SkyPattern,
 };
+pub use parse::MAX_ENTITIES;
 pub use revision::{ParseRevisionIdError, RevisionId};
-pub use validate::{MAX_IMAGE_SIDE, MAX_TOLERANCE};
+pub use validate::{MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TOLERANCE, NULL_TOLERANCE_FACTOR};
 
 /// Parses and validates a scene, filling in defaults.
 ///

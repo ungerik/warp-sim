@@ -176,3 +176,136 @@ fn bruneton_deflection_table() {
         "Bruneton: {checked} samples, worst |oracle − stored| {worst_stored:e} rad, worst relative to reference {worst_reference:e}"
     );
 }
+
+#[derive(Deserialize)]
+struct InverseRadiusFixture {
+    samples: Vec<InverseRadiusSample>,
+}
+
+#[derive(Deserialize)]
+struct InverseRadiusSample {
+    i: u32,
+    k: u32,
+    m_units: InverseRadiusParameters,
+    inverse_radius: InverseRadiusValue,
+}
+
+#[derive(Deserialize)]
+struct InverseRadiusParameters {
+    b: String,
+    phi: String,
+}
+
+#[derive(Deserialize)]
+struct InverseRadiusValue {
+    stored: String,
+    reference_m_units: String,
+}
+
+/// Signed angle from `a` to `b` in the equatorial plane.
+fn plane_angle(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1])
+}
+
+/// u = 1/r of the ray with impact parameter `b` after it has swept azimuth
+/// `phi` from its incoming asymptote. The ray is traced inward from
+/// r = 1e6 M (the azimuth swept before that is the closed-form tail); the
+/// accepted step that passes `phi` is then re-integrated from its start to
+/// the exact coordinate time where the azimuth equals `phi` (Newton on t,
+/// each evaluation an exact t_end integration), so no interpolation enters.
+fn inverse_radius_at(b: f64, phi: f64) -> f64 {
+    let metric = provider();
+    let r_start = 1e6;
+    let mut limits = limits(2.0 * r_start);
+    let start = probe::equatorial_start(&metric, MASS, b, r_start, Leg::Incoming).unwrap();
+    let phi_start = referee::azimuth_tail(b, r_start, MASS);
+    assert!(
+        phi > phi_start,
+        "b = {b}: phi = {phi} lies beyond r = {r_start}"
+    );
+
+    let mut states = vec![(phi_start, start)];
+    let mut swept = phi_start;
+    let mut previous = [start.x[1], start.x[2]];
+    geodesic::integrate(&metric, start, geodesic::Kind::Null, &limits, |s| {
+        if swept >= phi {
+            return;
+        }
+        let p = [s.x[1], s.x[2]];
+        swept += plane_angle(previous, p);
+        previous = p;
+        states.push((swept, *s));
+    });
+    let idx = states
+        .iter()
+        .position(|(sw, _)| *sw >= phi)
+        .unwrap_or_else(|| panic!("b = {b}: the ray never reached phi = {phi}"));
+    let (phi_a, a) = states[idx - 1];
+    let (phi_b, end) = states[idx];
+
+    let mut tau = (end.x[0] - a.x[0]) * (phi - phi_a) / (phi_b - phi_a);
+    let mut r = f64::NAN;
+    for _ in 0..30 {
+        limits.t_end = Some(a.x[0] + tau);
+        let trace = geodesic::integrate(&metric, a, geodesic::Kind::Null, &limits, |_| {});
+        assert_eq!(
+            trace.class,
+            TerminationClass::Active,
+            "b = {b}, phi = {phi}"
+        );
+        let e = trace.state;
+        let reached = phi_a + plane_angle([a.x[1], a.x[2]], [e.x[1], e.x[2]]);
+        let r2 = e.x[1] * e.x[1] + e.x[2] * e.x[2];
+        r = r2.sqrt();
+        let residual = reached - phi;
+        if residual.abs() <= 4.0 * f64::EPSILON * phi {
+            break;
+        }
+        let dphi_dt = (e.x[1] * e.k[2] - e.x[2] * e.k[1]) / r2 / e.k[0];
+        tau -= residual / dphi_dt;
+    }
+    1.0 / r
+}
+
+/// Bruneton's U(e, φ): the inverse radius along a ray from infinity after it
+/// has swept azimuth φ, on scattered rays (past the apsis onto the outgoing
+/// branch) and captured rays (down towards the horizon). Unlike the
+/// deflection table, the stored float32 values are accurate to float32
+/// precision (fixtures/bruneton/README.md), so the oracle is checked against
+/// both the stored values and the per-node mpmath reference.
+#[test]
+fn bruneton_inverse_radius_table() {
+    let f: InverseRadiusFixture =
+        serde_json::from_str(&fixture("fixtures/bruneton/inverse_radius_samples.json")).unwrap();
+    let (mut checked, mut worst_reference, mut worst_stored) = (0, 0.0_f64, 0.0_f64);
+    for s in &f.samples {
+        let b: f64 = s.m_units.b.parse().unwrap();
+        let phi: f64 = s.m_units.phi.parse().unwrap();
+        let reference: f64 = s.inverse_radius.reference_m_units.parse().unwrap();
+        // Bruneton stores u = r_s/r with r_s = 2M.
+        let stored = s.inverse_radius.stored.parse::<f64>().unwrap() / 2.0;
+        if reference == 0.0 {
+            continue;
+        }
+        let u = inverse_radius_at(b, phi);
+        let id = format!("texel ({}, {}), b = {b}, phi = {phi}", s.i, s.k);
+        let e_reference = rel(u, reference);
+        let e_stored = rel(u, stored);
+        worst_reference = worst_reference.max(e_reference);
+        worst_stored = worst_stored.max(e_stored);
+        assert!(
+            e_reference < 1e-6,
+            "{id}: oracle u = {u}, reference {reference}"
+        );
+        assert!(e_stored < 2e-7, "{id}: oracle u = {u}, stored {stored}");
+        checked += 1;
+    }
+    assert!(checked >= 100, "only {checked} samples checked");
+    eprintln!(
+        "Bruneton inverse radius: {checked} samples, worst relative to reference {worst_reference:e}, to stored {worst_stored:e}"
+    );
+    assert!(
+        worst_reference < 1e-8,
+        "regression guard: {worst_reference:e}"
+    );
+}

@@ -292,6 +292,50 @@ pub(crate) mod tests {
 
     fn quiet(_: Event) {}
 
+    /// Images smaller than 32 pixels repeat probe pixels; every entry of
+    /// `oracle::probe_pixels` stays in the dump, in order, through an
+    /// interrupted render and its resume.
+    #[test]
+    fn tiny_images_keep_duplicate_probes_across_resume() {
+        let plan = Plan {
+            width: 5,
+            height: 3,
+            tile_size: 2,
+            revision: REVISION,
+        };
+        let expected: Vec<_> = oracle::probe_pixels(5, 3)
+            .into_iter()
+            .map(|(x, y)| (x, y, record_for(x, y)))
+            .collect();
+        assert_eq!(expected.len(), 257);
+
+        let dir = TempDir::new("pipe-tiny");
+        let aborted = Options {
+            resume: true,
+            abort_after: Some(2),
+        };
+        match render(
+            &FakeSource::new(REVISION),
+            &plan,
+            &open(&dir),
+            &aborted,
+            &quiet,
+        ) {
+            Err(PipelineError::Aborted(2)) => {}
+            other => panic!("expected abort after 2 tiles, got {other:?}"),
+        }
+        let out = render(
+            &FakeSource::new(REVISION),
+            &plan,
+            &open(&dir),
+            &resume(),
+            &quiet,
+        )
+        .unwrap();
+        assert_eq!(out.resumed, 2);
+        assert_eq!(out.probes, expected);
+    }
+
     #[test]
     fn assembles_the_image_and_the_probes() {
         let dir = TempDir::new("pipe-full");
@@ -426,6 +470,48 @@ pub(crate) mod tests {
         let source = FakeSource::new(REVISION);
         let out = render(&source, &plan, &other, &resume(), &quiet).unwrap();
         assert_eq!(out.resumed, 0);
+    }
+
+    /// A checkpoint that cannot be written (here the directory is replaced by
+    /// a file) neither aborts the render nor changes its output, and the
+    /// warning is reported once, not once per tile.
+    #[test]
+    fn checkpoint_write_failure_warns_once_and_renders_on() {
+        let plan = plan();
+        let reference_dir = TempDir::new("pipe-unwritable-ref");
+        let reference = render(
+            &FakeSource::new(REVISION),
+            &plan,
+            &open(&reference_dir),
+            &resume(),
+            &quiet,
+        )
+        .unwrap();
+
+        let dir = TempDir::new("pipe-unwritable");
+        let store = open(&dir);
+        let tiles_dir = dir.path().join("tiles");
+        std::fs::remove_dir(&tiles_dir).unwrap();
+        std::fs::write(&tiles_dir, b"not a directory").unwrap();
+
+        let events = Mutex::new(Vec::new());
+        let source = FakeSource::new(REVISION);
+        let out = render(&source, &plan, &store, &resume(), &|e| {
+            events.lock().unwrap().push(e)
+        })
+        .unwrap();
+        assert_eq!(out, reference);
+        assert_eq!(source.rendered.load(Ordering::SeqCst), 15);
+        let events = events.into_inner().unwrap();
+        let warnings: Vec<&Event> = events
+            .iter()
+            .filter(|e| matches!(e, Event::CheckpointFailed(_)))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{events:?}");
+        assert!(events.contains(&Event::TileDone {
+            done: 15,
+            total: 15
+        }));
     }
 
     #[test]

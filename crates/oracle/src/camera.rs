@@ -29,9 +29,17 @@ fn add_scaled(a: &Vec4, s: f64, b: &Vec4) -> Vec4 {
     ]
 }
 
+/// `v` divided by its largest absolute component, so tiny and huge inputs
+/// (both accepted by the scale-free scene validator) reach the metric norms
+/// at order one; `None` for a zero or non-finite vector.
+fn scaled(v: [f64; 3]) -> Option<[f64; 3]> {
+    let m = v.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+    (m > 0.0 && m.is_finite()).then(|| [v[0] / m, v[1] / m, v[2] / m])
+}
+
 fn normalized(g: &Mat4, v: &Vec4) -> Option<Vec4> {
     let n2 = inner(g, v, v);
-    if !(n2 > 1e-24) {
+    if !(n2 > 1e-24 && n2.is_finite()) {
         return None;
     }
     let n = n2.sqrt();
@@ -69,8 +77,9 @@ impl CameraFrame {
 
         // Project onto the observer's rest space: v + g(v,u) u, since g(u,u) = −1.
         let project = |v: Vec4| add_scaled(&v, inner(&g, &v, &u), &u);
-        let f3 = camera.forward;
-        let up3 = camera.up;
+        let f3 =
+            scaled(camera.forward).ok_or_else(|| err("forward direction is zero or not finite"))?;
+        let up3 = scaled(camera.up).ok_or_else(|| err("up direction is zero or not finite"))?;
         let forward = normalized(&g, &project([0.0, f3[0], f3[1], f3[2]]))
             .ok_or_else(|| err("forward direction is zero"))?;
         let up_raw = project([0.0, up3[0], up3[1], up3[2]]);

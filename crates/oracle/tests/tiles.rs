@@ -219,6 +219,122 @@ fn invalid_metric_and_settings_are_errors_not_panics() {
     assert!(matches!(err, JobError::Settings(_)), "{err:?}");
 }
 
+/// Every guard of `Job::new` turns an out-of-range setting or camera into a
+/// `JobError` (web workers will call it without the scene validator in front).
+#[test]
+fn every_job_guard_is_an_error_not_a_hang() {
+    let s = Settings::default;
+    let settings_cases = [
+        Settings { r_sky: 0.0, ..s() },
+        Settings {
+            r_sky: f64::NAN,
+            ..s()
+        },
+        Settings {
+            r_sky: f64::INFINITY,
+            ..s()
+        },
+        Settings {
+            r_sky: 1e200,
+            ..s()
+        },
+        Settings {
+            capture_delta: -0.1,
+            ..s()
+        },
+        Settings {
+            capture_delta: 1.0,
+            ..s()
+        },
+        Settings {
+            capture_delta: f64::NAN,
+            ..s()
+        },
+        Settings { rtol: 0.0, ..s() },
+        Settings {
+            atol: f64::INFINITY,
+            ..s()
+        },
+        Settings {
+            rtol: f64::NAN,
+            ..s()
+        },
+        Settings {
+            max_steps: 0,
+            ..s()
+        },
+        Settings {
+            null_tolerance: f64::NAN,
+            ..s()
+        },
+    ];
+    for settings in settings_cases {
+        let err =
+            Job::new(Analytic::Minkowski, camera(4, 4), settings.clone(), [0; 32]).unwrap_err();
+        assert!(
+            matches!(err, JobError::Settings(_)),
+            "{settings:?}: {err:?}"
+        );
+    }
+    let camera_cases: [fn(&mut Camera); 8] = [
+        |c| c.vertical_fov_deg = 0.0,
+        |c| c.vertical_fov_deg = 180.0,
+        |c| c.vertical_fov_deg = f64::NAN,
+        |c| c.width = 0,
+        |c| c.height = 0,
+        |c| c.forward = [0.0; 3],
+        |c| c.up = [0.0, f64::INFINITY, 0.0],
+        |c| c.position[1] = f64::NAN,
+    ];
+    for (i, edit) in camera_cases.into_iter().enumerate() {
+        let mut c = camera(4, 4);
+        edit(&mut c);
+        let err = Job::new(Analytic::Minkowski, c, s(), [0; 32]).unwrap_err();
+        assert!(
+            matches!(err, JobError::Camera(_)),
+            "camera case {i}: {err:?}"
+        );
+    }
+}
+
+/// The scene validator checks directions scale-free, so tiny and huge `up`
+/// and view vectors are valid scenes; the camera must build the same frame
+/// from them as from unit vectors.
+#[test]
+fn camera_vector_scale_does_not_matter() {
+    let reference = Job::new(
+        Analytic::Schwarzschild { mass: 1.0 },
+        camera(9, 5),
+        Settings::default(),
+        [0; 32],
+    )
+    .unwrap();
+    for factor in [1e-13, 1e-150, 1e150, 1e300] {
+        let mut c = camera(9, 5);
+        c.up = c.up.map(|v| v * factor);
+        c.forward = c.forward.map(|v| v * factor);
+        let job = Job::new(
+            Analytic::Schwarzschild { mass: 1.0 },
+            c,
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap_or_else(|e| panic!("factor {factor:e}: {e:?}"));
+        for (px, py) in [(0, 0), (4, 2), (8, 4)] {
+            let (a, b) = (trace_pixel(&reference, px, py), trace_pixel(&job, px, py));
+            assert_eq!(a.class, b.class, "factor {factor:e}, pixel ({px}, {py})");
+            for i in 0..3 {
+                assert!(
+                    (a.exit_direction[i] - b.exit_direction[i]).abs() < 1e-12,
+                    "factor {factor:e}, pixel ({px}, {py}): {:?} vs {:?}",
+                    a.exit_direction,
+                    b.exit_direction
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn camera_inside_the_horizon_is_rejected() {
     let mut cam = camera(4, 4);

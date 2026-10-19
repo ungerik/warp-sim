@@ -55,13 +55,6 @@ impl Entity {
     /// Every `kind` value this build knows, in documentation order.
     pub const KINDS: &[&str] = &["black_hole"];
 
-    /// The entity's `kind` tag.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::BlackHole(_) => "black_hole",
-        }
-    }
-
     /// The optional, scene-unique `id`.
     pub fn id(&self) -> Option<&str> {
         match self {

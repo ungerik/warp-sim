@@ -176,6 +176,60 @@ mod tests {
         assert_eq!(oracle.capture_delta, defaults.capture_delta);
         assert_eq!(oracle.max_steps, defaults.max_steps);
         assert_eq!(oracle.null_tolerance, defaults.null_tolerance);
+        assert_eq!(scene::NULL_TOLERANCE_FACTOR, oracle::NULL_TOLERANCE_FACTOR);
+        assert_eq!(scene::MAX_SKY_RADIUS, oracle::MAX_SKY_RADIUS);
+    }
+
+    /// Scenes at the edges of what the validator accepts still build an
+    /// oracle job, so `validate` and `render` agree on them.
+    #[test]
+    fn every_validated_boundary_scene_builds_a_job() {
+        let base: serde_json::Value =
+            serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+        type Edit = fn(&mut serde_json::Value);
+        let edits: [(&str, Edit); 9] = [
+            ("tiny up", |v| {
+                v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e-13])
+            }),
+            ("huge up", |v| {
+                v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e300])
+            }),
+            ("tiny view vector", |v| {
+                v["camera"]["look_at"] = serde_json::json!([0.0, -29.9999999999999, 0.0])
+            }),
+            ("huge view vector", |v| {
+                v["camera"]["look_at"] = serde_json::json!([0.0, 1e300, 0.0])
+            }),
+            ("camera just outside the horizon", |v| {
+                v["camera"]["position"] = serde_json::json!([0.0, -2.000001, 0.0])
+            }),
+            ("widest field of view", |v| {
+                v["camera"]["vertical_fov_deg"] = serde_json::json!(179.9)
+            }),
+            ("largest sky", |v| {
+                v["sky"]["r_sky"] = serde_json::json!(1e100)
+            }),
+            ("loosest tolerances", |v| {
+                v["oracle"]["rtol"] = serde_json::json!(1e-3);
+                v["oracle"]["atol"] = serde_json::json!(1e-3);
+                v["oracle"]["null_tolerance"] = serde_json::json!(1.0);
+            }),
+            ("smallest capture margin and budget", |v| {
+                v["oracle"]["capture_delta"] = serde_json::json!(1e-9);
+                v["oracle"]["max_steps"] = serde_json::json!(1);
+            }),
+        ];
+        for (label, edit) in edits {
+            let mut v = base.clone();
+            edit(&mut v);
+            let text = v.to_string();
+            let scene =
+                scene::parse(&text).unwrap_or_else(|e| panic!("{label}: validator rejects: {e}"));
+            let id = scene::revision_id(&text).unwrap();
+            if let Err(issues) = build(&inputs(&scene), id) {
+                panic!("{label}: the oracle rejects a validated scene: {issues:?}");
+            }
+        }
     }
 
     #[test]

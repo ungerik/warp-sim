@@ -406,15 +406,15 @@ def main():
     rays, summary, cross_max = [], {}, 0.0
     for r_sky, b in ray_set():
         ray = trace_ray(r_sky, b, settings)
+        s = summary.setdefault(repr(r_sky), {
+            "escaped_rays": 0, "captured_rays": 0,
+            "max_rel_diff_dphi": 0.0, "max_rel_diff_dt": 0.0,
+            "max_rel_diff_r_min": 0.0, "max_rel_diff_exit_kr": 0.0,
+            "max_rel_diff_exit_kphi": 0.0, "max_exit_r_residual": 0.0})
         if ray["outcome"] == "escaped":
             ref, cross = reference(r_sky, b)
             cross_max = max(cross_max, cross)
             ray.update(ref)
-            s = summary.setdefault(repr(r_sky), {
-                "escaped_rays": 0, "captured_rays": 0,
-                "max_rel_diff_dphi": 0.0, "max_rel_diff_dt": 0.0,
-                "max_rel_diff_r_min": 0.0, "max_rel_diff_exit_kr": 0.0,
-                "max_rel_diff_exit_kphi": 0.0, "max_exit_r_residual": 0.0})
             s["escaped_rays"] += 1
             for key, a, q in (("dphi", ray["dphi"], ref["quadrature_dphi"]),
                               ("dt", ray["dt"], ref["quadrature_dt"]),
@@ -427,7 +427,6 @@ def main():
             ray.update({"quadrature_dphi": None, "quadrature_dt": None})
             stop = ray["stop"]
             stop["quadrature_phi"], stop["quadrature_t"] = reference_captured(r_sky, b, stop["r"])
-            s = summary[repr(r_sky)]
             s["captured_rays"] += 1
             for key in ("phi", "t"):
                 name = "max_rel_diff_captured_stop_" + key
@@ -512,7 +511,8 @@ def conventions(settings, summary, cross_max):
             "the outward crossing. From the accepted state i before it, Gyoto's own "
             "RKF78 stepper in non-adaptive mode takes one step of exactly h in affine "
             "parameter; h is found by Newton iteration on r(h) - r_sky with dr/dh = k^r "
-            "until |dh| <= 1e-15 h. The exit event is that single step's end state. "
+            "until |r(h) - r_sky| <= 2 ulp(r_sky) (an error above 4 ulp). The exit event "
+            "is that single step's end state. "
             "exit_r_residual = |r_exit - r_sky| / r_sky."),
         "periapsis_location": (
             "Same single-step technique, Illinois regula falsi on k^r(h) = 0 between "

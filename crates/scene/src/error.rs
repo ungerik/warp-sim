@@ -26,9 +26,25 @@ impl Issue {
 }
 
 impl fmt::Display for Issue {
+    /// `path: message`, with control characters (which a scene file can
+    /// carry in ids and keys) escaped so they never reach a terminal or the
+    /// editor raw.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.path, self.message)
+        write_escaped(f, &self.path)?;
+        f.write_str(": ")?;
+        write_escaped(f, &self.message)
     }
+}
+
+fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    for c in text.chars() {
+        if c.is_control() {
+            write!(f, "{}", c.escape_default())?;
+        } else {
+            write!(f, "{c}")?;
+        }
+    }
+    Ok(())
 }
 
 /// Why a scene was rejected. Holds every issue found (parse errors in each

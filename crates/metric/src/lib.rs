@@ -210,14 +210,3 @@ pub fn inner(g: &Mat4, a: &Vec4, b: &Vec4) -> f64 {
     }
     sum
 }
-
-/// Lowers an index: v_μ = g_μν v^ν.
-pub fn lower(g: &Mat4, v: &Vec4) -> Vec4 {
-    let mut out = [0.0; 4];
-    for mu in 0..4 {
-        for nu in 0..4 {
-            out[mu] += g[mu][nu] * v[nu];
-        }
-    }
-    out
-}

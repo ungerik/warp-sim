@@ -127,16 +127,26 @@ pub fn step(
 }
 
 /// PI step-size controller state.
+///
+/// The PI factor err^EXPO1 / facold^BETA is evaluated as
+/// exp(EXPO1 ln err − BETA ln facold) with ln facold cached from the previous
+/// accepted step: one libm `log` and one `exp` per decision instead of two
+/// `pow` calls (about 15% of an oracle ray's time), still deterministic
+/// across platforms.
 #[derive(Clone, Copy, Debug)]
 pub struct Controller {
-    facold: f64,
+    /// ln of the previous accepted error, floored at 1e-4.
+    ln_facold: f64,
     last_rejected: bool,
 }
+
+/// The floor of the previous accepted error (DOPRI5's FACOLD start value).
+const FACOLD_FLOOR: f64 = 1e-4;
 
 impl Default for Controller {
     fn default() -> Self {
         Self {
-            facold: 1e-4,
+            ln_facold: libm::log(FACOLD_FLOOR),
             last_rejected: false,
         }
     }
@@ -150,19 +160,24 @@ impl Controller {
             self.last_rejected = true;
             return (false, h * FACC2);
         }
-        let fac11 = libm::pow(err, EXPO1);
+        let ln_err = libm::log(err);
         if err <= 1.0 {
-            let fac = (fac11 / libm::pow(self.facold, BETA) / SAFE).clamp(FACC2, FACC1);
+            let fac =
+                (libm::exp(EXPO1 * ln_err - BETA * self.ln_facold) / SAFE).clamp(FACC2, FACC1);
             let mut h_new = h / fac;
             if self.last_rejected && h_new.abs() > h.abs() {
                 h_new = h;
             }
-            self.facold = err.max(1e-4);
+            self.ln_facold = if err > FACOLD_FLOOR {
+                ln_err
+            } else {
+                libm::log(FACOLD_FLOOR)
+            };
             self.last_rejected = false;
             (true, h_new)
         } else {
             self.last_rejected = true;
-            (false, h / FACC1.min(fac11 / SAFE))
+            (false, h / FACC1.min(libm::exp(EXPO1 * ln_err) / SAFE))
         }
     }
 }
@@ -213,5 +228,34 @@ pub fn initial_step(
         h * direction
     } else {
         1e-6 * direction
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The controller's accept/reject transitions: shrink on rejection (at
+    /// most 5×, never growing), no growth on the step right after a
+    /// rejection, growth of at most 10× otherwise, and a tenfold cut on a
+    /// non-finite error, with the sign of h kept throughout.
+    #[test]
+    fn controller_accept_and_reject_rows() {
+        let mut c = Controller::default();
+        let (ok, h1) = c.decide(2.0, 1.0);
+        assert!(!ok && (0.2..1.0).contains(&h1), "first rejection: {h1}");
+        let (ok, h2) = c.decide(4.0, h1);
+        assert!(!ok && h2 < h1 && h2 >= 0.2 * h1, "second rejection: {h2}");
+        let (ok, h3) = c.decide(1e-9, h2);
+        assert!(ok && h3 == h2, "accept right after a rejection grew: {h3}");
+        let (ok, h4) = c.decide(1e-9, h3);
+        assert!(
+            ok && h4 > h3 && h4 <= 10.0 * h3,
+            "growth after an accept: {h4}"
+        );
+        let (ok, h5) = c.decide(f64::NAN, -h4);
+        assert!(!ok && h5 == -0.1 * h4, "non-finite error: {h5}");
+        let (ok, h6) = c.decide(1e-9, h5);
+        assert!(ok && h6 == h5, "negative h after a rejection grew: {h6}");
     }
 }

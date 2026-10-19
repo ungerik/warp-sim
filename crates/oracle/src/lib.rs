@@ -76,6 +76,10 @@ impl Default for Settings {
 /// tolerance.
 pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 
+/// Largest accepted sky radius. Radii are computed as √(x² + y² + z²), which
+/// overflows near 1.3e154, so the sky sphere stays far below that.
+pub const MAX_SKY_RADIUS: f64 = 1e100;
+
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum JobError {
@@ -109,8 +113,8 @@ impl Job {
     ) -> Result<Self, JobError> {
         let s = &settings;
         let settings_err = |msg: &str| Err(JobError::Settings(msg.to_string()));
-        if !(s.r_sky.is_finite() && s.r_sky > 0.0) {
-            return settings_err("r_sky must be finite and positive");
+        if !(s.r_sky > 0.0 && s.r_sky <= MAX_SKY_RADIUS) {
+            return settings_err(&format!("r_sky must be in (0, {MAX_SKY_RADIUS:e}]"));
         }
         if !(s.capture_delta >= 0.0 && s.capture_delta < 1.0) {
             return settings_err("capture_delta must be in [0, 1)");
@@ -122,7 +126,9 @@ impl Job {
             return settings_err("max_steps must be at least 1");
         }
         if !(s.null_tolerance >= NULL_TOLERANCE_FACTOR * s.rtol.max(s.atol)) {
-            return settings_err("null_tolerance must be at least 1e3 × max(rtol, atol)");
+            return settings_err(&format!(
+                "null_tolerance must be at least {NULL_TOLERANCE_FACTOR:e} × max(rtol, atol)"
+            ));
         }
         if let Analytic::Schwarzschild { mass } = metric
             && !(mass.is_finite() && mass > 0.0)

@@ -67,7 +67,9 @@ pub struct Limits {
     /// `f64::INFINITY` disables the check.
     pub null_tolerance: f64,
     /// Stop exactly at this coordinate time and report ACTIVE (referee tests
-    /// and dispatch-budget equivalence); `None` integrates until termination.
+    /// and dispatch-budget equivalence); a time not ahead of the start in the
+    /// tracing direction counts as already reached. `None` integrates until
+    /// termination.
     pub t_end: Option<f64>,
 }
 
@@ -159,8 +161,10 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
         }
     }
     if a == 0.0 {
+        // g_tt = 0 (on a Kerr-Schild horizon): linear in k^t, no root when
+        // the linear coefficient vanishes too (a ray tangent to the horizon).
         let t = -c / b;
-        return (t * time_sign > 0.0).then_some(t);
+        return (t.is_finite() && t * time_sign > 0.0).then_some(t);
     }
     let disc = b * b - 4.0 * a * c;
     if disc < 0.0 {
@@ -267,8 +271,17 @@ where
         trace.class = class;
         return trace;
     }
+    if start.radius() >= limits.r_sky
+        && start.x[1] * start.k[1] + start.x[2] * start.k[2] + start.x[3] * start.k[3] > 0.0
+    {
+        // Already on or beyond the sky sphere and moving outward.
+        trace.class = TerminationClass::Sky;
+        return trace;
+    }
+    // A t_end that is not ahead of the start in the tracing direction counts
+    // as reached: the ray reports ACTIVE without stepping.
     let tau_end = limits.t_end.map(|t| t - t0);
-    if tau_end == Some(0.0) {
+    if tau_end.is_some_and(|tau| tau * direction <= 0.0) {
         return trace;
     }
 
@@ -294,7 +307,15 @@ where
             lands_on_t_end = true;
         }
         if h_try.abs() <= 64.0 * f64::EPSILON * y[0].abs().max(1.0) {
-            trace.class = TerminationClass::StepUnderflow;
+            if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
+                && lands_on_t_end
+            {
+                // The remaining interval is below the step floor: t_end is reached.
+                trace.state.x[0] = t_end;
+                trace.elapsed = tau_end;
+            } else {
+                trace.class = TerminationClass::StepUnderflow;
+            }
             break;
         }
 
@@ -345,7 +366,10 @@ where
         let mut state = RayState::unpack(&absolute(&y));
         if let Some(t_end) = limits.t_end
             && lands_on_t_end
+            && !sky
         {
+            // Only an unshortened step ends exactly on t_end; a sky crossing
+            // located inside it keeps the crossing's own time.
             state.x[0] = t_end;
         }
         trace.state = state;

@@ -205,7 +205,7 @@ impl CheckpointStore {
     /// Opens (creating it if needed) the checkpoint directory for a render
     /// of `revision` under `settings`.
     pub fn open(dir: &Path, revision: [u8; 32], settings: [u8; 32]) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
+        prepare_dir(dir)?;
         Ok(Self {
             dir: dir.to_owned(),
             revision,
@@ -327,9 +327,75 @@ impl CheckpointStore {
     }
 }
 
-/// `tile-….bin` or a temporary file of one.
+/// Creates the checkpoint directory private to the current user, or checks
+/// that an existing one is safe to read tiles from and write them to: owned
+/// by the current user and not writable by everyone. Another user could
+/// otherwise plant tiles or links in it (for example a default `out.png.tiles`
+/// pre-created in a shared directory).
+#[cfg(unix)]
+fn prepare_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
+    match fs::metadata(dir) {
+        Ok(meta) => {
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            let euid = unsafe { libc::geteuid() };
+            if !meta.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} exists and is not a directory", dir.display()),
+                ));
+            }
+            if meta.uid() != euid || meta.mode() & 0o002 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{} is owned by another user or writable by everyone; choose another --checkpoint-dir",
+                        dir.display()
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(not(unix))]
+fn prepare_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+/// A tile file name exactly as [`CheckpointStore::file_name`] writes it,
+/// `tile-x<u32>-y<u32>-w<u32>-h<u32>.bin` for any tile grid, or a temporary
+/// file of one. A user file that merely looks similar (`tile-notes.bin`) is
+/// not ours and is never deleted.
 fn is_checkpoint_file(name: &str) -> bool {
-    let tile = |n: &str| n.starts_with("tile-") && n.ends_with(".bin");
+    fn tile(name: &str) -> bool {
+        let Some(fields) = name
+            .strip_prefix("tile-")
+            .and_then(|n| n.strip_suffix(".bin"))
+        else {
+            return false;
+        };
+        let parts: Vec<&str> = fields.split('-').collect();
+        parts.len() == 4
+            && parts
+                .iter()
+                .zip(["x", "y", "w", "h"])
+                .all(|(part, prefix)| {
+                    part.strip_prefix(prefix).is_some_and(|digits| {
+                        !digits.is_empty()
+                            && digits.bytes().all(|b| b.is_ascii_digit())
+                            && digits.parse::<u32>().is_ok()
+                            && (digits == "0" || !digits.starts_with('0'))
+                    })
+                })
+    }
     if tile(name) {
         return true;
     }
@@ -528,6 +594,76 @@ pub(crate) mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["notes.txt"]);
+    }
+
+    /// A new checkpoint directory is private; an existing one that everyone
+    /// can write to is refused before any tile is read from it.
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_directory_is_private_and_shared_ones_are_refused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new("ckpt-perms");
+        let fresh = dir.path().join("fresh/tiles");
+        CheckpointStore::open(&fresh, [1; 32], [2; 32]).unwrap();
+        let mode = fs::metadata(&fresh).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "mode {mode:o}");
+        CheckpointStore::open(&fresh, [1; 32], [2; 32]).expect("own private directory reopens");
+
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        match CheckpointStore::open(&shared, [1; 32], [2; 32]) {
+            Err(err) => assert_eq!(err.kind(), io::ErrorKind::PermissionDenied),
+            Ok(_) => panic!("a world-writable directory was accepted"),
+        }
+
+        let file = dir.path().join("plain-file");
+        fs::write(&file, b"x").unwrap();
+        assert!(CheckpointStore::open(&file, [1; 32], [2; 32]).is_err());
+    }
+
+    /// Cleanup deletes every tile file this program writes, whether current,
+    /// of another revision, truncated or of another tile grid, and keeps user
+    /// files that only look like tiles.
+    #[test]
+    fn remove_deletes_every_kind_of_own_tile_and_keeps_lookalikes() {
+        let dir = TempDir::new("ckpt-remove-kinds");
+        let store = store(&dir);
+        store.save(&sample(TILE, PROBES)).unwrap();
+        CheckpointStore::open(store.dir(), [9; 32], [2; 32])
+            .unwrap()
+            .save(&sample(Tile { x: 8, ..TILE }, PROBES))
+            .unwrap();
+        store
+            .save(&sample(
+                Tile {
+                    width: 16,
+                    height: 16,
+                    ..TILE
+                },
+                &[],
+            ))
+            .unwrap();
+        fs::write(store.path_of(Tile { y: 4, ..TILE }), b"WARPTILE").unwrap();
+        let lookalikes = [
+            "tile-notes.bin",
+            "tile-x1-y2-w3.bin",
+            "tile-x01-y0-w8-h4.bin",
+            "tile-x0-y0-w8-h4.bin.bak",
+        ];
+        for name in lookalikes {
+            fs::write(store.dir().join(name), b"user data").unwrap();
+        }
+        store.remove().unwrap();
+        let mut left: Vec<_> = fs::read_dir(store.dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut expected = lookalikes.map(String::from).to_vec();
+        expected.sort();
+        assert_eq!(left, expected);
     }
 
     #[test]

@@ -12,7 +12,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-metric.workspace = true
-geodesic.workspace = true
 wgpu.workspace = true
 pollster.workspace = true

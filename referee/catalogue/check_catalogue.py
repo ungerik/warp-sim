@@ -222,10 +222,12 @@ def check_derived(derived, charts_by_id, transcribed):
                         ok_gamma = False
                         fail(f"{derived['id']}: Gamma^{names[a]}_{names[b]}{names[c]}: transformed catalogue "
                              f"{sp.simplify(G_tr[a][b][c])} != direct {G_direct[a][b][c]} (point {at})")
+    metric_eq = src["metric"]["equation"]
+    gamma_eq = src["christoffel"][0]["equation"].rstrip("abcdefghijklmnopqrstuvwxyz")
     if ok_metric:
-        print(f"  ok   metric == pullback of catalogue Eq. 2.2.37, {where}")
+        print(f"  ok   metric == pullback of catalogue Eq. {metric_eq}, {where}")
     if ok_gamma:
-        print(f"  ok   all 40 Christoffel symbols == catalogue Eq. 2.2.38 transformed, {where}")
+        print(f"  ok   all 40 Christoffel symbols == catalogue Eq. {gamma_eq} transformed, {where}")
     if G_direct_sym is not None:
         nonzero = [(names[a], names[b], names[c], sp.factor(G_direct_sym[a][b][c]))
                    for a in range(4) for b in range(4) for c in range(b, 4) if G_direct_sym[a][b][c] != 0]

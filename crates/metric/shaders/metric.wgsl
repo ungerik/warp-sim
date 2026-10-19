@@ -1,7 +1,9 @@
 // warp-sim metric module, milestone 1: Minkowski or Schwarzschild in
 // Cartesian Kerr-Schild coordinates, f32. A hand-written mirror of
-// crates/metric/src/schwarzschild.rs; its drift from the f64 Rust copy is
-// bounded by the WGSL probe harness and the diff ladder.
+// crates/metric/src/schwarzschild.rs. Today only its interface and buffer
+// layout are checked (crates/metric/tests/wgsl_interface.rs, on the CPU via
+// naga); its numeric drift from the f64 Rust copy will be bounded by the
+// WGSL probe harness (task T4) and the diff ladder (task T5).
 //
 // Provider interface (decision D8). The render pipeline concatenates this
 // module with an integrator module; the milestone-2 compiler emits modules

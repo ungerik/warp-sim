@@ -39,6 +39,7 @@ metric-compiler = { path = "crates/metric-compiler" }
 blake3 = "1.8"
 bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
+libc = "0.2"
 libm = "0.2"
 naga = { version = "30", features = ["wgsl-in"] }
 ode_solvers = "0.6.2"

@@ -112,11 +112,23 @@ impl Paths {
                 PathBuf::from(dir)
             }
         };
-        if png == probes {
-            return Err(CliError::Usage(format!(
-                "the PNG and the probe dump would both be written to {}",
-                png.display()
-            )));
+        // No two of the scene, the PNG, the probe dump and the checkpoint
+        // directory may name the same file, however the paths are spelled.
+        let named = [
+            ("the scene", &args.scene),
+            ("the PNG", &png),
+            ("the probe dump", &probes),
+            ("the checkpoint directory", &checkpoint_dir),
+        ];
+        for (i, (a_name, a)) in named.iter().enumerate() {
+            for (b_name, b) in &named[i + 1..] {
+                if same_path(a, b) {
+                    return Err(CliError::Usage(format!(
+                        "{a_name} and {b_name} would both be {}",
+                        b.display()
+                    )));
+                }
+            }
         }
         Ok(Self {
             png,
@@ -124,6 +136,26 @@ impl Paths {
             checkpoint_dir,
         })
     }
+}
+
+/// Whether two paths name the same file: compared after resolving the
+/// parent directory (symlinks included) when it exists, and lexically
+/// otherwise.
+fn same_path(a: &Path, b: &Path) -> bool {
+    fn identity(p: &Path) -> PathBuf {
+        if let Ok(full) = std::fs::canonicalize(p) {
+            return full;
+        }
+        let parent = match p.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        match (std::fs::canonicalize(parent), p.file_name()) {
+            (Ok(dir), Some(name)) => dir.join(name),
+            _ => std::path::absolute(p).unwrap_or_else(|_| p.to_owned()),
+        }
+    }
+    identity(a) == identity(b)
 }
 
 /// Runs the command with the oracle and the real adapter probe.
