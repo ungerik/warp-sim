@@ -147,3 +147,15 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Rust
+/target/
+
+# Python (SymPy referee)
+__pycache__/
+*.pyc
+/referee/.venv/
+
+# gstack scratch output (.gstack/pregate.json is configuration and committed)
+/.gstack/tmp/
+/.gstack/qa-reports/

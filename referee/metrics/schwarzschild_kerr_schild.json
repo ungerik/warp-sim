@@ -1,0 +1,27 @@
+{
+  "name": "schwarzschild_kerr_schild",
+  "description": "Schwarzschild in Cartesian Kerr-Schild coordinates, g = eta + (2M/r) l l with l_mu = (1, s x/r, s y/r, s z/r); s = +1 ingoing, s = -1 outgoing (time-reversed). G = c = 1, signature (-,+,+,+). Hand-written in crates/metric/src/schwarzschild.rs and crates/metric/shaders/metric.wgsl.",
+  "coordinates": ["t", "x", "y", "z"],
+  "parameters": ["M", "s"],
+  "definitions": {
+    "r": "sqrt(x**2 + y**2 + z**2)"
+  },
+  "metric": {
+    "tt": "-1 + 2*M/r",
+    "tx": "2*M/r * s*x/r",
+    "ty": "2*M/r * s*y/r",
+    "tz": "2*M/r * s*z/r",
+    "xx": "1 + 2*M/r * x*x/r**2",
+    "xy": "2*M/r * x*y/r**2",
+    "xz": "2*M/r * x*z/r**2",
+    "yy": "1 + 2*M/r * y*y/r**2",
+    "yz": "2*M/r * y*z/r**2",
+    "zz": "1 + 2*M/r * z*z/r**2"
+  },
+  "parameter_sets": [
+    {"M": "1", "s": "1", "orientation": "ingoing", "catalogue_chart": "kerr_schild_ingoing_cartesian"},
+    {"M": "1", "s": "-1", "orientation": "outgoing", "catalogue_chart": "kerr_schild_outgoing_cartesian"},
+    {"M": "37/100", "s": "1", "orientation": "ingoing", "catalogue_chart": "kerr_schild_ingoing_cartesian"},
+    {"M": "37/100", "s": "-1", "orientation": "outgoing", "catalogue_chart": "kerr_schild_outgoing_cartesian"}
+  ]
+}

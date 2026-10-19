@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""SymPy referee for the hand-written metrics (milestone 1).
+
+For each metric definition in referee/metrics/*.json this script
+
+1. checks that the metric strings equal the Kerr-Schild charts derived from
+   the Catalogue of Spacetimes (referee/catalogue/schwarzschild.json, itself
+   verified against the printed Christoffel symbols by
+   referee/catalogue/check_catalogue.py), so the strings are anchored to a
+   published source;
+2. differentiates the metric strings symbolically, evaluates the metric, its
+   inverse, the Christoffel symbols and the geodesic acceleration
+   -Γ^μ_αβ k^α k^β at deterministic sample points in 40-digit arithmetic;
+3. writes the values to referee/fixtures/<name>.<hash>.json, where <hash> is
+   the first 16 hex digits of the SHA-256 of the metric definition file
+   (decision D19.3 C). The Rust test crates/metric/tests/sympy_referee.rs
+   finds the fixture by the same hash, so editing a metric string without
+   regenerating the fixture fails the Rust test.
+
+Usage:
+    python referee/sympy_referee.py           # regenerate fixtures
+    python referee/sympy_referee.py --check   # CI: fail unless fixtures are current
+"""
+
+import argparse
+import hashlib
+import json
+import random
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import mpmath
+import sympy as sp
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent
+METRICS = ROOT / "metrics"
+FIXTURES = ROOT / "fixtures"
+CATALOGUE = ROOT / "catalogue" / "schwarzschild.json"
+
+DPS = 40  # working precision in decimal digits
+DIGITS = 25  # digits written to the fixture
+POINTS_PER_SET = 16
+SEED = 20261018
+
+
+def metric_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def load_metric(defn: dict):
+    """Symbols and the symmetric 4x4 metric matrix of a definition file."""
+    coords = sp.symbols(defn["coordinates"], real=True)
+    params = sp.symbols(defn["parameters"], real=True)
+    namespace = {str(s): s for s in (*coords, *params)}
+    namespace["sqrt"] = sp.sqrt
+    for name, expr in defn["definitions"].items():
+        namespace[name] = sp.sympify(expr, locals=namespace)
+    index = {str(c): i for i, c in enumerate(coords)}
+    g = sp.zeros(4, 4)
+    for key, expr in defn["metric"].items():
+        a, b = index[key[0]], index[key[1]]
+        value = sp.sympify(expr, locals=namespace)
+        g[a, b] = value
+        g[b, a] = value
+    return coords, params, g
+
+
+def catalogue_metric(chart_id: str, coords, mass):
+    """The catalogue-derived Cartesian Kerr-Schild metric with c = 1, r_s = 2M."""
+    data = json.loads(CATALOGUE.read_text())
+    chart = next(c for c in data["derived_charts"]["charts"] if c["id"] == chart_id)
+    T, x, y, z = coords
+    namespace = {"x": x, "y": y, "z": z, "T": T, "c": sp.Integer(1), "sqrt": sp.sqrt}
+    l = [sp.sympify(e, locals=namespace) for e in chart["kerr_schild_l"]]
+    r = sp.sqrt(x**2 + y**2 + z**2)
+    g = sp.diag(-1, 1, 1, 1)
+    for a in range(4):
+        for b in range(4):
+            g[a, b] += 2 * mass / r * l[a] * l[b]
+    return g
+
+
+def check_against_catalogue(defn: dict, coords, params, g) -> None:
+    for pset in defn["parameter_sets"]:
+        values = {p: sp.Rational(pset[str(p)]) for p in params}
+        ours = g.subs(values)
+        theirs = catalogue_metric(pset["catalogue_chart"], coords, values[params[0]])
+        diff = sp.simplify(ours - theirs)
+        if diff != sp.zeros(4, 4):
+            raise SystemExit(
+                f"{defn['name']} {pset}: metric strings differ from catalogue chart "
+                f"{pset['catalogue_chart']}:\n{diff}"
+            )
+
+
+def sample_points(rng: random.Random, mass: Fraction):
+    """Deterministic exact sample points: r in [0.2M, 60M] (inside and outside
+    the horizon), t in [-50, 50], momentum components in [-2, 2]."""
+    points = []
+    for _ in range(POINTS_PER_SET):
+        r = mass * Fraction(rng.randint(200, 60000), 1000)
+        while True:
+            d = [Fraction(rng.randint(-1000, 1000), 1000) for _ in range(3)]
+            n2 = sum(c * c for c in d)
+            if n2 > Fraction(1, 100):
+                break
+        scale = r / Fraction(round(float(n2) ** 0.5 * 10**9), 10**9)
+        xyz = [Fraction(round(c * scale * 10**6), 10**6) for c in d]
+        t = Fraction(rng.randint(-5000, 5000), 100)
+        k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
+        points.append(([t, *xyz], k))
+    return points
+
+
+def mp(q: Fraction):
+    return mpmath.mpf(q.numerator) / q.denominator
+
+
+def fmt(v) -> str:
+    if v == 0:
+        return "0.0"
+    return mpmath.nstr(v, DIGITS, min_fixed=0, max_fixed=0)
+
+
+def evaluate(defn: dict, coords, params, g) -> dict:
+    mpmath.mp.dps = DPS
+    out_sets = []
+    for set_index, pset in enumerate(defn["parameter_sets"]):
+        values = {p: sp.Rational(pset[str(p)]) for p in params}
+        gs = g.subs(values)
+        dg = [[[sp.diff(gs[a, b], coords[c]) for b in range(4)] for a in range(4)] for c in range(4)]
+        g_fn = sp.lambdify(coords, gs, modules="mpmath")
+        dg_fn = sp.lambdify(coords, dg, modules="mpmath")
+        rng = random.Random(SEED + set_index)
+        mass = Fraction(pset[str(params[0])])
+        points = []
+        for x, k in sample_points(rng, mass):
+            xm = [mp(c) for c in x]
+            km = [mp(c) for c in k]
+            gm = mpmath.matrix(g_fn(*xm))
+            ginv = gm**-1
+            d = dg_fn(*xm)  # d[c][a][b] = ∂_c g_ab
+            gamma = [[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)]
+            for mu in range(4):
+                for al in range(4):
+                    for be in range(4):
+                        s = mpmath.mpf(0)
+                        for nu in range(4):
+                            s += ginv[mu, nu] * (d[al][nu][be] + d[be][nu][al] - d[nu][al][be])
+                        gamma[mu][al][be] = s / 2
+            accel = [
+                -mpmath.fsum(gamma[mu][al][be] * km[al] * km[be] for al in range(4) for be in range(4))
+                for mu in range(4)
+            ]
+            points.append(
+                {
+                    "x": [fmt(c) for c in xm],
+                    "k": [fmt(c) for c in km],
+                    "g": [[fmt(gm[a, b]) for b in range(4)] for a in range(4)],
+                    "g_inv": [[fmt(ginv[a, b]) for b in range(4)] for a in range(4)],
+                    "gamma": [[[fmt(gamma[mu][a][b]) for b in range(4)] for a in range(4)] for mu in range(4)],
+                    "accel": [fmt(v) for v in accel],
+                }
+            )
+        out_sets.append({key: pset[key] for key in pset} | {"points": points})
+    return {"parameter_sets": out_sets}
+
+
+def build(path: Path) -> tuple[str, str]:
+    defn = json.loads(path.read_text())
+    coords, params, g = load_metric(defn)
+    check_against_catalogue(defn, coords, params, g)
+    h = metric_hash(path)
+    fixture = {
+        "metric_file": str(path.relative_to(REPO)),
+        "metric_sha256_16": h,
+        "generator": "referee/sympy_referee.py",
+        "precision": f"{DPS}-digit mpmath arithmetic, {DIGITS} significant digits written",
+        "index_convention": "g[a][b] = g_ab, g_inv[a][b] = g^ab, gamma[mu][a][b] = Gamma^mu_ab, accel[mu] = -Gamma^mu_ab k^a k^b",
+        "catalogue_link": "each parameter set's metric equals the named Catalogue of Spacetimes derived chart symbolically",
+    } | evaluate(defn, coords, params, g)
+    name = f"{defn['name']}.{h}.json"
+    return name, json.dumps(fixture, indent=1, ensure_ascii=False) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--check", action="store_true", help="fail unless committed fixtures are current")
+    args = parser.parse_args()
+    FIXTURES.mkdir(exist_ok=True)
+    failures = []
+    for path in sorted(METRICS.glob("*.json")):
+        name, text = build(path)
+        target = FIXTURES / name
+        stem = name.split(".")[0]
+        stale = [p for p in FIXTURES.glob(f"{stem}.*.json") if p.name != name]
+        if args.check:
+            if not target.exists():
+                failures.append(f"{target.relative_to(REPO)} missing: run referee/sympy_referee.py")
+            elif target.read_text() != text:
+                failures.append(f"{target.relative_to(REPO)} differs from a fresh SymPy run")
+            failures.extend(f"stale fixture {p.relative_to(REPO)}" for p in stale)
+        else:
+            target.write_text(text)
+            for p in stale:
+                p.unlink()
+            print(f"wrote {target.relative_to(REPO)}")
+    for f in failures:
+        print(f"error: {f}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

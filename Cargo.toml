@@ -1,0 +1,77 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/metric",
+    "crates/geodesic",
+    "crates/oracle",
+    "crates/render",
+    "crates/scene",
+    "crates/diff",
+    "crates/layers",
+    "crates/fit",
+    "crates/metric-compiler",
+    "crates/cli",
+    "crates/server",
+    "crates/web",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ungerik/warp-sim"
+publish = false
+
+[workspace.dependencies]
+# Workspace crates
+metric = { path = "crates/metric" }
+geodesic = { path = "crates/geodesic" }
+oracle = { path = "crates/oracle" }
+render = { path = "crates/render" }
+scene = { path = "crates/scene" }
+diff = { path = "crates/diff" }
+layers = { path = "crates/layers" }
+fit = { path = "crates/fit" }
+metric-compiler = { path = "crates/metric-compiler" }
+
+# External
+blake3 = "1.8"
+bytemuck = { version = "1.25", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
+libc = "0.2"
+libm = "0.2"
+naga = { version = "30", features = ["wgsl-in"] }
+ode_solvers = "0.6.2"
+png = "0.18"
+pollster = "0.4"
+rayon = "1.12"
+ryu = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_path_to_error = "0.1"
+sha2 = "0.11"
+thiserror = "2"
+# wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
+wasm-bindgen = "=0.2.129"
+# Pins wasm-bindgen =0.2.129; bump together with it.
+wasm-bindgen-test = "=0.3.79"
+wgpu = "30"
+
+[workspace.lints.clippy]
+# `!(x > 0.0)` rejects NaN as well as non-positive values; numerical code
+# relies on that, so the negated comparison is the intended form.
+neg_cmp_op_on_partial_ord = "allow"
+# Index loops over tensor components (μ, ν, α, β) mirror the formulas.
+needless_range_loop = "allow"
+
+[profile.test]
+# The oracle's referee tests integrate thousands of rays at 1e-12 tolerance.
+opt-level = 2
+
+[profile.release]
+# The integrator calls the metric across crate boundaries several times per
+# step; whole-program inlining makes the oracle about 15% faster (measured on
+# the default scene, outputs byte-identical) at the cost of a slower link.
+lto = "fat"
+codegen-units = 1

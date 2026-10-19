@@ -18,3 +18,12 @@ Key routing rules:
 - Save progress → invoke /context-save
 - Resume context → invoke /context-restore
 - Author a backlog-ready spec/issue → invoke /spec
+
+## Testing
+
+Run before committing (CI runs the same; GPU tests are local-only per decision D7 B):
+
+- `cargo test --workspace --locked` — unit, referee and CLI end-to-end tests
+- `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `cargo test --target wasm32-unknown-unknown -p web --locked` — Rust/WASM revision-id parity (needs wasm-bindgen-cli 0.2.129)
+- `referee/.venv/bin/python referee/catalogue/check_catalogue.py && referee/.venv/bin/python referee/sympy_referee.py --check` — SymPy referee (setup: `docs/dev-setup.md`)

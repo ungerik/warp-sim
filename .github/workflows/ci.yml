@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (check, lint, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # Third-party actions are pinned to commit SHAs (tag in the comment).
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: cargo check
+        run: cargo check --workspace --all-targets --locked
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: wasm32 build of the web crate
+        run: cargo build --target wasm32-unknown-unknown -p web --locked
+      - name: Install wasm-bindgen-cli (must match the wasm-bindgen crate)
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+      - name: Rust/WASM revision-id parity (Node)
+        run: cargo test --target wasm32-unknown-unknown -p web --locked
+
+  referee:
+    name: SymPy referee
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # requirements.txt is the hashed lock compiled from requirements.in.
+      - name: Install referee requirements
+        run: pip install --require-hashes -r referee/requirements.txt
+      - name: Catalogue of Spacetimes transcription
+        run: python referee/catalogue/check_catalogue.py
+      - name: Metric fixtures are current
+        run: python referee/sympy_referee.py --check

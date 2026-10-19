@@ -1,0 +1,21 @@
+[package]
+name = "metric"
+description = "Metric providers: the tier-1 `MetricProvider` contract, analytic metrics and their WGSL function set."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
