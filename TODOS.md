@@ -2,6 +2,18 @@
 
 ## Infrastructure
 
+### Release workflow for the warp-sim binary (task T9)
+
+**What:** `.github/workflows/release.yml` that builds the `warp-sim` CLI for macOS, Linux and Windows on a version tag and attaches the binaries to a GitHub Release.
+
+**Why:** The oracle/scene/cli PR ships a distributable CLI with CI but no release pipeline; users can only build from source (deferred at /ship, decision D1 B, 2026-10-18).
+
+**Context:** Distribution Plan in docs/designs/warp-sim.md (GitHub Releases); task T9 in the eng-review task list. The release profile already uses fat LTO. Pairs with the unsigned-macOS note below.
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** None.
+
 ### Move the GPU column of the validation ladder into CI on Mesa lavapipe
 
 **What:** A Linux CI job with mesa-vulkan-drivers that runs the wgpu tests and the diff ladder's GPU column at reduced resolution, recording a "software adapter" row in the error atlas.
@@ -39,6 +51,56 @@
 **Effort:** M
 **Priority:** P3
 **Depends on:** D3: oracle in web workers (milestone 2).
+
+### Probe records at extreme camera times
+
+**What:** Keep `final_position[0]` consistent with `travel_time` when the camera time is huge: report it relative to the camera time, or bound `camera.time` in the validator.
+
+**Why:** Codex adversarial review at /ship (2026-10-19): with `camera.time = 1e300` a sky crossing's elapsed time is below one ULP of the start, so the record shows no change in coordinate time beside a positive travel time.
+
+**Context:** `crates/geodesic/src/integrate.rs` reconstructs x^0 as t0 + elapsed; `Trace::elapsed` already keeps full precision.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+## CLI
+
+### Resource limits for renders of untrusted scenes
+
+**What:** Caps on what one scene can ask for: image area (today 16384 × 16384 per side, about 268 M rays and a 1 GiB RGBA buffer), `oracle.max_steps` (unbounded up to u32::MAX) and the number of checkpoint files; checked by the validator with clear messages.
+
+**Why:** Codex adversarial review at /ship (2026-10-19): a small valid JSON file can request effectively unbounded CPU, memory and file-system work, which matters once scenes come from the editor or a render server.
+
+**Context:** `crates/scene/src/validate.rs` (MAX_IMAGE_SIDE, oracle settings), `crates/cli/src/render_cmd.rs`. Decide the limits per surface (CLI, browser, server) before adding them.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Bounded scene file reads
+
+**What:** `read_scene` opens only regular files and refuses files above a size cap (a few MiB) before reading.
+
+**Why:** Codex adversarial review at /ship (2026-10-19): `warp-sim validate /dev/zero` grows memory until killed, and a FIFO blocks forever.
+
+**Context:** `crates/cli/src/files.rs` `read_scene`; same pattern as `read_tile_file` in checkpoint.rs (open, fstat, cap, `take`).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Stream finished tiles into the image buffer
+
+**What:** Blit each finished tile into the RGBA image as it completes instead of keeping every tile record until the end.
+
+**Why:** Peak memory holds all tile colours twice before assembly (review finding 3.6 at /ship, 2026-10-18, deferred).
+
+**Context:** `crates/cli/src/pipeline.rs` `render`: `fresh` collects every TileRecord; a Mutex-guarded image buffer (or per-row channels) lets workers blit directly. Probe records are already kept per probe pixel only.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
 
 ## Metric compiler
 
