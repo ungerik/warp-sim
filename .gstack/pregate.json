@@ -25,7 +25,8 @@
     ".github/**": [],
     ".gitignore": [],
     ".gstack/pregate.json": [],
-    "LICENSE-*": []
+    "LICENSE-*": [],
+    ".gitattributes": []
   },
   "guards": [
     {
