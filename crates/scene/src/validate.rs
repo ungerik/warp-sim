@@ -42,6 +42,12 @@ pub const MAX_TOLERANCE: f64 = 1e-3;
 /// 1.8e19, so the sky sphere stays far below that.
 pub const MAX_SKY_RADIUS: f64 = 1e16;
 
+/// Smallest accepted black-hole mass and sky radius (the oracle enforces the
+/// same bound). The integrator's step limits scale with the scene, but
+/// squared coordinates below about 1e-154 underflow in f64, so lengths stay
+/// far above that.
+pub const MIN_LENGTH: f64 = 1e-100;
+
 /// `up` counts as parallel to the view direction when the sine of the angle
 /// between them is at most this.
 const PARALLEL_SINE: f64 = 1e-9;
@@ -105,6 +111,8 @@ fn black_hole_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
                 format!("{path}.mass"),
                 format!("must be finite and > 0, got {}", format_f64(bh.mass)),
             ));
+        } else if bh.mass < MIN_LENGTH {
+            issues.push(too_small(format!("{path}.mass"), bh.mass));
         }
         if !(bh.spin == 0.0) {
             issues.push(Issue::new(
@@ -217,6 +225,17 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
+fn too_small(path: String, length: f64) -> Issue {
+    Issue::new(
+        path,
+        format!(
+            "must be at least {} (smaller lengths underflow in f64 arithmetic), got {}",
+            format_f64(MIN_LENGTH),
+            format_f64(length)
+        ),
+    )
+}
+
 fn sky_radius(draft: &Draft, issues: &mut Vec<Issue>) {
     let Some(sky) = &draft.sky else {
         return;
@@ -231,6 +250,8 @@ fn sky_radius(draft: &Draft, issues: &mut Vec<Issue>) {
                 format_f64(r_sky)
             ),
         ));
+    } else if r_sky < MIN_LENGTH {
+        issues.push(too_small("sky.r_sky".to_owned(), r_sky));
     } else if let Some(r_h) = horizon_radius(draft)
         && !(r_sky > r_h)
     {

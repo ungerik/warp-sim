@@ -48,11 +48,18 @@ impl Reporter {
         }
     }
 
-    /// Prints one status line.
+    /// Prints one status line (or several, separated by `\n`). Paths and
+    /// file names come from the command line and the file system, so control
+    /// and invisible characters are escaped as in scene errors.
     pub fn line(&self, message: impl Display) {
+        let text = message.to_string();
+        let escaped: Vec<String> = text
+            .split('\n')
+            .map(|line| scene::Escaped(line).to_string())
+            .collect();
         let mut sink = self.lock();
         sink.end_progress();
-        let _ = writeln!(sink.out, "{message}");
+        let _ = writeln!(sink.out, "{}", escaped.join("\n"));
     }
 
     /// Reports `done` of `total` tiles finished.

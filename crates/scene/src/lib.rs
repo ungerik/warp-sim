@@ -39,13 +39,15 @@ mod revision;
 mod validate;
 
 pub(crate) use canonical::format_f64;
-pub use error::{Issue, ROOT_PATH, SceneError};
+pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     BlackHole, Camera, CameraModel, Entity, OracleSettings, SCHEMA_VERSION, Scene, Sky, SkyPattern,
 };
 pub use parse::MAX_SCENE_ENTITIES;
 pub use revision::{ParseRevisionIdError, RevisionId};
-pub use validate::{MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TOLERANCE, NULL_TOLERANCE_FACTOR};
+pub use validate::{
+    MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
+};
 
 /// Parses and validates a scene, filling in defaults.
 ///

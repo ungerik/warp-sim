@@ -201,7 +201,7 @@ fn results_do_not_depend_on_the_camera_time() {
 
 #[test]
 fn invalid_metric_and_settings_are_errors_not_panics() {
-    for mass in [0.0, -1.0, f64::NAN] {
+    for mass in [0.0, -1.0, f64::NAN, oracle::MIN_LENGTH / 10.0] {
         let err = Job::new(
             Analytic::Schwarzschild { mass },
             camera(4, 4),
@@ -233,57 +233,94 @@ fn invalid_metric_and_settings_are_errors_not_panics() {
 #[test]
 fn every_job_guard_is_an_error_not_a_hang() {
     let s = Settings::default;
+    // Each guard names the field it rejects; the CLI turns it into the scene
+    // path of the issue.
     let settings_cases = [
-        Settings { r_sky: 0.0, ..s() },
-        Settings {
-            r_sky: f64::NAN,
-            ..s()
-        },
-        Settings {
-            r_sky: f64::INFINITY,
-            ..s()
-        },
-        Settings {
-            r_sky: 1e200,
-            ..s()
-        },
-        Settings {
-            capture_delta: -0.1,
-            ..s()
-        },
-        Settings {
-            capture_delta: 1.0,
-            ..s()
-        },
-        Settings {
-            capture_delta: f64::NAN,
-            ..s()
-        },
-        Settings { rtol: 0.0, ..s() },
-        Settings {
-            atol: f64::INFINITY,
-            ..s()
-        },
-        Settings {
-            rtol: f64::NAN,
-            ..s()
-        },
-        Settings {
-            max_steps: 0,
-            ..s()
-        },
-        Settings {
-            null_tolerance: f64::NAN,
-            ..s()
-        },
+        (Settings { r_sky: 0.0, ..s() }, "r_sky"),
+        (
+            Settings {
+                r_sky: oracle::MIN_LENGTH / 10.0,
+                ..s()
+            },
+            "r_sky",
+        ),
+        (
+            Settings {
+                r_sky: f64::NAN,
+                ..s()
+            },
+            "r_sky",
+        ),
+        (
+            Settings {
+                r_sky: f64::INFINITY,
+                ..s()
+            },
+            "r_sky",
+        ),
+        (
+            Settings {
+                r_sky: 1e200,
+                ..s()
+            },
+            "r_sky",
+        ),
+        (
+            Settings {
+                capture_delta: -0.1,
+                ..s()
+            },
+            "capture_delta",
+        ),
+        (
+            Settings {
+                capture_delta: 1.0,
+                ..s()
+            },
+            "capture_delta",
+        ),
+        (
+            Settings {
+                capture_delta: f64::NAN,
+                ..s()
+            },
+            "capture_delta",
+        ),
+        (Settings { rtol: 0.0, ..s() }, "rtol"),
+        (
+            Settings {
+                atol: f64::INFINITY,
+                ..s()
+            },
+            "atol",
+        ),
+        (
+            Settings {
+                rtol: f64::NAN,
+                ..s()
+            },
+            "rtol",
+        ),
+        (
+            Settings {
+                max_steps: 0,
+                ..s()
+            },
+            "max_steps",
+        ),
+        (
+            Settings {
+                null_tolerance: f64::NAN,
+                ..s()
+            },
+            "null_tolerance",
+        ),
     ];
-    for settings in settings_cases {
-        let err =
-            Job::new(Analytic::Minkowski, camera(4, 4), settings.clone(), [0; 32]).unwrap_err();
-        assert!(
-            matches!(err, JobError::Settings { .. }),
-            "{settings:?}: {err:?}"
-        );
+    for (settings, expected) in settings_cases {
+        match Job::new(Analytic::Minkowski, camera(4, 4), settings.clone(), [0; 32]) {
+            Err(JobError::Settings { field, .. }) => assert_eq!(field, expected, "{settings:?}"),
+            other => panic!("{settings:?}: {other:?}"),
+        }
     }
     let camera_cases: [fn(&mut Camera); 8] = [
         |c| c.vertical_fov_deg = 0.0,
@@ -436,4 +473,19 @@ fn flat_space_length_unit_is_the_camera_distance() {
     };
     assert_eq!(job([0.0, 0.0, -30.0, 0.0]).length_unit(), 30.0);
     assert_eq!(job([0.0; 4]).length_unit(), 1.0);
+}
+
+/// The largest sky the oracle (and the scene validator) accepts packs into
+/// the f32 GPU parameters as a finite value whose square is finite too, so
+/// the WGSL `length(x)` of a point on the sky sphere does not overflow.
+#[test]
+fn largest_accepted_sky_packs_to_a_finite_f32() {
+    let p = metric::wgsl::SceneParams::new(
+        &Analytic::Schwarzschild { mass: 1.0 },
+        metric::TracingDirection::BackwardNull,
+        oracle::MAX_SKY_RADIUS,
+        0.01,
+        [0; 32],
+    );
+    assert!(p.r_sky.is_finite() && (p.r_sky * p.r_sky).is_finite());
 }

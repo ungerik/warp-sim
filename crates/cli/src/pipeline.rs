@@ -7,19 +7,53 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use oracle::{PixelRecord, Tile, TileOutput};
+use oracle::{PixelRecord, Tile};
 use rayon::prelude::*;
 
 use crate::checkpoint::{CheckpointStore, TileRecord};
 
+/// A rendered tile as the pipeline keeps it: every pixel's colour, but the
+/// full record only of the probe pixels asked for.
+#[derive(Clone, Debug)]
+pub struct TileRender {
+    pub tile: Tile,
+    /// The scene revision the tile was rendered for.
+    pub revision: [u8; 32],
+    /// Colours, row-major within the tile.
+    pub rgba: Vec<[u8; 4]>,
+    /// One record per requested probe pixel, in the order asked for.
+    pub probes: Vec<PixelRecord>,
+}
+
 /// Produces rendered tiles. `oracle::Job` is the real one.
 pub trait TileSource: Sync {
-    fn render_tile(&self, tile: Tile) -> TileOutput;
+    /// Renders `tile`, keeping the records of `probes` (pixels inside the
+    /// tile, row-major, possibly repeated) only.
+    fn render_tile(&self, tile: Tile, probes: &[(u32, u32)]) -> TileRender;
 }
 
 impl TileSource for oracle::Job {
-    fn render_tile(&self, tile: Tile) -> TileOutput {
-        oracle::render_tile(self, tile)
+    /// Traces pixel by pixel instead of calling `oracle::render_tile`, which
+    /// keeps a record (about 136 bytes) for every pixel: a large tile would
+    /// hold hundreds of megabytes of records only to drop all but a few.
+    fn render_tile(&self, tile: Tile, probes: &[(u32, u32)]) -> TileRender {
+        let mut rgba = Vec::with_capacity(tile.width as usize * tile.height as usize);
+        let mut kept = HashMap::new();
+        for py in tile.y..tile.y + tile.height {
+            for px in tile.x..tile.x + tile.width {
+                let record = oracle::trace_pixel(self, px, py);
+                rgba.push(oracle::pixel_color(&record));
+                if probes.contains(&(px, py)) {
+                    kept.insert((px, py), record);
+                }
+            }
+        }
+        TileRender {
+            tile,
+            revision: self.revision(),
+            rgba,
+            probes: probes.iter().filter_map(|p| kept.get(p).cloned()).collect(),
+        }
     }
 }
 
@@ -140,9 +174,10 @@ pub fn render<S: TileSource>(
                 return Err(aborted());
             }
             let tile = tiles[i];
-            let output = source.render_tile(tile);
-            let record = TileRecord::from_output(output, tile, &plan.revision, &probes_per_tile[i])
-                .map_err(|reason| PipelineError::BadTile { tile, reason })?;
+            let rendered = source.render_tile(tile, &probes_per_tile[i]);
+            let record =
+                TileRecord::from_render(rendered, tile, &plan.revision, &probes_per_tile[i])
+                    .map_err(|reason| PipelineError::BadTile { tile, reason })?;
             let mut last_before_abort = false;
             if let Some(limit) = options.abort_after {
                 let slot = reserved.fetch_add(1, Ordering::SeqCst);
@@ -225,7 +260,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::test_support::{FakeSource, TempDir, colour, record_for};
+    use crate::test_support::{FakeSource, TempDir, colour, record_for, tile_files};
 
     const REVISION: [u8; 32] = [3; 32];
 
@@ -338,7 +373,7 @@ mod tests {
             Err(PipelineError::Aborted(4)) => {}
             other => panic!("expected abort after 4 tiles, got {other:?}"),
         }
-        let saved = std::fs::read_dir(dir.path().join("tiles")).unwrap().count();
+        let saved = tile_files(&dir.path().join("tiles"));
         assert_eq!(saved, 4);
 
         let events = Mutex::new(Vec::new());
@@ -407,10 +442,7 @@ mod tests {
                 other => panic!("expected abort after {n} tiles, got {other:?}"),
             }
         }
-        assert_eq!(
-            std::fs::read_dir(dir.path().join("tiles")).unwrap().count(),
-            7
-        );
+        assert_eq!(tile_files(&dir.path().join("tiles")), 7);
         let source = FakeSource::new(REVISION);
         let out = render(&source, &plan, &open(&dir), &resume(), &quiet).unwrap();
         assert_eq!(
@@ -494,7 +526,7 @@ mod tests {
         }
 
         // Another settings hash (another build): nothing is reused.
-        let other = CheckpointStore::open(store.dir(), REVISION, [5; 32]).unwrap();
+        let other = CheckpointStore::open(store.base(), REVISION, [5; 32]).unwrap();
         let source = FakeSource::new(REVISION);
         let out = render(&source, &plan, &other, &resume(), &quiet).unwrap();
         assert_eq!(out.resumed, 0);
@@ -518,9 +550,9 @@ mod tests {
 
         let dir = TempDir::new("pipe-unwritable");
         let store = open(&dir);
-        let tiles_dir = dir.path().join("tiles");
-        std::fs::remove_dir(&tiles_dir).unwrap();
-        std::fs::write(&tiles_dir, b"not a directory").unwrap();
+        let tiles_dir = store.dir();
+        std::fs::remove_dir(tiles_dir).unwrap();
+        std::fs::write(tiles_dir, b"not a directory").unwrap();
 
         let events = Mutex::new(Vec::new());
         let source = FakeSource::new(REVISION);
@@ -542,16 +574,55 @@ mod tests {
         }));
     }
 
+    /// The oracle job as a tile source gives exactly `oracle::render_tile`'s
+    /// colours and, for the probe pixels asked for (repeats included), its
+    /// records, without keeping the others.
+    #[test]
+    fn oracle_job_source_matches_render_tile() {
+        let camera = oracle::Camera {
+            position: [0.0, 0.0, -30.0, 0.0],
+            forward: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 60.0,
+            width: 16,
+            height: 9,
+        };
+        let job = oracle::Job::new(
+            metric::Analytic::Schwarzschild { mass: 1.0 },
+            camera,
+            oracle::Settings::default(),
+            REVISION,
+        )
+        .unwrap();
+        let tile = Tile {
+            x: 4,
+            y: 2,
+            width: 8,
+            height: 5,
+        };
+        let probes = [(4, 2), (7, 4), (7, 4), (11, 6)];
+        let reference = oracle::render_tile(&job, tile);
+        let render = TileSource::render_tile(&job, tile, &probes);
+        assert_eq!(render.rgba, reference.rgba);
+        assert_eq!(render.revision, REVISION);
+        let index = |(px, py): (u32, u32)| ((py - tile.y) * tile.width + px - tile.x) as usize;
+        let expected: Vec<_> = probes
+            .iter()
+            .map(|&p| reference.pixels[index(p)].clone())
+            .collect();
+        assert_eq!(render.probes, expected);
+    }
+
     #[test]
     fn a_wrong_tile_from_the_source_is_an_error() {
         struct Broken;
         impl TileSource for Broken {
-            fn render_tile(&self, tile: Tile) -> TileOutput {
-                TileOutput {
+            fn render_tile(&self, tile: Tile, _probes: &[(u32, u32)]) -> TileRender {
+                TileRender {
                     tile,
                     revision: REVISION,
                     rgba: vec![],
-                    pixels: vec![],
+                    probes: vec![],
                 }
             }
         }

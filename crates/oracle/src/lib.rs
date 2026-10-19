@@ -100,6 +100,10 @@ pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
 /// below that.
 pub const MAX_SKY_RADIUS: f64 = 1e16;
 
+/// Smallest accepted black-hole mass and sky radius: squared coordinates
+/// below about 1e-154 underflow in f64, so lengths stay far above that.
+pub const MIN_LENGTH: f64 = 1e-100;
+
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum JobError {
@@ -142,8 +146,11 @@ impl Job {
                 message: message.to_owned(),
             })
         };
-        if !(s.r_sky > 0.0 && s.r_sky <= MAX_SKY_RADIUS) {
-            return settings_err("r_sky", &format!("must be in (0, {MAX_SKY_RADIUS:e}]"));
+        if !(s.r_sky >= MIN_LENGTH && s.r_sky <= MAX_SKY_RADIUS) {
+            return settings_err(
+                "r_sky",
+                &format!("must be in [{MIN_LENGTH:e}, {MAX_SKY_RADIUS:e}]"),
+            );
         }
         if !(s.capture_delta >= 0.0 && s.capture_delta < 1.0) {
             return settings_err("capture_delta", "must be in [0, 1)");
@@ -163,10 +170,10 @@ impl Job {
             );
         }
         if let Analytic::Schwarzschild { mass } = metric
-            && !(mass.is_finite() && mass > 0.0)
+            && !(mass.is_finite() && mass >= MIN_LENGTH)
         {
             return Err(JobError::Metric(format!(
-                "Schwarzschild mass must be finite and positive, got {mass}"
+                "Schwarzschild mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
             )));
         }
         let provider = metric.provider(TracingDirection::BackwardNull);

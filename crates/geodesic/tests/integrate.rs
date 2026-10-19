@@ -548,3 +548,87 @@ fn invalid_length_unit_counts_as_one() {
         assert_eq!(run(unit), reference, "length_unit = {unit}");
     }
 }
+
+/// The step cap max(r, L) scales with the length unit: a flat-space ray in
+/// any units passes its periapsis (1.6 L) in several capped steps, so the
+/// Hermite estimate of min_radius stays close to it.
+#[test]
+fn step_cap_scales_with_the_length_unit() {
+    for s in [1e-6, 1e-3, 1.0, 1e3, 1e6] {
+        let l = Limits {
+            r_sky: 100.0 * s,
+            length_unit: s,
+            ..limits()
+        };
+        let start = RayState {
+            x: [0.0, 0.5 * s, -2.0 * s, 0.0],
+            k: [1.0, 0.6, 0.8, 0.0],
+        };
+        let trace = integrate(&WalledFlat(Wall::None), start, Kind::Null, &l, |_| {});
+        assert_eq!(trace.class, TerminationClass::Sky, "s = {s}");
+        assert!(
+            (trace.min_radius / s - 1.6).abs() < 0.05,
+            "s = {s}: {trace:?}"
+        );
+    }
+}
+
+/// A t_end that is already reached never hides a start state that
+/// terminates on its own: the start checks come first.
+#[test]
+fn t_end_not_ahead_never_hides_a_terminal_start() {
+    use TerminationClass::*;
+    let at = |x: f64| RayState {
+        x: [0.0, x, 0.0, 0.0],
+        ..towards_wall()
+    };
+    let l = Limits {
+        t_end: Some(0.0),
+        ..limits()
+    };
+    for (wall, start, class) in [
+        (Wall::Invalid, at(2.0), InvalidMetric),
+        (Wall::OutOfDomain, at(2.0), OutOfDomain),
+        (Wall::DriftingHorizon, at(2.0), NullDriftExceeded),
+        (Wall::None, at(200.0), Sky),
+    ] {
+        let trace = integrate(&WalledFlat(wall), start, Kind::Null, &l, |_| {});
+        assert_eq!((trace.class, trace.steps), (class, 0), "{wall:?}");
+    }
+    let no_drift_check = Limits {
+        null_tolerance: f64::INFINITY,
+        ..l
+    };
+    let trace = integrate(
+        &WalledFlat(Wall::DriftingHorizon),
+        at(2.0),
+        Kind::Null,
+        &no_drift_check,
+        |_| {},
+    );
+    assert_eq!(trace.class, Captured);
+}
+
+/// A ray that started beyond the sky sphere and first moves outward again on
+/// the step clipped to t_end (unshortened: nothing to locate) ends SKY at
+/// exactly t_end, not at t_start + τ_end rounded.
+#[test]
+fn sky_beyond_the_sphere_on_the_t_end_step_keeps_t_end() {
+    // Backward ray from t = 1000, beyond r_sky = 100 and moving inward, with
+    // its periapsis (r = 120) at t = 0.2.
+    let start = RayState {
+        x: [1000.0, 120.0, -999.8, 0.0],
+        k: [-1.0, 0.0, 1.0, 0.0],
+    };
+    let l = Limits {
+        t_end: Some(0.1),
+        ..limits()
+    };
+    let trace = integrate(&WalledFlat(Wall::None), start, Kind::Null, &l, |_| {});
+    assert_eq!(
+        (trace.class, trace.state.x[0]),
+        (TerminationClass::Sky, 0.1),
+        "{trace:?}"
+    );
+    assert!(trace.state.radius() > 100.0, "{trace:?}");
+}

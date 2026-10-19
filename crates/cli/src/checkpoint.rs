@@ -1,8 +1,12 @@
 //! Tile checkpoints: every finished tile is written to the checkpoint
 //! directory, so a killed render resumes where it stopped.
 //!
-//! One file per tile, `tile-x<x>-y<y>-w<w>-h<h>.bin`, written atomically
-//! (temporary file, then rename). Little-endian layout:
+//! Each render keeps its tiles in its own subdirectory of the checkpoint
+//! directory, `r<revision>-s<settings>` (the first 16 hex digits of the scene
+//! revision id and of the settings hash), so renders sharing a checkpoint
+//! directory never overwrite or delete each other's tiles. One file per
+//! tile, `tile-x<x>-y<y>-w<w>-h<h>.bin`, written atomically (temporary file,
+//! then rename). Little-endian layout:
 //!
 //! ```text
 //! offset  size  field
@@ -33,9 +37,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use geodesic::TerminationClass;
-use oracle::{PixelRecord, Tile, TileOutput};
+use oracle::{PixelRecord, Tile};
 
 use crate::files;
+use crate::pipeline::TileRender;
 
 pub const MAGIC: [u8; 8] = *b"WARPTILE";
 pub const FORMAT_VERSION: u32 = 1;
@@ -55,29 +60,29 @@ pub struct TileRecord {
 }
 
 impl TileRecord {
-    /// Keeps the colours and the records of `probes` (pixels inside `tile`,
-    /// row-major) from a rendered tile, after checking its shape.
-    pub fn from_output(
-        output: TileOutput,
+    /// Pairs a rendered tile's colours and the records of `probes` (pixels
+    /// inside `tile`, row-major), after checking its shape.
+    pub fn from_render(
+        render: TileRender,
         tile: Tile,
         revision: &[u8; 32],
         probes: &[(u32, u32)],
     ) -> Result<Self, String> {
-        if output.tile != tile {
-            return Err(format!("render_tile returned tile {:?}", output.tile));
+        if render.tile != tile {
+            return Err(format!("render_tile returned tile {:?}", render.tile));
         }
-        if output.revision != *revision {
+        if render.revision != *revision {
             return Err("render_tile returned a different revision".to_owned());
         }
         let count = pixel_count(tile);
-        if output.rgba.len() != count || output.pixels.len() != count {
+        if render.rgba.len() != count || render.probes.len() != probes.len() {
             return Err(format!(
-                "expected {count} pixels, got {} colours and {} records",
-                output.rgba.len(),
-                output.pixels.len()
+                "expected {count} colours and {} probe records, got {} and {}",
+                probes.len(),
+                render.rgba.len(),
+                render.probes.len()
             ));
         }
-        let mut records = Vec::with_capacity(probes.len());
         for &(px, py) in probes {
             let inside = px >= tile.x
                 && px < tile.x + tile.width
@@ -86,13 +91,11 @@ impl TileRecord {
             if !inside {
                 return Err(format!("probe pixel ({px}, {py}) is outside the tile"));
             }
-            let index = (py - tile.y) as usize * tile.width as usize + (px - tile.x) as usize;
-            records.push(((px, py), output.pixels[index].clone()));
         }
         Ok(Self {
             tile,
-            rgba: output.rgba,
-            probes: records,
+            rgba: render.rgba,
+            probes: probes.iter().copied().zip(render.probes).collect(),
         })
     }
 
@@ -196,6 +199,9 @@ fn pixel_count(tile: Tile) -> usize {
 
 /// The checkpoint directory of one render.
 pub struct CheckpointStore {
+    /// The checkpoint directory as checked by [`prepare_dir`].
+    base: PathBuf,
+    /// This render's subdirectory of `base`, holding its tiles.
     dir: PathBuf,
     revision: [u8; 32],
     settings: [u8; 32],
@@ -205,17 +211,56 @@ impl CheckpointStore {
     /// Opens (creating it if needed) the checkpoint directory for a render
     /// of `revision` under `settings`.
     pub fn open(dir: &Path, revision: [u8; 32], settings: [u8; 32]) -> io::Result<Self> {
-        prepare_dir(dir)?;
+        // Without a trailing separator or `.`: `link/` would otherwise name
+        // the directory a symbolic link points to, past the symlink check.
+        let base: PathBuf = dir.components().collect();
+        prepare_dir(&base)?;
+        let dir = base.join(namespace(&revision, &settings));
+        // Inside a private directory: only this user can have made it.
+        create_private_dir(&dir)?;
+        if !fs::symlink_metadata(&dir)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists and is not a directory", dir.display()),
+            ));
+        }
         Ok(Self {
-            dir: dir.to_owned(),
+            base,
+            dir,
             revision,
             settings,
         })
     }
 
+    /// The checkpoint directory (the parent of this render's subdirectory).
+    pub fn base(&self) -> &Path {
+        &self.base
+    }
+
+    /// This render's subdirectory, holding its tiles.
     #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The subdirectories of other renders (another scene revision, other
+    /// settings or another build) in the checkpoint directory. Their tiles
+    /// are never read.
+    pub fn other_renders(&self) -> io::Result<Vec<PathBuf>> {
+        let own = self.dir.file_name();
+        let mut others = Vec::new();
+        for entry in fs::read_dir(&self.base)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if Some(name.as_os_str()) != own
+                && is_namespace(&name.to_string_lossy())
+                && entry.file_type()?.is_dir()
+            {
+                others.push(entry.path());
+            }
+        }
+        others.sort();
+        Ok(others)
     }
 
     fn file_name(tile: Tile) -> String {
@@ -252,7 +297,8 @@ impl CheckpointStore {
     /// `Err(reason)` if there is one that cannot be reused (corrupt,
     /// truncated, another revision or settings, another probe set).
     pub fn load(&self, tile: Tile, probes: &[(u32, u32)]) -> Result<Option<TileRecord>, String> {
-        let bytes = match read_tile_file(&self.path_of(tile), tile) {
+        let size = HEADER_LEN + pixel_count(tile) * 4 + 4 + probes.len() * PROBE_LEN;
+        let bytes = match read_tile_file(&self.path_of(tile), size as u64) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.to_string()),
@@ -306,34 +352,86 @@ impl CheckpointStore {
         Ok(Some(record))
     }
 
-    /// Deletes this program's files from the checkpoint directory (tiles and
-    /// stray temporary files), then the directory itself if that left it
-    /// empty. Unrelated files are never touched. An entry that cannot be
-    /// deleted does not stop the others; the first error is returned and the
-    /// directory kept.
-    pub fn remove(&self) -> io::Result<()> {
+    /// Deletes this render's tile files (and stray temporary files) and its
+    /// subdirectory; with `prune_others` also those of the other renders.
+    /// Then the checkpoint directory itself if that left it empty. Unrelated
+    /// files are never touched, and a directory holding one is kept. An entry
+    /// that cannot be deleted does not stop the others; the first error is
+    /// returned.
+    pub fn remove(&self, prune_others: bool) -> io::Result<()> {
+        let mut renders = vec![self.dir.clone()];
+        if prune_others {
+            renders.extend(self.other_renders()?);
+        }
         let mut first_error = None;
-        for entry in fs::read_dir(&self.dir)? {
-            let removed = entry.and_then(|entry| {
-                if is_checkpoint_file(&entry.file_name().to_string_lossy()) {
-                    fs::remove_file(entry.path())
-                } else {
-                    Ok(())
-                }
-            });
-            if let Err(err) = removed {
+        for dir in &renders {
+            if let Err(err) = clear_render_dir(dir) {
                 first_error.get_or_insert(err);
             }
         }
-        if let Some(err) = first_error {
-            return Err(err);
+        match first_error {
+            Some(err) => Err(err),
+            None => remove_dir_if_empty(&self.base),
         }
-        match fs::remove_dir(&self.dir) {
-            Ok(()) => Ok(()),
-            // Not empty: someone else's files live there.
-            Err(_) if fs::read_dir(&self.dir)?.next().is_some() => Ok(()),
-            Err(err) => Err(err),
+    }
+}
+
+/// `r<16 hex>-s<16 hex>`: the subdirectory of the render of `revision` under
+/// `settings`.
+fn namespace(revision: &[u8; 32], settings: &[u8; 32]) -> String {
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("r{}-s{}", hex(&revision[..8]), hex(&settings[..8]))
+}
+
+/// Whether `name` is a render subdirectory name as [`namespace`] writes it.
+fn is_namespace(name: &str) -> bool {
+    let hex16 =
+        |s: &str| s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    name.strip_prefix('r')
+        .and_then(|rest| rest.split_once("-s"))
+        .is_some_and(|(revision, settings)| hex16(revision) && hex16(settings))
+}
+
+/// Deletes the tile and temporary files of one render subdirectory, then the
+/// subdirectory if that left it empty.
+fn clear_render_dir(dir: &Path) -> io::Result<()> {
+    let mut first_error = None;
+    for entry in fs::read_dir(dir)? {
+        let removed = entry.and_then(|entry| {
+            if is_checkpoint_file(&entry.file_name().to_string_lossy()) {
+                fs::remove_file(entry.path())
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(err) = removed {
+            first_error.get_or_insert(err);
         }
+    }
+    match first_error {
+        Some(err) => Err(err),
+        None => remove_dir_if_empty(dir),
+    }
+}
+
+fn remove_dir_if_empty(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir(dir) {
+        Ok(()) => Ok(()),
+        // Not empty: someone else's files live there.
+        Err(_) if fs::read_dir(dir)?.next().is_some() => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Creates `dir` readable and writable by the current user only; an existing
+/// entry is left as it is.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(dir) {
+        Err(err) if err.kind() != io::ErrorKind::AlreadyExists => Err(err),
+        _ => Ok(()),
     }
 }
 
@@ -344,8 +442,16 @@ impl CheckpointStore {
 /// pre-created in a shared directory). A directory this call creates is
 /// private by construction (mkdir cannot succeed on an existing entry), so
 /// only one that already exists is checked: after the creation attempt and
-/// on the directory entry itself, so neither a directory swapped in meanwhile
-/// nor a symbolic link gets past it.
+/// on the directory entry itself, so neither a directory swapped in before
+/// the check nor a symbolic link gets past it.
+///
+/// Known limits, accepted (a forged tile changes pixels of a render, nothing
+/// else): the check covers the directory, not its parents, so another user
+/// who can rename entries in a parent (one they own, or a group- or
+/// world-writable parent without the sticky bit) can swap the directory
+/// after the check, since later tile I/O goes by path. And it reads mode
+/// bits only: on macOS an inheritable ACL on a parent can grant others write
+/// access that the mode does not show (`ls -le`; `chmod -N` removes it).
 #[cfg(unix)]
 fn prepare_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -399,10 +505,11 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Reads a tile checkpoint file without following a symbolic link or blocking
-/// on a FIFO, and only if it is a regular file no larger than any checkpoint
-/// of `tile` can be (every pixel a probe), so a planted link to `/dev/zero`
-/// or a huge file cannot exhaust memory.
-fn read_tile_file(path: &Path, tile: Tile) -> io::Result<Vec<u8>> {
+/// on a FIFO, and only if it is a regular file no larger than `size`, the
+/// length of a checkpoint of this tile and probe set, so a planted link to
+/// `/dev/zero` or a huge file cannot exhaust memory. A shorter file is read
+/// so that the header checks can say what is wrong with it.
+fn read_tile_file(path: &Path, size: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
 
     let mut options = fs::OpenOptions::new();
@@ -414,18 +521,17 @@ fn read_tile_file(path: &Path, tile: Tile) -> io::Result<Vec<u8>> {
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;
-    let largest = (HEADER_LEN + pixel_count(tile) * (4 + PROBE_LEN) + 4) as u64;
     if !meta.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
-    if meta.len() > largest {
+    if meta.len() > size {
         return Err(io::Error::other(format!(
-            "{} bytes, more than a checkpoint of this tile can hold",
+            "{} bytes, more than a checkpoint of this tile and probe set ({size})",
             meta.len()
         )));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(largest + 1).read_to_end(&mut bytes)?;
+    file.take(size + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -557,16 +663,23 @@ mod tests {
         let writer = CheckpointStore::open(&path, [1; 32], [2; 32]).unwrap();
         writer.save(&sample(TILE, PROBES)).unwrap();
 
+        // A file copied into the directory of another render.
         let other_revision = CheckpointStore::open(&path, [9; 32], [2; 32]).unwrap();
+        fs::copy(writer.path_of(TILE), other_revision.path_of(TILE)).unwrap();
         let err = other_revision.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("revision"), "{err}");
 
         let other_settings = CheckpointStore::open(&path, [1; 32], [9; 32]).unwrap();
+        fs::copy(writer.path_of(TILE), other_settings.path_of(TILE)).unwrap();
         let err = other_settings.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("settings"), "{err}");
 
-        let err = writer.load(TILE, &PROBES[..1]).unwrap_err();
+        // The same number of probes at other pixels.
+        let err = writer.load(TILE, &[(33, 16), (38, 18)]).unwrap_err();
         assert!(err.contains("probe set"), "{err}");
+        // Fewer probes: the file is longer than such a checkpoint and is not read.
+        let err = writer.load(TILE, &PROBES[..1]).unwrap_err();
+        assert!(err.contains("more than a checkpoint"), "{err}");
 
         // A file renamed onto another tile's name.
         let other = Tile { x: 40, ..TILE };
@@ -665,6 +778,14 @@ mod tests {
         let err = store.load(TILE, PROBES).unwrap_err();
         assert!(err.contains("not a regular file"), "{err}");
 
+        // One probe record more than this tile's probe set: refused unread.
+        fs::remove_file(&path).unwrap();
+        let mut longer = fs::read(&target).unwrap();
+        longer.resize(longer.len() + PROBE_LEN, 0);
+        fs::write(&path, &longer).unwrap();
+        let err = store.load(TILE, PROBES).unwrap_err();
+        assert!(err.contains("more than a checkpoint"), "{err}");
+
         fs::remove_file(&path).unwrap();
         let mut huge = fs::read(&target).unwrap();
         huge.resize(HEADER_LEN + pixel_count(TILE) * (4 + PROBE_LEN) + 5, 0);
@@ -684,7 +805,7 @@ mod tests {
         for x in [8, 16, 24, 32, 40] {
             store.save(&sample(Tile { x, ..TILE }, &[])).unwrap();
         }
-        assert!(store.remove().is_err());
+        assert!(store.remove(false).is_err());
         let left: Vec<_> = fs::read_dir(store.dir())
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -702,22 +823,54 @@ mod tests {
             b"partial",
         )
         .unwrap();
-        store.remove().unwrap();
-        assert!(!store.dir().exists());
+        store.remove(false).unwrap();
+        assert!(!store.base().exists(), "the emptied directory is removed");
 
         let store = self::store(&dir);
         store.save(&sample(TILE, PROBES)).unwrap();
         fs::write(store.dir().join("notes.txt"), b"mine").unwrap();
-        store.remove().unwrap();
+        fs::write(store.base().join("README"), b"mine").unwrap();
+        store.remove(false).unwrap();
         let left: Vec<_> = fs::read_dir(store.dir())
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["notes.txt"]);
+        assert!(store.base().join("README").exists());
     }
 
-    /// A new checkpoint directory is private; an existing one that everyone
-    /// can write to is refused before any tile is read from it.
+    /// Renders sharing a checkpoint directory keep their tiles apart: the
+    /// same tile of another revision neither overwrites nor is read as this
+    /// one, and one render's cleanup leaves the other's tiles alone unless
+    /// asked to prune them.
+    #[test]
+    fn renders_sharing_a_directory_keep_each_others_tiles() {
+        let dir = TempDir::new("ckpt-shared");
+        let a = store(&dir);
+        a.save(&sample(TILE, PROBES)).unwrap();
+        let b = CheckpointStore::open(a.base(), [9; 32], [2; 32]).unwrap();
+        assert_eq!(b.load(TILE, PROBES), Ok(None));
+        b.save(&sample(TILE, PROBES)).unwrap();
+        assert!(matches!(a.load(TILE, PROBES), Ok(Some(_))));
+        assert_eq!(a.other_renders().unwrap(), [b.dir().to_owned()]);
+
+        b.remove(false).unwrap();
+        assert!(!b.dir().exists());
+        assert!(matches!(a.load(TILE, PROBES), Ok(Some(_))));
+        assert_eq!(a.other_renders().unwrap(), Vec::<PathBuf>::new());
+
+        let c = CheckpointStore::open(a.base(), [8; 32], [2; 32]).unwrap();
+        c.save(&sample(TILE, PROBES)).unwrap();
+        a.remove(true).unwrap();
+        assert!(
+            !a.base().exists(),
+            "pruned the other render, then the directory"
+        );
+    }
+
+    /// A new checkpoint directory is private; an existing one that others can
+    /// write to, a symbolic link (however spelled) or another user's
+    /// directory is refused before any tile is read from it.
     #[cfg(unix)]
     #[test]
     fn checkpoint_directory_is_private_and_shared_ones_are_refused() {
@@ -734,7 +887,7 @@ mod tests {
         // keeps the tiles; after it the directory opens.
         let shared = dir.path().join("shared");
         fs::create_dir(&shared).unwrap();
-        for mode in [0o777, 0o775, 0o770, 0o720] {
+        for mode in [0o777, 0o775, 0o770, 0o720, 0o757, 0o703] {
             fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).unwrap();
             match CheckpointStore::open(&shared, [1; 32], [2; 32]) {
                 Err(err) => {
@@ -753,11 +906,35 @@ mod tests {
 
         // A symbolic link is refused even when it points to a private
         // directory of the current user: it could be re-pointed later.
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&fresh, &link).unwrap();
-        match CheckpointStore::open(&link, [1; 32], [2; 32]) {
-            Err(err) => assert!(err.to_string().contains("symbolic link"), "{err}"),
-            Ok(_) => panic!("a symlinked checkpoint directory was accepted"),
+        // `link/` and `link/.` name the directory the link points to unless
+        // the path is normalised first.
+        std::os::unix::fs::symlink(&fresh, dir.path().join("link")).unwrap();
+        for spelling in ["link", "link/", "link/."] {
+            let path = PathBuf::from(format!("{}/{spelling}", dir.path().display()));
+            match CheckpointStore::open(&path, [1; 32], [2; 32]) {
+                Err(err) => assert!(
+                    err.to_string().contains("symbolic link"),
+                    "{spelling}: {err}"
+                ),
+                Ok(_) => panic!("{spelling}: a symlinked checkpoint directory was accepted"),
+            }
+        }
+        assert!(fresh.is_dir(), "the link's target was touched");
+
+        // Another user's directory, even one nobody else may write to
+        // (root's /usr, mode 0755), is refused and left untouched.
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            let foreign = Path::new("/usr");
+            let before = fs::read_dir(foreign).unwrap().count();
+            match CheckpointStore::open(foreign, [1; 32], [2; 32]) {
+                Err(err) => {
+                    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+                    assert!(err.to_string().contains("owned by another user"), "{err}");
+                }
+                Ok(_) => panic!("a directory owned by another user was accepted"),
+            }
+            assert_eq!(fs::read_dir(foreign).unwrap().count(), before);
         }
     }
 
@@ -769,10 +946,11 @@ mod tests {
         let dir = TempDir::new("ckpt-remove-kinds");
         let store = store(&dir);
         store.save(&sample(TILE, PROBES)).unwrap();
-        CheckpointStore::open(store.dir(), [9; 32], [2; 32])
-            .unwrap()
-            .save(&sample(Tile { x: 8, ..TILE }, PROBES))
-            .unwrap();
+        // A tile of another revision copied into this render's directory.
+        let other = CheckpointStore::open(store.base(), [9; 32], [2; 32]).unwrap();
+        let other_tile = Tile { x: 8, ..TILE };
+        other.save(&sample(other_tile, PROBES)).unwrap();
+        fs::copy(other.path_of(other_tile), store.path_of(other_tile)).unwrap();
         store
             .save(&sample(
                 Tile {
@@ -793,7 +971,8 @@ mod tests {
         for name in lookalikes {
             fs::write(store.dir().join(name), b"user data").unwrap();
         }
-        store.remove().unwrap();
+        store.remove(true).unwrap();
+        assert!(!other.dir().exists(), "the other render was pruned");
         let mut left: Vec<_> = fs::read_dir(store.dir())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -805,30 +984,33 @@ mod tests {
     }
 
     #[test]
-    fn from_output_checks_shape_and_picks_probes() {
+    fn from_render_checks_shape_and_pairs_probes() {
         let tile = Tile {
             x: 2,
             y: 1,
             width: 3,
             height: 2,
         };
-        let output = |count: usize, revision: [u8; 32]| TileOutput {
+        let render = |colours: usize, probes: &[(u32, u32)], revision: [u8; 32]| TileRender {
             tile,
             revision,
-            rgba: vec![[1, 2, 3, 4]; count],
-            pixels: (0..count as u32)
-                .map(|i| record_for(tile.x + i % 3, tile.y + i / 3))
-                .collect(),
+            rgba: vec![[1, 2, 3, 4]; colours],
+            probes: probes.iter().map(|&(x, y)| record_for(x, y)).collect(),
         };
+        let probes = [(4, 2), (4, 2)];
         let record =
-            TileRecord::from_output(output(6, [5; 32]), tile, &[5; 32], &[(4, 2)]).unwrap();
-        assert_eq!(record.probes, vec![((4, 2), record_for(4, 2))]);
+            TileRecord::from_render(render(6, &probes, [5; 32]), tile, &[5; 32], &probes).unwrap();
+        assert_eq!(
+            record.probes,
+            vec![((4, 2), record_for(4, 2)), ((4, 2), record_for(4, 2))]
+        );
 
-        assert!(TileRecord::from_output(output(5, [5; 32]), tile, &[5; 32], &[]).is_err());
-        assert!(TileRecord::from_output(output(6, [6; 32]), tile, &[5; 32], &[]).is_err());
-        assert!(TileRecord::from_output(output(6, [5; 32]), tile, &[5; 32], &[(9, 9)]).is_err());
-        let other = Tile { x: 0, ..tile };
-        assert!(TileRecord::from_output(output(6, [5; 32]), other, &[5; 32], &[]).is_err());
+        let from = |r, t, p: &[(u32, u32)]| TileRecord::from_render(r, t, &[5; 32], p);
+        assert!(from(render(5, &[], [5; 32]), tile, &[]).is_err());
+        assert!(from(render(6, &[], [6; 32]), tile, &[]).is_err());
+        assert!(from(render(6, &[], [5; 32]), tile, &[(4, 2)]).is_err());
+        assert!(from(render(6, &[(9, 9)], [5; 32]), tile, &[(9, 9)]).is_err());
+        assert!(from(render(6, &[], [5; 32]), Tile { x: 0, ..tile }, &[]).is_err());
     }
 
     #[test]

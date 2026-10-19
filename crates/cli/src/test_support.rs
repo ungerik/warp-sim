@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use geodesic::TerminationClass;
-use oracle::{PixelRecord, Tile, TileOutput};
+use oracle::{PixelRecord, Tile};
 
-use crate::pipeline::TileSource;
+use crate::pipeline::{TileRender, TileSource};
 
 /// A fresh directory under the system temp dir, removed on drop.
 pub struct TempDir(PathBuf);
@@ -34,6 +34,15 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// The tile files under a checkpoint directory, summed over its render
+/// subdirectories.
+pub fn tile_files(checkpoint_dir: &Path) -> usize {
+    fs::read_dir(checkpoint_dir)
+        .unwrap()
+        .map(|entry| fs::read_dir(entry.unwrap().path()).unwrap().count())
+        .sum()
 }
 
 /// A distinct, deterministic record for pixel (px, py), covering every
@@ -76,21 +85,19 @@ pub fn colour(px: u32, py: u32) -> [u8; 4] {
 }
 
 impl TileSource for FakeSource {
-    fn render_tile(&self, tile: Tile) -> TileOutput {
+    fn render_tile(&self, tile: Tile, probes: &[(u32, u32)]) -> TileRender {
         self.rendered.fetch_add(1, Ordering::SeqCst);
         let mut rgba = Vec::new();
-        let mut pixels = Vec::new();
         for py in tile.y..tile.y + tile.height {
             for px in tile.x..tile.x + tile.width {
                 rgba.push(colour(px, py));
-                pixels.push(record_for(px, py));
             }
         }
-        TileOutput {
+        TileRender {
             tile,
             revision: self.revision,
             rgba,
-            pixels,
+            probes: probes.iter().map(|&(px, py)| record_for(px, py)).collect(),
         }
     }
 }

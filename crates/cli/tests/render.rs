@@ -28,6 +28,15 @@ fn render(scene: &Path, out_dir: &Path) -> std::process::Command {
     command
 }
 
+/// The tile files under a checkpoint directory, summed over its render
+/// subdirectories.
+fn tile_files(checkpoint_dir: &Path) -> usize {
+    fs::read_dir(checkpoint_dir)
+        .expect("checkpoint directory")
+        .map(|entry| fs::read_dir(entry.unwrap().path()).unwrap().count())
+        .sum()
+}
+
 fn outputs(out_dir: &Path) -> (Vec<u8>, Vec<u8>) {
     let png = fs::read(out_dir.join("still.png")).expect("PNG written");
     let dump = fs::read(out_dir.join("still.probes.json")).expect("probe dump written");
@@ -128,9 +137,7 @@ fn resume_after_kill_gives_identical_outputs() {
         stderr(&killed)
     );
     assert!(!dir.path().join("still.png").exists());
-    let tiles = fs::read_dir(dir.path().join("still.png.tiles"))
-        .unwrap()
-        .count();
+    let tiles = tile_files(&dir.path().join("still.png.tiles"));
     assert_eq!(tiles, 5);
 
     let resumed = run(render(&scene, dir.path()).arg("--oracle-only"));
@@ -145,7 +152,9 @@ fn resume_after_kill_gives_identical_outputs() {
 }
 
 /// After a killed render and an edit to the scene, the next render reuses no
-/// tile of the old revision, says why, and matches a fresh render.
+/// tile of the old revision, says why, matches a fresh render and, its
+/// default checkpoint directory belonging to this output, removes the stale
+/// tiles too.
 #[test]
 fn edited_scene_does_not_reuse_stale_tiles() {
     let dir = TempDir::new("render-edited");
@@ -165,14 +174,56 @@ fn edited_scene_does_not_reuse_stale_tiles() {
     let err = stderr(&resumed);
     assert!(err.contains("resumed 0 of 12 tiles"), "{err}");
     assert!(
-        err.contains("ignored 5 unusable checkpoint tile(s)"),
+        err.contains("also holds the tiles of 1 other render(s) (another scene revision"),
         "{err}"
     );
-    assert!(err.contains("written for another scene revision"), "{err}");
+    assert!(!out.join("still.png.tiles").exists(), "stale tiles kept");
 
     let fresh = dir.path().join("fresh");
     assert_exit(&run(render(&scene, &fresh).arg("--oracle-only")), 0);
     assert_eq!(outputs(&out), outputs(&fresh));
+}
+
+/// Two scenes rendered with one explicit --checkpoint-dir keep their tiles
+/// apart: the second render neither reuses nor deletes the first one's, and
+/// the first still resumes afterwards.
+#[test]
+fn renders_sharing_a_checkpoint_dir_keep_each_others_tiles() {
+    let dir = TempDir::new("render-shared-ckpt");
+    let shared = dir.path().join("ckpt");
+    let a = scene_with(dir.path(), "a.json", |_| {});
+    let b = scene_with(dir.path(), "b.json", |v| {
+        v["entities"][0]["mass"] = json!(1.5)
+    });
+    let with_shared = |scene: &Path, out: &str| {
+        let mut command = render(scene, &dir.path().join(out));
+        command
+            .arg("--checkpoint-dir")
+            .arg(&shared)
+            .arg("--oracle-only");
+        command
+    };
+    let killed = run(with_shared(&a, "a").env("WARP_SIM_TEST_ABORT_AFTER_TILES", "3"));
+    assert_exit(&killed, 1);
+
+    let other = run(&mut with_shared(&b, "b"));
+    assert_exit(&other, 0);
+    let err = stderr(&other);
+    assert!(err.contains("resumed 0 of 12 tiles"), "{err}");
+    assert!(err.contains("kept the tiles of 1 other render(s)"), "{err}");
+    assert_eq!(tile_files(&shared), 3);
+
+    let resumed = run(&mut with_shared(&a, "a"));
+    assert_exit(&resumed, 0);
+    assert!(
+        stderr(&resumed).contains("resumed 3 of 12 tiles"),
+        "{}",
+        stderr(&resumed)
+    );
+    assert!(
+        !shared.exists(),
+        "the last render's cleanup left the directory"
+    );
 }
 
 #[test]
@@ -342,11 +393,12 @@ fn directory_outputs_are_refused_before_rendering() {
     let dir = TempDir::new("render-directory-outputs");
     let scene = scene_with(dir.path(), "scene.json", |_| {});
     fs::create_dir(dir.path().join("renders")).unwrap();
-    let cases: [(&str, &[&str]); 5] = [
+    let cases: [(&str, &[&str]); 6] = [
         ("-o existing directory", &["-o", "renders"]),
         ("-o trailing separator", &["-o", "renders/"]),
         ("-o new directory", &["-o", "fresh/"]),
         ("-o .", &["-o", "."]),
+        ("-o trailing /.", &["-o", "out.png/."]),
         ("--probes existing directory", &["--probes", "renders"]),
     ];
     for (label, extra) in cases {
@@ -368,6 +420,7 @@ fn directory_outputs_are_refused_before_rendering() {
             "{label}: wrote into renders/"
         );
         assert!(!dir.path().join("fresh").exists(), "{label}");
+        assert!(!dir.path().join("out.png").exists(), "{label}");
         assert!(!dir.path().join("scene.png").exists(), "{label}");
     }
 }

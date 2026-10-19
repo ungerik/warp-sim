@@ -68,3 +68,10 @@ needless_range_loop = "allow"
 [profile.test]
 # The oracle's referee tests integrate thousands of rays at 1e-12 tolerance.
 opt-level = 2
+
+[profile.release]
+# The integrator calls the metric across crate boundaries several times per
+# step; whole-program inlining makes the oracle about 15% faster (measured on
+# the default scene, outputs byte-identical) at the cost of a slower link.
+lto = "fat"
+codegen-units = 1

@@ -62,6 +62,29 @@ fn black_hole_mass_must_be_positive() {
     }
 }
 
+/// Lengths far below 1 are fine (the integrator scales with the scene) down
+/// to scene::MIN_LENGTH, below which squared coordinates underflow.
+#[test]
+fn lengths_must_not_underflow() {
+    let scaled = |s: f64| {
+        with(|v| {
+            v["entities"][0]["mass"] = json!(s);
+            v["camera"]["position"] = json!([0.0, -30.0 * s, 0.0]);
+            v["sky"]["r_sky"] = json!(1e4 * s);
+        })
+    };
+    assert!(scene::parse(&scaled(scene::MIN_LENGTH)).is_ok());
+    let found = issues(&scaled(1e-162));
+    let paths: Vec<&str> = found.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, ["entities[0] (bh).mass", "sky.r_sky"], "{found:#?}");
+    assert!(
+        found
+            .iter()
+            .all(|i| i.message.contains("must be at least 1e-100")),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn black_hole_spin_must_be_zero() {
     assert_only_issue(
@@ -348,6 +371,65 @@ fn error_text_escapes_control_characters() {
         text.contains("rtl\\u{202e}\\u{2066}\\u{200f}\\u{2028}key"),
         "{text}"
     );
+}
+
+/// Every invisible format or separator character (Unicode Cf, Zl, Zp) is
+/// escaped: the first and last character of each range, zero-width
+/// characters, the byte order mark and tag characters among them.
+#[test]
+fn error_text_escapes_every_invisible_character() {
+    let invisible = [
+        '\u{00AD}',
+        '\u{0600}',
+        '\u{0605}',
+        '\u{061C}',
+        '\u{06DD}',
+        '\u{070F}',
+        '\u{0890}',
+        '\u{0891}',
+        '\u{08E2}',
+        '\u{180E}',
+        '\u{200B}',
+        '\u{200D}',
+        '\u{200F}',
+        '\u{2028}',
+        '\u{202A}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{2064}',
+        '\u{2066}',
+        '\u{206F}',
+        '\u{FEFF}',
+        '\u{FFF9}',
+        '\u{FFFB}',
+        '\u{110BD}',
+        '\u{110CD}',
+        '\u{13430}',
+        '\u{1343F}',
+        '\u{1BCA0}',
+        '\u{1BCA3}',
+        '\u{1D173}',
+        '\u{1D17A}',
+        '\u{E0001}',
+        '\u{E0020}',
+        '\u{E0041}',
+        '\u{E007F}',
+    ];
+    for c in invisible {
+        let key = format!("k{c}k");
+        let text = scene::revision_id(&with(|v| v[key.as_str()] = json!(1)))
+            .unwrap_err()
+            .to_string();
+        assert!(!text.contains(c), "{c:?} raw in {text:?}");
+        assert!(
+            text.contains(&format!("k{}k", c.escape_default())),
+            "{c:?}: {text}"
+        );
+    }
+    // Visible neighbours stay as they are.
+    for c in ['\u{00AC}', '\u{200A}', '\u{2010}', '\u{FEFE}'] {
+        assert_eq!(scene::Escaped(&c.to_string()).to_string(), c.to_string());
+    }
 }
 
 /// The entity list is capped before any per-entity work.

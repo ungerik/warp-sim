@@ -26,39 +26,60 @@ impl Issue {
 }
 
 impl fmt::Display for Issue {
-    /// `path: message`, with control characters and the invisible
-    /// characters that reorder or break lines (which a scene file can carry
-    /// in ids and keys) escaped so they never reach a terminal or the editor
-    /// raw.
+    /// `path: message`, with control and invisible characters (which a scene
+    /// file can carry in ids and keys) escaped, see [`Escaped`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_escaped(f, &self.path)?;
-        f.write_str(": ")?;
-        write_escaped(f, &self.message)
+        write!(f, "{}: {}", Escaped(&self.path), Escaped(&self.message))
     }
 }
 
-fn write_escaped(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    // Bidirectional marks, embeddings, overrides and isolates (the
-    // "Trojan Source" characters) and the Unicode line and paragraph
-    // separators, besides the C0/C1 control characters.
-    let invisible = |c: char| {
-        matches!(
-            c,
-            '\u{061C}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-        )
-    };
-    for c in text.chars() {
-        if c.is_control() || invisible(c) {
-            write!(f, "{}", c.escape_default())?;
-        } else {
-            write!(f, "{c}")?;
+/// Displays text with every control character (Unicode Cc) and every
+/// invisible format or separator character (Cf, Zl, Zp: the bidirectional
+/// "Trojan Source" controls, zero-width characters, the byte order mark, tag
+/// characters) written as its `\u{…}` escape, so text that came from a scene
+/// file never reaches a terminal or the editor raw.
+pub struct Escaped<'a>(pub &'a str);
+
+impl fmt::Display for Escaped<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for c in self.0.chars() {
+            if c.is_control() || is_invisible(c) {
+                write!(f, "{}", c.escape_default())?;
+            } else {
+                write!(f, "{c}")?;
+            }
         }
+        Ok(())
     }
-    Ok(())
+}
+
+/// Unicode general categories Cf, Zl and Zp (Unicode 17.0).
+const INVISIBLE: [(char, char); 21] = [
+    ('\u{00AD}', '\u{00AD}'),
+    ('\u{0600}', '\u{0605}'),
+    ('\u{061C}', '\u{061C}'),
+    ('\u{06DD}', '\u{06DD}'),
+    ('\u{070F}', '\u{070F}'),
+    ('\u{0890}', '\u{0891}'),
+    ('\u{08E2}', '\u{08E2}'),
+    ('\u{180E}', '\u{180E}'),
+    ('\u{200B}', '\u{200F}'),
+    ('\u{2028}', '\u{202E}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206F}'),
+    ('\u{FEFF}', '\u{FEFF}'),
+    ('\u{FFF9}', '\u{FFFB}'),
+    ('\u{110BD}', '\u{110BD}'),
+    ('\u{110CD}', '\u{110CD}'),
+    ('\u{13430}', '\u{1343F}'),
+    ('\u{1BCA0}', '\u{1BCA3}'),
+    ('\u{1D173}', '\u{1D17A}'),
+    ('\u{E0001}', '\u{E0001}'),
+    ('\u{E0020}', '\u{E007F}'),
+];
+
+fn is_invisible(c: char) -> bool {
+    INVISIBLE.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
 }
 
 /// Why a scene was rejected. Holds every issue found (parse errors in each

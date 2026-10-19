@@ -90,8 +90,9 @@ pub const MAX_STEP_OVER_R: f64 = 1.0;
 pub struct Trace {
     pub class: TerminationClass,
     /// Final state. For SKY: on the sky sphere, or, for a ray that starts on
-    /// or beyond it, the start state when it moves outward there and else the
-    /// first accepted state that moves outward beyond the sphere. For ACTIVE:
+    /// or beyond it and has not entered it yet, the start state when it moves
+    /// outward there and else the first accepted state that moves outward
+    /// beyond the sphere. For ACTIVE:
     /// at `t_end`, or the start state when `t_end` is not ahead of the start
     /// in the tracing direction.
     pub state: RayState,
@@ -358,8 +359,9 @@ where
         // backward rays.
         let outward = y1[1] * y1[5] + y1[2] * y1[6] + y1[3] * y1[7] > 0.0;
         if r1 >= limits.r_sky && outward {
-            // Only a step that starts inside the sphere crosses it; a ray
-            // that started beyond it ends at the step's own end state.
+            // Only a step that starts inside the sphere crosses it; a step
+            // that starts on or beyond it (a ray that began there and has
+            // not entered yet) ends at its own end state.
             if r0 < limits.r_sky {
                 (y1, f1, h_taken) =
                     locate_sky_crossing(&mut rhs_fn, &y, &f, (y1, f1, h_try), limits.r_sky, tol);

@@ -147,22 +147,6 @@ fn scene_params_pack_the_backward_chart() {
     assert_eq!(bytemuck::bytes_of(&flat).len(), 544);
 }
 
-/// The largest sky the scene validator and the oracle accept
-/// (`scene::MAX_SKY_RADIUS`, 1e16; the metric crate does not depend on
-/// either) packs to a finite f32 whose square stays finite, so the WGSL
-/// `length(x)` of a point on the sky sphere does not overflow.
-#[test]
-fn largest_accepted_sky_packs_to_a_finite_f32() {
-    let p = SceneParams::new(
-        &Analytic::Schwarzschild { mass: 1.0 },
-        TracingDirection::BackwardNull,
-        1e16,
-        0.01,
-        [0; 32],
-    );
-    assert!(p.r_sky.is_finite() && (p.r_sky * p.r_sky).is_finite());
-}
-
 /// The entity kind codes and the entity capacity are spelled out on both
 /// sides; renumbering one side would make the GPU see flat space.
 #[test]

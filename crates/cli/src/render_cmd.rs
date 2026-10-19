@@ -30,10 +30,12 @@ pub struct RenderArgs {
     /// Tile edge in pixels; each tile renders on one thread and is one
     /// checkpoint file.
     #[arg(long, value_name = "PIXELS", default_value_t = DEFAULT_TILE_SIZE,
-          value_parser = clap::value_parser!(u32).range(MIN_TILE_SIZE as i64..=16384))]
+          value_parser = clap::value_parser!(u32).range(MIN_TILE_SIZE as i64..=scene::MAX_IMAGE_SIDE as i64))]
     pub tile_size: u32,
-    /// Checkpoint directory for finished tiles [default: <output>.tiles];
-    /// deleted after a successful render.
+    /// Checkpoint directory for finished tiles [default: <output>.tiles].
+    /// Each render keeps its tiles in its own subdirectory and deletes them
+    /// after it succeeds. Put it where only you can rename entries, not
+    /// under a shared, writable parent.
     #[arg(long, value_name = "DIR")]
     pub checkpoint_dir: Option<PathBuf>,
     /// Worker threads [default: one per CPU].
@@ -94,41 +96,39 @@ pub struct Paths {
 
 impl Paths {
     pub fn resolve(args: &RenderArgs) -> Result<Self, CliError> {
-        let png = match &args.output {
-            Some(path) => path.clone(),
-            None => {
-                let stem = args.scene.file_stem().unwrap_or("render".as_ref());
-                let mut name = stem.to_owned();
-                name.push(".png");
-                PathBuf::from(name)
-            }
-        };
-        let probes = match &args.probes {
-            Some(path) => path.clone(),
-            None => {
-                let mut name = png.file_stem().unwrap_or("render".as_ref()).to_owned();
-                name.push(".probes.json");
-                png.with_file_name(name)
-            }
-        };
-        let checkpoint_dir = match &args.checkpoint_dir {
-            Some(path) => path.clone(),
-            None => {
-                let mut dir = OsString::from(png.as_os_str());
-                dir.push(".tiles");
-                PathBuf::from(dir)
-            }
-        };
-        // Both outputs are written only after the render, so a path that can
-        // never hold a file is refused before any work.
+        let png = args.output.clone().unwrap_or_else(|| {
+            let stem = args.scene.file_stem().unwrap_or("render".as_ref());
+            let mut name = stem.to_owned();
+            name.push(".png");
+            PathBuf::from(name)
+        });
+        let probes = args.probes.clone().unwrap_or_else(|| {
+            let mut name = png.file_stem().unwrap_or("render".as_ref()).to_owned();
+            name.push(".probes.json");
+            png.with_file_name(name)
+        });
+        let checkpoint_dir = args.checkpoint_dir.clone().unwrap_or_else(|| {
+            let mut dir = OsString::from(png.as_os_str());
+            dir.push(".tiles");
+            PathBuf::from(dir)
+        });
+        // Both outputs are written only after the render (by renaming a
+        // temporary file over them), so a path that can never hold a regular
+        // file is refused before any work.
         for (option, path) in [("-o", &png), ("--probes", &probes)] {
-            let trailing_separator = path
-                .as_os_str()
-                .to_string_lossy()
-                .ends_with(std::path::is_separator);
-            if path.file_name().is_none() || trailing_separator || path.is_dir() {
+            // The last segment as typed: `Path` drops a trailing `.` or
+            // separator, which still makes the path name a directory.
+            let raw = path.as_os_str().to_string_lossy();
+            let last = raw.rsplit(std::path::is_separator).next().unwrap_or("");
+            if matches!(last, "" | "." | "..") || path.is_dir() {
                 return Err(CliError::Usage(format!(
                     "{option} {} must name a file, not a directory",
+                    path.display()
+                )));
+            }
+            if fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
+                return Err(CliError::Usage(format!(
+                    "{option} {} exists and is not a regular file",
                     path.display()
                 )));
             }
@@ -294,6 +294,15 @@ pub fn execute<S: TileSource>(
         )
     })?;
 
+    let others = store.other_renders().unwrap_or_default().len();
+    if others > 0 {
+        reporter.line(format_args!(
+            "checkpoint directory {} also holds the tiles of {others} other render(s) \
+             (another scene revision, other settings or another build); they are not reused",
+            store.base().display()
+        ));
+    }
+
     let plan = Plan {
         width: scene.camera.width,
         height: scene.camera.height,
@@ -333,7 +342,7 @@ pub fn execute<S: TileSource>(
         &scene_name,
     )
     .map_err(|err| CliError::runtime("encoding PNG", err))?;
-    files::write_atomic(&paths.png, &png)
+    files::write_durable(&paths.png, &png)
         .map_err(|err| CliError::runtime(format_args!("writing {}", paths.png.display()), err))?;
     let header = DumpHeader {
         revision: &revision,
@@ -343,14 +352,22 @@ pub fn execute<S: TileSource>(
         settings: &inputs.settings,
     };
     let dump = output::probe_dump_bytes(&header, &rendered.probes);
-    files::write_atomic(&paths.probes, &dump).map_err(|err| {
+    files::write_durable(&paths.probes, &dump).map_err(|err| {
         CliError::runtime(format_args!("writing {}", paths.probes.display()), err)
     })?;
 
-    if let Err(err) = store.remove() {
+    // The default directory belongs to this output, so the other renders in
+    // it are older renders of the same PNG; an explicit one may be shared.
+    let default_dir = args.checkpoint_dir.is_none();
+    if let Err(err) = store.remove(default_dir) {
         reporter.line(format_args!(
             "warning: could not delete checkpoint directory {}: {err}",
             paths.checkpoint_dir.display()
+        ));
+    } else if !default_dir && others > 0 {
+        reporter.line(format_args!(
+            "kept the tiles of {others} other render(s) in {}",
+            store.base().display()
         ));
     }
     reporter.line(format_args!(
@@ -362,7 +379,7 @@ pub fn execute<S: TileSource>(
 }
 
 /// Tiles are the only unit of parallelism: warns when the tile size leaves
-/// worker threads idle although the default tile size would not.
+/// worker threads idle and the default tile size would give more tiles.
 fn tile_size_warning(plan: &Plan, threads: usize) -> Option<String> {
     let count = |size| oracle::tiles(plan.width, plan.height, size).len();
     let tiles = count(plan.tile_size);
@@ -407,7 +424,7 @@ fn file_name(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::report;
-    use crate::test_support::{FakeSource, TempDir};
+    use crate::test_support::{FakeSource, TempDir, tile_files};
 
     fn tiny_scene(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -471,7 +488,7 @@ mod tests {
         a.probes = Some(PathBuf::from("renders/still.png"));
         assert!(matches!(Paths::resolve(&a), Err(CliError::Usage(_))));
 
-        for output in ["renders/", ".", "..", "/"] {
+        for output in ["renders/", ".", "..", "/", "out.png/.", "new/dir/.", "x/.."] {
             a.output = Some(PathBuf::from(output));
             a.probes = None;
             match Paths::resolve(&a) {
@@ -479,6 +496,24 @@ mod tests {
                     assert!(message.contains("must name a file"), "{output}: {message}")
                 }
                 other => panic!("{output}: {other:?}"),
+            }
+        }
+    }
+
+    /// An existing output that is not a regular file (a device, a FIFO) is
+    /// refused: the final rename would replace it, or fail after the render.
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_existing_outputs_are_refused() {
+        let mut a = args(Path::new("x"), PathBuf::from("s.json"));
+        for (output, probes) in [(Some("/dev/null"), None), (None, Some("/dev/null"))] {
+            a.output = output.map(PathBuf::from);
+            a.probes = probes.map(PathBuf::from);
+            match Paths::resolve(&a) {
+                Err(CliError::Usage(message)) => {
+                    assert!(message.contains("not a regular file"), "{message}")
+                }
+                other => panic!("{output:?} {probes:?}: {other:?}"),
             }
         }
     }
@@ -503,6 +538,26 @@ mod tests {
         assert_eq!(tile_size_warning(&plan(32, 18, 64), 18), None);
     }
 
+    /// `execute` reports the warning with the thread count it renders with.
+    #[test]
+    fn execute_warns_when_tiles_leave_threads_idle() {
+        let dir = TempDir::new("cmd-tile-warning");
+        let scene = tiny_scene(dir.path(), |v| {
+            v["camera"]["width"] = 64.into();
+            v["camera"]["height"] = 36.into();
+        });
+        let mut a = args(dir.path(), scene);
+        a.tile_size = 64;
+        a.threads = Some(4);
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(
+            log.contains("warning: --tile-size 64 gives 1 tile(s) for 4 worker threads"),
+            "{log}"
+        );
+    }
+
     /// A failed output write at the end of a render keeps every checkpointed
     /// tile, so the rerun resumes instead of starting over.
     #[cfg(unix)]
@@ -524,8 +579,7 @@ mod tests {
         let err = execute(&a, &env(), &reporter, fake, no_probe).unwrap_err();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(err.exit_code(), 1, "{err}");
-        let tiles = fs::read_dir(dir.path().join("out/tiny.png.tiles")).unwrap();
-        assert_eq!(tiles.count(), 12);
+        assert_eq!(tile_files(&dir.path().join("out/tiny.png.tiles")), 12);
 
         let (reporter, buffer) = Reporter::buffer();
         execute(&a, &env(), &reporter, fake, no_probe).unwrap();
@@ -578,9 +632,7 @@ mod tests {
         );
         assert_eq!(err.exit_code(), 1);
         assert!(!dir.path().join("out/tiny.png").exists());
-        let saved = fs::read_dir(dir.path().join("out/tiny.png.tiles"))
-            .unwrap()
-            .count();
+        let saved = tile_files(&dir.path().join("out/tiny.png.tiles"));
         assert_eq!(saved, 5);
 
         let (reporter, buffer) = Reporter::buffer();
@@ -595,6 +647,25 @@ mod tests {
             fs::read(dir.path().join("out/tiny.probes.json")).unwrap(),
             dump
         );
+    }
+
+    /// A scene file name (which may come from an untrusted download) reaches
+    /// the status lines escaped, never as raw control or bidi characters.
+    #[test]
+    fn scene_file_name_is_escaped_in_status_lines() {
+        let dir = TempDir::new("cmd-escape");
+        let scene = tiny_scene(dir.path(), |_| {});
+        let named = dir.path().join("a\u{7}b\u{202e}.json");
+        fs::rename(&scene, &named).unwrap();
+        let a = args(dir.path(), named);
+        let (reporter, buffer) = Reporter::buffer();
+        execute(&a, &env(), &reporter, fake, no_probe).unwrap();
+        let log = report::text(&buffer);
+        assert!(
+            !log.contains('\u{7}') && !log.contains('\u{202e}'),
+            "{log:?}"
+        );
+        assert!(log.contains("scene a\\u{7}b\\u{202e}.json"), "{log}");
     }
 
     #[test]

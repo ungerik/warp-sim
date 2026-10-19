@@ -11,16 +11,23 @@ use crate::error::CliError;
 
 /// Reads a scene file. An unreadable file is a runtime error (exit 1); a
 /// file that is not UTF-8 is an invalid scene (exit 2), since JSON is UTF-8.
+/// One leading byte order mark (written by some Windows editors) is dropped,
+/// as browsers do when the editor reads the same file, so both see the same
+/// text and revision id.
 pub fn read_scene(path: &Path) -> Result<String, CliError> {
     let bytes = fs::read(path)
         .map_err(|err| CliError::runtime(format_args!("reading {}", path.display()), err))?;
-    String::from_utf8(bytes).map_err(|err| CliError::InvalidScene {
+    let mut text = String::from_utf8(bytes).map_err(|err| CliError::InvalidScene {
         file: path.to_owned(),
         issues: vec![scene::Issue {
             path: scene::ROOT_PATH.to_owned(),
             message: format!("not UTF-8 text: {err}"),
         }],
-    })
+    })?;
+    if text.starts_with('\u{FEFF}') {
+        text.drain(..'\u{FEFF}'.len_utf8());
+    }
+    Ok(text)
 }
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over
@@ -32,16 +39,35 @@ pub fn read_scene(path: &Path) -> Result<String, CliError> {
 /// name, so another user sharing the directory cannot redirect the write.
 /// The rename replaces whatever is at `path` without following it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_via_temp(path, bytes, false)
+}
+
+/// [`write_atomic`], and the data and the rename are on disk when it
+/// returns: for the final outputs, after which the checkpoints that could
+/// rebuild them are deleted. Tiles skip this; their checksum catches a write
+/// torn by a crash.
+pub fn write_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_via_temp(path, bytes, true)
+}
+
+fn write_via_temp(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     let (tmp, mut file) = create_temp(path)?;
-    if let Err(err) = file.write_all(bytes) {
-        drop(file);
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| if durable { file.sync_all() } else { Ok(()) });
+    drop(file);
+    if let Err(err) = written.and_then(|()| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
-    drop(file);
-    if let Err(err) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
+    #[cfg(unix)]
+    if durable {
+        // The rename itself lives in the directory.
+        let parent = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
 }
@@ -111,6 +137,38 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["out.bin"]);
+    }
+
+    /// A leading byte order mark is dropped (one only); the scene and its
+    /// revision id are those of the same file without it.
+    #[test]
+    fn scene_files_with_a_byte_order_mark_read_as_without() {
+        let dir = crate::test_support::TempDir::new("files-bom");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/scenes/schwarzschild-tiny.json");
+        let plain = fs::read_to_string(fixture).unwrap();
+        let bom = dir.path().join("bom.json");
+        fs::write(&bom, format!("\u{FEFF}{plain}")).unwrap();
+        let text = read_scene(&bom).unwrap();
+        assert_eq!(text, plain);
+        assert_eq!(
+            scene::revision_id(&text).unwrap(),
+            scene::revision_id(&plain).unwrap()
+        );
+
+        let twice = dir.path().join("twice.json");
+        fs::write(&twice, format!("\u{FEFF}\u{FEFF}{plain}")).unwrap();
+        assert!(read_scene(&twice).unwrap().starts_with('\u{FEFF}'));
+    }
+
+    #[test]
+    fn durable_writes_replace_without_leaving_temp_files() {
+        let dir = crate::test_support::TempDir::new("files-durable");
+        let path = dir.path().join("out.png");
+        write_durable(&path, b"first").unwrap();
+        write_durable(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

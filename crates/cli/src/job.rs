@@ -182,6 +182,7 @@ mod tests {
         assert_eq!(oracle.null_tolerance, defaults.null_tolerance);
         assert_eq!(scene::NULL_TOLERANCE_FACTOR, oracle::NULL_TOLERANCE_FACTOR);
         assert_eq!(scene::MAX_SKY_RADIUS, oracle::MAX_SKY_RADIUS);
+        assert_eq!(scene::MIN_LENGTH, oracle::MIN_LENGTH);
     }
 
     /// Scenes at the edges of what the validator accepts still build an
@@ -191,7 +192,7 @@ mod tests {
         let base: serde_json::Value =
             serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
         type Edit = fn(&mut serde_json::Value);
-        let edits: [(&str, Edit); 9] = [
+        let edits: [(&str, Edit); 10] = [
             ("tiny up", |v| {
                 v["camera"]["up"] = serde_json::json!([0.0, 0.0, 1e-13])
             }),
@@ -209,6 +210,9 @@ mod tests {
             }),
             ("widest field of view", |v| {
                 v["camera"]["vertical_fov_deg"] = serde_json::json!(179.9)
+            }),
+            ("smallest mass", |v| {
+                v["entities"][0]["mass"] = serde_json::json!(scene::MIN_LENGTH)
             }),
             ("largest sky", |v| {
                 v["sky"]["r_sky"] = serde_json::json!(scene::MAX_SKY_RADIUS)
@@ -247,6 +251,28 @@ mod tests {
         };
         assert_eq!(job_error_issue(&settings("rtol")).path, "oracle.rtol");
         assert_eq!(job_error_issue(&settings("r_sky")).path, "sky.r_sky");
+    }
+
+    /// The oracle's real settings errors land on paths the scene file has:
+    /// the field names `Job::new` reports and this mapping agree.
+    #[test]
+    fn oracle_settings_errors_name_scene_paths() {
+        let base = inputs(&scene::parse(&fixture("schwarzschild-default.json")).unwrap());
+        type Edit = fn(&mut oracle::Settings);
+        let cases: [(&str, Edit); 6] = [
+            ("sky.r_sky", |s| s.r_sky = 0.0),
+            ("oracle.capture_delta", |s| s.capture_delta = 1.0),
+            ("oracle.rtol", |s| s.rtol = 0.0),
+            ("oracle.atol", |s| s.atol = 0.0),
+            ("oracle.max_steps", |s| s.max_steps = 0),
+            ("oracle.null_tolerance", |s| s.null_tolerance = 0.0),
+        ];
+        for (path, edit) in cases {
+            let mut inputs = base.clone();
+            edit(&mut inputs.settings);
+            let issues = build(&inputs, RevisionId([0; 32])).unwrap_err();
+            assert_eq!(issues[0].path, path, "{issues:?}");
+        }
     }
 
     #[test]
