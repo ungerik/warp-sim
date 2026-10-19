@@ -526,3 +526,25 @@ fn time_component_completes_the_constraint_or_reports_none() {
         );
     }
 }
+
+/// A length unit that is not finite and positive counts as 1: the same ray
+/// traces bit for bit as with an explicit 1. The ray starts at the origin,
+/// where the step cap max(r, L) is L alone.
+#[test]
+fn invalid_length_unit_counts_as_one() {
+    let start = RayState {
+        x: [0.0; 4],
+        k: [1.0, 0.6, 0.8, 0.0],
+    };
+    let run = |length_unit| {
+        let l = Limits {
+            length_unit,
+            ..limits()
+        };
+        integrate(&WalledFlat(Wall::None), start, Kind::Null, &l, |_| {})
+    };
+    let reference = run(1.0);
+    for unit in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(run(unit), reference, "length_unit = {unit}");
+    }
+}
