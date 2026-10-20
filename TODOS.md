@@ -94,13 +94,13 @@
 
 **What:** `warp-sim render` flags (or a scene section, with a schema bump) for the GPU column's tolerances, null tolerance, step budget and dispatch budget, recorded in the GPU probe dump as today.
 
-**Why:** The GPU column always runs at `render::GpuSettings::default()` (rtol = atol = 1e-6, null tolerance 1e-3); an error-atlas row that sweeps the f32 tolerance needs to vary them without a rebuild.
+**Why:** The GPU column runs at the step tolerance its pixel size calls for (`diff::tolerance::choose`) and otherwise at `render::GpuSettings::default()` (null tolerance 1e-3, step budget); trying another tolerance or null tolerance on one scene needs a rebuild. The error atlas sweeps the tolerance inside its test, so it no longer needs the flag.
 
-**Context:** `crates/cli/src/render_cmd.rs` `gpu_column`, `crates/render/src/job.rs` `GpuSettings`. The scene schema is part of the revision id, so a scene section needs `schema_version` 2; CLI flags do not.
+**Context:** `crates/cli/src/render_cmd.rs` `gpu_column`, `crates/diff/src/tolerance.rs`, `crates/render/src/job.rs` `GpuSettings`. An override must still be recorded in the GPU probe dump (it is today). The scene schema is part of the revision id, so a scene section needs `schema_version` 2; CLI flags do not.
 
 **Effort:** S
 **Priority:** P3
-**Depends on:** The diff harness (task T5) deciding which sweeps the atlas needs.
+**Depends on:** None.
 
 ### Stream finished tiles into the image buffer
 
@@ -176,6 +176,18 @@
 **Priority:** P2
 **Depends on:** Task T8 (the web component).
 
+### Lower the f32 floor next to the photon ring
+
+**What:** Find which f32 rounding sets the error atlas's floor F (the position and time sums of each step, the momentum, or the metric evaluated near r = 3M) and remove it where it is cheap, for instance with compensated (two-float) sums in the step update, then re-measure K and F with the atlas.
+
+**Why:** The atlas measures the GPU column's error just outside the critical mask as θ ≈ K · tol + F with F ≈ 2 × 10⁻⁴ rad: no tolerance brings 3840×2160 (60°) or a 3° view of the shadow's edge under the 0.5 px line (0.57 px and 0.73 px measured), so the live canvas cannot show those views to the line; full HD at 60° passes only because this scene's photon ring sits at the frame's centre.
+
+**Context:** `crates/diff/src/tolerance.rs` (K, F and the policy), `crates/diff/src/atlas.rs` (the photon-ring and size rows), `crates/render/shaders/integrator.wgsl`. The milestone-2 cell-relative ray state may lower F on its own; measure before building anything. It also feeds the milestone-1 decision on the acceptance line (docs/designs/warp-sim.md, Open Questions).
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** The milestone-1 decision on the acceptance line.
+
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -194,7 +206,7 @@
 
 **Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶.
 
-**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`.
+**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`. The error atlas's long-path row (`crates/diff/src/atlas.rs`, cameras at 10³ and 5 × 10³ M) is where a camera beyond 7 × 10⁴ M goes once the floor is fixed (with a larger sky radius).
 
 **Effort:** S
 **Priority:** P2
@@ -214,42 +226,16 @@
 **Priority:** P3
 **Depends on:** The milestone-2 compiler.
 
-## Validation evidence
+## Completed
 
 ### A GPU tolerance that follows the pixel size
 
-**What:** Choose the GPU column's integration tolerance from the image's pixel angle (or the camera's, for zoomed views) so the displacement stays under the acceptance line at any size, and qualify the f32 noise floor it reaches.
-
-**Why:** At the default 10⁻⁶ the black-hole scene meets the 0.5 px line up to about 960×540 but reaches about 0.85 px at 1920×1080 and 1.75 px at 3840×2160: the error is an angle near the photon ring, and larger images have smaller pixels (adversarial review at /ship of the GPU renderer, D13 A; the page's "Precision at larger sizes" shows it). 3×10⁻⁷ brings full HD to about 0.36 px, close to what f32 resolves.
-
-**Context:** `crates/render/src/job.rs` `GpuSettings::default`, `crates/cli/src/render_cmd.rs` `gpu_column`; the error atlas of task T5 and the provisional 0.5 px line (docs/designs/warp-sim.md, milestone-1 criteria).
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** Task T5 (error atlas).
+**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::tolerance` chooses the step tolerance from the frame's smallest pixel angle with the law the error atlas measures at the mask's edge (θ ≈ K · tol + F); `warp-sim render` and the evidence page use it, and the CLI notes when the f32 floor may reach the line. The f32 floor it reaches is the new TODO "Lower the f32 floor next to the photon ring".
 
 ### Check the evidence page's numbers against data.json in CI
 
-**What:** Move the generated-block formatters of `crates/diff/tests/validation_page.rs` into the `diff` library, so `validation_files.rs` rebuilds every generated block of docs/validation.md from docs/validation/data.json and compares them byte for byte.
-
-**Why:** CI checks that the page's provenance, fingerprint rows and scene revisions match data.json, but not the measured numbers in the tables; a hand edit or a merge that mixes two generations passes (cycle-3 red team at /ship of the GPU renderer, deferred by the user, Q3 A).
-
-**Context:** `crates/diff/tests/validation_page.rs` (`scene_block`, the referee, metric-probe and performance blocks), `crates/diff/tests/validation_files.rs` `page_and_data_come_from_one_run`.
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None.
+**Completed:** branch `ungerik/error-atlas` (2026-10-20). The page's data is one `diff::evidence::Evidence`; `validation_files.rs` rebuilds every generated block and chart from the committed `data.json`, compares them byte for byte, and checks the page's claims on the committed numbers.
 
 ### Share the scene-to-render mapping between the CLI and the evidence page
 
-**What:** Move the mapping from a scene file to the oracle `Job` and the GPU `GpuJob` (today `crates/cli/src/job.rs` `inputs`/`gpu_job`, copied as `oracle_job`/`gpu_job` in `crates/diff/tests/validation_page.rs`) into a library crate both use.
-
-**Why:** The page says every scene file renders on its own with `warp-sim render`; the copy keeps that true only by hand, and `crates/cli` is not in the evidence fingerprint, so a change to the CLI's mapping would break the claim with CI green (cycle-3 red team, user chose this over fingerprinting the CLI, Q4 B).
-
-**Context:** `crates/cli/src/job.rs`, `crates/diff/tests/validation_page.rs`, `crates/diff/src/stamp.rs` `FINGERPRINT_PATHS` (the shared crate joins it).
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None.
-
-## Completed
+**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::columns` maps a scene onto the oracle job and the GPU job for both, inside the D18 fingerprint.

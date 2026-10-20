@@ -37,15 +37,16 @@ the GPU column is checked against the oracle, pixel by pixel.</p>
 is written by a test run on the development machine
 (<a href="#regenerating-this-page">regenerating this page</a>); the provenance is at the
 end. The tests that assert the same numbers run in CI (the oracle) or locally
-(the GPU, <a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D7 B</a>).</p>
+(the GPU, <a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D7 B</a>), and CI checks that every
+table and chart on the page is what the committed data makes of it.</p>
 <ul>
 <li><a href="#reading-the-pictures">Reading the pictures</a></li>
 <li><a href="#two-renderers">Two renderers</a></li>
 <li><a href="#how-the-two-are-compared">How the two are compared</a></li>
 <li><a href="#the-oracles-referees">The oracle's referees</a></li>
 <li><a href="#the-gpus-metric">The GPU's metric</a></li>
+<li><a href="#the-error-atlas">The error atlas</a>: where the f32 renderer is weakest</li>
 <li><a href="#speed">Speed</a></li>
-<li><a href="#precision-at-larger-sizes">Precision at larger sizes</a></li>
 <li><a href="#regenerating-this-page">Regenerating this page</a></li>
 <li><a href="#sources">Sources</a></li>
 </ul>
@@ -61,6 +62,8 @@ r = 3M.</p>
 <!-- generated:begin scene-flat -->
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/flat-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/flat-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/flat-heatmap.png" alt="displacement heatmap" /></td></tr>
+<tr><td style="text-align: center"><strong>Travel-time difference</strong></td><td style="text-align: center"><strong>Frequency-ratio difference</strong></td><td style="text-align: center"></td></tr>
+<tr><td style="text-align: center"><img src="validation/images/flat-travel-time.png" alt="travel-time difference heatmap" /></td><td style="text-align: center"><img src="validation/images/flat-frequency.png" alt="frequency-ratio difference heatmap" /></td><td style="text-align: center"></td></tr>
 </tbody></table>
 <table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>57600</td><td>none: flat space has no photon sphere</td></tr>
@@ -73,7 +76,8 @@ r = 3M.</p>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>5.9×10⁻¹⁶ / 3.2×10⁻⁷</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>15 / 17</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>7.8 ms</td></tr>
+<tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>10⁻⁶</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>7.4 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/flat.json"><code>validation/scenes/flat.json</code></a>, revision <code>9997e27b1212</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-flat -->
@@ -92,19 +96,22 @@ at its floor (10⁻⁴ pixel and below).</p>
 <!-- generated:begin scene-black-hole -->
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/black-hole-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/black-hole-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/black-hole-heatmap.png" alt="displacement heatmap" /></td></tr>
+<tr><td style="text-align: center"><strong>Travel-time difference</strong></td><td style="text-align: center"><strong>Frequency-ratio difference</strong></td><td style="text-align: center"></td></tr>
+<tr><td style="text-align: center"><img src="validation/images/black-hole-travel-time.png" alt="travel-time difference heatmap" /></td><td style="text-align: center"><img src="validation/images/black-hole-frequency.png" alt="frequency-ratio difference heatmap" /></td><td style="text-align: center"></td></tr>
 </tbody></table>
 <table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>55388</td><td>2212 (3.84 % of the image)</td></tr>
-<tr><td>Sky displacement: max / 99th percentile / median</td><td>0.0998 / 0.0027 / 3.5×10⁻⁵ px</td><td>0.2783 / 0.2783 / 0.2324 px</td></tr>
-<tr><td>Travel time / frequency ratio: largest relative difference</td><td>6.0×10⁻⁷ / 9.4×10⁻⁶</td><td>1.1×10⁻⁶ / 1.3×10⁻⁵</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>0.0493 / 0.0011 / 2.1×10⁻⁵ px</td><td>0.1378 / 0.1378 / 0.0946 px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>4.7×10⁻⁷ / 3.3×10⁻⁶</td><td>6.7×10⁻⁷ / 4.1×10⁻⁶</td></tr>
 <tr><td>Pixels whose colour differs</td><td>0</td><td>0</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
 <tr><td>Class flips: judged / where the oracle's class edge moved by less than a pixel (300 edge pixels)</td><td>0 / 0</td></tr>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
-<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.9×10⁻⁶</td></tr>
-<tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 34</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>236.5 ms</td></tr>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.2×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 39</td></tr>
+<tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>4.0×10⁻⁷</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>208.1 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/black-hole.json"><code>validation/scenes/black-hole.json</code></a>, revision <code>e418650c8834</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-black-hole -->
@@ -136,19 +143,22 @@ itself stays black.</p>
 <!-- generated:begin scene-photon-sphere -->
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/photon-sphere-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-heatmap.png" alt="displacement heatmap" /></td></tr>
+<tr><td style="text-align: center"><strong>Travel-time difference</strong></td><td style="text-align: center"><strong>Frequency-ratio difference</strong></td><td style="text-align: center"></td></tr>
+<tr><td style="text-align: center"><img src="validation/images/photon-sphere-travel-time.png" alt="travel-time difference heatmap" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-frequency.png" alt="frequency-ratio difference heatmap" /></td><td style="text-align: center"></td></tr>
 </tbody></table>
 <table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
-<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.2597 / 0.0368 / 1.4×10⁻⁴ px</td></tr>
-<tr><td>Travel time / frequency ratio: largest relative difference</td><td>no sky pixels</td><td>1.1×10⁻⁶ / 1.8×10⁻⁵</td></tr>
-<tr><td>Pixels whose colour differs</td><td>no pixels</td><td>10</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.0634 / 0.0082 / 4.4×10⁻⁵ px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>no sky pixels</td><td>4.5×10⁻⁷ / 3.5×10⁻⁶</td></tr>
+<tr><td>Pixels whose colour differs</td><td>no pixels</td><td>0</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
 <tr><td>Class flips: judged / where the oracle's class edge moved by less than a pixel (360 edge pixels)</td><td>0 / 0</td></tr>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
-<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 3.2×10⁻⁶</td></tr>
-<tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 24</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>192.0 ms</td></tr>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 1.8×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 29</td></tr>
+<tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>2.4×10⁻⁷</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>150.7 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/photon-sphere.json"><code>validation/scenes/photon-sphere.json</code></a>, revision <code>da3170c262bd</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-photon-sphere -->
@@ -165,19 +175,22 @@ smeared into thin stripes.</p>
 <!-- generated:begin scene-near-horizon -->
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/near-horizon-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-heatmap.png" alt="displacement heatmap" /></td></tr>
+<tr><td style="text-align: center"><strong>Travel-time difference</strong></td><td style="text-align: center"><strong>Frequency-ratio difference</strong></td><td style="text-align: center"></td></tr>
+<tr><td style="text-align: center"><img src="validation/images/near-horizon-travel-time.png" alt="travel-time difference heatmap" /></td><td style="text-align: center"><img src="validation/images/near-horizon-frequency.png" alt="frequency-ratio difference heatmap" /></td><td style="text-align: center"></td></tr>
 </tbody></table>
 <table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
-<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.7482 / 0.0256 / 8.1×10⁻⁴ px</td></tr>
-<tr><td>Travel time / frequency ratio: largest relative difference</td><td>no sky pixels</td><td>5.5×10⁻⁶ / 4.6×10⁻⁵</td></tr>
-<tr><td>Pixels whose colour differs</td><td>no pixels</td><td>4</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.2865 / 0.0049 / 1.2×10⁻⁴ px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>no sky pixels</td><td>2.0×10⁻⁶ / 4.3×10⁻⁶</td></tr>
+<tr><td>Pixels whose colour differs</td><td>no pixels</td><td>0</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
 <tr><td>Class flips: judged / where the oracle's class edge moved by less than a pixel (380 edge pixels)</td><td>0 / 0</td></tr>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
-<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 5.4×10⁻⁶</td></tr>
-<tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 14</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>104.5 ms</td></tr>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 1.3×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 20</td></tr>
+<tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>1.3×10⁻⁷</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>93.2 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/near-horizon.json"><code>validation/scenes/near-horizon.json</code></a>, revision <code>bb5615b9a913</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-near-horizon -->
@@ -193,7 +206,7 @@ re-projection (<a href="#two-renderers">Two renderers</a>) earns its place.</p>
 <table><thead><tr><th></th><th>Oracle</th><th>GPU column</th></tr></thead><tbody>
 <tr><td>Precision</td><td>f64 (about 16 digits)</td><td>f32 (about 7 digits)</td></tr>
 <tr><td>Runs on</td><td>CPU, tiles on every core; later as WASM in web workers</td><td>GPU via <a href="https://wgpu.rs">wgpu</a> and WGSL compute shaders</td></tr>
-<tr><td>Integrator</td><td>Dormand-Prince 5(4) (<a href="#sources">Dormand &amp; Prince 1980</a>), tolerance 10⁻¹²</td><td>the same tableau ported to WGSL, tolerance 10⁻⁶</td></tr>
+<tr><td>Integrator</td><td>Dormand-Prince 5(4) (<a href="#sources">Dormand &amp; Prince 1980</a>), tolerance 10⁻¹²</td><td>the same tableau ported to WGSL, tolerance chosen from the pixel size, 10⁻⁶ down to 1.2×10⁻⁷ (<a href="#image-size-and-tolerance">the error atlas</a>)</td></tr>
 <tr><td>Light-cone constraint</td><td>monitored: a ray whose g(k, k) drifts beyond 10⁻⁶ is flagged</td><td>re-projected after every step: k^t is solved from g(k, k) = 0</td></tr>
 <tr><td>Role</td><td>precision authority, posters, documentary stills</td><td>live canvas, editor, fitting</td></tr>
 <tr><td>Code</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle"><code>crates/oracle</code></a>, <a href="https://github.com/ungerik/warp-sim/blob/main/crates/geodesic"><code>crates/geodesic</code></a></td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/render"><code>crates/render</code></a></td></tr>
@@ -243,9 +256,26 @@ The mask excuses no flips, because every captured ray also comes within 3M
 of the hole: it would excuse the whole shadow, and a GPU shadow full of
 failed rays would pass. (This amends D17; the reviews of this page found
 the gaps.)</li>
+<li><strong>Class stability across frames.</strong> Over a sequence of frames, a pixel
+whose class the GPU changes from one frame to the next fails only where
+the oracle's class changes too. It is the third part of D17, measured in
+the error atlas (<a href="#frame-stability">frame stability</a>).</li>
 </ul>
-<p>The heatmap colours each pixel by its displacement:</p>
+<p>The displacement heatmap colours each pixel by its displacement:</p>
 <p><img src="validation/images/heatmap-legend.svg" alt="Heatmap legend" /></p>
+<p>Two more quantities are compared on every sky pixel, reported and not
+judged: the <strong>travel time</strong>, the coordinate time the light took from the
+sky to the camera, and the <strong>frequency ratio</strong>, by how much its frequency
+changed between a static observer at the sky and the camera (gravitational
+blueshift on the way in). The second row of each scene shows their relative
+difference between the renderers, on one scale:</p>
+<p><img src="validation/images/relative-legend.svg" alt="Relative-difference legend" /></p>
+<p>f32 resolves a single value to about 10⁻⁷, so both differences sit near
+that floor almost everywhere; they rise by a decade or two next to the
+photon ring, where the paths themselves differ most. The travel-time map
+also shows faint rings around the hole: they follow the pixels where the
+GPU's adaptive integrator takes one step more or fewer than its neighbour,
+which changes how the f32 rounding of the summed time falls.</p>
 <h2 id="the-oracles-referees">The oracle's referees</h2>
 <p>A referee is an independent source of the right answer: a closed-form
 result, or another program built differently. Each one checks a different
@@ -331,59 +361,197 @@ metric at the same inputs:</p>
 <tr><td>geodesic acceleration −Γ^μ_αβ k^α k^β</td><td>3.0×10⁻⁷</td></tr>
 </tbody></table>
 <!-- generated:end metric-probe -->
+<h2 id="the-error-atlas">The error atlas</h2>
+<p>The comparison above judges four stills. The error atlas asks where the f32
+renderer is weakest and how its error behaves there: one row per kind of
+stress, each tagged with the milestone that first populates it. Milestone 1
+populates five rows; warp-wall gradients and caustics join with the warp
+scenes of milestone 4.</p>
+<!-- generated:begin atlas-summary -->
+<table><thead><tr><th>Row</th><th style="text-align: center">Milestone</th><th>What it stresses</th><th>Measured</th><th>Verdict</th></tr></thead><tbody>
+<tr><td><a href="#the-photon-ring">The photon ring</a></td><td style="text-align: center">1</td><td>rays passing close to the photon sphere, where an error grows as 1/(b − b_c)</td><td>error just outside the mask: 8.8×10⁻⁴ rad at tolerance 10⁻⁶, 2.2×10⁻⁴ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.7256 px</td><td>the law θ ≤ K · tol + F bounds every measurement; the zoomed view reaches the f32 floor</td></tr>
+<tr><td><a href="#image-size-and-tolerance">Image size and tolerance</a></td><td style="text-align: center">1</td><td>smaller pixels at larger sizes</td><td>largest judged displacement at the chosen tolerance: 0.0493 px at 320×180, 0.1243 px at 960×540, 0.2162 px at 1920×1080, 0.5651 px at 3840×2160</td><td>the line holds up to 1920×1080; 3840×2160 reaches the f32 floor</td></tr>
+<tr><td><a href="#long-weak-deflection-paths">Long weak-deflection paths</a></td><td style="text-align: center">1</td><td>cameras 1000 and 5000 M away with narrow fields of view</td><td>rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0128 px</td><td>below the line</td></tr>
+<tr><td><a href="#frame-stability">Frame stability</a></td><td style="text-align: center">1</td><td>a camera panning 0.125 px per frame</td><td>GPU class changes the oracle does not make: 0 of 104</td><td>stable</td></tr>
+<tr><td><a href="#sky-radius">Sky radius</a></td><td style="text-align: center">1</td><td>the sky sphere at 10³, 10⁴, 10⁵ M (oracle)</td><td>residual against Darwin with the tail beyond the sky: worst 1.6×10⁻¹⁰</td><td>below 10⁻⁷</td></tr>
+<tr><td>Warp-wall gradients</td><td style="text-align: center">4</td><td>steep metric gradients at an Alcubierre bubble's wall</td><td>not yet populated</td><td></td></tr>
+<tr><td>Caustics</td><td style="text-align: center">4</td><td>rays focused into caustics behind a lens</td><td>not yet populated</td><td></td></tr>
+</tbody></table>
+<!-- generated:end atlas-summary -->
+<h3 id="the-photon-ring">The photon ring</h3>
+<p>Near the photon sphere a small error in a ray's path becomes a large error
+in where the ray ends. The deflection angle diverges logarithmically as the
+impact parameter b approaches b_c, α ≈ −ln(b/b_c − 1) + const
+(<a href="#sources">Bozza 2002</a>), so its sensitivity to the impact parameter is
+dα/db ≈ 1/(b − b_c). A ray whose closest approach lies d = r_min − 3M above
+the photon sphere has b − b_c ≈ (b_c/6M) d², so whatever error the
+integrator makes along it is multiplied by about 1/d² by the time the ray
+leaves. The chart shows that for the black-hole scene at 1920×1080: each
+marker is the largest error among the rays in one band of closest
+approach, at three GPU tolerances; the dashed lines are the law,
+θ ∝ 1/(b − b_c), set to its measured value at the mask's edge.</p>
+<p><img src="validation/images/atlas-photon-ring.svg" alt="Angular error against closest approach" /></p>
+<p>The error grows by four decades between r_min = 4 M and the rays nearest
+the photon sphere and follows the law throughout, inside the mask too; far
+from the ring it levels off near 10⁻⁶ rad, the scale of f32 rounding over a
+whole path. At the mask's edge, r_min = 3.15 M, it has two parts: the integration error, proportional
+to the step tolerance, and a floor that f32 rounding leaves however small
+the tolerance, θ_edge ≈ K · tol + F. The measured values and the law that
+bounds them:</p>
+<!-- generated:begin atlas-photon-ring -->
+<table><thead><tr><th>Black-hole scene at 1920×1080</th><th>tolerance 10⁻⁶</th><th>tolerance 3.0×10⁻⁷</th><th>tolerance 1.2×10⁻⁷</th></tr></thead><tbody>
+<tr><td>Largest error just outside the mask (r_min ≥ 3.15 M)</td><td>8.8×10⁻⁴ rad</td><td>3.8×10⁻⁴ rad</td><td>2.2×10⁻⁴ rad</td></tr>
+<tr><td>The law K · tol + F</td><td>0.0014 rad</td><td>5.6×10⁻⁴ rad</td><td>3.4×10⁻⁴ rad</td></tr>
+<tr><td>Largest error nearest the photon sphere (0.0056 M &lt; r_min − 3M &lt; 0.01 M, 16 rays, inside the mask)</td><td>0.3724 rad</td><td>0.1381 rad</td><td>0.0763 rad</td></tr>
+</tbody></table>
+<p>K = 1200 rad per unit of tolerance and F = 2.0×10⁻⁴ rad (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/tolerance.rs"><code>tolerance.rs</code></a>).</p>
+<p><strong>The shadow's edge through a 3° field of view</strong> (320×180, smallest pixel angle 2.9×10⁻⁴ rad: the law predicts up to 1.1824 px at the smallest tolerance).</p>
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/photon-ring-zoom-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/photon-ring-zoom-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/photon-ring-zoom-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
+<tr><td>Pixels</td><td>25408</td><td>32192 (55.89 % of the image)</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>0.7256 / 0.2483 / 0.0072 px</td><td>534.07 / 143.2822 / 0.7578 px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>4.0×10⁻⁷ / 1.3×10⁻⁶</td><td>8.0×10⁻⁵ / 2.8×10⁻⁶</td></tr>
+<tr><td>Pixels whose colour differs</td><td>0</td><td>4</td></tr>
+</tbody></table>
+<table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Class flips: judged / where the oracle's class edge moved by less than a pixel (360 edge pixels)</td><td>0 / 0</td></tr>
+<tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.1×10⁻¹¹ / 1.7×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>434 / 52</td></tr>
+<tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>1.2×10⁻⁷</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>262.2 ms</td></tr>
+<tr><td>Scene file</td><td><a href="validation/scenes/photon-ring-zoom.json"><code>validation/scenes/photon-ring-zoom.json</code></a>, revision <code>3335b0663d6b</code></td></tr>
+</tbody></table>
+<!-- generated:end atlas-photon-ring -->
+<p>The zoomed view shows what the floor means. Through a 3° field of view a
+pixel subtends less than twice the floor, so next to the mask the GPU
+column's sky is up to about three quarters of a pixel off, whatever its
+tolerance: the brightest pixels of the heatmap hug the shadow's edge, just
+outside the mask's thin annulus. No f32 renderer draws this view to the
+line; the oracle does.</p>
+<h3 id="image-size-and-tolerance">Image size and tolerance</h3>
+<p>The line is measured in pixels, but the error is an angle: a larger image
+or a narrower field of view has smaller pixels, and the same angle covers
+more of them. The GPU column therefore chooses its step tolerance from the
+frame's smallest pixel angle, at its corners: the largest tolerance whose
+predicted θ_edge stays at half the line there, between f32's resolution
+(1.2×10⁻⁷) and 10⁻⁶ (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/tolerance.rs"><code>tolerance.rs</code></a>).
+The gallery above is rendered that way. The black-hole scene at four sizes,
+each rendered at every tolerance of the sweep:</p>
+<p><img src="validation/images/atlas-tolerance.svg" alt="Largest judged error against tolerance" /></p>
+<!-- generated:begin atlas-sizes -->
+<table><thead><tr><th>Image</th><th style="text-align: right">Smallest pixel angle</th><th style="text-align: right">Tolerance chosen</th><th style="text-align: right">Predicted at the corners</th><th style="text-align: right">Largest judged displacement: at 10⁻⁶ / chosen</th><th style="text-align: right">99th percentile, chosen</th><th style="text-align: center">Accepted</th><th>Scene file</th></tr></thead><tbody>
+<tr><td>320×180</td><td style="text-align: right">0.0027 rad</td><td style="text-align: right">4.0×10⁻⁷</td><td style="text-align: right">0.25 px</td><td style="text-align: right">0.0998 / 0.0493 px</td><td style="text-align: right">0.0011 px</td><td style="text-align: center">yes</td><td><a href="validation/scenes/black-hole.json"><code>black-hole.json</code></a></td></tr>
+<tr><td>960×540</td><td style="text-align: right">9.0×10⁻⁴ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">0.3824 px</td><td style="text-align: right">0.4187 / 0.1243 px</td><td style="text-align: right">0.0012 px</td><td style="text-align: center">yes</td><td><a href="validation/scenes/sizes/black-hole-960x540.json"><code>sizes/black-hole-960x540.json</code></a></td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">4.5×10⁻⁴ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">0.7653 px</td><td style="text-align: right">0.8475 / 0.2162 px</td><td style="text-align: right">0.0025 px</td><td style="text-align: center">yes</td><td><a href="validation/scenes/sizes/black-hole-1920x1080.json"><code>sizes/black-hole-1920x1080.json</code></a></td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">2.2×10⁻⁴ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">1.5311 px</td><td style="text-align: right">1.7544 / 0.5651 px</td><td style="text-align: right">0.0049 px</td><td style="text-align: center">no</td><td><a href="validation/scenes/sizes/black-hole-3840x2160.json"><code>sizes/black-hole-3840x2160.json</code></a></td></tr>
+</tbody></table>
+<p>With the tolerance it chooses, the GPU column meets the line up to 1920×1080 for this scene. At 3840×2160 even the smallest tolerance leaves 0.5651 px: the f32 floor.</p>
+<!-- generated:end atlas-sizes -->
+<p>Each size's markers fall along the law until they reach the floor; the
+coloured dashed lines are half a pixel at the centre of each size, where
+this scene's photon ring sits. A size whose half pixel lies below the floor
+cannot meet the line next to the photon ring at any tolerance. <code>warp-sim render</code> says so when it renders a GPU column at such a pixel size, and the
+oracle still remains the reference.</p>
+<h3 id="long-weak-deflection-paths">Long weak-deflection paths</h3>
+<p>Far from the hole the deflection is small but the paths are long: from a
+camera 5000 M away a ray crosses the whole scene to the sky sphere at
+10⁴ M, and its many steps could accumulate f32 rounding. A narrow field of
+view keeps the shadow the same size in the frame and makes each pixel
+small, so a weak-field error would show. Rays that stay beyond 10 M from
+the hole, bent by less than about half a radian (the Einstein ring and the
+sky around it), stay far below the line. The frame's
+worst pixels are again next to the photon ring, at the floor of the
+previous rows: the whole-image column.</p>
+<!-- generated:begin atlas-weak-field -->
+<table><thead><tr><th>Camera</th><th style="text-align: right">Field of view</th><th style="text-align: right">Smallest pixel angle</th><th style="text-align: right">GPU step tolerance</th><th style="text-align: right">Rays beyond 10 M: count / largest / 99th percentile displacement</th><th style="text-align: right">Travel time beyond 10 M: largest relative difference</th><th style="text-align: right">Whole image: largest judged displacement</th><th>Scene file</th></tr></thead><tbody>
+<tr><td>1000 M from the hole</td><td style="text-align: right">3°</td><td style="text-align: right">2.9×10⁻⁴ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">52972 / 0.0019 / 7.4×10⁻⁴ px</td><td style="text-align: right">4.4×10⁻⁷</td><td style="text-align: right">0.7098 px</td><td><a href="validation/scenes/far-1000.json"><code>validation/scenes/far-1000.json</code></a>, revision <code>1ffedeb52bf4</code></td></tr>
+<tr><td>5000 M from the hole</td><td style="text-align: right">0.6°</td><td style="text-align: right">5.8×10⁻⁵ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">52964 / 0.0128 / 0.005 px</td><td style="text-align: right">5.6×10⁻⁷</td><td style="text-align: right">1.1626 px</td><td><a href="validation/scenes/far-5000.json"><code>validation/scenes/far-5000.json</code></a>, revision <code>9b52c1d8ea82</code></td></tr>
+</tbody></table>
+<p><strong>The view from 5000 M</strong> (0.6° field of view):</p>
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/far-5000-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/far-5000-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/far-5000-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<!-- generated:end atlas-weak-field -->
+<h3 id="frame-stability">Frame stability</h3>
+<p>The live canvas re-renders as the camera moves. Where the oracle's class
+edge, here the shadow's rim, moves across a pixel, both renderers change
+that pixel's class in the same frame; a GPU column that changes a class on
+its own flickers (<a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D17</a>, its third part). The
+camera of the black-hole scene turns by an eighth of a pixel from one frame
+to the next, over nine frames: one pixel in all.</p>
+<!-- generated:begin atlas-stability -->
+<table><thead><tr><th style="text-align: right">Frames</th><th style="text-align: right">Pan per frame</th><th style="text-align: right">Class changes between frames: oracle / GPU</th><th style="text-align: right">GPU changes the oracle did not make (judged)</th><th style="text-align: right">Oracle changes the GPU did not make</th><th>Every frame accepted (largest judged displacement)</th></tr></thead><tbody>
+<tr><td style="text-align: right">9</td><td style="text-align: right">0.125 px</td><td style="text-align: right">104 / 104</td><td style="text-align: right">0</td><td style="text-align: right">0</td><td>yes (0.0625 px)</td></tr>
+</tbody></table>
+<p><img src="validation/images/pan-stability.png" alt="Class changes over the pan" /></p>
+<p>Scene files: <a href="validation/scenes/pan/frame-0.json"><code>validation/scenes/pan/frame-0.json</code></a>, revision <code>8f378702425b</code>, …, <a href="validation/scenes/pan/frame-8.json"><code>validation/scenes/pan/frame-8.json</code></a>, revision <code>e1000a6b02d8</code> (GPU step tolerance 4.0×10⁻⁷).</p>
+<!-- generated:end atlas-stability -->
+<p><img src="validation/images/stability-legend.svg" alt="Stability map legend" /></p>
+<p>The white ring is the shadow's edge sweeping a pixel to the side: those
+pixels changed class in both renderers in the same frame. A magenta pixel
+would be the GPU changing alone.</p>
+<h3 id="sky-radius">Sky radius</h3>
+<p>The sky sphere sits at 10⁴ M, not at infinity, while the referees' answers
+are for light coming from infinity. The oracle's comparison with Darwin
+adds the closed-form remainder of the path beyond the sky
+(<a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D16</a>); moving the sky shows that the
+residual does not depend on where the sky is:</p>
+<!-- generated:begin atlas-sky-radius -->
+<table><thead><tr><th style="text-align: right">Sky radius</th><th style="text-align: right">Rays</th><th style="text-align: right">Residual: position angles</th><th style="text-align: right">Residual: exit directions</th><th style="text-align: right">Gate</th></tr></thead><tbody>
+<tr><td style="text-align: right">10³ M</td><td style="text-align: right">14</td><td style="text-align: right">1.6×10⁻¹⁰</td><td style="text-align: right">1.6×10⁻¹⁰</td><td style="text-align: right">10⁻⁷</td></tr>
+<tr><td style="text-align: right">10⁴ M</td><td style="text-align: right">16</td><td style="text-align: right">7.5×10⁻¹¹</td><td style="text-align: right">7.5×10⁻¹¹</td><td style="text-align: right">10⁻⁷</td></tr>
+<tr><td style="text-align: right">10⁵ M</td><td style="text-align: right">16</td><td style="text-align: right">9.1×10⁻¹¹</td><td style="text-align: right">9.1×10⁻¹¹</td><td style="text-align: right">10⁻⁷</td></tr>
+</tbody></table>
+<!-- generated:end atlas-sky-radius -->
 <h2 id="speed">Speed</h2>
 <!-- generated:begin performance -->
-<table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU column (median of 3)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
-<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.1 ms</td><td style="text-align: right">14.2 million</td></tr>
-<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">26.3 ms</td><td style="text-align: right">78.7 million</td></tr>
-<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">90.0 ms</td><td style="text-align: right">92.2 million</td></tr>
+<table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU step tolerance</th><th style="text-align: right">GPU column (median of 3)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
+<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.0×10⁻⁷</td><td style="text-align: right">2.2 ms</td><td style="text-align: right">25.8 million</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">31.2 ms</td><td style="text-align: right">66.4 million</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">107.6 ms</td><td style="text-align: right">77.1 million</td></tr>
 </tbody></table>
-<p>The f64 oracle renders the 320×180 image in 236.5 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
+<p>The f64 oracle renders the 320×180 image in 208.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 39: its tolerance is 10⁻¹², the GPU's 4.0×10⁻⁷).</p>
 <!-- generated:end performance -->
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
-tracing every ray and reading the colours back to the CPU. The GPU column
+tracing every ray and reading the colours back to the CPU, at the step
+tolerance the image's pixel size calls for
+(<a href="#image-size-and-tolerance">the error atlas</a>). The GPU column
 traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.</p>
-<h2 id="precision-at-larger-sizes">Precision at larger sizes</h2>
-<p>The 0.5 px line is measured in pixels, but the GPU's error is an angle, set
-by its f32 tolerance and largest next to the photon ring. A larger image has
-smaller pixels, so the same angle covers more of them. The black-hole scene
-at the sizes of the speed table, judged as above, for information:</p>
-<!-- generated:begin resolution -->
-<table><thead><tr><th>Image</th><th style="text-align: right">Largest judged displacement</th><th style="text-align: right">99th percentile</th><th style="text-align: center">Accepted</th></tr></thead><tbody>
-<tr><td>320×180</td><td style="text-align: right">0.0998 px</td><td style="text-align: right">0.0027 px</td><td style="text-align: center">yes</td></tr>
-<tr><td>960×540</td><td style="text-align: right">0.4187 px</td><td style="text-align: right">0.0082 px</td><td style="text-align: center">yes</td></tr>
-<tr><td>1920×1080</td><td style="text-align: right">0.8475 px</td><td style="text-align: right">0.0163 px</td><td style="text-align: center">no</td></tr>
-<tr><td>3840×2160</td><td style="text-align: right">1.7544 px</td><td style="text-align: right">0.0327 px</td><td style="text-align: center">no</td></tr>
-</tbody></table>
-<p>With the GPU's default tolerance (10⁻⁶) the line holds up to 960×540 for this scene.</p>
-<!-- generated:end resolution -->
-<p>Above that size the photon ring's neighbourhood misses the line, so the
-acceptance of milestone 1 is shown here at 320×180. A GPU tolerance that
-follows the pixel size is on the <a href="https://github.com/ungerik/warp-sim/blob/main/TODOS.md">TODO list</a> for the error atlas
-(task T5), where the provisional 0.5 px line is to be revisited. These rows
-are measured only when the page is written: the larger oracle renders take
-most of a minute.</p>
 <h2 id="regenerating-this-page">Regenerating this page</h2>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <p>The test (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_page.rs"><code>crates/diff/tests/validation_page.rs</code></a>)
-renders every scene with both renderers, runs the referee measurements, and
-fails if any result misses its line; with <code>WARP_SIM_UPDATE_DOCS=1</code> it also
-rewrites the scene files, images and charts in
-<a href="https://github.com/ungerik/warp-sim/tree/main/docs/validation"><code>docs/validation/</code></a>, the numbers in
-<a href="validation/data.json"><code>docs/validation/data.json</code></a>, the generated blocks
-of this page and its HTML rendering, <code>docs/validation.html</code>. Regenerate after
-any change to <code>crates/metric</code>, <code>crates/geodesic</code>, <code>crates/oracle</code>,
-<code>crates/render</code>, <code>crates/diff</code>, <code>crates/scene</code>, the referee fixtures in
-<code>fixtures/gyoto</code> and <code>fixtures/bruneton</code>, or <code>Cargo.lock</code>: those are the
-inputs of every figure, recorded below as the evidence fingerprint. After
-editing only the prose, <code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code> re-renders the HTML without a GPU. Every scene file renders
-on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>.</p>
+renders every scene with both renderers, runs the referee measurements and
+the error atlas, and fails if any claim of this page does not hold; the
+error atlas's larger sizes, which take most of a minute, are measured only
+when writing. With <code>WARP_SIM_UPDATE_DOCS=1</code> it also rewrites the scene
+files, images and charts in <a href="https://github.com/ungerik/warp-sim/tree/main/docs/validation"><code>docs/validation/</code></a>, the numbers
+in <a href="validation/data.json"><code>docs/validation/data.json</code></a>, the generated
+blocks of this page and its HTML rendering, <code>docs/validation.html</code>. Every
+table, sentence and chart in a generated block is made from <code>data.json</code> by
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/evidence.rs"><code>crates/diff/src/evidence.rs</code></a> and
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/atlas.rs"><code>atlas.rs</code></a>, and CI
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_files.rs"><code>validation_files.rs</code></a>) makes
+them again from the committed data and checks the claims, so the page
+cannot drift from its data. Regenerate after any change to <code>crates/metric</code>,
+<code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>, <code>crates/diff</code>,
+<code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
+<code>fixtures/bruneton</code>, or <code>Cargo.lock</code>: those are the inputs of every figure,
+recorded below as the evidence fingerprint. After editing only the prose,
+<code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code>
+re-renders the HTML without a GPU. Every scene file, those of the error
+atlas in <code>sizes/</code> and <code>pan/</code> too, renders on its own with
+<code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>, which maps it onto
+both renderers with the same code as this page
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/27a9fd622480005e42a6274c5a0a4404d0f364e3"><code>27a9fd622480</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/463689199ab458a4526b458f1702febb8155172e"><code>463689199ab4</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -391,8 +559,8 @@ on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json<
 <tr><td><code>crates/metric</code></td><td><code>dca395199eebe8099d4f93e3d3ea1965e28dd21e</code></td></tr>
 <tr><td><code>crates/geodesic</code></td><td><code>f8bfce0e83c828039b514a666b00f370f2f8802d</code></td></tr>
 <tr><td><code>crates/oracle</code></td><td><code>e88a112a9d6d3bc2ebd049ce6f07145be13749be</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>21ab8431847f13f894ce722a818572c52fed95c5</code></td></tr>
-<tr><td><code>crates/diff</code></td><td><code>07619dd51d6d39b339c9139b0ae96b1bf1b28ef0</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>228f56c7c9dde91daf458662a6adbcd4749512a9</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>cab90fc29128947ed41eb28ec19bbab0d833cddb</code></td></tr>
 <tr><td><code>crates/scene</code></td><td><code>c4f52e6081206a0a5bcb82480e4310db5f6c9b13</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
@@ -402,6 +570,10 @@ on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json<
 <!-- generated:end provenance -->
 <h2 id="sources">Sources</h2>
 <ul>
+<li>Bozza, V. (2002). Gravitational lensing in the strong field limit.
+<em>Physical Review D</em> 66, 103001.
+<a href="https://doi.org/10.1103/PhysRevD.66.103001">doi:10.1103/PhysRevD.66.103001</a>,
+<a href="https://arxiv.org/abs/gr-qc/0208075">arXiv:gr-qc/0208075</a></li>
 <li>Bozzola, G., Chan, C., &amp; Paschalidis, V. (2023). Not all spacetime
 coordinates for general-relativistic ray tracing are created equal.
 <em>Physical Review D</em> 108, 084004.

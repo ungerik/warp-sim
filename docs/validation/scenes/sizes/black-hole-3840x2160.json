@@ -1,0 +1,50 @@
+{
+  "camera": {
+    "height": 2160,
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "model": "pinhole",
+    "position": [
+      0.0,
+      -30.0,
+      0.0
+    ],
+    "time": 0.0,
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 60.0,
+    "width": 3840
+  },
+  "entities": [
+    {
+      "id": "bh",
+      "kind": "black_hole",
+      "mass": 1.0,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "spin": 0.0
+    }
+  ],
+  "name": "black-hole-3840x2160",
+  "oracle": {
+    "atol": 1e-12,
+    "capture_delta": 0.01,
+    "max_steps": 1000000,
+    "null_tolerance": 1e-6,
+    "rtol": 1e-12
+  },
+  "schema_version": 1,
+  "sky": {
+    "pattern": "numbered_grid",
+    "r_sky": 10000.0
+  }
+}

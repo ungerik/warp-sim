@@ -231,7 +231,7 @@ Entity library: black hole (mass, spin), Alcubierre ship (velocity, radius, wall
 
 - Which three or four Lazar configurations to encode first, given the 1989, 1991 and 2019 accounts contradict each other; and what geometry class, if any, yields "sky where the hull is" from below (cloaking-type routing, not positive or negative mass lensing).
 - Metric compiler: how to emit stable WGSL for metrics with piecewise definitions (bubble walls); whether the WGSL integrator should also be generated.
-- f32 acceptance line: 0.5 px outside marked critical regions is the provisional pass condition for milestones 1 and 2 (the measure, the photon-sphere mask with ε_crit = 0.05 and the oracle-relative class-stability rule are fixed in the milestone-1 criteria); revise the 0.5 px value from the error atlas afterwards. Oracle-versus-external tolerance for the Kerr gate: matched probe rays and deflection angles to a relative 1e-6, with camera, sky and coordinate conventions documented per referee.
+- f32 acceptance line: 0.5 px outside marked critical regions is the provisional pass condition for milestones 1 and 2 (the measure, the photon-sphere mask with ε_crit = 0.05 and the oracle-relative class-stability rule are fixed in the milestone-1 criteria); revise the 0.5 px value from the error atlas afterwards. The milestone-1 atlas (`docs/validation.md`, "The error atlas", 2026-10-20) measured the GPU column's error just outside the mask as θ ≈ K · tol + F with an f32 floor F ≈ 2 × 10⁻⁴ rad (error growing as 1/(b − b_c) towards the photon sphere): with the step tolerance chosen from the pixel size the line holds up to 1920×1080 at 60° and fails at 3840×2160 (0.57 px) and for a 3° view of the shadow's edge (0.73 px) at any tolerance; frame stability, long weak-deflection paths and the sky-radius row pass. The decision on the line is open. Oracle-versus-external tolerance for the Kerr gate: matched probe rays and deflection angles to a relative 1e-6, with camera, sky and coordinate conventions documented per referee.
 - Reconstruction basis (cubic B-spline versus bounded Hermite) and its effect on null-constraint drift at brick faces; decided by the static reconstruction proof.
 - T1 edge-recovery offset: provisionally one hull radius; the 1989 account gives no value; to be confirmed from the S4 documentary team or the 1991 and 2019 accounts.
 - T2 target curve: provisionally hull visible above 0.8 for all offsets beyond one hull radius at the reported range; source account to be fixed.
@@ -1070,31 +1070,31 @@ Lanes: Lane A: S2 → S3 → S6 (shared `metric`). Lane B: S4 (independent after
 ## Implementation Tasks
 Synthesized from this review's findings. Each task derives from a specific finding above. Run with Claude Code or Codex; checkbox as you ship. Effort ratios: scaffolding ~100x, tests ~50x, features ~30x (human ÷ CC).
 
-- [ ] **T1 (P1, human: ~1 day / CC: ~10 min)** — workspace — Create the twelve-crate workspace, pick MIT or Apache-2.0, add `cargo check --workspace` CI
+- [x] **T1 (P1, human: ~1 day / CC: ~10 min)** — workspace — Create the twelve-crate workspace, pick MIT or Apache-2.0, add `cargo check --workspace` CI
   - Surfaced by: Scope Challenge — D4 A; Section 1 distribution architecture (licence blocks the first public commit)
   - Files: Cargo.toml, crates/*/Cargo.toml, LICENSE, .github/workflows/ci.yml
   - Verify: `cargo check --workspace` green in CI
-- [ ] **T2 (P1, human: ~1 week / CC: ~1 h)** — metric — Schwarzschild in outgoing and ingoing Kerr-Schild, tier-1 contract with `geodesic_acceleration` + `christoffel`, WGSL function set and `@group(1)` layout, SymPy referee with hash-keyed fixture
+- [x] **T2 (P1, human: ~1 week / CC: ~1 h)** — metric — Schwarzschild in outgoing and ingoing Kerr-Schild, tier-1 contract with `geodesic_acceleration` + `christoffel`, WGSL function set and `@group(1)` layout, SymPy referee with hash-keyed fixture
   - Surfaced by: Section 1 A1 (D8), A2 (D9); Codex #1 (D15); D19.3 C
   - Files: crates/metric/src/{lib,schwarzschild,wgsl}.rs, crates/metric/shaders/metric.wgsl, referee/sympy_referee.py, referee/fixtures/
   - Verify: contraction test at 1e-13; SymPy fixture match at 1e-10 for both orientations
-- [ ] **T3 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — geodesic + oracle — Affine k^μ with coordinate-time reparametrisation, termination enum and capture rule, null monitoring, Dop853 referee, pure tile function, probe dump, Darwin/Bruneton/Gyoto fixture with r_sky and tail correction
+- [x] **T3 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — geodesic + oracle — Affine k^μ with coordinate-time reparametrisation, termination enum and capture rule, null monitoring, Dop853 referee, pure tile function, probe dump, Darwin/Bruneton/Gyoto fixture with r_sky and tail correction
   - Surfaced by: Section 2 C2, C3; D6; Codex #2; Codex #3 (D16)
   - Files: crates/geodesic/src/*, crates/oracle/src/*, crates/geodesic/tests/dop853_referee.rs, fixtures/gyoto/
   - Verify: b_c within 0.1 % of 3√3 M; referees at 1e-6; convergence row residual below 1e-7 at r_sky 1e3/1e4/1e5 M
-- [ ] **T4 (P1, human: ~2 weeks / CC: ~2 h)** — render — Persistent ray-state buffer with RHS-evaluation budget and rejection state, batch sizing, staging ring, revision pinning, diagnostics texture, WGSL probe harness, local-only GPU test gating
+- [x] **T4 (P1, human: ~2 weeks / CC: ~2 h)** — render — Persistent ray-state buffer with RHS-evaluation budget and rejection state, batch sizing, staging ring, revision pinning, diagnostics texture, WGSL probe harness, local-only GPU test gating
   - Surfaced by: Section 1 A6 (D10); Codex #6; Section 4 P1; Section 2 C4; D7 B
   - Files: crates/render/src/{dispatch,state,probe}.rs, crates/render/shaders/integrator.wgsl, crates/render/tests/
   - Verify: N=1 ≡ N=∞ termination; revision id in diagnostics after mid-flight edit; probe harness at relative 1e-5 (WARP_GPU_TESTS=1)
-- [ ] **T5 (P1, human: ~1 week / CC: ~45 min)** — diff — Ladder columns 1 and 3, acceptance definition (sky-angle displacement, ε_crit mask, reported fraction, oracle-relative class stability), atlas rows, poster and atlas stamping with the tree-hash fingerprint
+- [x] **T5 (P1, human: ~1 week / CC: ~45 min)** — diff — Ladder columns 1 and 3, acceptance definition (sky-angle displacement, ε_crit mask, reported fraction, oracle-relative class stability), atlas rows, poster and atlas stamping with the tree-hash fingerprint
   - Surfaced by: Codex #4 (D17); D14; Codex #5 (D18)
   - Files: crates/diff/src/{heatmap,acceptance,atlas,stamp}.rs
   - Verify: identical → zero; 1 px shift → 1 px; 0.4 pass / 0.6 fail; stamp round trip
-- [ ] **T6 (P1, human: ~3 days / CC: ~20 min)** — scene — Canonical JSON, BLAKE3 revision id exposed to WASM, `schema_version`, strict validation with entity paths, r_sky field
+- [x] **T6 (P1, human: ~3 days / CC: ~20 min)** — scene — Canonical JSON, BLAKE3 revision id exposed to WASM, `schema_version`, strict validation with entity paths, r_sky field
   - Surfaced by: Section 2 C1 (D12), C6; D16
   - Files: crates/scene/src/{lib,canonical,validate}.rs, fixtures/scenes/
   - Verify: key-order and float-form invariance; NaN/unknown/version rejected; Rust id == WASM id on fixtures
-- [ ] **T7 (P1, human: ~3 days / CC: ~20 min)** — cli — `render` command, PNG + probe dump, no-adapter path, exit codes, tile checkpoint and resume
+- [x] **T7 (P1, human: ~3 days / CC: ~20 min)** — cli — `render` command, PNG + probe dump, no-adapter path, exit codes, tile checkpoint and resume
   - Surfaced by: Section 2 C6; Section 1 failure-mode table
   - Files: crates/cli/src/main.rs, crates/cli/tests/
   - Verify: CLI tests for each error path; resume after kill
@@ -1114,7 +1114,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Scope S6
   - Files: docs/designs/warp-sim.md (concerns block)
   - Verify: no "blocking" concern remains against a resolved item
-- [ ] **T12 (P2, human: ~1 h / CC: ~5 min)** — toolchain — Install wasm32-unknown-unknown, wasm-bindgen-cli, SymPy; build Gyoto locally once for the fixture
+- [x] **T12 (P2, human: ~1 h / CC: ~5 min)** — toolchain — Install wasm32-unknown-unknown, wasm-bindgen-cli, SymPy; build Gyoto locally once for the fixture
   - Surfaced by: Scope S7 (surface-check)
   - Files: rust-toolchain.toml, referee/requirements.txt, docs/dev-setup.md
   - Verify: `cargo build --target wasm32-unknown-unknown -p web` and `python3 -c "import sympy"` succeed

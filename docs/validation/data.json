@@ -1,202 +1,8 @@
 {
-  "black-hole": {
-    "comparison": {
-      "critical": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.2783248078113568,
-        "displacement_median_px": 0.2323801642821528,
-        "displacement_p99_px": 0.2783248078113568,
-        "frequency_ratio_max_rel": 0.000013268862822938198,
-        "pixels": 2212,
-        "sky": 24,
-        "travel_time_max_rel": 1.1496532885260207e-6
-      },
-      "failed": 0,
-      "flips": {
-        "boundary_pixels": 300,
-        "edge_moved": 0,
-        "judged": 0
-      },
-      "gpu_max_null_drift": 2.863918780349195e-6,
-      "gpu_mean_rhs": 246.07340277777777,
-      "gpu_mean_steps": 34.04423611111111,
-      "judged": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.09983994116147979,
-        "displacement_median_px": 0.00003526365907456606,
-        "displacement_p99_px": 0.0026947008258791888,
-        "frequency_ratio_max_rel": 9.445119570950213e-6,
-        "pixels": 55388,
-        "sky": 55388,
-        "travel_time_max_rel": 5.978582268444728e-7
-      },
-      "oracle_max_null_drift": 8.572202265682213e-12,
-      "oracle_mean_rhs": 2099.2095833333333,
-      "oracle_mean_steps": 347.6094444444444,
-      "pixels": 57600
-    },
-    "oracle_seconds": 0.236459875,
-    "revision": "e418650c88346cad40a9cbc8a7a2e7e1e41c06fa6509f6349702830c576e7549"
-  },
-  "flat": {
-    "comparison": {
-      "critical": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.0,
-        "displacement_median_px": 0.0,
-        "displacement_p99_px": 0.0,
-        "frequency_ratio_max_rel": 0.0,
-        "pixels": 0,
-        "sky": 0,
-        "travel_time_max_rel": 0.0
-      },
-      "failed": 0,
-      "flips": {
-        "boundary_pixels": 0,
-        "edge_moved": 0,
-        "judged": 0
-      },
-      "gpu_max_null_drift": 3.200760261279356e-7,
-      "gpu_mean_rhs": 120.36628472222222,
-      "gpu_mean_steps": 17.05232638888889,
-      "judged": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.000032244372503228775,
-        "displacement_median_px": 4.520023600497625e-6,
-        "displacement_p99_px": 0.000015998876730684954,
-        "frequency_ratio_max_rel": 1.1920930376163597e-7,
-        "pixels": 57600,
-        "sky": 57600,
-        "travel_time_max_rel": 4.6492722121244656e-7
-      },
-      "oracle_max_null_drift": 5.93275428784068e-16,
-      "oracle_mean_rhs": 104.0,
-      "oracle_mean_steps": 15.0,
-      "pixels": 57600
-    },
-    "oracle_seconds": 0.007799458,
-    "revision": "9997e27b1212d2658cb4a81bb58a7acd918719cc0b548e58c99cdc1e3faab522"
-  },
-  "metric_probe": {
-    "accel": 3.0211659279479127e-7,
-    "g": 7.709400825534427e-8,
-    "g_inv": 7.562427756285909e-8,
-    "points": 800
-  },
-  "near-horizon": {
-    "comparison": {
-      "critical": {
-        "class_flips": 0,
-        "colour_differences": 4,
-        "displacement_max_px": 0.7482150753856535,
-        "displacement_median_px": 0.0008147972385901971,
-        "displacement_p99_px": 0.025640740003519864,
-        "frequency_ratio_max_rel": 0.00004639273099085229,
-        "pixels": 57600,
-        "sky": 3480,
-        "travel_time_max_rel": 5.528456479219476e-6
-      },
-      "failed": 0,
-      "flips": {
-        "boundary_pixels": 380,
-        "edge_moved": 0,
-        "judged": 0
-      },
-      "gpu_max_null_drift": 5.421687546913745e-6,
-      "gpu_mean_rhs": 103.26927083333334,
-      "gpu_mean_steps": 14.351145833333334,
-      "judged": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.0,
-        "displacement_median_px": 0.0,
-        "displacement_p99_px": 0.0,
-        "frequency_ratio_max_rel": 0.0,
-        "pixels": 0,
-        "sky": 0,
-        "travel_time_max_rel": 0.0
-      },
-      "oracle_max_null_drift": 3.2169055902134624e-10,
-      "oracle_mean_rhs": 938.8529166666667,
-      "oracle_mean_steps": 156.02131944444446,
-      "pixels": 57600
-    },
-    "oracle_seconds": 0.104491291,
-    "revision": "bb5615b9a913b9fbd3e7e20544cccb37325785e98803c162a3a9dde7647b5d00"
-  },
-  "performance": [
-    {
-      "gpu_seconds": 0.004066667,
-      "height": 180,
-      "width": 320
-    },
-    {
-      "gpu_seconds": 0.026345667,
-      "height": 1080,
-      "width": 1920
-    },
-    {
-      "gpu_seconds": 0.089954834,
-      "height": 2160,
-      "width": 3840
-    }
-  ],
-  "photon-sphere": {
-    "comparison": {
-      "critical": {
-        "class_flips": 0,
-        "colour_differences": 10,
-        "displacement_max_px": 0.2596944815162865,
-        "displacement_median_px": 0.00014130362417417338,
-        "displacement_p99_px": 0.036785363070861575,
-        "frequency_ratio_max_rel": 0.000018212651437777007,
-        "pixels": 57600,
-        "sky": 28800,
-        "travel_time_max_rel": 1.066494554468218e-6
-      },
-      "failed": 0,
-      "flips": {
-        "boundary_pixels": 360,
-        "edge_moved": 0,
-        "judged": 0
-      },
-      "gpu_max_null_drift": 3.2372297482652357e-6,
-      "gpu_mean_rhs": 168.53008680555556,
-      "gpu_mean_steps": 23.713836805555555,
-      "judged": {
-        "class_flips": 0,
-        "colour_differences": 0,
-        "displacement_max_px": 0.0,
-        "displacement_median_px": 0.0,
-        "displacement_p99_px": 0.0,
-        "frequency_ratio_max_rel": 0.0,
-        "pixels": 0,
-        "sky": 0,
-        "travel_time_max_rel": 0.0
-      },
-      "oracle_max_null_drift": 1.84323336172639e-11,
-      "oracle_mean_rhs": 1498.8504166666667,
-      "oracle_mean_steps": 248.47506944444444,
-      "pixels": 57600
-    },
-    "oracle_seconds": 0.192021667,
-    "revision": "da3170c262bdd1e4cfaf6b83290db6088513cc34f4d9fd26574d294b94718012"
-  },
   "provenance": {
-    "adapter": {
-      "backend": "Metal",
-      "device_type": "IntegratedGpu",
-      "name": "Apple M5 Pro"
-    },
-    "cpu_threads": 18,
     "date": "2026-10-20",
     "fingerprint": {
-      "commit": "27a9fd622480005e42a6274c5a0a4404d0f364e3",
-      "dirty": false,
+      "commit": "463689199ab458a4526b458f1702febb8155172e",
       "trees": [
         [
           "crates/metric",
@@ -212,11 +18,11 @@
         ],
         [
           "crates/render",
-          "21ab8431847f13f894ce722a818572c52fed95c5"
+          "228f56c7c9dde91daf458662a6adbcd4749512a9"
         ],
         [
           "crates/diff",
-          "07619dd51d6d39b339c9139b0ae96b1bf1b28ef0"
+          "cab90fc29128947ed41eb28ec19bbab0d833cddb"
         ],
         [
           "crates/scene",
@@ -234,20 +40,223 @@
           "Cargo.lock",
           "b7f207f6e7e92b94b32c304f828760a1331fe5c4"
         ]
-      ]
-    }
+      ],
+      "dirty": false
+    },
+    "adapter": {
+      "name": "Apple M5 Pro",
+      "backend": "Metal",
+      "device_type": "IntegratedGpu"
+    },
+    "cpu_threads": 18
   },
+  "scenes": [
+    {
+      "name": "flat",
+      "revision": "9997e27b1212d2658cb4a81bb58a7acd918719cc0b548e58c99cdc1e3faab522",
+      "geometry": {
+        "width": 320,
+        "height": 180,
+        "vertical_fov_deg": 60.0,
+        "mass": 0.0
+      },
+      "gpu_tolerance": 1e-6,
+      "comparison": {
+        "pixels": 57600,
+        "judged": {
+          "pixels": 57600,
+          "class_flips": 0,
+          "sky": 57600,
+          "displacement_max_px": 0.000032244372503228775,
+          "displacement_p99_px": 0.000015998876730684954,
+          "displacement_median_px": 4.520023600497625e-6,
+          "angle_max_rad": 9.678387800140964e-8,
+          "travel_time_max_rel": 4.6492722121244656e-7,
+          "frequency_ratio_max_rel": 1.1920930376163597e-7,
+          "colour_differences": 0
+        },
+        "critical": {
+          "pixels": 0,
+          "class_flips": 0,
+          "sky": 0,
+          "displacement_max_px": 0.0,
+          "displacement_p99_px": 0.0,
+          "displacement_median_px": 0.0,
+          "angle_max_rad": 0.0,
+          "travel_time_max_rel": 0.0,
+          "frequency_ratio_max_rel": 0.0,
+          "colour_differences": 0
+        },
+        "flips": {
+          "boundary_pixels": 0,
+          "edge_moved": 0,
+          "judged": 0
+        },
+        "failed": 0,
+        "oracle_max_null_drift": 5.93275428784068e-16,
+        "gpu_max_null_drift": 3.200760261279356e-7,
+        "oracle_mean_steps": 15.0,
+        "gpu_mean_steps": 17.05232638888889,
+        "oracle_mean_rhs": 104.0,
+        "gpu_mean_rhs": 120.36628472222222
+      },
+      "oracle_seconds": 0.007449166
+    },
+    {
+      "name": "black-hole",
+      "revision": "e418650c88346cad40a9cbc8a7a2e7e1e41c06fa6509f6349702830c576e7549",
+      "geometry": {
+        "width": 320,
+        "height": 180,
+        "vertical_fov_deg": 60.0,
+        "mass": 1.0
+      },
+      "gpu_tolerance": 3.9568262280989975e-7,
+      "comparison": {
+        "pixels": 57600,
+        "judged": {
+          "pixels": 55388,
+          "class_flips": 0,
+          "sky": 55388,
+          "displacement_max_px": 0.0492642411524522,
+          "displacement_p99_px": 0.0011254596384900483,
+          "displacement_median_px": 0.000021342299877319262,
+          "angle_max_rad": 0.00030710156081473,
+          "travel_time_max_rel": 4.716523360993836e-7,
+          "frequency_ratio_max_rel": 3.339493490034872e-6,
+          "colour_differences": 0
+        },
+        "critical": {
+          "pixels": 2212,
+          "class_flips": 0,
+          "sky": 24,
+          "displacement_max_px": 0.1378260547008876,
+          "displacement_p99_px": 0.1378260547008876,
+          "displacement_median_px": 0.09457063230238925,
+          "angle_max_rad": 0.0008593122944258938,
+          "travel_time_max_rel": 6.660272749059244e-7,
+          "frequency_ratio_max_rel": 4.1412592376868225e-6,
+          "colour_differences": 0
+        },
+        "flips": {
+          "boundary_pixels": 300,
+          "edge_moved": 0,
+          "judged": 0
+        },
+        "failed": 0,
+        "oracle_max_null_drift": 8.572202265682213e-12,
+        "gpu_max_null_drift": 2.190242639699136e-6,
+        "oracle_mean_steps": 347.6094444444444,
+        "gpu_mean_steps": 39.068385416666665,
+        "oracle_mean_rhs": 2099.2095833333333,
+        "gpu_mean_rhs": 281.8578645833333
+      },
+      "oracle_seconds": 0.208124959
+    },
+    {
+      "name": "photon-sphere",
+      "revision": "da3170c262bdd1e4cfaf6b83290db6088513cc34f4d9fd26574d294b94718012",
+      "geometry": {
+        "width": 320,
+        "height": 180,
+        "vertical_fov_deg": 100.0,
+        "mass": 1.0
+      },
+      "gpu_tolerance": 2.3516387559087353e-7,
+      "comparison": {
+        "pixels": 57600,
+        "judged": {
+          "pixels": 0,
+          "class_flips": 0,
+          "sky": 0,
+          "displacement_max_px": 0.0,
+          "displacement_p99_px": 0.0,
+          "displacement_median_px": 0.0,
+          "angle_max_rad": 0.0,
+          "travel_time_max_rel": 0.0,
+          "frequency_ratio_max_rel": 0.0,
+          "colour_differences": 0
+        },
+        "critical": {
+          "pixels": 57600,
+          "class_flips": 0,
+          "sky": 28800,
+          "displacement_max_px": 0.06337554875917208,
+          "displacement_p99_px": 0.008196083560157132,
+          "displacement_median_px": 0.000043871879222291815,
+          "angle_max_rad": 0.000387672563580925,
+          "travel_time_max_rel": 4.4779059806191945e-7,
+          "frequency_ratio_max_rel": 3.4551624598142416e-6,
+          "colour_differences": 0
+        },
+        "flips": {
+          "boundary_pixels": 360,
+          "edge_moved": 0,
+          "judged": 0
+        },
+        "failed": 0,
+        "oracle_max_null_drift": 1.84323336172639e-11,
+        "gpu_max_null_drift": 1.8085919464283506e-6,
+        "oracle_mean_steps": 248.47506944444444,
+        "gpu_mean_steps": 29.35934027777778,
+        "oracle_mean_rhs": 1498.8504166666667,
+        "gpu_mean_rhs": 206.82569444444445
+      },
+      "oracle_seconds": 0.150683833
+    },
+    {
+      "name": "near-horizon",
+      "revision": "bb5615b9a913b9fbd3e7e20544cccb37325785e98803c162a3a9dde7647b5d00",
+      "geometry": {
+        "width": 320,
+        "height": 180,
+        "vertical_fov_deg": 120.0,
+        "mass": 1.0
+      },
+      "gpu_tolerance": 1.3278472535572545e-7,
+      "comparison": {
+        "pixels": 57600,
+        "judged": {
+          "pixels": 0,
+          "class_flips": 0,
+          "sky": 0,
+          "displacement_max_px": 0.0,
+          "displacement_p99_px": 0.0,
+          "displacement_median_px": 0.0,
+          "angle_max_rad": 0.0,
+          "travel_time_max_rel": 0.0,
+          "frequency_ratio_max_rel": 0.0,
+          "colour_differences": 0
+        },
+        "critical": {
+          "pixels": 57600,
+          "class_flips": 0,
+          "sky": 3480,
+          "displacement_max_px": 0.2865144355412041,
+          "displacement_p99_px": 0.004874050949628541,
+          "displacement_median_px": 0.00011641952432987353,
+          "angle_max_rad": 0.003907027105046189,
+          "travel_time_max_rel": 2.0429797969844413e-6,
+          "frequency_ratio_max_rel": 4.275141830381272e-6,
+          "colour_differences": 0
+        },
+        "flips": {
+          "boundary_pixels": 380,
+          "edge_moved": 0,
+          "judged": 0
+        },
+        "failed": 0,
+        "oracle_max_null_drift": 3.2169055902134624e-10,
+        "gpu_max_null_drift": 1.3055913541393238e-6,
+        "oracle_mean_steps": 156.02131944444446,
+        "gpu_mean_steps": 19.775833333333335,
+        "oracle_mean_rhs": 938.8529166666667,
+        "gpu_mean_rhs": 139.9065625
+      },
+      "oracle_seconds": 0.093245791
+    }
+  ],
   "referees": {
-    "bruneton": {
-      "samples": 432,
-      "worst_abs_stored_rad": 0.000024983057785199492,
-      "worst_rel_reference": 6.213035414856407e-8
-    },
-    "critical_impact_parameter": {
-      "bisection": 5.196152422705017,
-      "exact": 5.196152422706632,
-      "rel": 3.107507701195839e-13
-    },
     "darwin": [
       {
         "b": 5.201348575129338,
@@ -346,199 +355,1171 @@
         "rel": 1.9423529604677365e-11
       }
     ],
-    "gyoto": {
-      "captured": 12,
-      "escaped": 46,
-      "worst_rel": {
-        "dphi": 1.080038680198776e-10,
-        "dt": 1.7659172675668373e-12,
-        "exit_kphi": 2.20236606203274e-12,
-        "exit_kr": 6.7605723319185026e-12,
-        "r_min": 5.619997793109544e-9
-      }
+    "critical_impact_parameter": {
+      "bisection": 5.196152422705017,
+      "exact": 5.196152422706632,
+      "rel": 3.107507701195839e-13
     },
     "synge": [
       {
-        "exact_rad": 0.4833612822119522,
+        "radius": 10.0,
         "measured_rad": 0.4833612822128155,
-        "radius": 10.0
+        "exact_rad": 0.4833612822119522
       },
       {
-        "exact_rad": 0.16812289429621627,
+        "radius": 30.0,
         "measured_rad": 0.1681228942961814,
-        "radius": 30.0
+        "exact_rad": 0.16812289429621627
       },
       {
-        "exact_rad": 0.05146199637627474,
+        "radius": 100.0,
         "measured_rad": 0.05146199637616673,
-        "radius": 100.0
+        "exact_rad": 0.05146199637627474
+      }
+    ],
+    "gyoto": {
+      "escaped": 46,
+      "captured": 12,
+      "worst_rel": {
+        "dphi": 1.080038680198776e-10,
+        "dt": 1.7659172675668373e-12,
+        "r_min": 5.619997793109544e-9,
+        "exit_kr": 6.7605723319185026e-12,
+        "exit_kphi": 2.20236606203274e-12
+      }
+    },
+    "bruneton": {
+      "samples": 432,
+      "worst_abs_stored_rad": 0.000024983057785199492,
+      "worst_rel_reference": 6.213035414856407e-8
+    }
+  },
+  "metric_probe": {
+    "points": 800,
+    "g": 7.709400825534427e-8,
+    "g_inv": 7.562427756285909e-8,
+    "accel": 3.0211659279479127e-7
+  },
+  "atlas": {
+    "photon_ring": {
+      "scene": "sizes/black-hole-1920x1080",
+      "mass": 1.0,
+      "tolerances": [
+        1e-6,
+        3e-7,
+        1.1920928955078125e-7
+      ],
+      "edge_angle_rad": [
+        0.0008805338339973886,
+        0.0003767849942857836,
+        0.00022467455460859344
+      ],
+      "bins": [
+        {
+          "d_lo": 0.005623413251903491,
+          "d_hi": 0.01,
+          "rays": 16,
+          "max_angle_rad": [
+            0.37237018331877175,
+            0.13806326059788876,
+            0.07625580859427074
+          ]
+        },
+        {
+          "d_lo": 0.01,
+          "d_hi": 0.01778279410038923,
+          "rays": 32,
+          "max_angle_rad": [
+            0.06736390609267304,
+            0.028253661928780642,
+            0.01724473523615977
+          ]
+        },
+        {
+          "d_lo": 0.03162277660168379,
+          "d_hi": 0.05623413251903491,
+          "rays": 40,
+          "max_angle_rad": [
+            0.01797797481130402,
+            0.006846026650256665,
+            0.006058692252602598
+          ]
+        },
+        {
+          "d_lo": 0.05623413251903491,
+          "d_hi": 0.1,
+          "rays": 160,
+          "max_angle_rad": [
+            0.005962723169859967,
+            0.002654554230359704,
+            0.001609835155653057
+          ]
+        },
+        {
+          "d_lo": 0.1,
+          "d_hi": 0.1778279410038923,
+          "rays": 476,
+          "max_angle_rad": [
+            0.0017850800651859188,
+            0.0006800032826886441,
+            0.0004838575038714414
+          ]
+        },
+        {
+          "d_lo": 0.1778279410038923,
+          "d_hi": 0.31622776601683794,
+          "rays": 1436,
+          "max_angle_rad": [
+            0.0006999388347429329,
+            0.00028697492457437486,
+            0.00019779564238933984
+          ]
+        },
+        {
+          "d_lo": 0.31622776601683794,
+          "d_hi": 0.5623413251903491,
+          "rays": 3664,
+          "max_angle_rad": [
+            0.0002313018074929092,
+            0.000097566169760575,
+            0.00006844249562911408
+          ]
+        },
+        {
+          "d_lo": 0.5623413251903491,
+          "d_hi": 1.0,
+          "rays": 9292,
+          "max_angle_rad": [
+            0.00007882983334543162,
+            0.00003422437744559177,
+            0.000026113148899652467
+          ]
+        },
+        {
+          "d_lo": 1.0,
+          "d_hi": 1.7782794100389228,
+          "rays": 22420,
+          "max_angle_rad": [
+            0.00003038966926255749,
+            0.000013736092558960783,
+            9.956782874601459e-6
+          ]
+        },
+        {
+          "d_lo": 1.7782794100389228,
+          "d_hi": 3.1622776601683795,
+          "rays": 53436,
+          "max_angle_rad": [
+            0.000010997020852541971,
+            4.816595780041204e-6,
+            3.75888383433478e-6
+          ]
+        },
+        {
+          "d_lo": 3.1622776601683795,
+          "d_hi": 5.623413251903491,
+          "rays": 136552,
+          "max_angle_rad": [
+            3.418297030221236e-6,
+            2.014322623138928e-6,
+            1.5870243069649637e-6
+          ]
+        },
+        {
+          "d_lo": 5.623413251903491,
+          "d_hi": 10.0,
+          "rays": 411268,
+          "max_angle_rad": [
+            1.3507566272060505e-6,
+            8.598496567964708e-7,
+            8.160704150730065e-7
+          ]
+        },
+        {
+          "d_lo": 10.0,
+          "d_hi": 17.78279410038923,
+          "rays": 1164852,
+          "max_angle_rad": [
+            1.2969538347952977e-6,
+            5.494190846494895e-7,
+            6.314637619819367e-7
+          ]
+        },
+        {
+          "d_lo": 17.78279410038923,
+          "d_hi": 31.622776601683793,
+          "rays": 190788,
+          "max_angle_rad": [
+            5.316299313311784e-7,
+            5.028296004273633e-7,
+            5.079636504779118e-7
+          ]
+        }
+      ],
+      "zoom": {
+        "name": "photon-ring-zoom",
+        "revision": "3335b0663d6b58ae745f81c8c25f07762745dd52af0d8589182eaa09cb36a163",
+        "geometry": {
+          "width": 320,
+          "height": 180,
+          "vertical_fov_deg": 3.0,
+          "mass": 1.0
+        },
+        "gpu_tolerance": 1.1920928955078125e-7,
+        "comparison": {
+          "pixels": 57600,
+          "judged": {
+            "pixels": 25408,
+            "class_flips": 0,
+            "sky": 25408,
+            "displacement_max_px": 0.7256130189943212,
+            "displacement_p99_px": 0.24828020575438906,
+            "displacement_median_px": 0.0071521026675762794,
+            "angle_max_rad": 0.00021111170496727232,
+            "travel_time_max_rel": 3.985302562062911e-7,
+            "frequency_ratio_max_rel": 1.3043231198420497e-6,
+            "colour_differences": 0
+          },
+          "critical": {
+            "pixels": 32192,
+            "class_flips": 0,
+            "sky": 350,
+            "displacement_max_px": 534.0700232054144,
+            "displacement_p99_px": 143.28220451579955,
+            "displacement_median_px": 0.757798132871829,
+            "angle_max_rad": 0.15537422669890602,
+            "travel_time_max_rel": 0.00007980115339969307,
+            "frequency_ratio_max_rel": 2.846117012866335e-6,
+            "colour_differences": 4
+          },
+          "flips": {
+            "boundary_pixels": 360,
+            "edge_moved": 0,
+            "judged": 0
+          },
+          "failed": 0,
+          "oracle_max_null_drift": 3.1244066191690055e-11,
+          "gpu_max_null_drift": 1.6973513083939906e-6,
+          "oracle_mean_steps": 434.0295138888889,
+          "gpu_mean_steps": 51.636059027777776,
+          "oracle_mean_rhs": 2611.5433333333335,
+          "gpu_mean_rhs": 405.3557465277778
+        },
+        "oracle_seconds": 0.262242709
+      }
+    },
+    "sizes": [
+      {
+        "name": "black-hole",
+        "revision": "e418650c88346cad40a9cbc8a7a2e7e1e41c06fa6509f6349702830c576e7549",
+        "geometry": {
+          "width": 320,
+          "height": 180,
+          "vertical_fov_deg": 60.0,
+          "mass": 1.0
+        },
+        "choice": {
+          "tolerance": 3.9568262280989975e-7,
+          "pixel_angle": 0.0026992765894875187,
+          "predicted_px": 0.25
+        },
+        "sweep": [
+          {
+            "tolerance": 1e-6,
+            "displacement_max_px": 0.09983994116147979,
+            "displacement_p99_px": 0.0026947008258791888,
+            "angle_max_rad": 0.0006223784441834452,
+            "accepted": true,
+            "gpu_mean_rhs": 246.07340277777777
+          },
+          {
+            "tolerance": 5e-7,
+            "displacement_max_px": 0.06116595853501672,
+            "displacement_p99_px": 0.0013425205804126988,
+            "angle_max_rad": 0.00038129403590534517,
+            "accepted": true,
+            "gpu_mean_rhs": 272.41425347222224
+          },
+          {
+            "tolerance": 3.9568262280989975e-7,
+            "displacement_max_px": 0.0492642411524522,
+            "displacement_p99_px": 0.0011254596384900483,
+            "angle_max_rad": 0.00030710156081473,
+            "accepted": true,
+            "gpu_mean_rhs": 281.8578645833333
+          },
+          {
+            "tolerance": 3e-7,
+            "displacement_max_px": 0.03741670584579102,
+            "displacement_p99_px": 0.0008582072805250803,
+            "angle_max_rad": 0.00023324684389695687,
+            "accepted": true,
+            "gpu_mean_rhs": 294.0407465277778
+          },
+          {
+            "tolerance": 2e-7,
+            "displacement_max_px": 0.03341432023116849,
+            "displacement_p99_px": 0.0005685063375417998,
+            "angle_max_rad": 0.00020829692402649075,
+            "accepted": true,
+            "gpu_mean_rhs": 312.65057291666665
+          },
+          {
+            "tolerance": 1.5e-7,
+            "displacement_max_px": 0.021367190642067442,
+            "displacement_p99_px": 0.0004537281933255412,
+            "angle_max_rad": 0.00013319798382966012,
+            "accepted": true,
+            "gpu_mean_rhs": 326.6052951388889
+          },
+          {
+            "tolerance": 1.1920928955078125e-7,
+            "displacement_max_px": 0.02556655102543319,
+            "displacement_p99_px": 0.00040345727185967434,
+            "angle_max_rad": 0.00015937579755390482,
+            "accepted": true,
+            "gpu_mean_rhs": 338.3276388888889
+          }
+        ]
+      },
+      {
+        "name": "sizes/black-hole-960x540",
+        "revision": "0f9aac062fbbb66ac932f8ec32a8471b90977f3bc15279c28d679fa01741112e",
+        "geometry": {
+          "width": 960,
+          "height": 540,
+          "vertical_fov_deg": 60.0,
+          "mass": 1.0
+        },
+        "choice": {
+          "tolerance": 1.1920928955078125e-7,
+          "pixel_angle": 0.0008971765361253309,
+          "predicted_px": 0.38236749808737197
+        },
+        "sweep": [
+          {
+            "tolerance": 1e-6,
+            "displacement_max_px": 0.41873067271401954,
+            "displacement_p99_px": 0.008169038463651324,
+            "angle_max_rad": 0.000870143264792553,
+            "accepted": true,
+            "gpu_mean_rhs": 246.0345351080247
+          },
+          {
+            "tolerance": 5e-7,
+            "displacement_max_px": 0.22546165636396145,
+            "displacement_p99_px": 0.004095059564096305,
+            "angle_max_rad": 0.0004685080987372804,
+            "accepted": true,
+            "gpu_mean_rhs": 272.38439043209877
+          },
+          {
+            "tolerance": 3e-7,
+            "displacement_max_px": 0.15330489466933936,
+            "displacement_p99_px": 0.0025034267107167875,
+            "angle_max_rad": 0.00031856957049879707,
+            "accepted": true,
+            "gpu_mean_rhs": 294.0159375
+          },
+          {
+            "tolerance": 2e-7,
+            "displacement_max_px": 0.14067541279566348,
+            "displacement_p99_px": 0.0017152628778093195,
+            "angle_max_rad": 0.0002923253424537812,
+            "accepted": true,
+            "gpu_mean_rhs": 312.60798032407405
+          },
+          {
+            "tolerance": 1.5e-7,
+            "displacement_max_px": 0.11621299661701925,
+            "displacement_p99_px": 0.0013706673529436616,
+            "angle_max_rad": 0.00024148997648499774,
+            "accepted": true,
+            "gpu_mean_rhs": 326.57135416666665
+          },
+          {
+            "tolerance": 1.1920928955078125e-7,
+            "displacement_max_px": 0.12426628209234818,
+            "displacement_p99_px": 0.0012108946429894706,
+            "angle_max_rad": 0.0002582269548472487,
+            "accepted": true,
+            "gpu_mean_rhs": 338.2839178240741
+          }
+        ]
+      },
+      {
+        "name": "sizes/black-hole-1920x1080",
+        "revision": "15461eef0b1e345424aa819c8f5232f297c76fedcebb5f7cc8ca84a05daabeeb",
+        "geometry": {
+          "width": 1920,
+          "height": 1080,
+          "vertical_fov_deg": 60.0,
+          "mass": 1.0
+        },
+        "choice": {
+          "tolerance": 1.1920928955078125e-7,
+          "pixel_angle": 0.00044826609727013905,
+          "predicted_px": 0.7652846145404661
+        },
+        "sweep": [
+          {
+            "tolerance": 1e-6,
+            "displacement_max_px": 0.847460240597785,
+            "displacement_p99_px": 0.0163438582270031,
+            "angle_max_rad": 0.0008805338339973886,
+            "accepted": false,
+            "gpu_mean_rhs": 246.0257455632716
+          },
+          {
+            "tolerance": 5e-7,
+            "displacement_max_px": 0.5366187179503397,
+            "displacement_p99_px": 0.008210930486026303,
+            "angle_max_rad": 0.0005575611863257138,
+            "accepted": false,
+            "gpu_mean_rhs": 272.37194878472224
+          },
+          {
+            "tolerance": 3e-7,
+            "displacement_max_px": 0.3626374662940331,
+            "displacement_p99_px": 0.005076666157710981,
+            "angle_max_rad": 0.0003767849942857836,
+            "accepted": true,
+            "gpu_mean_rhs": 293.99703703703705
+          },
+          {
+            "tolerance": 2e-7,
+            "displacement_max_px": 0.31073265285016416,
+            "displacement_p99_px": 0.003420785940247344,
+            "angle_max_rad": 0.0003228595290433142,
+            "accepted": true,
+            "gpu_mean_rhs": 312.5979697145062
+          },
+          {
+            "tolerance": 1.5e-7,
+            "displacement_max_px": 0.23724867831861007,
+            "displacement_p99_px": 0.0027605694301029186,
+            "angle_max_rad": 0.00024650442994245597,
+            "accepted": true,
+            "gpu_mean_rhs": 326.5595206404321
+          },
+          {
+            "tolerance": 1.1920928955078125e-7,
+            "displacement_max_px": 0.21623991272293355,
+            "displacement_p99_px": 0.0024546669896805674,
+            "angle_max_rad": 0.00022467455460859344,
+            "accepted": true,
+            "gpu_mean_rhs": 338.2711154513889
+          }
+        ]
+      },
+      {
+        "name": "sizes/black-hole-3840x2160",
+        "revision": "f68715630e19ef4cd9ba87b7d08d2a5cca8b82a3594aa430e4e188d1988bc9a2",
+        "geometry": {
+          "width": 3840,
+          "height": 2160,
+          "vertical_fov_deg": 60.0,
+          "mass": 1.0
+        },
+        "choice": {
+          "tolerance": 1.1920928955078125e-7,
+          "pixel_angle": 0.0002240525524192252,
+          "predicted_px": 1.531119122530922
+        },
+        "sweep": [
+          {
+            "tolerance": 1e-6,
+            "displacement_max_px": 1.7543640423000368,
+            "displacement_p99_px": 0.03269351879109533,
+            "angle_max_rad": 0.0009114134066264971,
+            "accepted": false,
+            "gpu_mean_rhs": 246.0277296730324
+          },
+          {
+            "tolerance": 5e-7,
+            "displacement_max_px": 1.1385303591259133,
+            "displacement_p99_px": 0.016476650942722573,
+            "angle_max_rad": 0.0005914698230404839,
+            "accepted": false,
+            "gpu_mean_rhs": 272.3726648099923
+          },
+          {
+            "tolerance": 3e-7,
+            "displacement_max_px": 0.8009192067295396,
+            "displacement_p99_px": 0.010117521706541862,
+            "angle_max_rad": 0.0004160872458836682,
+            "accepted": false,
+            "gpu_mean_rhs": 293.99812849633486
+          },
+          {
+            "tolerance": 2e-7,
+            "displacement_max_px": 0.5996713309805832,
+            "displacement_p99_px": 0.006848842800008914,
+            "angle_max_rad": 0.0003115384360505342,
+            "accepted": false,
+            "gpu_mean_rhs": 312.60114486882713
+          },
+          {
+            "tolerance": 1.5e-7,
+            "displacement_max_px": 0.5915748143524492,
+            "displacement_p99_px": 0.005514226119412489,
+            "angle_max_rad": 0.00030732705059053445,
+            "accepted": false,
+            "gpu_mean_rhs": 326.5630554349923
+          },
+          {
+            "tolerance": 1.1920928955078125e-7,
+            "displacement_max_px": 0.5650505496072205,
+            "displacement_p99_px": 0.0049058586076236674,
+            "angle_max_rad": 0.00029355143184495646,
+            "accepted": false,
+            "gpu_mean_rhs": 338.2689907648534
+          }
+        ]
+      }
+    ],
+    "weak_field": [
+      {
+        "scene": {
+          "name": "far-1000",
+          "revision": "1ffedeb52bf4ee0a05f4baeb07404c9f6569913f36bd73705ea033c8bc6e6a3d",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 3.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 1.1920928955078125e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 56588,
+              "class_flips": 0,
+              "sky": 56588,
+              "displacement_max_px": 0.7097703995782065,
+              "displacement_p99_px": 0.0033144503557752344,
+              "displacement_median_px": 0.0001466572066743768,
+              "angle_max_rad": 0.00020650541952881856,
+              "travel_time_max_rel": 4.3876870866426693e-7,
+              "frequency_ratio_max_rel": 1.0198909646157576e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 1012,
+              "class_flips": 0,
+              "sky": 8,
+              "displacement_max_px": 8.241353763353061,
+              "displacement_p99_px": 8.241353763353061,
+              "displacement_median_px": 6.397457762221,
+              "angle_max_rad": 0.002397795830221982,
+              "travel_time_max_rel": 1.2950162601071615e-6,
+              "frequency_ratio_max_rel": 1.6639811351129537e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 204,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.3745446028103205e-11,
+            "gpu_max_null_drift": 1.8227619875688106e-6,
+            "oracle_mean_steps": 383.1825,
+            "gpu_mean_steps": 57.51960069444444,
+            "oracle_mean_rhs": 2327.7226041666668,
+            "gpu_mean_rhs": 463.15553819444443
+          },
+          "oracle_seconds": 0.2341015
+        },
+        "distance": 1000.0,
+        "weak": {
+          "rays": 52972,
+          "displacement_max_px": 0.0018707172505837734,
+          "displacement_p99_px": 0.0007416350910091812,
+          "travel_time_max_rel": 4.3876870866426693e-7,
+          "frequency_ratio_max_rel": 7.092898611923072e-7
+        }
+      },
+      {
+        "scene": {
+          "name": "far-5000",
+          "revision": "9b52c1d8ea82c386f331972bcc9a44755c9de338e29b687e7a874ae3838e6f4a",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 0.6,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 1.1920928955078125e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 56580,
+              "class_flips": 0,
+              "sky": 56580,
+              "displacement_max_px": 1.1625593633153593,
+              "displacement_p99_px": 0.018793968732332942,
+              "displacement_median_px": 0.001106676429713272,
+              "angle_max_rad": 0.00006763550547857927,
+              "travel_time_max_rel": 5.620917969549569e-7,
+              "frequency_ratio_max_rel": 1.1259460777977132e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 1020,
+              "class_flips": 0,
+              "sky": 8,
+              "displacement_max_px": 3.9806457050153234,
+              "displacement_p99_px": 3.9806457050153234,
+              "displacement_median_px": 2.718744503788958,
+              "angle_max_rad": 0.0002315864448329639,
+              "travel_time_max_rel": 3.944524249303394e-7,
+              "frequency_ratio_max_rel": 1.1386667234738915e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 204,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 6.346572494047184e-12,
+            "gpu_max_null_drift": 1.7413226487406064e-6,
+            "oracle_mean_steps": 391.80916666666667,
+            "gpu_mean_steps": 63.78876736111111,
+            "oracle_mean_rhs": 2459.1714583333332,
+            "gpu_mean_rhs": 520.9698090277777
+          },
+          "oracle_seconds": 0.2567205
+        },
+        "distance": 5000.0,
+        "weak": {
+          "rays": 52964,
+          "displacement_max_px": 0.012759003020969151,
+          "displacement_p99_px": 0.00496297795282629,
+          "travel_time_max_rel": 5.620917969549569e-7,
+          "frequency_ratio_max_rel": 1.007982250600373e-6
+        }
+      }
+    ],
+    "stability": {
+      "frames": [
+        {
+          "name": "pan/frame-0",
+          "revision": "8f378702425b6158412ed5dfa35cc18f9a2d4e4c9f1f8f3214a2976d7273580f",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55388,
+              "class_flips": 0,
+              "sky": 55388,
+              "displacement_max_px": 0.0492642411524522,
+              "displacement_p99_px": 0.0011254596384900483,
+              "displacement_median_px": 0.000021342299877319262,
+              "angle_max_rad": 0.00030710156081473,
+              "travel_time_max_rel": 4.716523360993836e-7,
+              "frequency_ratio_max_rel": 3.339493490034872e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2212,
+              "class_flips": 0,
+              "sky": 24,
+              "displacement_max_px": 0.1378260547008876,
+              "displacement_p99_px": 0.1378260547008876,
+              "displacement_median_px": 0.09457063230238925,
+              "angle_max_rad": 0.0008593122944258938,
+              "travel_time_max_rel": 6.660272749059244e-7,
+              "frequency_ratio_max_rel": 4.1412592376868225e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 8.572202265682213e-12,
+            "gpu_max_null_drift": 2.190242639699136e-6,
+            "oracle_mean_steps": 347.6094444444444,
+            "gpu_mean_steps": 39.068385416666665,
+            "oracle_mean_rhs": 2099.2095833333333,
+            "gpu_mean_rhs": 281.8578645833333
+          },
+          "oracle_seconds": 0.210844667
+        },
+        {
+          "name": "pan/frame-1",
+          "revision": "f3a339fdbe70b942491ba22afc2ccfacd9528605a4bab71eef99752399b79fe1",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55388,
+              "class_flips": 0,
+              "sky": 55388,
+              "displacement_max_px": 0.06249592034006644,
+              "displacement_p99_px": 0.0011553190310506268,
+              "displacement_median_px": 0.000022912346036687863,
+              "angle_max_rad": 0.0003896158626059112,
+              "travel_time_max_rel": 4.880155109660742e-7,
+              "frequency_ratio_max_rel": 3.1544876902832314e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2212,
+              "class_flips": 0,
+              "sky": 16,
+              "displacement_max_px": 1.9269669300196302,
+              "displacement_p99_px": 1.9269669300196302,
+              "displacement_median_px": 0.10936389147823701,
+              "angle_max_rad": 0.012012253472373655,
+              "travel_time_max_rel": 6.05238359093898e-6,
+              "frequency_ratio_max_rel": 6.731504468276853e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.6442859417902166e-11,
+            "gpu_max_null_drift": 2.1030268726462964e-6,
+            "oracle_mean_steps": 347.5766840277778,
+            "gpu_mean_steps": 39.06628472222222,
+            "oracle_mean_rhs": 2099.0113541666665,
+            "gpu_mean_rhs": 281.86149305555557
+          },
+          "oracle_seconds": 0.210415167
+        },
+        {
+          "name": "pan/frame-2",
+          "revision": "283b09cc5d47cd32d44070f7d524f877480d0d5cb565e3bb2719d3645036f524",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55386,
+              "class_flips": 0,
+              "sky": 55386,
+              "displacement_max_px": 0.0565877093012225,
+              "displacement_p99_px": 0.001085215772519096,
+              "displacement_median_px": 0.000020992750602917266,
+              "angle_max_rad": 0.000352951920913433,
+              "travel_time_max_rel": 5.087760105270884e-7,
+              "frequency_ratio_max_rel": 3.3394947334903006e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2214,
+              "class_flips": 0,
+              "sky": 18,
+              "displacement_max_px": 0.3632629467802495,
+              "displacement_p99_px": 0.3632629467802495,
+              "displacement_median_px": 0.10124209153223386,
+              "angle_max_rad": 0.002265763298179546,
+              "travel_time_max_rel": 1.389832840761928e-6,
+              "frequency_ratio_max_rel": 5.066352768291205e-6,
+              "colour_differences": 2
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.1239568341589802e-11,
+            "gpu_max_null_drift": 2.13167413676274e-6,
+            "oracle_mean_steps": 347.58447916666665,
+            "gpu_mean_steps": 39.06710069444444,
+            "oracle_mean_rhs": 2099.0579166666666,
+            "gpu_mean_rhs": 281.8628298611111
+          },
+          "oracle_seconds": 0.214116542
+        },
+        {
+          "name": "pan/frame-3",
+          "revision": "43ebb1dacd1c597458995a665f0fb64df3d21a8b20ed8a383b148ffbe9123ce2",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55386,
+              "class_flips": 0,
+              "sky": 55386,
+              "displacement_max_px": 0.056321719958269734,
+              "displacement_p99_px": 0.0010751178309226152,
+              "displacement_median_px": 0.00002084304367659584,
+              "angle_max_rad": 0.0003512928777979406,
+              "travel_time_max_rel": 4.5858058778436286e-7,
+              "frequency_ratio_max_rel": 3.0311452943654725e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2214,
+              "class_flips": 0,
+              "sky": 18,
+              "displacement_max_px": 0.25063044066248785,
+              "displacement_p99_px": 0.25063044066248785,
+              "displacement_median_px": 0.10002823840305883,
+              "angle_max_rad": 0.0015623705494000563,
+              "travel_time_max_rel": 1.0352138927320165e-6,
+              "frequency_ratio_max_rel": 4.881345226929523e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.0592976484143854e-11,
+            "gpu_max_null_drift": 1.9716485439857934e-6,
+            "oracle_mean_steps": 347.59715277777775,
+            "gpu_mean_steps": 39.06913194444444,
+            "oracle_mean_rhs": 2099.1345833333335,
+            "gpu_mean_rhs": 281.89131944444443
+          },
+          "oracle_seconds": 0.216817833
+        },
+        {
+          "name": "pan/frame-4",
+          "revision": "ebea9bbb23d232fb37b1788e0e2f56220762222748548a01e41291eea48402c2",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55386,
+              "class_flips": 0,
+              "sky": 55386,
+              "displacement_max_px": 0.05530821605449206,
+              "displacement_p99_px": 0.001153026393860012,
+              "displacement_median_px": 0.00002429076245020031,
+              "angle_max_rad": 0.0003451371119638887,
+              "travel_time_max_rel": 4.779499710223717e-7,
+              "frequency_ratio_max_rel": 3.0311726624118406e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2214,
+              "class_flips": 0,
+              "sky": 22,
+              "displacement_max_px": 1.4628555635988094,
+              "displacement_p99_px": 1.4628555635988094,
+              "displacement_median_px": 0.09446941568900373,
+              "angle_max_rad": 0.009124932051216056,
+              "travel_time_max_rel": 4.823821146721606e-6,
+              "frequency_ratio_max_rel": 6.238105937565689e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 296,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.606497390266071e-11,
+            "gpu_max_null_drift": 2.0069460333616007e-6,
+            "oracle_mean_steps": 347.60565972222224,
+            "gpu_mean_steps": 39.06824652777778,
+            "oracle_mean_rhs": 2099.186458333333,
+            "gpu_mean_rhs": 281.8668923611111
+          },
+          "oracle_seconds": 0.208340916
+        },
+        {
+          "name": "pan/frame-5",
+          "revision": "026a090562a71dd14c29af5f8197c3340c7db8953f36ae8ebfdc45d9439909f2",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55386,
+              "class_flips": 0,
+              "sky": 55386,
+              "displacement_max_px": 0.049052890335151124,
+              "displacement_p99_px": 0.0011239609006011989,
+              "displacement_median_px": 0.000022108904022993887,
+              "angle_max_rad": 0.0003057595956843772,
+              "travel_time_max_rel": 4.787347994218355e-7,
+              "frequency_ratio_max_rel": 3.3394915377485633e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2214,
+              "class_flips": 0,
+              "sky": 18,
+              "displacement_max_px": 0.35769384900792806,
+              "displacement_p99_px": 0.35769384900792806,
+              "displacement_median_px": 0.10418327809569394,
+              "angle_max_rad": 0.0022310274203578735,
+              "travel_time_max_rel": 1.1225031642757131e-6,
+              "frequency_ratio_max_rel": 4.943003888852461e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.0812752461657844e-11,
+            "gpu_max_null_drift": 2.150539785361616e-6,
+            "oracle_mean_steps": 347.60125,
+            "gpu_mean_steps": 39.07140625,
+            "oracle_mean_rhs": 2099.15875,
+            "gpu_mean_rhs": 281.8705729166667
+          },
+          "oracle_seconds": 0.213551708
+        },
+        {
+          "name": "pan/frame-6",
+          "revision": "88a157bdba7ce8cb2f1c02f620c28ffc183a82c1fb23131b32e60b48cc807b4d",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55386,
+              "class_flips": 0,
+              "sky": 55386,
+              "displacement_max_px": 0.05169126271991396,
+              "displacement_p99_px": 0.0010364392751746171,
+              "displacement_median_px": 0.0000207717390341025,
+              "angle_max_rad": 0.00032243734220785403,
+              "travel_time_max_rel": 4.4861216335719396e-7,
+              "frequency_ratio_max_rel": 3.0311756065016024e-6,
+              "colour_differences": 2
+            },
+            "critical": {
+              "pixels": 2214,
+              "class_flips": 0,
+              "sky": 18,
+              "displacement_max_px": 0.2970508799998466,
+              "displacement_p99_px": 0.2970508799998466,
+              "displacement_median_px": 0.1051473480428779,
+              "angle_max_rad": 0.0018550084924727167,
+              "travel_time_max_rel": 1.024482985709743e-6,
+              "frequency_ratio_max_rel": 4.819655569998769e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 1.0820779974735552e-11,
+            "gpu_max_null_drift": 2.0411705463629914e-6,
+            "oracle_mean_steps": 347.5894270833333,
+            "gpu_mean_steps": 39.07064236111111,
+            "oracle_mean_rhs": 2099.0880208333333,
+            "gpu_mean_rhs": 281.89595486111114
+          },
+          "oracle_seconds": 0.207437708
+        },
+        {
+          "name": "pan/frame-7",
+          "revision": "135f428478ca00463b9d78b54ed8819553d5c41a4c779e7333b7fc4b275b5130",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55388,
+              "class_flips": 0,
+              "sky": 55388,
+              "displacement_max_px": 0.05860935203801262,
+              "displacement_p99_px": 0.0011104954413703758,
+              "displacement_median_px": 0.00002143269863938228,
+              "angle_max_rad": 0.00036567847255568667,
+              "travel_time_max_rel": 5.363701107516261e-7,
+              "frequency_ratio_max_rel": 3.339506661743013e-6,
+              "colour_differences": 0
+            },
+            "critical": {
+              "pixels": 2212,
+              "class_flips": 0,
+              "sky": 14,
+              "displacement_max_px": 0.18372353883385273,
+              "displacement_p99_px": 0.18372353883385273,
+              "displacement_median_px": 0.11336374855289297,
+              "angle_max_rad": 0.001147583408835085,
+              "travel_time_max_rel": 6.792231531781324e-7,
+              "frequency_ratio_max_rel": 4.757981994109451e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 9.383204562895491e-12,
+            "gpu_max_null_drift": 2.0945415144524304e-6,
+            "oracle_mean_steps": 347.568125,
+            "gpu_mean_steps": 39.06743055555555,
+            "oracle_mean_rhs": 2098.959375,
+            "gpu_mean_rhs": 281.86326388888887
+          },
+          "oracle_seconds": 0.209316375
+        },
+        {
+          "name": "pan/frame-8",
+          "revision": "e1000a6b02d8185518c43c55832e31870eae691c28757276c201e007b7c510f4",
+          "geometry": {
+            "width": 320,
+            "height": 180,
+            "vertical_fov_deg": 60.0,
+            "mass": 1.0
+          },
+          "gpu_tolerance": 3.9568262280989975e-7,
+          "comparison": {
+            "pixels": 57600,
+            "judged": {
+              "pixels": 55388,
+              "class_flips": 0,
+              "sky": 55388,
+              "displacement_max_px": 0.04348524568575785,
+              "displacement_p99_px": 0.0010267904114659653,
+              "displacement_median_px": 0.000021219498437155656,
+              "angle_max_rad": 0.0002709033446562619,
+              "travel_time_max_rel": 4.923120192003271e-7,
+              "frequency_ratio_max_rel": 3.216185754487357e-6,
+              "colour_differences": 1
+            },
+            "critical": {
+              "pixels": 2212,
+              "class_flips": 0,
+              "sky": 24,
+              "displacement_max_px": 0.14605356125608987,
+              "displacement_p99_px": 0.14605356125608987,
+              "displacement_median_px": 0.09309826474696137,
+              "angle_max_rad": 0.0009125066425511666,
+              "travel_time_max_rel": 6.298701333701151e-7,
+              "frequency_ratio_max_rel": 4.1412572995602105e-6,
+              "colour_differences": 0
+            },
+            "flips": {
+              "boundary_pixels": 300,
+              "edge_moved": 0,
+              "judged": 0
+            },
+            "failed": 0,
+            "oracle_max_null_drift": 8.998340635215988e-12,
+            "gpu_max_null_drift": 1.9973913367721252e-6,
+            "oracle_mean_steps": 347.6091666666667,
+            "gpu_mean_steps": 39.06993055555556,
+            "oracle_mean_rhs": 2099.208125,
+            "gpu_mean_rhs": 281.86836805555555
+          },
+          "oracle_seconds": 0.207965666
+        }
+      ],
+      "pan_px_per_frame": 0.125,
+      "stability": {
+        "frames": 9,
+        "pixels": 57600,
+        "oracle_changes": 104,
+        "gpu_changes": 104,
+        "unmatched": 0,
+        "missed": 0
+      }
+    },
+    "sky_radius": [
+      {
+        "r_sky": 1000.0,
+        "rays": 14,
+        "position_rel": 1.6009965376186146e-10,
+        "direction_rel": 1.6009637969567594e-10
+      },
+      {
+        "r_sky": 10000.0,
+        "rays": 16,
+        "position_rel": 7.528196799824568e-11,
+        "direction_rel": 7.528019454572851e-11
+      },
+      {
+        "r_sky": 100000.0,
+        "rays": 16,
+        "position_rel": 9.067117042565442e-11,
+        "direction_rel": 9.066912413428846e-11
       }
     ]
   },
-  "resolution": [
-    {
-      "comparison": {
-        "critical": {
-          "class_flips": 0,
-          "colour_differences": 0,
-          "displacement_max_px": 0.2783248078113568,
-          "displacement_median_px": 0.2323801642821528,
-          "displacement_p99_px": 0.2783248078113568,
-          "frequency_ratio_max_rel": 0.000013268862822938198,
-          "pixels": 2212,
-          "sky": 24,
-          "travel_time_max_rel": 1.1496532885260207e-6
-        },
-        "failed": 0,
-        "flips": {
-          "boundary_pixels": 300,
-          "edge_moved": 0,
-          "judged": 0
-        },
-        "gpu_max_null_drift": 2.863918780349195e-6,
-        "gpu_mean_rhs": 246.07340277777777,
-        "gpu_mean_steps": 34.04423611111111,
-        "judged": {
-          "class_flips": 0,
-          "colour_differences": 0,
-          "displacement_max_px": 0.09983994116147979,
-          "displacement_median_px": 0.00003526365907456606,
-          "displacement_p99_px": 0.0026947008258791888,
-          "frequency_ratio_max_rel": 9.445119570950213e-6,
-          "pixels": 55388,
-          "sky": 55388,
-          "travel_time_max_rel": 5.978582268444728e-7
-        },
-        "oracle_max_null_drift": 8.572202265682213e-12,
-        "oracle_mean_rhs": 2099.2095833333333,
-        "oracle_mean_steps": 347.6094444444444,
-        "pixels": 57600
+  "performance": {
+    "rows": [
+      {
+        "width": 320,
+        "height": 180,
+        "gpu_tolerance": 3.9568262280989975e-7,
+        "gpu_seconds": 0.002232583
       },
-      "height": 180,
-      "width": 320
-    },
-    {
-      "comparison": {
-        "critical": {
-          "class_flips": 0,
-          "colour_differences": 10,
-          "displacement_max_px": 40.729852831302715,
-          "displacement_median_px": 1.0129847045125158,
-          "displacement_p99_px": 35.94815701744879,
-          "frequency_ratio_max_rel": 0.000026282171581876616,
-          "pixels": 19928,
-          "sky": 160,
-          "travel_time_max_rel": 0.000043551872473396125
-        },
-        "failed": 0,
-        "flips": {
-          "boundary_pixels": 900,
-          "edge_moved": 0,
-          "judged": 0
-        },
-        "gpu_max_null_drift": 3.1107451832212973e-6,
-        "gpu_mean_rhs": 246.0345351080247,
-        "gpu_mean_steps": 34.03849344135803,
-        "judged": {
-          "class_flips": 0,
-          "colour_differences": 8,
-          "displacement_max_px": 0.41873067271401954,
-          "displacement_median_px": 0.00010879921828430101,
-          "displacement_p99_px": 0.008169038463651324,
-          "frequency_ratio_max_rel": 0.000010740233429487349,
-          "pixels": 498472,
-          "sky": 498472,
-          "travel_time_max_rel": 7.058358723327352e-7
-        },
-        "oracle_max_null_drift": 2.1178533236033065e-11,
-        "oracle_mean_rhs": 2099.0241435185185,
-        "oracle_mean_steps": 347.57876929012343,
-        "pixels": 518400
+      {
+        "width": 1920,
+        "height": 1080,
+        "gpu_tolerance": 1.1920928955078125e-7,
+        "gpu_seconds": 0.031241833
       },
-      "height": 540,
-      "width": 960
-    },
-    {
-      "comparison": {
-        "critical": {
-          "class_flips": 0,
-          "colour_differences": 68,
-          "displacement_max_px": 358.3135750251254,
-          "displacement_median_px": 1.4162971496285377,
-          "displacement_p99_px": 327.01449884448175,
-          "frequency_ratio_max_rel": 0.000031524586363904614,
-          "pixels": 79716,
-          "sky": 548,
-          "travel_time_max_rel": 0.00019142747034216244
-        },
-        "failed": 0,
-        "flips": {
-          "boundary_pixels": 1796,
-          "edge_moved": 0,
-          "judged": 0
-        },
-        "gpu_max_null_drift": 2.9996233479323564e-6,
-        "gpu_mean_rhs": 246.0257455632716,
-        "gpu_mean_steps": 34.03731963734568,
-        "judged": {
-          "class_flips": 0,
-          "colour_differences": 47,
-          "displacement_max_px": 0.847460240597785,
-          "displacement_median_px": 0.0002178249429993731,
-          "displacement_p99_px": 0.0163438582270031,
-          "frequency_ratio_max_rel": 0.000010616894355459558,
-          "pixels": 1993884,
-          "sky": 1993884,
-          "travel_time_max_rel": 7.430802291299671e-7
-        },
-        "oracle_max_null_drift": 2.5852603632788005e-11,
-        "oracle_mean_rhs": 2098.936964699074,
-        "oracle_mean_steps": 347.56435136959874,
-        "pixels": 2073600
-      },
-      "height": 1080,
-      "width": 1920
-    },
-    {
-      "comparison": {
-        "critical": {
-          "class_flips": 11,
-          "colour_differences": 169,
-          "displacement_max_px": 1379.4573527074417,
-          "displacement_median_px": 3.2390555840624837,
-          "displacement_p99_px": 444.9024471821121,
-          "frequency_ratio_max_rel": 0.00005218647092646938,
-          "pixels": 318844,
-          "sky": 2241,
-          "travel_time_max_rel": 0.0028552640205500354
-        },
-        "failed": 0,
-        "flips": {
-          "boundary_pixels": 3588,
-          "edge_moved": 11,
-          "judged": 0
-        },
-        "gpu_max_null_drift": 2.9955497211631155e-6,
-        "gpu_mean_rhs": 246.0277296730324,
-        "gpu_mean_steps": 34.037694227430556,
-        "judged": {
-          "class_flips": 0,
-          "colour_differences": 133,
-          "displacement_max_px": 1.7543640423000368,
-          "displacement_median_px": 0.00043609974207751675,
-          "displacement_p99_px": 0.03269351879109533,
-          "frequency_ratio_max_rel": 0.000011233632789382504,
-          "pixels": 7975556,
-          "sky": 7975556,
-          "travel_time_max_rel": 8.752866109456533e-7
-        },
-        "oracle_max_null_drift": 3.198341719245155e-11,
-        "oracle_mean_rhs": 2098.9545811631942,
-        "oracle_mean_steps": 347.56726622781633,
-        "pixels": 8294400
-      },
-      "height": 2160,
-      "width": 3840
-    }
-  ]
+      {
+        "width": 3840,
+        "height": 2160,
+        "gpu_tolerance": 1.1920928955078125e-7,
+        "gpu_seconds": 0.107628542
+      }
+    ],
+    "oracle_seconds": 0.208124959,
+    "oracle_tolerance": 1e-12,
+    "oracle_mean_steps": 347.6094444444444,
+    "gpu_mean_steps": 39.068385416666665,
+    "gpu_tolerance": 3.9568262280989975e-7
+  }
 }
