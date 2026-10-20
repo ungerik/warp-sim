@@ -266,6 +266,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "clap",
+ "diff",
  "geodesic",
  "libc",
  "metric",
@@ -369,6 +370,16 @@ dependencies = [
 [[package]]
 name = "diff"
 version = "0.1.0"
+dependencies = [
+ "geodesic",
+ "metric",
+ "oracle",
+ "png",
+ "render",
+ "scene",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "digest"

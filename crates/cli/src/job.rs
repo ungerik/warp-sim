@@ -3,8 +3,7 @@
 
 use std::path::Path;
 
-use geodesic::TerminationClass;
-use metric::{Analytic, TracingDirection};
+use metric::Analytic;
 use oracle::{Camera, Job, JobError, PixelRecord, Settings};
 use render::{CameraRays, GpuJob, GpuRay, GpuSettings};
 use scene::{RevisionId, Scene};
@@ -134,43 +133,10 @@ pub fn gpu_job(
     })
 }
 
-/// A GPU ray as an oracle record, so the two probe dumps compare field by
-/// field: the f32 final state widened to f64 with the camera time added back
-/// to τ, and the SKY observables evaluated on that state by
-/// `oracle::sky_observables`, the oracle's own definition. One field differs
-/// in meaning: the GPU re-projects the momentum onto the light cone after
-/// every step, so its `max_null_drift` is the largest drift one step
-/// introduced, where the oracle's is the drift accumulated along the ray.
+/// A GPU ray as an oracle record (`diff::gpu_record`), so the GPU probe dump
+/// compares with the oracle's field by field.
 pub fn gpu_record(ray: &GpuRay, inputs: &JobInputs) -> Result<PixelRecord, String> {
-    let class = ray
-        .class()
-        .ok_or_else(|| format!("unknown termination class code {}", ray.status & 0xff))?;
-    let tau = f64::from(ray.x[0]);
-    let x = [
-        inputs.camera.position[0] + tau,
-        f64::from(ray.x[1]),
-        f64::from(ray.x[2]),
-        f64::from(ray.x[3]),
-    ];
-    let k = ray.k.map(f64::from);
-    let (exit_direction, frequency_ratio) = if class == TerminationClass::Sky {
-        let provider = inputs.metric.provider(TracingDirection::BackwardNull);
-        oracle::sky_observables(&provider, &x, &k)
-    } else {
-        ([0.0; 3], 0.0)
-    };
-    Ok(PixelRecord {
-        class,
-        steps: ray.steps,
-        rhs_evaluations: ray.rhs,
-        exit_direction,
-        travel_time: -tau,
-        frequency_ratio,
-        max_null_drift: f64::from(ray.max_drift),
-        min_radius: f64::from(ray.min_radius),
-        final_position: x,
-        final_momentum: k,
-    })
+    diff::gpu_record(ray, &inputs.metric, inputs.camera.position[0])
 }
 
 fn job_error_issue(err: &JobError) -> scene::Issue {
@@ -240,6 +206,9 @@ fn identity_of(executable: Option<&[u8]>) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
+    use geodesic::TerminationClass;
+    use metric::TracingDirection;
+
     use super::*;
 
     fn fixture(name: &str) -> String {
