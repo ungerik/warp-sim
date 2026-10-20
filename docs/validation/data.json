@@ -12,6 +12,11 @@
         "sky": 24,
         "travel_time_max_rel": 1.1496532885260207e-6
       },
+      "flips": {
+        "at_boundary": 0,
+        "boundary_pixels": 300,
+        "judged": 0
+      },
       "gpu_max_null_drift": 2.863918780349195e-6,
       "gpu_mean_rhs": 246.07340277777777,
       "gpu_mean_steps": 34.04423611111111,
@@ -31,7 +36,7 @@
       "oracle_mean_steps": 347.6094444444444,
       "pixels": 57600
     },
-    "oracle_seconds": 0.215668917,
+    "oracle_seconds": 0.220734334,
     "revision": "e418650c88346cad40a9cbc8a7a2e7e1e41c06fa6509f6349702830c576e7549"
   },
   "flat": {
@@ -46,6 +51,11 @@
         "pixels": 0,
         "sky": 0,
         "travel_time_max_rel": 0.0
+      },
+      "flips": {
+        "at_boundary": 0,
+        "boundary_pixels": 0,
+        "judged": 0
       },
       "gpu_max_null_drift": 3.200760261279356e-7,
       "gpu_mean_rhs": 120.36628472222222,
@@ -66,7 +76,7 @@
       "oracle_mean_steps": 15.0,
       "pixels": 57600
     },
-    "oracle_seconds": 0.007596042,
+    "oracle_seconds": 0.007776958,
     "revision": "9997e27b1212d2658cb4a81bb58a7acd918719cc0b548e58c99cdc1e3faab522"
   },
   "metric_probe": {
@@ -88,6 +98,11 @@
         "sky": 3480,
         "travel_time_max_rel": 5.528456479219476e-6
       },
+      "flips": {
+        "at_boundary": 0,
+        "boundary_pixels": 380,
+        "judged": 0
+      },
       "gpu_max_null_drift": 5.421687546913745e-6,
       "gpu_mean_rhs": 103.26927083333334,
       "gpu_mean_steps": 14.351145833333334,
@@ -107,22 +122,22 @@
       "oracle_mean_steps": 156.02131944444446,
       "pixels": 57600
     },
-    "oracle_seconds": 0.097647125,
+    "oracle_seconds": 0.099140625,
     "revision": "bb5615b9a913b9fbd3e7e20544cccb37325785e98803c162a3a9dde7647b5d00"
   },
   "performance": [
     {
-      "gpu_seconds": 0.004927333,
+      "gpu_seconds": 0.004001709,
       "height": 180,
       "width": 320
     },
     {
-      "gpu_seconds": 0.036719041,
+      "gpu_seconds": 0.025035542,
       "height": 1080,
       "width": 1920
     },
     {
-      "gpu_seconds": 0.136541166,
+      "gpu_seconds": 0.089902833,
       "height": 2160,
       "width": 3840
     }
@@ -139,6 +154,11 @@
         "pixels": 57600,
         "sky": 28800,
         "travel_time_max_rel": 1.066494554468218e-6
+      },
+      "flips": {
+        "at_boundary": 0,
+        "boundary_pixels": 360,
+        "judged": 0
       },
       "gpu_max_null_drift": 3.2372297482652357e-6,
       "gpu_mean_rhs": 168.53008680555556,
@@ -159,7 +179,7 @@
       "oracle_mean_steps": 248.47506944444444,
       "pixels": 57600
     },
-    "oracle_seconds": 0.16108725,
+    "oracle_seconds": 0.16353575,
     "revision": "da3170c262bdd1e4cfaf6b83290db6088513cc34f4d9fd26574d294b94718012"
   },
   "provenance": {
@@ -171,12 +191,12 @@
     "cpu_threads": 18,
     "date": "2026-10-20",
     "fingerprint": {
-      "commit": "3b61f9e1c39a380b2184e9e8b7ab638e3eecf6c8",
-      "dirty": true,
+      "commit": "3ae34759371de023c7dc286ffa50be5a9a5fc0e0",
+      "dirty": false,
       "trees": [
         [
           "crates/metric",
-          "0c8080b078c74e3e39ff14dbf429862f9fe9fa7a"
+          "dca395199eebe8099d4f93e3d3ea1965e28dd21e"
         ],
         [
           "crates/geodesic",
@@ -184,19 +204,31 @@
         ],
         [
           "crates/oracle",
-          "34ead3e52d8c7105507e5bf320cc121e434604aa"
+          "e88a112a9d6d3bc2ebd049ce6f07145be13749be"
         ],
         [
           "crates/render",
-          "ef916fca3770cd747f65ffcaf7ac6278490ca899"
+          "e650872c168185da32f4f3772c1b278548925bfe"
         ],
         [
           "crates/diff",
-          "96912c769eaf8d60c4b6a7f45d10179eb9534477"
+          "db1bea7731ec20cd397b43ce3e9711e1b6fa7f4d"
+        ],
+        [
+          "crates/scene",
+          "c4f52e6081206a0a5bcb82480e4310db5f6c9b13"
+        ],
+        [
+          "fixtures/gyoto",
+          "5b5eff147b34fb846a3985645d93a141a7353298"
+        ],
+        [
+          "fixtures/bruneton",
+          "bb264e22bed6f0729d63a9c130b6ed9a73690a16"
         ],
         [
           "Cargo.lock",
-          "efcb287179fbf4c36ca360b4d14df6c5d2e0871d"
+          "b7f207f6e7e92b94b32c304f828760a1331fe5c4"
         ]
       ]
     }

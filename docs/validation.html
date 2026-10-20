@@ -61,17 +61,17 @@ r = 3M.</p>
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/flat-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/flat-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/flat-heatmap.png" alt="displacement heatmap" /></td></tr>
 </tbody></table>
-<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>57600</td><td>none: flat space has no photon sphere</td></tr>
-<tr><td>Class flips</td><td>0</td><td>none</td></tr>
 <tr><td>Sky displacement: max / 99th percentile / median</td><td>1.7×10⁻⁵ / 1.0×10⁻⁵ / 3.7×10⁻⁶ px</td><td>none</td></tr>
 <tr><td>Travel time / frequency ratio: largest relative difference</td><td>4.6×10⁻⁷ / 1.2×10⁻⁷</td><td>none</td></tr>
 <tr><td>Pixels whose colour differs</td><td>0</td><td>none</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Class flips: judged (off the oracle's class edges) / on a class edge, of 0 edge pixels</td><td>0 / 0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>5.9×10⁻¹⁶ / 3.2×10⁻⁷</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>15 / 17</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>7.6 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>7.8 ms</td></tr>
 <tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/flat.json"><code>validation/scenes/flat.json</code></a>, revision <code>9997e27b1212</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-flat -->
@@ -91,17 +91,17 @@ at its floor (10⁻⁴ pixel and below).</p>
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/black-hole-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/black-hole-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/black-hole-heatmap.png" alt="displacement heatmap" /></td></tr>
 </tbody></table>
-<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>55388</td><td>2212 (3.84 % of the image)</td></tr>
-<tr><td>Class flips</td><td>0</td><td>0</td></tr>
 <tr><td>Sky displacement: max / 99th percentile / median</td><td>0.107 / 0.0029 / 2.5×10⁻⁵ px</td><td>0.2983 / 0.2983 / 0.249 px</td></tr>
 <tr><td>Travel time / frequency ratio: largest relative difference</td><td>6.0×10⁻⁷ / 9.4×10⁻⁶</td><td>1.1×10⁻⁶ / 1.3×10⁻⁵</td></tr>
 <tr><td>Pixels whose colour differs</td><td>0</td><td>0</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Class flips: judged (off the oracle's class edges) / on a class edge, of 300 edge pixels</td><td>0 / 0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.9×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 34</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>215.7 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>220.7 ms</td></tr>
 <tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/black-hole.json"><code>validation/scenes/black-hole.json</code></a>, revision <code>e418650c8834</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-black-hole -->
@@ -132,17 +132,17 @@ itself stays black.</p>
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/photon-sphere-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-heatmap.png" alt="displacement heatmap" /></td></tr>
 </tbody></table>
-<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
-<tr><td>Class flips</td><td>0</td><td>0</td></tr>
 <tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.1496 / 0.033 / 5.3×10⁻⁵ px</td></tr>
 <tr><td>Travel time / frequency ratio: largest relative difference</td><td>0 / 0</td><td>1.1×10⁻⁶ / 1.8×10⁻⁵</td></tr>
 <tr><td>Pixels whose colour differs</td><td>0</td><td>10</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Class flips: judged (off the oracle's class edges) / on a class edge, of 360 edge pixels</td><td>0 / 0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 3.2×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 24</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>161.1 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>163.5 ms</td></tr>
 <tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/photon-sphere.json"><code>validation/scenes/photon-sphere.json</code></a>, revision <code>da3170c262bd</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-photon-sphere -->
@@ -160,17 +160,17 @@ smeared into thin stripes.</p>
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
 <tr><td style="text-align: center"><img src="validation/images/near-horizon-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-heatmap.png" alt="displacement heatmap" /></td></tr>
 </tbody></table>
-<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<table><thead><tr><th>Measure</th><th>Outside the mask: displacement judged</th><th>Critical mask (r &lt; 3.15 M): displacement for information</th></tr></thead><tbody>
 <tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
-<tr><td>Class flips</td><td>0</td><td>0</td></tr>
 <tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.8769 / 0.0301 / 0.0011 px</td></tr>
 <tr><td>Travel time / frequency ratio: largest relative difference</td><td>0 / 0</td><td>5.5×10⁻⁶ / 4.6×10⁻⁵</td></tr>
 <tr><td>Pixels whose colour differs</td><td>0</td><td>4</td></tr>
 </tbody></table>
 <table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Class flips: judged (off the oracle's class edges) / on a class edge, of 380 edge pixels</td><td>0 / 0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 5.4×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 14</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>97.6 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>99.1 ms</td></tr>
 <tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/near-horizon.json"><code>validation/scenes/near-horizon.json</code></a>, revision <code>bb5615b9a913</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-near-horizon -->
@@ -315,11 +315,11 @@ metric at the same inputs:</p>
 <h2 id="speed">Speed</h2>
 <!-- generated:begin performance -->
 <table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU column (median of 3)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
-<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.9 ms</td><td style="text-align: right">11.7 million</td></tr>
-<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">36.7 ms</td><td style="text-align: right">56.5 million</td></tr>
-<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">136.5 ms</td><td style="text-align: right">60.7 million</td></tr>
+<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.0 ms</td><td style="text-align: right">14.4 million</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">25.0 ms</td><td style="text-align: right">82.8 million</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">89.9 ms</td><td style="text-align: right">92.3 million</td></tr>
 </tbody></table>
-<p>The f64 oracle renders the 320×180 image in 215.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
+<p>The f64 oracle renders the 320×180 image in 220.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
 <!-- generated:end performance -->
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU. The GPU column
@@ -344,17 +344,20 @@ inputs of every figure, recorded below as the evidence fingerprint. After
 editing only the prose, <code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code> re-renders the HTML without a GPU. Every scene file renders
 on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>.</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/3b61f9e1c39a380b2184e9e8b7ab638e3eecf6c8"><code>3b61f9e1c39a</code></a> plus uncommitted changes on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/3ae34759371de023c7dc286ffa50be5a9a5fc0e0"><code>3ae34759371d</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
 <table><thead><tr><th>Path</th><th>Git tree</th></tr></thead><tbody>
-<tr><td><code>crates/metric</code></td><td><code>0c8080b078c74e3e39ff14dbf429862f9fe9fa7a</code></td></tr>
+<tr><td><code>crates/metric</code></td><td><code>dca395199eebe8099d4f93e3d3ea1965e28dd21e</code></td></tr>
 <tr><td><code>crates/geodesic</code></td><td><code>f8bfce0e83c828039b514a666b00f370f2f8802d</code></td></tr>
-<tr><td><code>crates/oracle</code></td><td><code>34ead3e52d8c7105507e5bf320cc121e434604aa</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>ef916fca3770cd747f65ffcaf7ac6278490ca899</code></td></tr>
-<tr><td><code>crates/diff</code></td><td><code>96912c769eaf8d60c4b6a7f45d10179eb9534477</code></td></tr>
-<tr><td><code>Cargo.lock</code></td><td><code>efcb287179fbf4c36ca360b4d14df6c5d2e0871d</code></td></tr>
+<tr><td><code>crates/oracle</code></td><td><code>e88a112a9d6d3bc2ebd049ce6f07145be13749be</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>e650872c168185da32f4f3772c1b278548925bfe</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>db1bea7731ec20cd397b43ce3e9711e1b6fa7f4d</code></td></tr>
+<tr><td><code>crates/scene</code></td><td><code>c4f52e6081206a0a5bcb82480e4310db5f6c9b13</code></td></tr>
+<tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
+<tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
+<tr><td><code>Cargo.lock</code></td><td><code>b7f207f6e7e92b94b32c304f828760a1331fe5c4</code></td></tr>
 </tbody></table>
 </details>
 <!-- generated:end provenance -->
