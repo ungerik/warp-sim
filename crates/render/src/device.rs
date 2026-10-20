@@ -402,7 +402,7 @@ mod tests {
         });
     }
 
-    // Value: protects=a GPU error fails the call that caused it and leaves the renderer usable, and an unscoped error fails one check instead of every later one; fails_when=errors go back to one sticky slot, or scoped work leaks its errors to the uncaptured handler; why_new=decision D5 B gives each session its own error scopes, and no public call can provoke a validation error on purpose; seam=Renderer::scoped; no_claim=device loss staying sticky (no portable way to lose a device in a test)
+    // Value: protects=a GPU error fails the call that caused it and leaves the renderer usable, and an unscoped error fails one check instead of every later one; fails_when=errors go back to one sticky slot, or scoped work leaks its errors to the uncaptured handler; why_new=decision D5 B gives each session its own error scopes, and no public call can provoke a validation error on purpose; seam=Renderer::scoped; no_claim=device loss (a_lost_device_fails_every_later_call_with_its_reason)
     #[test]
     fn errors_fail_only_their_own_call() {
         if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {

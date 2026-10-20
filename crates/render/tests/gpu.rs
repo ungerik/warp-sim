@@ -126,8 +126,9 @@ impl Lcg {
 }
 
 /// Class flips between the GPU rays and the oracle records of a `width`-wide
-/// image: (judged, edge moved). A flip to the oracle class of a 4-neighbour
-/// is the class edge moved by less than a pixel; every other flip is judged
+/// image: (judged, edge moved). A flip between settled classes (sky,
+/// captured) to the class a 4-neighbour has in both columns is the class
+/// edge moved by less than a pixel; every other flip is judged
 /// (diff::acceptance judges flips the same way).
 fn class_flips(width: u32, oracle: &[PixelRecord], gpu: &[GpuRay]) -> (usize, usize) {
     let w = width as usize;
@@ -140,7 +141,15 @@ fn class_flips(width: u32, oracle: &[PixelRecord], gpu: &[GpuRay]) -> (usize, us
         if ray.class() == Some(here) {
             continue;
         }
-        let moved_to = |nx: usize, ny: usize| ray.class() == Some(class(nx, ny));
+        let settled = |c: Option<TerminationClass>| {
+            matches!(c, Some(TerminationClass::Sky | TerminationClass::Captured))
+        };
+        let moved_to = |nx: usize, ny: usize| {
+            settled(ray.class())
+                && settled(Some(here))
+                && ray.class() == Some(class(nx, ny))
+                && gpu[ny * w + nx].class() == ray.class()
+        };
         let edge_moved = (x > 0 && moved_to(x - 1, y))
             || (x + 1 < w && moved_to(x + 1, y))
             || (y > 0 && moved_to(x, y - 1))
@@ -489,14 +498,14 @@ fn gpu_image_agrees_with_the_oracle() {
     let (frame, rays) = render(r, &job, SessionOptions::default());
     let gpu_time = start.elapsed();
 
-    // Each pixel's own angle in the pinhole camera, as diff::acceptance
-    // measures it: δ / (1 + a² + b²)^(3/4) with δ = 2 tan(fov/2) / height.
+    // The smallest angle each pixel subtends in the pinhole camera, as
+    // diff::acceptance measures it: δ / (1 + a² + b²), δ = 2 tan(fov/2) / height.
     let delta = 2.0 * 30f64.to_radians().tan() / f64::from(height);
     let pixel_angle = |i: usize| {
         let (px, py) = ((i % width as usize) as f64, (i / width as usize) as f64);
         let a = (px + 0.5 - 0.5 * f64::from(width)) * delta;
         let b = (0.5 * f64::from(height) - py - 0.5) * delta;
-        delta / (1.0 + a * a + b * b).powf(0.75)
+        delta / (1.0 + a * a + b * b)
     };
     let critical = 3.0 * 1.0 * (1.0 + 0.05);
     let references: Vec<PixelRecord> = (0..height)
@@ -623,7 +632,7 @@ fn near_horizon_cameras_keep_the_light_cone() {
     }
 }
 
-// Value: protects=image and diagnostics readback at widths whose texture rows need 256-byte copy padding; fails_when=read_texture keeps, misplaces or miscounts row padding; why_new=every other GPU test uses a width (32, 64, 320) whose rows need no padding; seam=none; no_claim=textures over 64 MiB, read back in several strips
+// Value: protects=image and diagnostics readback at widths whose texture rows need 256-byte copy padding; fails_when=read_texture keeps, misplaces or miscounts row padding; why_new=every other GPU test uses a width (32, 64, 320) whose rows need no padding; seam=none; no_claim=textures larger than one 8 MiB strip (tall_images_read_back_across_strips, tall_images_read_back_each_strip_from_its_own_rows)
 /// Widths whose rows are not a multiple of 256 bytes (8 bytes an image
 /// texel, 16 a diagnostics texel) are copied with padded rows, which the
 /// readback strips: every diagnostics texel matches its pixel's final ray,
@@ -1124,13 +1133,7 @@ fn edits_while_the_cpu_is_behind_the_gpu() {
             }
             assert!(session.in_flight().is_some());
             session.publish(&edit, policy).expect("publish");
-            loop {
-                let p = session.step().expect("step");
-                readbacks.extend(p.batches);
-                if p.done {
-                    break;
-                }
-            }
+            session.finish(|b| readbacks.push(b)).expect("finish");
             let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
             assert_eq!(old.len(), 1, "{policy:?} budget {budget}");
             for (i, ray) in old[0].rays.iter().enumerate() {
@@ -1183,13 +1186,7 @@ fn readbacks_held_while_the_ray_ring_is_full_arrive_once_in_order() {
             readbacks.extend(session.step().expect("step").batches);
             session.publish(edit, policy).expect("publish");
         }
-        loop {
-            let p = session.step().expect("step");
-            readbacks.extend(p.batches);
-            if p.done {
-                break;
-            }
-        }
+        session.finish(|b| readbacks.push(b)).expect("finish");
         let order: Vec<_> = readbacks.iter().map(|b| (b.generation, b.offset)).collect();
         assert_eq!(
             order,
@@ -1252,13 +1249,7 @@ fn a_cancel_pass_keeps_every_ray_that_already_ended() {
         }
         readbacks.extend(session.step().expect("step").batches);
         session.publish(&edit, EditPolicy::Cancel).expect("publish");
-        loop {
-            let p = session.step().expect("step");
-            readbacks.extend(p.batches);
-            if p.done {
-                break;
-            }
-        }
+        session.finish(|b| readbacks.push(b)).expect("finish");
         let old = readbacks
             .iter()
             .find(|b| b.generation == 0)
@@ -1270,4 +1261,52 @@ fn a_cancel_pass_keeps_every_ray_that_already_ended() {
             }
         }
     }
+}
+
+// Value: protects=a cancel pass ends every active ray, including one that holds a rejected step (STATUS_REJECTED above the class byte), so no ray of a cancelled batch reads back ACTIVE; fails_when=cancel compares the whole status word with ACTIVE instead of its class byte (that mutation passed every other test); why_new=cycle-3 state-machines review; seam=none; no_claim=which rays hold a rejected step when the edit lands
+#[test]
+fn a_cancel_pass_cancels_rays_that_hold_a_rejected_step() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 44));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 45));
+    let mut flagged = 0;
+    for steps in 12..=24 {
+        let options = SessionOptions {
+            read_back_rays: true,
+            rhs_budget: 1,
+            rounds_per_submit: 1,
+            ..Default::default()
+        };
+        let mut session = r.session(&job, options).expect("session");
+        let mut readbacks = Vec::new();
+        while session.in_flight().is_none() {
+            readbacks.extend(session.step().expect("step").batches);
+        }
+        for _ in 0..steps {
+            readbacks.extend(session.step().expect("step").batches);
+        }
+        if session.in_flight().is_none() {
+            continue;
+        }
+        session.publish(&edit, EditPolicy::Cancel).expect("publish");
+        session.finish(|b| readbacks.push(b)).expect("finish");
+        let old = readbacks
+            .iter()
+            .find(|b| b.generation == 0)
+            .expect("cancelled batch");
+        for (i, ray) in old.rays.iter().enumerate() {
+            assert_ne!(
+                ray.class(),
+                Some(TerminationClass::Active),
+                "steps {steps} ray {i}"
+            );
+            if ray.status & 0x100 != 0 && ray.class() == Some(TerminationClass::Cancelled) {
+                flagged += 1;
+            }
+        }
+    }
+    assert!(
+        flagged > 0,
+        "no ray held a rejected step when the edit landed"
+    );
 }

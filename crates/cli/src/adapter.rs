@@ -100,9 +100,17 @@ pub fn detect<G: GpuColumn>(
 /// [`Renderer::new`], with a panic inside wgpu treated as an unavailable
 /// device (and its message suppressed: the status line says it all).
 pub fn open_without_panicking() -> Result<Renderer, RenderError> {
+    catching_panics(Renderer::new)
+}
+
+/// `open`, with a panic turned into a device error and its message
+/// suppressed; the previous panic hook is restored afterwards.
+fn catching_panics<G>(
+    open: impl FnOnce() -> Result<G, RenderError> + panic::UnwindSafe,
+) -> Result<G, RenderError> {
     let previous_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(Renderer::new);
+    let result = panic::catch_unwind(open);
     panic::set_hook(previous_hook);
     result.unwrap_or_else(|_| {
         Err(RenderError::Device(
@@ -142,6 +150,22 @@ mod tests {
         );
         let found = detect(false, false, false, || Ok(FakeGpu::default()));
         assert_eq!(found.message(), "adapter: Test GPU (Metal, IntegratedGpu)");
+    }
+
+    // Value: protects=detection never fails: a panic while opening the device (a wgpu or driver bug) is an unavailable GPU and the render goes on with the oracle; fails_when=catch_unwind is dropped or the hook is not restored; why_new=cycle-3 state-machines review (the open-panics cell had no test); seam=catching_panics (open_without_panicking passes Renderer::new); no_claim=which panics wgpu raises
+    #[test]
+    fn a_panic_opening_the_device_is_an_unavailable_gpu() {
+        let status = detect(false, false, false, || {
+            catching_panics::<FakeGpu>(|| panic!("driver"))
+        });
+        assert_eq!(
+            status.message(),
+            "GPU unavailable (GPU device: wgpu panicked opening the device), oracle only"
+        );
+        assert!(
+            matches!(catching_panics(|| Ok(7)), Ok(7)),
+            "no panic, no error"
+        );
     }
 
     // Value: protects=a software adapter (llvmpipe, lavapipe, WARP) does not trace the GPU column on the CPU before the oracle starts unless the user opts in; fails_when=the device-type test or the opt-in is dropped; why_new=D4 A of the ship review; seam=GpuColumn::adapter; no_claim=which adapter wgpu picks when a hardware one exists too

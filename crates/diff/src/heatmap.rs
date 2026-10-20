@@ -4,7 +4,8 @@
 //! Sky pixels are coloured by log₁₀ of the displacement on a viridis-like
 //! ramp from [`FLOOR_PX`] (and below) to [`CEILING_PX`]; displacements at or
 //! above the acceptance line are red. Class flips are magenta, pixels both
-//! columns end in the same non-SKY class black. Outcomes measured but not
+//! columns end in the same settled non-SKY class (CAPTURED) black, rays that
+//! fail in both columns orange. Outcomes measured but not
 //! judged (displacements inside the critical mask, flips where the oracle's
 //! class edge moved by less than a pixel) keep their colour, dimmed halfway
 //! to grey.
@@ -20,6 +21,7 @@ pub const CEILING_PX: f64 = 1.0;
 pub const NOT_JUDGED: [u8; 3] = [128, 128, 128];
 pub const CLASS_FLIP: [u8; 3] = [255, 0, 255];
 pub const AGREE: [u8; 3] = [0, 0, 0];
+pub const FAILED: [u8; 3] = [255, 140, 0];
 pub const OVER_LINE: [u8; 3] = [230, 40, 40];
 
 /// Anchors of the ramp (viridis at 0, ¼, ½, ¾, 1).
@@ -50,6 +52,7 @@ pub fn colour(outcome: PixelOutcome) -> [u8; 3] {
     let base = match outcome.kind {
         Outcome::ClassFlip => CLASS_FLIP,
         Outcome::Agree => AGREE,
+        Outcome::Failed => FAILED,
         Outcome::Sky(px) if px >= ACCEPTANCE_LINE_PX => OVER_LINE,
         Outcome::Sky(px) => ramp(position(px)),
     };
@@ -81,7 +84,7 @@ fn hex([r, g, b]: [u8; 3]) -> String {
 pub fn legend_svg() -> String {
     let (width, bar_x, bar_w, bar_y, bar_h) = (640.0, 20.0, 420.0, 30.0, 18.0);
     let mut s = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="96" viewBox="0 0 {width} 96" font-family="sans-serif" font-size="12">
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="112" viewBox="0 0 {width} 112" font-family="sans-serif" font-size="12">
 <rect width="100%" height="100%" fill="white"/>
 <text x="{bar_x}" y="20">GPU − oracle sky-direction displacement (pixels)</text>
 <defs><linearGradient id="ramp">"#
@@ -127,6 +130,7 @@ pub fn legend_svg() -> String {
         ("not judged: dimmed", dim(ramp(0.5))),
         ("class flip", CLASS_FLIP),
         ("same non-sky class", AGREE),
+        ("failed in both", FAILED),
     ]
     .iter()
     .enumerate()
@@ -181,6 +185,7 @@ mod tests {
         assert_eq!(at(Outcome::ClassFlip, false, true, false), CLASS_FLIP);
         assert_eq!(at(Outcome::ClassFlip, false, true, true), dim(CLASS_FLIP));
         assert_eq!(at(Outcome::Agree, true, true, false), AGREE);
+        assert_eq!(at(Outcome::Failed, true, true, false), FAILED);
         assert_eq!(dim(AGREE), [64, 64, 64]);
     }
 }

@@ -32,8 +32,10 @@ fn read(path: &str) -> String {
 fn scenes() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = std::fs::read_dir(repo().join(SCENES))
         .expect("the scenes directory")
-        .map(|entry| {
-            let path = entry.expect("a directory entry").path();
+        .map(|entry| entry.expect("a directory entry").path())
+        // Only scene files: not a Finder .DS_Store or an editor's swap file.
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .map(|path| {
             let name = path
                 .file_stem()
                 .expect("a file name")

@@ -649,12 +649,24 @@ fn scene_block(s: &SceneResult) -> String {
         "| Sky displacement: max / 99th percentile / median | {} |\n",
         cell(disp(j), disp(k))
     );
+    // An empty region has no differences to report, not zero ones.
     let rels = |t: &acceptance::Stats| {
-        format!(
-            "{} / {}",
-            sci(t.travel_time_max_rel),
-            sci(t.frequency_ratio_max_rel)
-        )
+        if t.sky == 0 {
+            "no sky pixels".to_owned()
+        } else {
+            format!(
+                "{} / {}",
+                sci(t.travel_time_max_rel),
+                sci(t.frequency_ratio_max_rel)
+            )
+        }
+    };
+    let colours = |t: &acceptance::Stats| {
+        if t.pixels == 0 {
+            "no pixels".to_owned()
+        } else {
+            t.colour_differences.to_string()
+        }
     };
     b += &format!(
         "| Travel time / frequency ratio: largest relative difference | {} |\n",
@@ -662,15 +674,16 @@ fn scene_block(s: &SceneResult) -> String {
     );
     b += &format!(
         "| Pixels whose colour differs | {} |\n",
-        cell(
-            j.colour_differences.to_string(),
-            k.colour_differences.to_string()
-        )
+        cell(colours(j), colours(k))
     );
     b += "\n| Whole image | |\n|---|---|\n";
     b += &format!(
         "| Class flips: judged / where the oracle's class edge moved by less than a pixel ({} edge pixels) | {} / {} |\n",
         c.flips.boundary_pixels, c.flips.judged, c.flips.edge_moved
+    );
+    b += &format!(
+        "| Rays that failed in both columns (a failure class, never an agreement) | {} |\n",
+        c.failed
     );
     b += &format!(
         "| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | {} / {} |\n",

@@ -8,16 +8,19 @@
 //! ```
 //!
 //! With a GPU adapter (and without `--oracle-only`), `render` first renders
-//! the GPU column, the f32 renderer, and writes it next to the PNG as
-//! `<stem>.gpu.png` and `<stem>.gpu.probes.json`; a missing or failing GPU
-//! is reported and the oracle renders alone.
+//! the GPU column, the f32 renderer, and writes it after the oracle outputs
+//! as `<stem>.gpu.png` and `<stem>.gpu.probes.json`; a missing or failing GPU
+//! is reported, the oracle renders alone, and a GPU column an earlier run
+//! left beside the PNG is removed. Up to 64 Mpx; software adapters only with
+//! `WARP_SIM_SOFTWARE_GPU=1`.
 //!
 //! Exit codes: 0 success; 1 runtime or I/O failure; 2 invalid scene (every
 //! issue on stderr with its path); 64 usage error.
 //!
 //! Environment: `WARP_SIM_NO_ADAPTER=1` behaves as if there were no GPU
-//! adapter; `WARP_SIM_TEST_ABORT_AFTER_TILES=N` exits 1 after N tiles were
-//! checkpointed (simulates a kill, for the resume tests).
+//! adapter; `WARP_SIM_SOFTWARE_GPU=1` renders the GPU column on a software
+//! adapter too; `WARP_SIM_TEST_ABORT_AFTER_TILES=N` exits 1 after N tiles
+//! were checkpointed (simulates a kill, for the resume tests).
 
 mod adapter;
 mod checkpoint;

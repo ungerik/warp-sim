@@ -114,6 +114,18 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Guard the GPU column's files against a concurrent render
+
+**What:** Take the output lock of `<stem>.gpu.png` (or check the file's identity again) before replacing or removing a GPU-column file, and skip the GPU column with a warning when another render holds it.
+
+**Why:** A second render running at the same time whose own PNG is named `<stem>.gpu.png` could have its file replaced or deleted between the CLI's check (`existing()`) and its write or removal (cycle-3 security review at /ship of the GPU renderer, deferred by the user, Q1 A). It needs two simultaneous renders with colliding names.
+
+**Context:** `crates/cli/src/render_cmd.rs` `existing`, `write_gpu_column`, `remove_stale_gpu_column`; `crates/cli/src/files.rs` `lock_output`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
 ## Renderer
 
 ### Active-ray compaction between dispatches
@@ -122,7 +134,7 @@
 
 **Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 5 ms and 3840×2160 in about 100 ms on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
+**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 4 ms and 3840×2160 in about 85 ms on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
 
 **Effort:** M
 **Priority:** P3
@@ -177,5 +189,31 @@
 **Effort:** S
 **Priority:** P3
 **Depends on:** The milestone-2 compiler.
+
+## Validation evidence
+
+### Check the evidence page's numbers against data.json in CI
+
+**What:** Move the generated-block formatters of `crates/diff/tests/validation_page.rs` into the `diff` library, so `validation_files.rs` rebuilds every generated block of docs/validation.md from docs/validation/data.json and compares them byte for byte.
+
+**Why:** CI checks that the page's provenance, fingerprint rows and scene revisions match data.json, but not the measured numbers in the tables; a hand edit or a merge that mixes two generations passes (cycle-3 red team at /ship of the GPU renderer, deferred by the user, Q3 A).
+
+**Context:** `crates/diff/tests/validation_page.rs` (`scene_block`, the referee, metric-probe and performance blocks), `crates/diff/tests/validation_files.rs` `page_and_data_come_from_one_run`.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Share the scene-to-render mapping between the CLI and the evidence page
+
+**What:** Move the mapping from a scene file to the oracle `Job` and the GPU `GpuJob` (today `crates/cli/src/job.rs` `inputs`/`gpu_job`, copied as `oracle_job`/`gpu_job` in `crates/diff/tests/validation_page.rs`) into a library crate both use.
+
+**Why:** The page says every scene file renders on its own with `warp-sim render`; the copy keeps that true only by hand, and `crates/cli` is not in the evidence fingerprint, so a change to the CLI's mapping would break the claim with CI green (cycle-3 red team, user chose this over fingerprinting the CLI, Q4 B).
+
+**Context:** `crates/cli/src/job.rs`, `crates/diff/tests/validation_page.rs`, `crates/diff/src/stamp.rs` `FINGERPRINT_PATHS` (the shared crate joins it).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
 
 ## Completed

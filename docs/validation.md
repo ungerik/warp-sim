@@ -108,9 +108,11 @@ The same camera, now with a black hole of mass M at the origin.
   explain why each ring is exponentially thinner than the last).
 
 The heatmap is brightest next to the shadow: there the rays pass closest to
-the photon sphere, where a small error grows fastest. The dimmed ring around
-the shadow is the critical mask (next section): sky rays that came within
-3.15 M of the hole, whose displacement is measured but not judged. Captured
+the photon sphere, where a small error grows fastest. The critical mask
+(next section), sky rays that came within 3.15 M of the hole and whose
+displacement is measured but not judged, is an annulus only about a tenth of
+a pixel wide at this resolution: it catches a few dozen dimmed pixels on the
+shadow's rim, and the bright band next to the shadow is judged. Captured
 rays come that close too, but their class is still judged, so the shadow
 itself stays black.
 
@@ -209,28 +211,35 @@ The comparison follows the milestone-1 acceptance definition
 [`crates/diff/src/acceptance.rs`](../crates/diff/src/acceptance.rs):
 
 - **Displacement.** For a pixel whose ray reaches the sky in both renderers,
-  the angle between the two exit directions, in units of the angle that
-  pixel itself subtends. A pinhole camera's pixels shrink towards the edges
-  of the frame: in a 60° frame a corner pixel spans about half the angle of
-  a centre one, so a shared unit such as the field of view divided by the
-  height would let a whole real pixel of error at a corner pass. The
-  provisional line is 0.5 pixel.
+  the angle between the two exit directions, in units of the smallest angle
+  that pixel itself subtends. A pinhole camera's pixels shrink towards the
+  edges of the frame, most along the line to the image centre: in a 60°
+  frame a corner pixel's smallest angle is about 0.42 of a centre one's, so
+  a shared unit such as the field of view divided by the height would let a
+  whole real pixel of error at a corner pass. In the pixel's smallest angle
+  no error of a whole real pixel, in any direction, stays under the line.
+  The provisional line is 0.5 pixel.
 - **Critical mask.** Pixels whose oracle ray came within 3M(1 + 0.05) of the
   hole have their displacement reported, not judged. Near the photon sphere
   a ray's error grows exponentially with every half orbit: linearising the
   orbit equation d²u/dφ² + u = 3Mu² around u = 1/(3M) gives δ'' = δ, so a
   deviation δ grows like e^φ, a factor e^π ≈ 23 per half orbit. No finite
   precision renders that region exactly, and the mask's size is reported
-  beside every result.
-- **Class flips.** Both renderers must end every ray in the same class (sky,
-  captured, and the failure classes), inside the mask too. A flip is excused
-  only when the GPU ends the ray in the class the oracle gives a neighbouring
-  pixel: then the class edge has moved by less than a pixel. A GPU ray that
-  ends in a failure class on the shadow's rim still fails. The mask excuses
-  no flips, because every captured ray also comes within 3M of the hole: it
-  would excuse the whole shadow, and a GPU shadow full of failed rays would
-  pass. (This amends D17; the review of this page's first version found the
-  gap.)
+  beside every result. A camera inside 3.15 M (the photon-sphere and
+  near-horizon scenes) puts every pixel in the mask: those scenes are judged
+  on class flips and failed rays only, and their displacements are reported.
+- **Class flips and failed rays.** Both renderers must end every ray in the
+  same class, inside the mask too, and that class must be a settled one (sky
+  or captured): a ray that ends in a failure class (out of steps, step size
+  underflow, null drift, invalid metric) fails the comparison even when both
+  renderers fail it alike. A flip is excused only when the class edge has
+  moved by less than a pixel: the GPU gives the pixel the settled class that
+  a neighbouring pixel has in both renderers. A GPU ray that fails on the
+  shadow's rim, or two pixels that swap classes across the edge, still fail.
+  The mask excuses no flips, because every captured ray also comes within 3M
+  of the hole: it would excuse the whole shadow, and a GPU shadow full of
+  failed rays would pass. (This amends D17; the reviews of this page found
+  the gaps.)
 
 The heatmap colours each pixel by its displacement:
 
