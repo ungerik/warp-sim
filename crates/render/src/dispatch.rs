@@ -781,7 +781,8 @@ impl<'r> Session<'r> {
         copy(&mut encoder, ring.buffer(slot));
         let submission = self.renderer.queue.submit([encoder.finish()]);
         ring.submitted(slot, 0, bytes, submission.clone());
-        self.renderer.wait(Some(submission))?;
+        self.renderer
+            .wait_until(Some(submission), || ring.is_settled(slot))?;
         let (_, data) = ring
             .collect()?
             .pop()

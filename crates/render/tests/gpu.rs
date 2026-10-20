@@ -18,8 +18,8 @@ use metric::{
 };
 use oracle::{Camera, Job, Settings};
 use render::{
-    BatchReadback, CameraRays, EditPolicy, Frame, GpuJob, GpuRay, GpuSettings, Renderer,
-    SessionOptions,
+    BatchReadback, CameraRays, EditPolicy, Frame, GpuJob, GpuRay, GpuSettings, RenderError,
+    Renderer, SessionOptions,
 };
 
 fn renderer() -> Option<&'static Renderer> {
@@ -463,6 +463,7 @@ fn gpu_image_agrees_with_the_oracle() {
     let critical = 3.0 * 1.0 * (1.0 + 0.05);
     let (mut masked, mut class_flips, mut colour_diffs, mut worst_px) = (0, 0, 0, 0.0_f64);
     let mut displacements = Vec::new();
+    let mut worst_radius = 0.0_f64;
     for py in 0..height {
         for px in 0..width {
             let i = (py * width + px) as usize;
@@ -476,6 +477,9 @@ fn gpu_image_agrees_with_the_oracle() {
                 class_flips += 1;
                 continue;
             }
+            let radius_error =
+                (f64::from(gpu.min_radius) - reference.min_radius).abs() / reference.min_radius;
+            worst_radius = worst_radius.max(radius_error);
             if reference.class == TerminationClass::Sky {
                 let d = gpu.direction();
                 let e = reference.exit_direction;
@@ -507,6 +511,13 @@ fn gpu_image_agrees_with_the_oracle() {
     assert!(
         (colour_diffs as f64) < 0.01 * outside as f64,
         "{colour_diffs} of {outside} colours differ"
+    );
+
+    // Value: protects=the GPU min_radius (written to <stem>.gpu.probes.json) against the oracle's, Hermite minimum included; fails_when=hermite_min or its sign test on the backward step is broken, leaving step-endpoint minima; why_new=no test compared any GPU min_radius; seam=none; no_claim=rays inside the critical region
+    eprintln!("min_radius worst relative error {worst_radius:.3e}");
+    assert!(
+        worst_radius < 2e-4,
+        "min_radius differs by {worst_radius:e} (relative) outside the critical region"
     );
 }
 
@@ -558,5 +569,160 @@ fn near_horizon_cameras_keep_the_light_cone() {
         let pixels = (width * height) as usize;
         eprintln!("camera at r = {radius} M: {flips} of {pixels} classes differ");
         assert!(flips * 200 <= pixels, "r = {radius}: {flips} class flips");
+    }
+}
+
+// Value: protects=image and diagnostics readback at widths whose texture rows need 256-byte copy padding; fails_when=read_texture keeps, misplaces or miscounts row padding; why_new=every other GPU test uses a width (32, 64, 320) whose rows need no padding; seam=none; no_claim=textures over 64 MiB, read back in several strips
+/// Widths whose rows are not a multiple of 256 bytes (8 bytes an image
+/// texel, 16 a diagnostics texel) are copied with padded rows, which the
+/// readback strips: every diagnostics texel matches its pixel's final ray,
+/// and every image texel is the oracle's colour for that ray (the exact flag
+/// colour, or the sky colour of its exit direction, which f32 against f64
+/// rounding may flip only on a grid line).
+#[test]
+fn odd_widths_read_back_without_row_padding() {
+    let Some(r) = renderer() else { return };
+    for (width, height) in [(37, 21), (1, 5)] {
+        let job = gpu_job(&oracle_job(width, height, 1.0, 10));
+        let (frame, rays) = render(r, &job, SessionOptions::default());
+        let pixels = (width * height) as usize;
+        assert_eq!(
+            (frame.rgba.len(), frame.diagnostics.len()),
+            (4 * pixels, pixels),
+            "{width}x{height}"
+        );
+        let mut sky_diffs = 0;
+        for (i, ray) in rays.iter().enumerate() {
+            assert_eq!(
+                frame.diagnostics[i],
+                [ray.status & 0xff, ray.steps, ray.rhs, job.revision_word()],
+                "{width}x{height} pixel {i}"
+            );
+            let class = ray.class().expect("a known class");
+            let rgba = &frame.rgba[4 * i..4 * i + 4];
+            if class == TerminationClass::Sky {
+                assert_eq!(rgba[3], 255, "{width}x{height} pixel {i}: alpha");
+                if rgba != oracle::sky::sky_color(&ray.direction()) {
+                    sky_diffs += 1;
+                }
+            } else {
+                assert_eq!(
+                    rgba,
+                    oracle::sky::class_color(class),
+                    "{width}x{height} pixel {i}: {class:?}"
+                );
+            }
+        }
+        assert!(
+            sky_diffs <= 1 + pixels / 100,
+            "{width}x{height}: {sky_diffs} sky colours differ"
+        );
+    }
+}
+
+// Value: protects=Session and publish refuse bad batch sizes, out-of-image probes, oversized images, invalid jobs, resized revisions; fails_when=a bound check is dropped, off by one (probe x == width aliases the next row) or runs after the schedule moved; why_new=no test reaches any Session::new or publish error path; seam=none; no_claim=device loss, out-of-memory or the probe_metric point limit
+/// Everything a session cannot render is refused with a limit or job error
+/// before any GPU work, and a refused revision publishes nothing: the batch
+/// in flight goes on, and the frame shows the first revision only.
+#[test]
+fn sessions_refuse_what_they_cannot_render() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 11));
+    let limit = |job: &GpuJob, options: SessionOptions| match r.session(job, options).err() {
+        Some(RenderError::Limit(message)) => message,
+        other => panic!("expected a limit error, got {other:?}"),
+    };
+    let with = |batch_size: Option<u32>, probes: &[(u32, u32)]| SessionOptions {
+        batch_size,
+        probes: probes.to_vec(),
+        ..Default::default()
+    };
+    let message = limit(&job, with(Some(0), &[]));
+    assert!(message.contains("batch size must be positive"), "{message}");
+    let message = limit(&job, with(Some(u32::MAX), &[]));
+    assert!(message.contains("exceeds the device's"), "{message}");
+    for probe in [(32, 0), (0, 18)] {
+        let message = limit(&job, with(None, &[(0, 0), probe]));
+        assert!(
+            message.contains(&format!(
+                "({}, {}) is outside the 32x18 image",
+                probe.0, probe.1
+            )),
+            "{message}"
+        );
+    }
+    assert!(
+        r.session(&job, with(None, &[(31, 17)])).is_ok(),
+        "the last pixel is a valid probe"
+    );
+    let mut wide = job.clone();
+    wide.camera.width = r.limits().max_texture_dimension_2d + 1;
+    let message = limit(&wide, SessionOptions::default());
+    assert!(message.contains("texture limit"), "{message}");
+    let mut invalid = job.clone();
+    invalid.settings.max_steps = 0;
+    match r.session(&invalid, SessionOptions::default()).err() {
+        Some(RenderError::Job(err)) => assert_eq!(err.field, "settings.max_steps"),
+        other => panic!("expected a job error, got {other:?}"),
+    }
+
+    let mut session = r.session(&job, with(Some(100), &[])).expect("session");
+    while session.in_flight().is_none() {
+        session.step().expect("step");
+    }
+    let in_flight = session.in_flight();
+    let resized = gpu_job(&oracle_job(16, 18, 1.0, 12));
+    match session.publish(&resized, EditPolicy::Cancel) {
+        Err(RenderError::Limit(message)) => {
+            assert!(message.contains("must keep the image size"), "{message}")
+        }
+        other => panic!("expected a limit error, got {other:?}"),
+    }
+    match session.publish(&invalid, EditPolicy::Cancel) {
+        Err(RenderError::Job(err)) => assert_eq!(err.field, "settings.max_steps"),
+        other => panic!("expected a job error, got {other:?}"),
+    }
+    assert_eq!(
+        (
+            session.generation(),
+            session.in_flight(),
+            session.pinned_revisions()
+        ),
+        (0, in_flight, 1),
+        "a refused revision publishes nothing"
+    );
+    let frame = session.finish(|_| {}).expect("frame");
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| { t[3] == job.revision_word() && t[0] != TerminationClass::Cancelled.code() })
+    );
+}
+
+// Value: protects=the per-ray accepted-step budget and the MAX_STEPS diagnostics and flag colour shared with the oracle palette; fails_when=the max_steps check is off by one or not packed, or WGSL class_color drifts from sky.rs; why_new=no GPU test ends a ray as anything but SKY, CAPTURED or CANCELLED; seam=none; no_claim=STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED or INVALID_METRIC endings
+/// A ray that has taken `max_steps` accepted steps ends MAX_STEPS. Three
+/// steps take no ray of the default scene to the sky or the horizon, so
+/// every ray, diagnostics texel and pixel says MAX_STEPS after exactly
+/// three steps, in the oracle's flag colour.
+#[test]
+fn max_steps_ends_every_ray_in_the_oracle_flag_colour() {
+    let Some(r) = renderer() else { return };
+    let mut job = gpu_job(&oracle_job(32, 18, 1.0, 13));
+    job.settings.max_steps = 3;
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    let max_steps = TerminationClass::MaxSteps;
+    for (i, ray) in rays.iter().enumerate() {
+        assert_eq!((ray.class(), ray.steps), (Some(max_steps), 3), "pixel {i}");
+        assert_eq!(
+            frame.diagnostics[i][..2],
+            [max_steps.code(), 3],
+            "pixel {i}"
+        );
+        assert_eq!(
+            frame.rgba[4 * i..4 * i + 4],
+            oracle::sky::class_color(max_steps),
+            "pixel {i}"
+        );
     }
 }

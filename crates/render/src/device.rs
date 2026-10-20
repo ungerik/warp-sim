@@ -280,6 +280,31 @@ impl Renderer {
         self.check()
     }
 
+    /// Blocks until `submission` has finished and `settled()` holds. A map
+    /// callback runs on whichever thread's poll collects it, after that poll
+    /// releases the device's locks, so when several threads poll one device
+    /// this thread's wait can return before the callback has run; poll until
+    /// it has. Bounded by a poll count rather than a clock (no `Instant` on
+    /// wasm32).
+    pub(crate) fn wait_until(
+        &self,
+        submission: Option<wgpu::SubmissionIndex>,
+        settled: impl Fn() -> bool,
+    ) -> Result<(), RenderError> {
+        const MAX_POLLS: u32 = 1_000_000;
+        self.wait(submission)?;
+        for _ in 0..MAX_POLLS {
+            if settled() {
+                return Ok(());
+            }
+            self.poll()?;
+            std::thread::yield_now();
+        }
+        Err(RenderError::Device(format!(
+            "a readback did not map after {MAX_POLLS} polls"
+        )))
+    }
+
     /// Runs map callbacks of finished work without blocking.
     pub(crate) fn poll(&self) -> Result<(), RenderError> {
         self.device

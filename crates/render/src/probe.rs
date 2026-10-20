@@ -2,6 +2,9 @@
 //! points so tests bound its drift from the f64 Rust metric (the GPU half of
 //! the cross-language check the naga interface test cannot make).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use metric::wgsl::SceneParams;
 
 use crate::layout::{ProbeIn, ProbeOut};
@@ -100,8 +103,18 @@ impl Renderer {
         }
         encoder.copy_buffer_to_buffer(&probe_out, 0, &staging, 0, out_bytes);
         let submission = self.queue.submit([encoder.finish()]);
-        staging.map_async(wgpu::MapMode::Read, .., |_| {});
-        self.wait(Some(submission))?;
+        // 0 pending, 1 mapped, 2 failed.
+        let mapped = Arc::new(AtomicU8::new(0));
+        let flag = mapped.clone();
+        staging.map_async(wgpu::MapMode::Read, .., move |result| {
+            flag.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
+        });
+        self.wait_until(Some(submission), || mapped.load(Ordering::Acquire) != 0)?;
+        if mapped.load(Ordering::Acquire) != 1 {
+            return Err(RenderError::Device(
+                "mapping the probe readback failed".into(),
+            ));
+        }
         let out: Vec<ProbeOut> = bytemuck::pod_collect_to_vec(
             &staging
                 .get_mapped_range(..)

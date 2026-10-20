@@ -123,6 +123,11 @@ impl StagingRing {
         Ok(out)
     }
 
+    /// Whether `slot`'s mapping has finished, successfully or not.
+    pub fn is_settled(&self, slot: usize) -> bool {
+        matches!(state(&self.slots[slot]), State::Mapped | State::Failed)
+    }
+
     /// Slots submitted and not yet collected.
     pub fn pending(&self) -> usize {
         self.slots

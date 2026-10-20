@@ -281,6 +281,28 @@ pub(crate) mod tests {
         assert_eq!(job.revision_word(), 0x0403_0201);
         assert_eq!(job.scene_params().revision[0], job.revision_word());
         assert_eq!(job.scene_params().ks_sign, -1.0);
+
+        // Value: protects=the camera tetrad, projection and length unit packed into RenderParams; fails_when=render_params drops or swaps a field (right/up, tan_half_fov/aspect, length_unit); why_new=CI checked only origin, size and tolerances, and the GPU tests run locally only; seam=none; no_claim=the f32 rounding of the tetrad
+        let c = &job.camera;
+        let f32x4 = |v: &[f64; 4]| v.map(|x| x as f32);
+        assert_eq!(
+            [p.u, p.forward, p.right, p.up],
+            [
+                f32x4(&c.u),
+                f32x4(&c.forward),
+                f32x4(&c.right),
+                f32x4(&c.up)
+            ]
+        );
+        assert_eq!(
+            (p.tan_half_fov, p.aspect),
+            (c.tan_half_fov as f32, c.aspect as f32)
+        );
+        let scaled = GpuJob {
+            length_unit: 2.5,
+            ..job.clone()
+        };
+        assert_eq!(scaled.render_params().length_unit, 2.5);
     }
 
     /// Every rejection names its field.
