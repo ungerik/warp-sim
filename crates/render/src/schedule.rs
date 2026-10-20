@@ -216,4 +216,33 @@ mod tests {
         s.publish(EditPolicy::Cancel);
         assert_eq!(drain(&mut s).len(), 4);
     }
+
+    // Value: protects=a Cancel edit after a Finish edit cancels the batch still running on the oldest generation and releases both older ones; fails_when=publish(Cancel) ignores a batch on a superseded generation or leaves a generation pinned; why_new=Cancel was only published with the latest generation in flight; seam=none; no_claim=the GPU cancel pass
+    #[test]
+    fn cancel_after_finish_cancels_the_superseded_batch() {
+        let mut s = Schedule::new(3);
+        let in_flight = s.start_next().unwrap();
+        s.publish(EditPolicy::Finish);
+        let (generation, cancelled) = s.publish(EditPolicy::Cancel);
+        assert_eq!((generation, cancelled), (2, Some(in_flight)));
+        assert_eq!(s.current(), None);
+        assert!(!s.is_pinned(0) && !s.is_pinned(1) && s.is_pinned(2));
+        assert!(drain(&mut s).iter().all(|a| a.generation == 2));
+    }
+
+    // Value: protects=a Finish edit while idle queues every batch on the new generation and releases the old one; fails_when=an idle publish keeps the old generation pinned or skips batches; why_new=Finish was only published with a batch in flight; seam=none; no_claim=the GPU work
+    #[test]
+    fn finish_publish_while_idle_requeues_every_batch() {
+        let mut s = Schedule::new(3);
+        drain(&mut s);
+        assert_eq!(s.complete_current(), None, "nothing in flight");
+        let (generation, cancelled) = s.publish(EditPolicy::Finish);
+        assert_eq!((generation, cancelled), (1, None));
+        assert!(!s.is_pinned(0) && s.is_pinned(1) && !s.is_done());
+        let order: Vec<_> = drain(&mut s)
+            .iter()
+            .map(|a| (a.batch, a.generation))
+            .collect();
+        assert_eq!(order, vec![(0, 1), (1, 1), (2, 1)]);
+    }
 }

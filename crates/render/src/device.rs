@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use metric::wgsl::{METRIC_WGSL, SceneParams};
 
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
+use crate::staging::StagingRing;
 use crate::{AdapterSummary, JobError, shader};
 
 /// Why a GPU render failed.
@@ -15,7 +16,8 @@ pub enum RenderError {
     #[error("no GPU adapter")]
     NoAdapter,
     /// Device creation failed, the device was lost, or wgpu reported an
-    /// error (validation, out of memory, shader compilation).
+    /// error (validation, out of memory, shader compilation, a failed
+    /// readback).
     #[error("GPU device: {0}")]
     Device(String),
     /// The job cannot be packed for the GPU.
@@ -48,9 +50,13 @@ pub struct Renderer {
     pub(crate) queue: wgpu::Queue,
     pub(crate) pipelines: Pipelines,
     adapter: AdapterSummary,
-    /// The first error wgpu reported outside an error scope, or the reason
-    /// the device was lost.
-    failure: Arc<Mutex<Option<String>>>,
+    /// Why the device was lost: every later call fails with it.
+    lost: Arc<Mutex<Option<String>>>,
+    /// The first error wgpu reported outside every error scope, reported
+    /// once by the next [`Renderer::check`]. This crate's own GPU work runs
+    /// in [`Renderer::scoped`], so its errors fail only the call (and the
+    /// session) that caused them.
+    stray: Arc<Mutex<Option<String>>>,
 }
 
 fn storage(binding: u32, read_only: bool, min_size: usize) -> wgpu::BindGroupLayoutEntry {
@@ -217,18 +223,19 @@ impl Renderer {
         }))
         .map_err(|err| RenderError::Device(err.to_string()))?;
 
-        let failure = Arc::new(Mutex::new(None::<String>));
-        let record = {
-            let failure = failure.clone();
+        let record = |slot: &Arc<Mutex<Option<String>>>| {
+            let slot = slot.clone();
             move |message: String| {
-                let mut slot = failure.lock().unwrap_or_else(|e| e.into_inner());
+                let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                 slot.get_or_insert(message);
             }
         };
-        let on_error = record.clone();
+        let (lost, stray) = Default::default();
+        let on_error = record(&stray);
         device.on_uncaptured_error(Arc::new(move |err: wgpu::Error| on_error(err.to_string())));
+        let on_lost = record(&lost);
         device.set_device_lost_callback(move |reason, message| {
-            record(format!("device lost ({reason:?}): {message}"))
+            on_lost(format!("device lost ({reason:?}): {message}"))
         });
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -243,7 +250,8 @@ impl Renderer {
             queue,
             pipelines,
             adapter: summary,
-            failure,
+            lost,
+            stray,
         })
     }
 
@@ -257,13 +265,74 @@ impl Renderer {
         self.device.limits()
     }
 
-    /// Fails with the first error wgpu reported since the device was
-    /// created (an uncaptured error or the device being lost).
+    /// Fails once the device is lost, and once with an error wgpu reported
+    /// outside every error scope since the previous check.
     pub fn check(&self) -> Result<(), RenderError> {
-        match &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
-            Some(message) => Err(RenderError::Device(message.clone())),
+        if let Some(message) = &*self.lost.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Err(RenderError::Device(message.clone()));
+        }
+        match self.stray.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(message) => Err(RenderError::Device(message)),
             None => Ok(()),
         }
+    }
+
+    /// Runs `work` in error scopes of its own: a validation, out-of-memory
+    /// or internal error it causes fails this call, and with it the session
+    /// it belongs to, without failing later sessions on the same renderer.
+    /// Scopes are per thread, so threads sharing the renderer never see each
+    /// other's errors.
+    pub(crate) fn scoped<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
+        let scopes = [
+            wgpu::ErrorFilter::Internal,
+            wgpu::ErrorFilter::OutOfMemory,
+            wgpu::ErrorFilter::Validation,
+        ]
+        .map(|filter| self.device.push_error_scope(filter));
+        let result = work();
+        let mut caught = None;
+        // Popped in reverse order of pushing.
+        for scope in scopes.into_iter().rev() {
+            if let Some(err) = pollster::block_on(scope.pop()) {
+                caught.get_or_insert(err);
+            }
+        }
+        match caught {
+            Some(err) => Err(RenderError::Device(err.to_string())),
+            None => result,
+        }
+    }
+
+    pub(crate) fn encoder(&self) -> wgpu::CommandEncoder {
+        self.device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("warp-sim"),
+            })
+    }
+
+    /// Encodes `copy` into a fresh staging buffer of `bytes`, submits it,
+    /// waits for the mapping and returns what `read` makes of the mapped
+    /// bytes (read in place, not copied out first).
+    pub(crate) fn read_via_staging<T>(
+        &self,
+        bytes: u64,
+        copy: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer),
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, RenderError> {
+        let mut ring = StagingRing::new(&self.device, 1, bytes, "warp-sim readback");
+        let slot = ring.acquire().expect("a fresh ring has a free slot");
+        let mut encoder = self.encoder();
+        copy(&mut encoder, ring.buffer(slot));
+        let submission = self.queue.submit([encoder.finish()]);
+        ring.submitted(slot, 0, bytes, submission.clone());
+        self.wait_until(Some(submission), || ring.is_settled(slot))?;
+        let mut read = Some(read);
+        let mut out = None;
+        ring.collect(|_, data| out = read.take().map(|read| read(data)))?;
+        out.ok_or_else(|| RenderError::Device("a readback did not map".into()))
     }
 
     /// Blocks until `submission` (or all work) has finished on the GPU.
@@ -311,5 +380,45 @@ impl Renderer {
             .poll(wgpu::PollType::Poll)
             .map_err(|err| RenderError::Device(err.to_string()))?;
         self.check()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A buffer wgpu rejects: MAP_READ only combines with COPY_DST.
+    fn invalid_buffer(r: &Renderer) {
+        let _ = r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("invalid"),
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+    }
+
+    // Value: protects=a GPU error fails the call that caused it and leaves the renderer usable, and an unscoped error fails one check instead of every later one; fails_when=errors go back to one sticky slot, or scoped work leaks its errors to the uncaptured handler; why_new=decision D5 B gives each session its own error scopes, and no public call can provoke a validation error on purpose; seam=Renderer::scoped; no_claim=device loss staying sticky (no portable way to lose a device in a test)
+    #[test]
+    fn errors_fail_only_their_own_call() {
+        if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        // Its own Renderer: the unscoped error below must not reach the
+        // shared one other tests use.
+        let r = Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
+        let scoped = r.scoped(|| {
+            invalid_buffer(&r);
+            Ok(())
+        });
+        assert!(matches!(scoped, Err(RenderError::Device(_))), "{scoped:?}");
+        r.check().expect("a scoped error stays in its scope");
+        assert_eq!(r.scoped(|| Ok(7)), Ok(7));
+
+        invalid_buffer(&r);
+        assert!(matches!(r.check(), Err(RenderError::Device(_))));
+        r.check().expect("an unscoped error is reported once");
+        let params = crate::job::tests::job().scene_params();
+        let probe = r.probe_metric(&params, &[([0.0, 10.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0])]);
+        assert!(probe.is_ok(), "{probe:?}");
     }
 }

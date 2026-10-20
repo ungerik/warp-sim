@@ -219,7 +219,7 @@ impl Job {
     /// starts its pixel rays from the same f64 frame, so the ladder's columns
     /// differ only by their integration.
     pub fn camera_tetrad(&self) -> CameraTetrad {
-        self.frame.tetrad()
+        self.frame.tetrad
     }
 
     /// The backward camera ray through normalised device coordinates

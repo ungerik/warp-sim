@@ -261,3 +261,39 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "STATUS_REJECTED"), STATUS_REJECTED);
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
 }
+
+// Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)
+#[test]
+fn shader_flag_colours_match_the_oracle_palette() {
+    let src = shader::INTEGRATOR_WGSL;
+    let body = &src[src.find("fn class_color").expect("class_color")..];
+    let classes = [
+        (TerminationClass::Captured, "CLASS_CAPTURED"),
+        (TerminationClass::Hull, "CLASS_HULL"),
+        (TerminationClass::MaxSteps, "CLASS_MAX_STEPS"),
+        (TerminationClass::StepUnderflow, "CLASS_STEP_UNDERFLOW"),
+        (
+            TerminationClass::NullDriftExceeded,
+            "CLASS_NULL_DRIFT_EXCEEDED",
+        ),
+        (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
+        (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
+    ];
+    for (class, name) in classes {
+        let case = format!("case {name}: {{ return vec3f(");
+        let at = body.find(&case).unwrap_or_else(|| panic!("{name}")) + case.len();
+        let end = at + body[at..].find(')').expect("closing parenthesis");
+        let rgb: Vec<u8> = body[at..end]
+            .split(',')
+            .map(|v| v.trim().parse::<f32>().expect("a number") as u8)
+            .collect();
+        assert_eq!(rgb, oracle::sky::class_color(class)[..3], "{name}");
+    }
+    // Everything else (ACTIVE, CANCELLED) takes the default colour.
+    let default = body.find("default: { return vec3f(").expect("default arm");
+    assert!(body[default..].starts_with("default: { return vec3f(0.0, 0.0, 96.0)"));
+    assert_eq!(
+        oracle::sky::class_color(TerminationClass::Cancelled),
+        [0, 0, 96, 255]
+    );
+}

@@ -116,6 +116,12 @@ impl TileSource for FakeSource {
 #[derive(Clone, Debug, Default)]
 pub struct FakeGpu {
     pub fail: Option<RenderError>,
+    /// Status word of every probe ray (a class code); SKY by default.
+    pub probe_status: Option<u32>,
+    /// Return one pixel too few.
+    pub short_frame: bool,
+    /// Report a CPU (software) adapter.
+    pub software: bool,
 }
 
 /// The colour [`FakeGpu`] gives pixel (px, py).
@@ -128,7 +134,12 @@ impl GpuColumn for FakeGpu {
         AdapterSummary {
             name: "Test GPU".into(),
             backend: "Metal".into(),
-            device_type: "IntegratedGpu".into(),
+            device_type: if self.software {
+                "Cpu"
+            } else {
+                "IntegratedGpu"
+            }
+            .into(),
         }
     }
 
@@ -142,6 +153,9 @@ impl GpuColumn for FakeGpu {
             for px in 0..width {
                 rgba.extend(gpu_colour(px, py));
             }
+        }
+        if self.short_frame {
+            rgba.truncate(rgba.len() - 4);
         }
         let sky = TerminationClass::Sky.code();
         let ray = GpuRay {
@@ -159,7 +173,13 @@ impl GpuColumn for FakeGpu {
             height,
             rgba,
             diagnostics: vec![[sky, 3, 20, job.revision_word()]; (width * height) as usize],
-            probes: vec![ray; probes.len()],
+            probes: vec![
+                GpuRay {
+                    status: self.probe_status.unwrap_or(sky),
+                    ..ray
+                };
+                probes.len()
+            ],
         })
     }
 }

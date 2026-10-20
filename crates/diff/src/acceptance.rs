@@ -13,14 +13,21 @@
 //!          ▼
 //!  AGREE (both CAPTURED, ...)
 //!
-//!  r₁ < 3M(1 + ε_crit) ?  yes ─► CRITICAL: measured and reported, not judged
-//!                                (photon-ring rays amplify any error)
-//!                         no  ─► judged: no class flip, displacement below the
-//!                                line (0.5 px, provisional)
+//!  displacement: r₁ < 3M(1 + ε_crit) ?  yes ─► CRITICAL: measured, not judged
+//!                                             (photon-ring rays amplify any error)
+//!                                      no  ─► judged: below the line (0.5 px,
+//!                                             provisional)
+//!  class flip:   a 4-neighbour ends in another oracle class ?
+//!                                      yes ─► BOUNDARY: the edge moved by less
+//!                                             than a pixel, reported, not judged
+//!                                      no  ─► judged: fails, critical or not
 //! ```
 //!
-//! A camera inside 3M(1 + ε_crit) makes every pixel critical: the judgement
-//! is then empty and the critical measurements are the only evidence.
+//! The critical mask excuses displacements only: every captured ray also
+//! passes inside 3M, so a mask on flips would excuse the whole shadow (the
+//! ship review's amendment of D17). A camera inside 3M(1 + ε_crit) makes
+//! every pixel critical: the displacement judgement is then empty and the
+//! critical measurements and the flips are the evidence.
 //!
 //! Class stability across frames (the third part of D17) needs a time
 //! sequence; stills have one frame.
@@ -40,8 +47,23 @@ pub const ACCEPTANCE_LINE_PX: f64 = 0.5;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelOutcome {
     pub kind: Outcome,
-    /// The oracle ray came within the critical radius: measured, not judged.
+    /// The oracle ray came within the critical radius: its displacement is
+    /// measured, not judged.
     pub critical: bool,
+    /// A 4-neighbour ends in another oracle class: a class flip here is
+    /// reported, not judged.
+    pub boundary: bool,
+}
+
+impl PixelOutcome {
+    /// Whether the acceptance judgement counts this pixel's outcome.
+    pub fn judged(&self) -> bool {
+        match self.kind {
+            Outcome::ClassFlip => !self.boundary,
+            Outcome::Sky(_) => !self.critical,
+            Outcome::Agree => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,7 +106,8 @@ pub struct Column<'a> {
     pub rgba: &'a [u8],
 }
 
-/// Statistics over one set of pixels (judged, or critical).
+/// Statistics over one region of pixels (outside the critical mask, or
+/// inside it).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Stats {
     pub pixels: usize,
@@ -102,15 +125,30 @@ pub struct Stats {
     pub colour_differences: usize,
 }
 
+/// Class flips against the oracle's class boundaries.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Flips {
+    /// Pixels with a 4-neighbour the oracle ends in another class.
+    pub boundary_pixels: usize,
+    /// Flips on those pixels: a class edge moved by less than a pixel,
+    /// reported, not judged.
+    pub at_boundary: usize,
+    /// Flips everywhere else, inside the critical mask too: the class
+    /// judgement.
+    pub judged: usize,
+}
+
 /// The summary of a comparison: the acceptance numbers and the context the
 /// error atlas reports beside them.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Comparison {
     pub pixels: usize,
-    /// Pixels outside the critical mask: the acceptance judgement.
+    /// Pixels outside the critical mask: the displacement judgement.
     pub judged: Stats,
-    /// Pixels inside the mask, for information.
+    /// Pixels inside the mask: displacements for information.
     pub critical: Stats,
+    /// Class flips: judged everywhere except on the oracle's class edges.
+    pub flips: Flips,
     /// The oracle's drift accumulated along a ray, the GPU's per step (it
     /// re-projects after every step): the largest over all pixels.
     pub oracle_max_null_drift: f64,
@@ -123,9 +161,10 @@ pub struct Comparison {
 
 impl Comparison {
     /// Whether the comparison meets the milestone-1 acceptance definition:
-    /// no class flip outside the mask, every displacement below the line.
+    /// no class flip off the oracle's class edges, every displacement outside
+    /// the mask below the line.
     pub fn accepted(&self) -> bool {
-        self.judged.class_flips == 0 && self.judged.displacement_max_px < ACCEPTANCE_LINE_PX
+        self.flips.judged == 0 && self.judged.displacement_max_px < ACCEPTANCE_LINE_PX
     }
 
     /// The critical fraction of the image.
@@ -164,12 +203,15 @@ fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     sin.atan2(cos)
 }
 
+/// |a − b| / |b| (|a| when b = 0); a non-finite result counts as infinite,
+/// so it fails every bound instead of vanishing from a maximum.
 fn relative(a: f64, b: f64) -> f64 {
-    if b == 0.0 {
+    let r = if b == 0.0 {
         a.abs()
     } else {
         ((a - b) / b).abs()
-    }
+    };
+    if r.is_nan() { f64::INFINITY } else { r }
 }
 
 /// The value below which a fraction `q` of the sorted `values` lies.
@@ -179,6 +221,22 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
     }
     let i = ((sorted.len() - 1) as f64 * q).round() as usize;
     sorted[i]
+}
+
+/// Per pixel, whether a 4-neighbour ends in another oracle class.
+fn class_boundaries(geometry: &Geometry, records: &[PixelRecord]) -> Vec<bool> {
+    let (w, h) = (geometry.width as usize, geometry.height as usize);
+    let class = |x: usize, y: usize| records[y * w + x].class;
+    (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let here = class(x, y);
+            (x > 0 && class(x - 1, y) != here)
+                || (x + 1 < w && class(x + 1, y) != here)
+                || (y > 0 && class(x, y - 1) != here)
+                || (y + 1 < h && class(x, y + 1) != here)
+        })
+        .collect()
 }
 
 /// Compares the GPU column with the oracle. Both columns must cover the
@@ -195,18 +253,12 @@ pub fn compare(
     assert_eq!(gpu.rgba.len(), 4 * pixels, "GPU colours");
     let pixel_angle = geometry.pixel_angle();
     let critical_radius = geometry.critical_radius();
+    let boundary = class_boundaries(geometry, oracle.records);
     let mut outcomes = Vec::with_capacity(pixels);
     let (mut judged, mut critical) = (Tally::default(), Tally::default());
     let mut c = Comparison {
         pixels,
-        judged: Stats::default(),
-        critical: Stats::default(),
-        oracle_max_null_drift: 0.0,
-        gpu_max_null_drift: 0.0,
-        oracle_mean_steps: 0.0,
-        gpu_mean_steps: 0.0,
-        oracle_mean_rhs: 0.0,
-        gpu_mean_rhs: 0.0,
+        ..Default::default()
     };
     for (i, (o, g)) in oracle.records.iter().zip(gpu.records).enumerate() {
         c.oracle_max_null_drift = c.oracle_max_null_drift.max(o.max_null_drift);
@@ -225,11 +277,20 @@ pub fn compare(
         if oracle.rgba[4 * i..4 * i + 4] != gpu.rgba[4 * i..4 * i + 4] {
             t.stats.colour_differences += 1;
         }
+        c.flips.boundary_pixels += usize::from(boundary[i]);
         let kind = if o.class != g.class {
             t.stats.class_flips += 1;
+            if boundary[i] {
+                c.flips.at_boundary += 1;
+            } else {
+                c.flips.judged += 1;
+            }
             Outcome::ClassFlip
         } else if o.class == TerminationClass::Sky {
             let px = angle_between(&o.exit_direction, &g.exit_direction) / pixel_angle;
+            // A NaN (of either sign) would sort below every displacement and
+            // drop out of the maximum: count it as infinitely displaced.
+            let px = if px.is_nan() { f64::INFINITY } else { px };
             t.displacements.push(px);
             t.stats.sky += 1;
             t.stats.travel_time_max_rel = t
@@ -247,6 +308,7 @@ pub fn compare(
         outcomes.push(PixelOutcome {
             kind,
             critical: is_critical,
+            boundary: boundary[i],
         });
     }
     let n = pixels.max(1) as f64;
@@ -283,6 +345,9 @@ mod tests {
     /// change; why_new=first implementation; seam=none; no_claim=real renders.
     #[test]
     fn mask_flips_and_displacement_follow_d17() {
+        // Row 0: sky, critical sky, sky, captured; rows 1-3 sky. The
+        // captured pixel's neighbours (2 and 7) and itself are on a class
+        // edge.
         // 4×4 image, 90° vertical field of view: 22.5° per pixel.
         let g = Geometry {
             width: 4,
@@ -324,17 +389,34 @@ mod tests {
         );
         let at = |i: usize| outcomes[i];
         assert!(matches!(at(0).kind, Outcome::Sky(px) if (px - 0.25).abs() < 1e-12));
-        assert!(!at(0).critical);
-        // Inside 3.15 M: measured (here a flip), not judged.
-        assert_eq!((at(1).kind, at(1).critical), (Outcome::ClassFlip, true));
-        assert_eq!((at(2).kind, at(2).critical), (Outcome::ClassFlip, false));
+        assert!(!at(0).critical && at(0).judged());
+        // Inside 3.15 M and away from a class edge: the flip is judged.
+        assert_eq!(
+            (at(1).kind, at(1).critical, at(1).boundary),
+            (Outcome::ClassFlip, true, false)
+        );
+        assert!(at(1).judged());
+        // Next to the captured pixel: the edge moved, reported only.
+        assert_eq!(
+            (at(2).kind, at(2).critical, at(2).boundary),
+            (Outcome::ClassFlip, false, true)
+        );
+        assert!(!at(2).judged());
         assert_eq!((at(3).kind, at(3).critical), (Outcome::Agree, true));
         assert_eq!((c.judged.pixels, c.critical.pixels), (14, 2));
         assert_eq!((c.judged.class_flips, c.critical.class_flips), (1, 1));
+        assert_eq!(
+            c.flips,
+            Flips {
+                boundary_pixels: 3,
+                at_boundary: 1,
+                judged: 1
+            }
+        );
         assert_eq!(c.judged.sky, 13);
         assert_eq!(c.judged.colour_differences, 1);
         assert!((c.judged.displacement_max_px - 0.25).abs() < 1e-12);
-        assert!(!c.accepted(), "a class flip fails acceptance");
+        assert!(!c.accepted(), "a class flip off a class edge fails");
     }
 
     /// The GPU direction of a SKY record turned by `px` pixels of `g`.
@@ -365,7 +447,7 @@ mod tests {
         )
     }
 
-    // Value: protects=D17's split: only pixels outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; fails_when=accepted() counts critical flips or displacements, the mask ignores the mass, or `<` becomes `<=`; why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only); seam=none; no_claim=real renders
+    // Value: protects=D17's split: only displacements outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; fails_when=accepted() counts critical displacements or edge flips, the mask ignores the mass, or `<` becomes `<=`; why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only); seam=none; no_claim=real renders
     #[test]
     fn critical_pixels_are_measured_not_judged() {
         let g = Geometry {
@@ -381,8 +463,9 @@ mod tests {
         let oracle = [far.clone(), near.clone(), near.clone(), stopped.clone()];
         let gpu = [
             turned(&far, &g, 0.4),
-            record(TerminationClass::Captured, [0.0; 3], 1.9),
             turned(&near, &g, 5.0),
+            // Next to the MAX_STEPS pixel: on a class edge.
+            record(TerminationClass::Captured, [0.0; 3], 1.9),
             stopped,
         ];
         let (c, outcomes) = compare_records(&g, &oracle, &gpu);
@@ -402,7 +485,7 @@ mod tests {
         assert_eq!(c.critical_fraction(), 0.5);
         assert!(
             c.accepted(),
-            "a flip and 5 px inside the mask are not judged"
+            "5 px inside the mask and a flip on a class edge are not judged"
         );
 
         // The line itself is outside the acceptance.
@@ -417,12 +500,62 @@ mod tests {
         assert!(at_line(ACCEPTANCE_LINE_PX - 1e-12).accepted());
 
         // Flat space has no photon sphere, so nothing is masked and the
-        // flip is judged.
+        // 5 px displacement is judged.
         let flat = Geometry { mass: 0.0, ..g };
         let (c, outcomes) = compare_records(&flat, &oracle, &gpu);
         assert!(outcomes.iter().all(|o| !o.critical));
         assert_eq!((c.judged.pixels, c.judged.class_flips), (4, 1));
         assert!(!c.accepted());
+    }
+
+    // Value: protects=the ship review's amendment of D17: a class flip fails acceptance anywhere, inside the critical mask too, unless a 4-neighbour ends in another oracle class; fails_when=flips inside the mask go back to being excused (the whole shadow would be: every captured ray passes inside 3M), or the edge test looks at the GPU's classes or misses a neighbour; why_new=D2 B of the ship review; seam=none; no_claim=real renders
+    #[test]
+    fn flips_inside_the_shadow_fail_unless_on_its_edge() {
+        // A strip across the shadow's edge: captured, captured, captured,
+        // sky, sky. Pixels 2 and 3 are on the edge.
+        let g = Geometry {
+            width: 5,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 1.0,
+        };
+        let captured = record(TerminationClass::Captured, [0.0; 3], 1.9);
+        let sky = record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0);
+        let oracle = [
+            captured.clone(),
+            captured.clone(),
+            captured.clone(),
+            sky.clone(),
+            sky.clone(),
+        ];
+        let boundary = |o: &[PixelOutcome]| o.iter().map(|o| o.boundary).collect::<Vec<_>>();
+
+        // The edge moved by a pixel: reported, accepted.
+        let mut gpu = oracle.clone();
+        gpu[2] = sky.clone();
+        let (c, outcomes) = compare_records(&g, &oracle, &gpu);
+        assert_eq!(boundary(&outcomes), [false, false, true, true, false]);
+        assert_eq!((c.flips.at_boundary, c.flips.judged), (1, 0));
+        assert!(c.accepted(), "{:?}", c.flips);
+
+        // A shadow pixel off the edge ending in a failure class: judged,
+        // although every captured pixel is inside the critical mask.
+        let mut gpu = oracle.clone();
+        gpu[0] = record(TerminationClass::NullDriftExceeded, [0.0; 3], 1.9);
+        let (c, outcomes) = compare_records(&g, &oracle, &gpu);
+        assert!(outcomes[0].critical && outcomes[0].judged());
+        assert_eq!((c.flips.boundary_pixels, c.flips.judged), (2, 1));
+        assert!(!c.accepted());
+
+        // The same strip as a column: the edge test looks up and down too.
+        let tall = Geometry {
+            width: 1,
+            height: 5,
+            ..g
+        };
+        let (c, outcomes) = compare_records(&tall, &oracle, &gpu);
+        assert_eq!(boundary(&outcomes), [false, false, true, true, false]);
+        assert_eq!(c.flips.judged, 1);
     }
 
     // Value: protects=the numbers the evidence page prints per region: median and 99th-percentile displacement, largest relative travel-time and frequency-ratio difference, mean steps and right-hand-side evaluations, largest null drift per column; fails_when=a quantile index, a relative difference, a mean's divisor or a column is wrong, or critical pixels leak into the judged numbers; why_new=the existing test checks only pixel counts, flips and the largest displacement, and validation_page prints these numbers without checking them; seam=none; no_claim=the formatting on the page
@@ -491,5 +624,47 @@ mod tests {
         let e = 1e-9;
         let b = [(1.0f64 - e * e).sqrt(), e, 0.0];
         assert!((angle_between(&a, &b) - 1e-9).abs() < 1e-18);
+    }
+
+    // Value: protects=a non-finite exit direction or observable fails acceptance whatever the sign of its NaN; fails_when=NaN displacements or relative differences drop out of the maxima (total_cmp sorts a negative NaN first); why_new=no test fed non-finite records; seam=none; no_claim=how a NaN reaches a record
+    #[test]
+    fn a_nan_displacement_fails_acceptance_whatever_its_sign() {
+        let g = Geometry {
+            width: 2,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 0.0,
+        };
+        let ok = record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0);
+        for nan in [f64::NAN, -f64::NAN] {
+            let bad = PixelRecord {
+                exit_direction: [nan, 0.0, 0.0],
+                travel_time: nan,
+                ..ok.clone()
+            };
+            let records_o = [ok.clone(), ok.clone()];
+            let records_g = [ok.clone(), bad];
+            let rgba = [0u8; 8];
+            let (c, outcomes) = compare(
+                &g,
+                Column {
+                    records: &records_o,
+                    rgba: &rgba,
+                },
+                Column {
+                    records: &records_g,
+                    rgba: &rgba,
+                },
+            );
+            assert!(
+                !c.accepted(),
+                "NaN negative = {}: {:?}",
+                nan.is_sign_negative(),
+                c.judged
+            );
+            assert_eq!(c.judged.displacement_max_px, f64::INFINITY);
+            assert_eq!(c.judged.travel_time_max_rel, f64::INFINITY);
+            assert_eq!(outcomes[1].kind, Outcome::Sky(f64::INFINITY));
+        }
     }
 }

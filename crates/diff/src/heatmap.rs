@@ -4,8 +4,9 @@
 //! Sky pixels are coloured by log₁₀ of the displacement on a viridis-like
 //! ramp from [`FLOOR_PX`] (and below) to [`CEILING_PX`]; displacements at or
 //! above the acceptance line are red. Class flips are magenta, pixels both
-//! columns end in the same non-SKY class black. Critical pixels (measured,
-//! not judged) keep their colour, dimmed halfway to grey.
+//! columns end in the same non-SKY class black. Outcomes measured but not
+//! judged (displacements inside the critical mask, flips on an oracle class
+//! edge) keep their colour, dimmed halfway to grey.
 
 use crate::acceptance::{ACCEPTANCE_LINE_PX, Outcome, PixelOutcome};
 
@@ -14,8 +15,8 @@ pub const FLOOR_PX: f64 = 1e-4;
 /// The ramp's last colour, reached at one pixel.
 pub const CEILING_PX: f64 = 1.0;
 
-/// The grey critical pixels are dimmed towards.
-pub const CRITICAL: [u8; 3] = [128, 128, 128];
+/// The grey outcomes not judged are dimmed towards.
+pub const NOT_JUDGED: [u8; 3] = [128, 128, 128];
 pub const CLASS_FLIP: [u8; 3] = [255, 0, 255];
 pub const AGREE: [u8; 3] = [0, 0, 0];
 pub const OVER_LINE: [u8; 3] = [230, 40, 40];
@@ -51,12 +52,12 @@ pub fn colour(outcome: PixelOutcome) -> [u8; 3] {
         Outcome::Sky(px) if px >= ACCEPTANCE_LINE_PX => OVER_LINE,
         Outcome::Sky(px) => ramp(position(px)),
     };
-    if outcome.critical { dim(base) } else { base }
+    if outcome.judged() { base } else { dim(base) }
 }
 
-/// Halfway from `c` to [`CRITICAL`] grey.
+/// Halfway from `c` to [`NOT_JUDGED`] grey.
 pub fn dim(c: [u8; 3]) -> [u8; 3] {
-    std::array::from_fn(|i| ((u16::from(c[i]) + u16::from(CRITICAL[i])) / 2) as u8)
+    std::array::from_fn(|i| ((u16::from(c[i]) + u16::from(NOT_JUDGED[i])) / 2) as u8)
 }
 
 /// The heatmap as row-major 8-bit RGBA.
@@ -114,7 +115,7 @@ pub fn legend_svg() -> String {
     }
     let x = bar_x + bar_w * position(ACCEPTANCE_LINE_PX);
     s += &format!(
-        r#"<line x1="{x}" y1="{y0}" x2="{x}" y2="{y1}" stroke="{red}" stroke-width="2"/><text x="{x}" y="{yt}" text-anchor="middle" fill="{red}">0.5 (line)</text>
+        r#"<line x1="{x}" y1="{y0}" x2="{x}" y2="{y1}" stroke="{red}" stroke-width="2"/><text x="{x}" y="{yt}" text-anchor="middle" fill="{red}">{ACCEPTANCE_LINE_PX} (line)</text>
 "#,
         y0 = bar_y - 4.0,
         y1 = bar_y + bar_h + 4.0,
@@ -122,9 +123,9 @@ pub fn legend_svg() -> String {
         red = hex(OVER_LINE)
     );
     for (i, (label, colour)) in [
-        ("critical: dimmed", dim(ramp(0.5))),
+        ("not judged: dimmed", dim(ramp(0.5))),
         ("class flip", CLASS_FLIP),
-        ("both captured", AGREE),
+        ("same non-sky class", AGREE),
     ]
     .iter()
     .enumerate()
@@ -150,18 +151,32 @@ mod tests {
         let judged = |kind| PixelOutcome {
             kind,
             critical: false,
+            boundary: false,
         };
         assert_eq!(colour(judged(Outcome::Sky(1e-6))), ramp(0.0));
         assert_eq!(ramp(0.0), [68, 1, 84]);
         assert_eq!(ramp(1.0), [253, 231, 37]);
         assert!((position(1e-2) - 0.5).abs() < 1e-12);
         assert_eq!(colour(judged(Outcome::Sky(0.5))), OVER_LINE);
-        let critical = PixelOutcome {
-            kind: Outcome::Agree,
-            critical: true,
-        };
-        assert_eq!(colour(critical), [64, 64, 64]);
         let svg = legend_svg();
         assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
+    }
+
+    // Value: protects=the heatmap dims exactly what the acceptance does not judge: critical displacements and flips on a class edge, not critical flips or agreeing shadow pixels; fails_when=dimming follows the critical flag alone again; why_new=D2 B of the ship review split the judgement by outcome; seam=PixelOutcome::judged; no_claim=the legend's layout
+    #[test]
+    fn only_outcomes_not_judged_are_dimmed() {
+        let at = |kind, critical, boundary| {
+            colour(PixelOutcome {
+                kind,
+                critical,
+                boundary,
+            })
+        };
+        assert_eq!(at(Outcome::Sky(1e-6), true, false), dim(ramp(0.0)));
+        assert_eq!(at(Outcome::Sky(1e-6), false, true), ramp(0.0));
+        assert_eq!(at(Outcome::ClassFlip, true, false), CLASS_FLIP);
+        assert_eq!(at(Outcome::ClassFlip, false, true), dim(CLASS_FLIP));
+        assert_eq!(at(Outcome::Agree, true, true), AGREE);
+        assert_eq!(dim(AGREE), [64, 64, 64]);
     }
 }

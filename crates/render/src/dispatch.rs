@@ -24,11 +24,14 @@
 //!                              next batch
 //!   publish(R') ──► params[R'], every batch queued again on R';
 //!                   batch in flight finishes on R (Finish) or is CANCELLED (Cancel)
-//!   device lost / uncaptured error ──► RenderError::Device on the next step
+//!   validation / out-of-memory error ──► RenderError::Device from the call that
+//!                                        caused it (error scopes per call)
+//!   device lost ──► RenderError::Device from every later call
 //! ```
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use crate::device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT};
 use crate::layout::{BatchParams, GpuRay};
@@ -64,6 +67,12 @@ pub struct SessionOptions {
     pub rounds_per_submit: u32,
     /// Read every finished batch's rays back ([`Progress::batches`]).
     pub read_back_rays: bool,
+    /// Keep the diagnostics texture (16 bytes per pixel) and read it back
+    /// in [`Frame::diagnostics`]. Without it the shader writes into a 1×1
+    /// stand-in and the frame's diagnostics are empty: a still that needs
+    /// only colours and probes saves a quarter of a gigabyte per 4K frame
+    /// on the GPU and in host memory.
+    pub read_diagnostics: bool,
     /// Pixels (x, y) whose final rays [`Session::read_probes`] returns, in
     /// this order; duplicates allowed.
     pub probes: Vec<(u32, u32)>,
@@ -76,6 +85,7 @@ impl Default for SessionOptions {
             rhs_budget: DEFAULT_RHS_BUDGET,
             rounds_per_submit: 4,
             read_back_rays: false,
+            read_diagnostics: true,
             probes: Vec::new(),
         }
     }
@@ -111,7 +121,8 @@ pub struct Frame {
     /// Row-major 8-bit sRGB RGBA, `width·height·4` bytes.
     pub rgba: Vec<u8>,
     /// Row-major diagnostics texels: (class, steps, right-hand-side
-    /// evaluations, revision word).
+    /// evaluations, revision word); empty without
+    /// [`SessionOptions::read_diagnostics`].
     pub diagnostics: Vec<[u32; 4]>,
     /// The rays of [`SessionOptions::probes`], in that order.
     pub probes: Vec<GpuRay>,
@@ -170,23 +181,19 @@ fn workgroups(count: u32) -> u32 {
     count.div_ceil(WORKGROUP_SIZE)
 }
 
-/// The f32 value of an IEEE 754 half (f16) bit pattern.
-pub fn f16_to_f32(bits: u16) -> f32 {
-    let sign = u32::from(bits >> 15) << 31;
-    let exponent = u32::from((bits >> 10) & 0x1f);
-    let mantissa = u32::from(bits & 0x3ff);
-    let magnitude = match (exponent, mantissa) {
-        (0, 0) => 0,
-        // Subnormal: mantissa · 2^−24.
-        (0, m) => {
-            // Subnormal: m · 2^−24.
-            let v = m as f32 * 2f32.powi(-24);
-            return if sign != 0 { -v } else { v };
+/// The 8-bit value of every f16 bit pattern of the image texture (which
+/// holds 8-bit sRGB values / 255): one table lookup per channel.
+fn byte_of_half() -> &'static [u8; 1 << 16] {
+    static TABLE: OnceLock<Box<[u8; 1 << 16]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = Box::new([0u8; 1 << 16]);
+        for (bits, byte) in table.iter_mut().enumerate() {
+            let v = half::f16::from_bits(bits as u16).to_f32();
+            // NaN saturates to 0.
+            *byte = (v * 255.0).round().clamp(0.0, 255.0) as u8;
         }
-        (0x1f, m) => 0x7f80_0000 | (m << 13),
-        (e, m) => ((e + 127 - 15) << 23) | (m << 13),
-    };
-    f32::from_bits(sign | magnitude)
+        table
+    })
 }
 
 impl Renderer {
@@ -197,7 +204,7 @@ impl Renderer {
         job: &GpuJob,
         options: SessionOptions,
     ) -> Result<Session<'_>, RenderError> {
-        let session = Session::new(self, job, options)?;
+        let session = self.scoped(|| Session::new(self, job, options))?;
         Ok(session)
     }
 
@@ -266,7 +273,7 @@ impl<'r> Session<'r> {
             probe_pixels.push(u32::MAX);
         }
 
-        let texture = |label, format| {
+        let texture = |label, format, (width, height)| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -293,8 +300,15 @@ impl<'r> Session<'r> {
             })
         };
         use wgpu::BufferUsages as U;
-        let image = texture("warp-sim image", IMAGE_FORMAT);
-        let diagnostics = texture("warp-sim diagnostics", DIAGNOSTICS_FORMAT);
+        let image = texture("warp-sim image", IMAGE_FORMAT, (width, height));
+        // Writes outside a 1×1 stand-in are dropped (or clamped onto its one
+        // texel); nothing reads it.
+        let diagnostics_size = if options.read_diagnostics {
+            (width, height)
+        } else {
+            (1, 1)
+        };
+        let diagnostics = texture("warp-sim diagnostics", DIAGNOSTICS_FORMAT, diagnostics_size);
         let rays = buffer(
             "warp-sim rays",
             u64::from(batch_size) * ray_bytes,
@@ -395,16 +409,6 @@ impl<'r> Session<'r> {
         Ok(session)
     }
 
-    /// Image width and height in pixels.
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// Rays per batch.
-    pub fn batch_size(&self) -> u32 {
-        self.batches.first().map_or(0, |b| b.end - b.start)
-    }
-
     /// The image texture (8-bit sRGB values / 255 in rgba16float); pixels not
     /// finished yet are zero.
     pub fn image(&self) -> &wgpu::Texture {
@@ -485,6 +489,15 @@ impl<'r> Session<'r> {
     /// is traced again on it; the batch in flight finishes on its own
     /// revision or is cancelled, per `policy`.
     pub fn publish(&mut self, job: &GpuJob, policy: EditPolicy) -> Result<Generation, RenderError> {
+        let renderer = self.renderer;
+        renderer.scoped(|| self.publish_scoped(job, policy))
+    }
+
+    fn publish_scoped(
+        &mut self,
+        job: &GpuJob,
+        policy: EditPolicy,
+    ) -> Result<Generation, RenderError> {
         job.validate()?;
         if (job.camera.width, job.camera.height) != (self.width, self.height) {
             return Err(RenderError::Limit(format!(
@@ -500,18 +513,14 @@ impl<'r> Session<'r> {
                 .take()
                 .expect("the cancelled batch was in flight");
             debug_assert_eq!(flight.assignment, assignment);
-            let mut encoder = self.encoder();
-            {
-                let mut compute = encoder.begin_compute_pass(&Default::default());
-                compute.set_pipeline(&self.renderer.pipelines.cancel);
-                compute.set_bind_group(0, &self.frame_group, &[]);
-                compute.set_bind_group(1, &self.pinned(assignment.generation).group, &[]);
-                compute.dispatch_workgroups(
-                    workgroups(flight.range.end - flight.range.start),
-                    1,
-                    1,
-                );
-            }
+            let mut encoder = self.renderer.encoder();
+            self.pass(
+                &mut encoder,
+                &self.renderer.pipelines.cancel,
+                assignment.generation,
+                flight.range.end - flight.range.start,
+                1,
+            );
             self.renderer.queue.submit([encoder.finish()]);
             self.end_batch(flight)?;
         }
@@ -520,18 +529,34 @@ impl<'r> Session<'r> {
         Ok(generation)
     }
 
-    fn encoder(&self) -> wgpu::CommandEncoder {
-        self.renderer
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("warp-sim"),
-            })
+    /// Encodes one compute pass of `pipeline` on revision `generation`:
+    /// `rounds` dispatches over `invocations` threads.
+    fn pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        generation: Generation,
+        invocations: u32,
+        rounds: u32,
+    ) {
+        let mut compute = encoder.begin_compute_pass(&Default::default());
+        compute.set_pipeline(pipeline);
+        compute.set_bind_group(0, &self.frame_group, &[]);
+        compute.set_bind_group(1, &self.pinned(generation).group, &[]);
+        for _ in 0..rounds {
+            compute.dispatch_workgroups(workgroups(invocations), 1, 1);
+        }
     }
 
     /// Does one unit of work without waiting for the GPU unless a staging
     /// ring is full: starts a batch, submits advance rounds, or finishes a
     /// batch whose rays have all terminated.
     pub fn step(&mut self) -> Result<Progress, RenderError> {
+        let renderer = self.renderer;
+        renderer.scoped(|| self.step_scoped())
+    }
+
+    fn step_scoped(&mut self) -> Result<Progress, RenderError> {
         self.renderer.poll()?;
         let mut progress = Progress::default();
         self.collect(&mut progress)?;
@@ -549,7 +574,8 @@ impl<'r> Session<'r> {
             }
             Some(_) => {
                 if self.counters.pending() >= COUNTER_SLOTS {
-                    self.renderer.wait(self.counters.oldest_pending())?;
+                    let oldest = self.counters.oldest_pending().map(|(_, s)| s);
+                    self.renderer.wait(oldest)?;
                     self.collect(&mut progress)?;
                 } else {
                     self.submit_rounds();
@@ -577,15 +603,15 @@ impl<'r> Session<'r> {
         self.renderer
             .queue
             .write_buffer(&self.batch_params, 0, bytemuck::bytes_of(&params));
-        let mut encoder = self.encoder();
+        let mut encoder = self.renderer.encoder();
         encoder.clear_buffer(&self.finished, 0, None);
-        {
-            let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&self.renderer.pipelines.init);
-            compute.set_bind_group(0, &self.frame_group, &[]);
-            compute.set_bind_group(1, &self.pinned(assignment.generation).group, &[]);
-            compute.dispatch_workgroups(workgroups(count), 1, 1);
-        }
+        self.pass(
+            &mut encoder,
+            &self.renderer.pipelines.init,
+            assignment.generation,
+            count,
+            1,
+        );
         self.renderer.queue.submit([encoder.finish()]);
         self.in_flight = Some(InFlight {
             assignment,
@@ -600,20 +626,14 @@ impl<'r> Session<'r> {
         let Some(slot) = self.counters.acquire() else {
             return;
         };
-        let mut encoder = self.encoder();
-        {
-            let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&self.renderer.pipelines.advance);
-            compute.set_bind_group(0, &self.frame_group, &[]);
-            compute.set_bind_group(1, &self.pinned(flight.assignment.generation).group, &[]);
-            for _ in 0..self.options.rounds_per_submit.max(1) {
-                compute.dispatch_workgroups(
-                    workgroups(flight.range.end - flight.range.start),
-                    1,
-                    1,
-                );
-            }
-        }
+        let mut encoder = self.renderer.encoder();
+        self.pass(
+            &mut encoder,
+            &self.renderer.pipelines.advance,
+            flight.assignment.generation,
+            flight.range.end - flight.range.start,
+            self.options.rounds_per_submit.max(1),
+        );
         encoder.copy_buffer_to_buffer(&self.finished, 0, self.counters.buffer(slot), 0, 4);
         let submission = self.renderer.queue.submit([encoder.finish()]);
         self.counters.submitted(slot, flight.serial, 4, submission);
@@ -632,7 +652,7 @@ impl<'r> Session<'r> {
                     slot = Some(s);
                     break;
                 }
-                let oldest = ring.oldest_pending();
+                let oldest = ring.oldest_pending().map(|(_, s)| s);
                 self.renderer.wait(oldest)?;
                 let mut progress = Progress::default();
                 self.collect(&mut progress)?;
@@ -641,16 +661,18 @@ impl<'r> Session<'r> {
                 self.held.extend(progress.batches);
             }
         }
-        let mut encoder = self.encoder();
+        let mut encoder = self.renderer.encoder();
         if let (Some(ring), Some(s)) = (&self.ray_ring, slot) {
             encoder.copy_buffer_to_buffer(&self.rays, 0, ring.buffer(s), 0, bytes);
         }
         if self.probe_count > 0 {
-            let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&self.renderer.pipelines.gather);
-            compute.set_bind_group(0, &self.frame_group, &[]);
-            compute.set_bind_group(1, &self.pinned(flight.assignment.generation).group, &[]);
-            compute.dispatch_workgroups(workgroups(self.probe_count), 1, 1);
+            self.pass(
+                &mut encoder,
+                &self.renderer.pipelines.gather,
+                flight.assignment.generation,
+                self.probe_count,
+                1,
+            );
         }
         let submission = self.renderer.queue.submit([encoder.finish()]);
         if let (Some(ring), Some(s)) = (self.ray_ring.as_mut(), slot) {
@@ -671,23 +693,24 @@ impl<'r> Session<'r> {
     /// Takes every mapped counter and ray readback.
     fn collect(&mut self, progress: &mut Progress) -> Result<(), RenderError> {
         progress.batches.append(&mut self.held);
-        for (serial, bytes) in self.counters.collect()? {
-            if let Some(flight) = &mut self.in_flight
+        let in_flight = &mut self.in_flight;
+        self.counters.collect(|serial, bytes| {
+            if let Some(flight) = in_flight
                 && flight.serial == serial
             {
                 let count = u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
                 flight.finished = flight.finished.max(count);
             }
-        }
+        })?;
         if let Some(ring) = &mut self.ray_ring {
-            for (serial, bytes) in ring.collect()? {
-                let position = self
-                    .readbacks
+            let readbacks = &mut self.readbacks;
+            ring.collect(|serial, bytes| {
+                let position = readbacks
                     .iter()
                     .position(|r| r.0 == serial)
                     .expect("every ray readback is recorded");
                 let (_, offset, generation, revision, count) =
-                    self.readbacks.remove(position).expect("found above");
+                    readbacks.remove(position).expect("found above");
                 let rays: Vec<GpuRay> =
                     bytemuck::pod_collect_to_vec(&bytes[..count as usize * size_of::<GpuRay>()]);
                 progress.batches.push(BatchReadback {
@@ -696,7 +719,7 @@ impl<'r> Session<'r> {
                     revision,
                     rays,
                 });
-            }
+            })?;
         }
         Ok(())
     }
@@ -714,7 +737,7 @@ impl<'r> Session<'r> {
             if self.schedule.is_done() && self.in_flight.is_none() {
                 // Only readbacks are left: wait for them instead of spinning.
                 let oldest = self.ray_ring.as_ref().and_then(|r| r.oldest_pending());
-                self.renderer.wait(oldest)?;
+                self.renderer.wait(oldest.map(|(_, s)| s))?;
             }
         }
         self.read_frame()
@@ -723,27 +746,34 @@ impl<'r> Session<'r> {
     /// Reads the image, the diagnostics and the probe rays back, waiting for
     /// all submitted work.
     pub fn read_frame(&self) -> Result<Frame, RenderError> {
-        let image = self.read_texture(&self.image, 8)?;
-        let rgba = image
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|half| {
-                let v = f16_to_f32(u16::from_le_bytes(*half));
-                (v * 255.0).round().clamp(0.0, 255.0) as u8
-            })
-            .collect();
-        let diagnostics = self.read_texture(&self.diagnostics, 16)?;
-        let diagnostics = bytemuck::pod_collect_to_vec::<u8, u32>(&diagnostics)
-            .as_chunks::<4>()
-            .0
-            .to_vec();
+        self.renderer.scoped(|| self.read_frame_scoped())
+    }
+
+    fn read_frame_scoped(&self) -> Result<Frame, RenderError> {
+        let width = self.width as usize;
+        let pixels = width * self.height as usize;
+        let mut rgba = vec![0u8; 4 * pixels];
+        let byte_of_half = byte_of_half();
+        self.read_texture(&self.image, 8, |y, texels| {
+            let row = &mut rgba[4 * width * y as usize..][..4 * width];
+            for (byte, half) in row.iter_mut().zip(texels.as_chunks::<2>().0) {
+                *byte = byte_of_half[usize::from(u16::from_le_bytes(*half))];
+            }
+        })?;
+        let mut diagnostics = Vec::new();
+        if self.options.read_diagnostics {
+            diagnostics = vec![[0u32; 4]; pixels];
+            self.read_texture(&self.diagnostics, 16, |y, texels| {
+                let row = &mut diagnostics[width * y as usize..][..width];
+                bytemuck::cast_slice_mut::<[u32; 4], u8>(row).copy_from_slice(texels);
+            })?;
+        }
         Ok(Frame {
             width: self.width,
             height: self.height,
             rgba,
             diagnostics,
-            probes: self.read_probes()?,
+            probes: self.read_probes_scoped()?,
         })
     }
 
@@ -752,71 +782,65 @@ impl<'r> Session<'r> {
     /// CLI and the diff harness read once at the end; a live view takes rays
     /// from [`Progress::batches`] instead.
     pub fn read_probes(&self) -> Result<Vec<GpuRay>, RenderError> {
+        self.renderer.scoped(|| self.read_probes_scoped())
+    }
+
+    fn read_probes_scoped(&self) -> Result<Vec<GpuRay>, RenderError> {
         if self.probe_count == 0 {
             return Ok(Vec::new());
         }
         let bytes = u64::from(self.probe_count) * size_of::<GpuRay>() as u64;
-        Ok(bytemuck::pod_collect_to_vec(
-            &self.read_buffer(&self.probe_rays, bytes)?,
-        ))
+        self.renderer.read_via_staging(
+            bytes,
+            |encoder, staging| {
+                encoder.copy_buffer_to_buffer(&self.probe_rays, 0, staging, 0, bytes)
+            },
+            bytemuck::pod_collect_to_vec,
+        )
     }
 
-    /// Copies `bytes` of `source` into a staging buffer and waits for them.
-    fn read_buffer(&self, source: &wgpu::Buffer, bytes: u64) -> Result<Vec<u8>, RenderError> {
-        self.read_via_staging(bytes, |encoder, staging| {
-            encoder.copy_buffer_to_buffer(source, 0, staging, 0, bytes)
-        })
-    }
-
-    /// Encodes a copy into a fresh staging buffer of `bytes`, submits it and
-    /// waits for the mapped bytes.
-    fn read_via_staging(
-        &self,
-        bytes: u64,
-        copy: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer),
-    ) -> Result<Vec<u8>, RenderError> {
-        let mut ring = StagingRing::new(&self.renderer.device, 1, bytes, "warp-sim readback");
-        let slot = ring.acquire().expect("a fresh ring has a free slot");
-        let mut encoder = self.encoder();
-        copy(&mut encoder, ring.buffer(slot));
-        let submission = self.renderer.queue.submit([encoder.finish()]);
-        ring.submitted(slot, 0, bytes, submission.clone());
-        self.renderer
-            .wait_until(Some(submission), || ring.is_settled(slot))?;
-        let (_, data) = ring
-            .collect()?
-            .pop()
-            .ok_or_else(|| RenderError::Device("a readback did not map".into()))?;
-        Ok(data)
-    }
-
-    /// Copies a texture back row strip by row strip (each staging buffer at
-    /// most 64 MiB), returning tightly packed rows.
+    /// Copies a texture back in strips of rows, each staging buffer at most
+    /// 64 MiB and two of them in turn (the GPU copies one strip while the CPU
+    /// reads the other), and hands every row's texels, unpadded, to
+    /// `row(y, texels)` straight from the mapping.
     fn read_texture(
         &self,
         texture: &wgpu::Texture,
         texel_bytes: u32,
-    ) -> Result<Vec<u8>, RenderError> {
+        mut row: impl FnMut(u32, &[u8]),
+    ) -> Result<(), RenderError> {
         const STRIP_BYTES: u32 = 64 << 20;
         let unpadded = self.width * texel_bytes;
-        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = unpadded.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let rows_per_strip = (STRIP_BYTES / padded).clamp(1, self.height);
-        let mut out = Vec::with_capacity(unpadded as usize * self.height as usize);
-        let mut y = 0;
-        while y < self.height {
-            let rows = rows_per_strip.min(self.height - y);
-            let bytes = u64::from(padded) * u64::from(rows);
-            let data = self.read_via_staging(bytes, |encoder, staging| {
+        let strips = self.height.div_ceil(rows_per_strip);
+        let mut ring = StagingRing::new(
+            &self.renderer.device,
+            strips.min(2) as usize,
+            u64::from(padded) * u64::from(rows_per_strip),
+            "warp-sim texture readback",
+        );
+        // The first row not copied yet.
+        let mut next = 0;
+        loop {
+            while next < self.height
+                && let Some(slot) = ring.acquire()
+            {
+                let rows = rows_per_strip.min(self.height - next);
+                let mut encoder = self.renderer.encoder();
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
                         texture,
                         mip_level: 0,
-                        origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: next,
+                            z: 0,
+                        },
                         aspect: wgpu::TextureAspect::All,
                     },
                     wgpu::TexelCopyBufferInfo {
-                        buffer: staging,
+                        buffer: ring.buffer(slot),
                         layout: wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some(padded),
@@ -828,14 +852,25 @@ impl<'r> Session<'r> {
                         height: rows,
                         depth_or_array_layers: 1,
                     },
-                )
-            })?;
-            for row in data.chunks_exact(padded as usize) {
-                out.extend_from_slice(&row[..unpadded as usize]);
+                );
+                let submission = self.renderer.queue.submit([encoder.finish()]);
+                let bytes = u64::from(padded) * u64::from(rows);
+                ring.submitted(slot, u64::from(next), bytes, submission);
+                next += rows;
             }
-            y += rows;
+            if ring.pending() == 0 {
+                return Ok(());
+            }
+            if let Some((slot, submission)) = ring.oldest_pending() {
+                self.renderer
+                    .wait_until(Some(submission), || ring.is_settled(slot))?;
+            }
+            ring.collect(|first, data| {
+                for (y, texels) in (first as u32..).zip(data.chunks_exact(padded as usize)) {
+                    row(y, &texels[..unpadded as usize]);
+                }
+            })?;
         }
-        Ok(out)
     }
 }
 
@@ -846,37 +881,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn f16_decodes_the_byte_values_exactly() {
-        // Every v/255 written by the shader round-trips to v.
-        for v in 0..=255u32 {
-            let x = v as f32 / 255.0;
-            let bits = f32_to_f16_round(x);
-            let back = (f16_to_f32(bits) * 255.0).round() as u32;
-            assert_eq!(back, v);
+    fn the_half_table_decodes_the_byte_values_exactly() {
+        let table = byte_of_half();
+        // Every v/255 the shader stores (rounded to the nearest f16) reads
+        // back as v.
+        for v in 0..=255u8 {
+            let bits = half::f16::from_f32(f32::from(v) / 255.0).to_bits();
+            assert_eq!(table[usize::from(bits)], v);
         }
-        assert_eq!(f16_to_f32(0x3c00), 1.0);
-        assert_eq!(f16_to_f32(0xc000), -2.0);
-        assert_eq!(f16_to_f32(0x0000), 0.0);
-        assert_eq!(f16_to_f32(0x0001), 2f32.powi(-24));
-        assert!(f16_to_f32(0x7c00).is_infinite());
-        assert!(f16_to_f32(0x7e00).is_nan());
-    }
-
-    /// Round-to-nearest f32 → f16 for normal values in [0, 1], as the GPU
-    /// stores them.
-    fn f32_to_f16_round(x: f32) -> u16 {
-        if x == 0.0 {
-            return 0;
-        }
-        let bits = x.to_bits();
-        let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
-        let mantissa = bits & 0x7f_ffff;
-        let mut half = ((exponent as u32) << 10) | (mantissa >> 13);
-        let rest = mantissa & 0x1fff;
-        if rest > 0x1000 || (rest == 0x1000 && half & 1 == 1) {
-            half += 1;
-        }
-        half as u16
+        // Out-of-range values saturate; NaN reads as 0.
+        assert_eq!(table[usize::from(half::f16::from_f32(-2.0).to_bits())], 0);
+        assert_eq!(table[usize::from(half::f16::INFINITY.to_bits())], 255);
+        assert_eq!(table[usize::from(half::f16::NAN.to_bits())], 0);
     }
 
     #[test]

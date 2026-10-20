@@ -2,9 +2,6 @@
 //! points so tests bound its drift from the f64 Rust metric (the GPU half of
 //! the cross-language check the naga interface test cannot make).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use metric::wgsl::SceneParams;
 
 use crate::layout::{ProbeIn, ProbeOut};
@@ -29,6 +26,14 @@ impl Renderer {
     /// Evaluates `metric_at`, `geodesic_accel` and the three flags of the
     /// WGSL metric module under `params` at every (x, k) in `points`.
     pub fn probe_metric(
+        &self,
+        params: &SceneParams,
+        points: &[([f32; 4], [f32; 4])],
+    ) -> Result<Vec<MetricSample>, RenderError> {
+        self.scoped(|| self.probe_metric_scoped(params, points))
+    }
+
+    fn probe_metric_scoped(
         &self,
         params: &SceneParams,
         points: &[([f32; 4], [f32; 4])],
@@ -61,7 +66,6 @@ impl Renderer {
             U::STORAGE | U::COPY_DST,
         );
         let probe_out = buffer("probe out", out_bytes, U::STORAGE | U::COPY_SRC);
-        let staging = buffer("probe staging", out_bytes, U::MAP_READ | U::COPY_DST);
         let scene = buffer(
             "probe scene",
             size_of::<SceneParams>() as u64,
@@ -93,34 +97,24 @@ impl Renderer {
                 resource: scene.as_entire_binding(),
             }],
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&self.pipelines.probe);
-            compute.set_bind_group(0, &io, &[]);
-            compute.set_bind_group(1, &scene_group, &[]);
-            compute.dispatch_workgroups((points.len() as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
-        }
-        encoder.copy_buffer_to_buffer(&probe_out, 0, &staging, 0, out_bytes);
-        let submission = self.queue.submit([encoder.finish()]);
-        // 0 pending, 1 mapped, 2 failed.
-        let mapped = Arc::new(AtomicU8::new(0));
-        let flag = mapped.clone();
-        staging.map_async(wgpu::MapMode::Read, .., move |result| {
-            flag.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
-        });
-        self.wait_until(Some(submission), || mapped.load(Ordering::Acquire) != 0)?;
-        if mapped.load(Ordering::Acquire) != 1 {
-            return Err(RenderError::Device(
-                "mapping the probe readback failed".into(),
-            ));
-        }
-        let out: Vec<ProbeOut> = bytemuck::pod_collect_to_vec(
-            &staging
-                .get_mapped_range(..)
-                .map_err(|err| RenderError::Device(format!("probe readback: {err}")))?,
-        );
-        staging.unmap();
+        let out: Vec<ProbeOut> = self.read_via_staging(
+            out_bytes,
+            |encoder, staging| {
+                {
+                    let mut compute = encoder.begin_compute_pass(&Default::default());
+                    compute.set_pipeline(&self.pipelines.probe);
+                    compute.set_bind_group(0, &io, &[]);
+                    compute.set_bind_group(1, &scene_group, &[]);
+                    compute.dispatch_workgroups(
+                        (points.len() as u32).div_ceil(WORKGROUP_SIZE),
+                        1,
+                        1,
+                    );
+                }
+                encoder.copy_buffer_to_buffer(&probe_out, 0, staging, 0, out_bytes);
+            },
+            bytemuck::pod_collect_to_vec,
+        )?;
         Ok(out
             .into_iter()
             .map(|o| MetricSample {

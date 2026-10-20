@@ -29,7 +29,7 @@ mod staging;
 pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer};
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, Progress, Session, SessionOptions,
-    TRIAL_COST, f16_to_f32,
+    TRIAL_COST,
 };
 pub use job::{CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE};
 pub use layout::GpuRay;
@@ -45,4 +45,12 @@ pub struct AdapterSummary {
     pub backend: String,
     /// Device type (integrated, discrete, CPU, ...).
     pub device_type: String,
+}
+
+impl AdapterSummary {
+    /// Whether the adapter runs on the CPU (a software rasteriser such as
+    /// llvmpipe, lavapipe or WARP).
+    pub fn is_software(&self) -> bool {
+        self.device_type == format!("{:?}", wgpu::DeviceType::Cpu)
+    }
 }

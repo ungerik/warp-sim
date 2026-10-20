@@ -433,7 +433,12 @@ fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
 // NULL_DRIFT_EXCEEDED, so an untrusted state is never reported CAPTURED.
 // Records the step's drift (and any residual the projection leaves) in
 // max_drift. Returns CLASS_ACTIVE, with k projected, when the ray goes on.
-fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>) -> u32 {
+//
+// At the camera (`at_camera`) k is projected before its drift is judged: the
+// start ray k = d − u is a difference of two vectors that near a horizon are
+// both of order (1 − 2M/r)^(−1/2), so the f32 rounding of the camera frame
+// alone can exceed the tolerance, and that rounding is not integration drift.
+fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>, at_camera: bool) -> u32 {
     if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
         return CLASS_INVALID_METRIC;
     }
@@ -441,8 +446,11 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>) -> u
         return CLASS_OUT_OF_DOMAIN;
     }
     let m = metric_at(x);
-    let kv = *k;
     let alpha2 = -1.0 / m.g_inv[0][0];
+    if (at_camera && project_null(m.g, alpha2, k) < 0.0) {
+        return CLASS_NULL_DRIFT_EXCEEDED;
+    }
+    let kv = *k;
     let drift = abs(dot(kv, m.g * kv)) / (alpha2 * kv.x * kv.x);
     if (!is_finite(drift)) {
         return CLASS_NULL_DRIFT_EXCEEDED;
@@ -582,7 +590,7 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
         code = CLASS_INVALID_METRIC;
     }
     if (code == CLASS_ACTIVE) {
-        code = accept_state(ray.x, &ray.k, &ray);
+        code = accept_state(ray.x, &ray.k, &ray, true);
     }
     if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
         && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
@@ -611,6 +619,11 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
 fn advance(@builtin(global_invocation_id) gid: vec3u) {
     let i = gid.x;
     if (i >= batch.count) {
+        return;
+    }
+    // Every ray of the batch has finished: the dispatches queued before the
+    // CPU learns so are no-ops, and this skips loading 96 bytes per ray.
+    if (atomicLoad(&finished) >= batch.count) {
         return;
     }
     var ray = rays[i];
@@ -703,7 +716,7 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         f = f1;
         ray.h = h_next;
 
-        code = accept_state(y.x, &y.k, &ray);
+        code = accept_state(y.x, &y.k, &ray, false);
         if (code != CLASS_ACTIVE) {
             break;
         }

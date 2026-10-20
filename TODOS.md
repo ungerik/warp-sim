@@ -72,7 +72,7 @@
 
 **Why:** Codex adversarial review at /ship (2026-10-19): a small valid JSON file can request effectively unbounded CPU, memory and file-system work, which matters once scenes come from the editor or a render server.
 
-**Context:** `crates/scene/src/validate.rs` (MAX_IMAGE_SIDE, oracle settings), `crates/cli/src/render_cmd.rs`. Decide the limits per surface (CLI, browser, server) before adding them.
+**Context:** `crates/scene/src/validate.rs` (MAX_IMAGE_SIDE, oracle settings), `crates/cli/src/render_cmd.rs`. Decide the limits per surface (CLI, browser, server) before adding them. The CLI's GPU column already stops at 64 Mpx (`MAX_GPU_COLUMN_PIXELS`) and skips software adapters unless `WARP_SIM_SOFTWARE_GPU=1` (GPU renderer /ship review, D4 A); the oracle has no such cap yet.
 
 **Effort:** S
 **Priority:** P2
@@ -122,7 +122,7 @@
 
 **Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 5 ms and 3840×2160 in about 170 ms on an M5 Pro, so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
+**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 5 ms and 3840×2160 in about 100 ms on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
 
 **Effort:** M
 **Priority:** P3
@@ -134,7 +134,7 @@
 
 **Why:** The CLI and the diff harness read probes once at the end; the embeddable component (task T8) wants live probe values without stalling a frame.
 
-**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there.
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there. The same holds for `Session::end_batch` when both ray-readback slots are pending, for `finish`, `read_frame` and `Renderer::wait_until`, and for the error-scope pops in `Renderer::scoped` (`pollster::block_on`): on wasm32 they must defer instead of waiting (or exist only natively).
 
 **Effort:** S
 **Priority:** P2

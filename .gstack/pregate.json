@@ -27,7 +27,8 @@
     ".gstack/pregate.json": [],
     "LICENSE-*": [],
     ".gitattributes": [],
-    "docs/validation/**": []
+    "docs/validation/**": [],
+    "docs/validation.html": []
   },
   "guards": [
     {
@@ -42,7 +43,8 @@
         "referee/fixtures/**",
         "referee/metrics/**",
         "docs/validation/**",
-        "docs/validation.md"
+        "docs/validation.md",
+        "docs/validation.html"
       ],
       "command": "cargo test --workspace --locked",
       "fix": "run cargo test --workspace and fix the failing tests",

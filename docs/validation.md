@@ -26,8 +26,8 @@ end. The tests that assert the same numbers run in CI (the oracle) or locally
 
 Every scene is traced backwards: from each pixel, a light ray is followed
 back in time from the camera until it ends. Rays that reach the **sky**, a
-sphere at radius 10⁴ M around the hole, take the colour of the sky where they
-hit it. Rays that fall into the hole are **captured** and drawn black.
+sphere at radius 10⁴ M around the hole, take the colour of a sky at infinity
+in the direction they travel as they cross it. Rays that fall into the hole are **captured** and drawn black.
 Lengths are in units of the black hole's mass M (G = c = 1), so the horizon
 is at r = 2M and the photon sphere, where light can circle the hole, at
 r = 3M.
@@ -108,8 +108,11 @@ The same camera, now with a black hole of mass M at the origin.
   explain why each ring is exponentially thinner than the last).
 
 The heatmap is brightest next to the shadow: there the rays pass closest to
-the photon sphere, where a small error grows fastest. The grey ring is the
-critical mask (next section).
+the photon sphere, where a small error grows fastest. The dimmed ring around
+the shadow is the critical mask (next section): sky rays that came within
+3.15 M of the hole, whose displacement is measured but not judged. Captured
+rays come that close too, but their class is still judged, so the shadow
+itself stays black.
 
 ### On the photon sphere
 
@@ -210,13 +213,19 @@ The comparison follows the milestone-1 acceptance definition
   vertical field of view divided by the image height). The provisional line
   is 0.5 pixel.
 - **Critical mask.** Pixels whose oracle ray came within 3M(1 + 0.05) of the
-  hole are reported, not judged. Near the photon sphere a ray's error grows
-  exponentially with every half orbit: linearising the orbit equation
-  d²u/dφ² + u = 3Mu² around u = 1/(3M) gives δ'' = δ, so a deviation δ grows
-  like e^φ, a factor e^π ≈ 23 per half orbit. No finite precision renders
-  that region exactly, and the mask's size is reported beside every result.
-- **Class flips.** Outside the mask, both renderers must end every ray in the
-  same class (sky, captured, and the failure classes).
+  hole have their displacement reported, not judged. Near the photon sphere
+  a ray's error grows exponentially with every half orbit: linearising the
+  orbit equation d²u/dφ² + u = 3Mu² around u = 1/(3M) gives δ'' = δ, so a
+  deviation δ grows like e^φ, a factor e^π ≈ 23 per half orbit. No finite
+  precision renders that region exactly, and the mask's size is reported
+  beside every result.
+- **Class flips.** Both renderers must end every ray in the same class (sky,
+  captured, and the failure classes), inside the mask too. A flip is excused
+  only on a pixel next to one the oracle ends in another class: there the
+  class edge has moved by less than a pixel. The mask excuses no flips,
+  because every captured ray also comes within 3M of the hole: it would
+  excuse the whole shadow, and a GPU shadow full of failed rays would pass.
+  (This amends D17; the review of this page's first version found the gap.)
 
 The heatmap colours each pixel by its displacement:
 
@@ -312,9 +321,11 @@ metric at the same inputs:
 The f64 oracle renders the 320×180 image in 215.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
-The GPU column traces rays in batches of about a million and spends a fixed
-budget of integration work per ray and dispatch, so no dispatch runs long
-enough for a browser to kill it, whatever the scene.
+Each time is the wall-clock time of a whole still as the CLI renders it:
+tracing every ray and reading the colours back to the CPU. The GPU column
+traces rays in batches of about a million and spends a fixed budget of
+integration work per ray and dispatch, so no dispatch runs long enough for a
+browser to kill it, whatever the scene.
 
 ## Regenerating this page
 
@@ -328,12 +339,15 @@ renders every scene with both renderers, runs the referee measurements, and
 fails if any result misses its line; with `WARP_SIM_UPDATE_DOCS=1` it also
 rewrites the scene files, images and charts in
 [`docs/validation/`](validation/), the numbers in
-[`docs/validation/data.json`](validation/data.json) and the generated blocks
-of this page. Regenerate after any change to `crates/metric`,
-`crates/geodesic`, `crates/oracle`, `crates/render`, `crates/diff` or
-`Cargo.lock`: those are the inputs of every figure, recorded below as the
-evidence fingerprint. Every scene file renders on its own with
-`warp-sim render docs/validation/scenes/<scene>.json`.
+[`docs/validation/data.json`](validation/data.json), the generated blocks
+of this page and its HTML rendering, `docs/validation.html`. Regenerate after
+any change to `crates/metric`, `crates/geodesic`, `crates/oracle`,
+`crates/render`, `crates/diff`, `crates/scene`, the referee fixtures in
+`fixtures/gyoto` and `fixtures/bruneton`, or `Cargo.lock`: those are the
+inputs of every figure, recorded below as the evidence fingerprint. After
+editing only the prose, `WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test
+validation_files` re-renders the HTML without a GPU. Every scene file renders
+on its own with `warp-sim render docs/validation/scenes/<scene>.json`.
 
 <!-- generated:begin provenance -->
 Generated on 2026-10-20 from commit [`3b61f9e1c39a`](https://github.com/ungerik/warp-sim/commit/3b61f9e1c39a380b2184e9e8b7ab638e3eecf6c8) plus uncommitted changes on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by

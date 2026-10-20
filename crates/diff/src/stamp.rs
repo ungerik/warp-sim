@@ -1,19 +1,24 @@
 //! The evidence fingerprint (decisions D14, D18): the git tree hashes of the
-//! crates that produce a figure plus `Cargo.lock`, so a committed figure can
-//! be checked against the code it claims to come from.
+//! crates and fixtures that produce a figure plus `Cargo.lock`, so a
+//! committed figure can be checked against the code it claims to come from.
 
 use std::path::Path;
 use std::process::Command;
 
 use serde::Serialize;
 
-/// The inputs of every GPU and oracle figure.
-pub const FINGERPRINT_PATHS: [&str; 6] = [
+/// The inputs of every GPU and oracle figure: the render crates, the scene
+/// schema the page's scene files parse under, the referee fixtures and the
+/// dependency lock.
+pub const FINGERPRINT_PATHS: [&str; 9] = [
     "crates/metric",
     "crates/geodesic",
     "crates/oracle",
     "crates/render",
     "crates/diff",
+    "crates/scene",
+    "fixtures/gyoto",
+    "fixtures/bruneton",
     "Cargo.lock",
 ];
 
@@ -55,7 +60,8 @@ pub fn fingerprint(repo: &Path) -> Result<Fingerprint, String> {
             git(repo, &["rev-parse", &format!("HEAD:{path}")])?,
         ));
     }
-    let mut status = vec!["status", "--porcelain", "--"];
+    // Untracked files count whatever status.showUntrackedFiles says.
+    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
     status.extend(FINGERPRINT_PATHS);
     let dirty = !git(repo, &status)?.is_empty();
     Ok(Fingerprint {
@@ -72,8 +78,12 @@ mod tests {
     #[test]
     fn fingerprint_of_this_repository() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        // A source tarball has no git metadata; nothing to check there.
-        let Ok(f) = fingerprint(&repo) else { return };
+        // A source tarball has no git metadata; nothing to check there. In a
+        // checkout every fingerprinted path must exist at HEAD.
+        if !repo.join(".git").exists() {
+            return;
+        }
+        let f = fingerprint(&repo).expect("every fingerprinted path exists at HEAD");
         assert_eq!(f.commit.len(), 40);
         assert_eq!(f.trees.len(), FINGERPRINT_PATHS.len());
         assert!(f.trees.iter().all(|(_, hash)| hash.len() == 40));
@@ -91,6 +101,8 @@ mod tests {
     impl Scratch {
         fn git(&self, args: &[&str]) {
             let out = Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .arg("-C")
                 .arg(&self.0)
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -163,6 +175,8 @@ mod tests {
         assert!(edited.dirty);
         assert_eq!(edited.trees, first.trees);
         repo.commit();
+        // Hidden untracked files still count.
+        repo.git(&["config", "status.showUntrackedFiles", "no"]);
         repo.write("crates/diff/new.rs", "untracked");
         assert!(fingerprint(&repo.0).expect("fingerprint").dirty);
         repo.commit();

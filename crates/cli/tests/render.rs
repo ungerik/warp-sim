@@ -479,11 +479,18 @@ fn gpu_column_agrees_with_the_oracle_probes() {
         gpu["probes"].as_array().unwrap(),
     );
     assert_eq!(gpu.len(), oracle.len());
-    let pixel_angle = 60f64.to_radians() / 18.0;
+    // The D17 definitions, from the crate that owns them.
+    let geometry = diff::acceptance::Geometry {
+        width: 32,
+        height: 18,
+        vertical_fov_deg: 60.0,
+        mass: 1.0,
+    };
+    let pixel_angle = geometry.pixel_angle();
     let mut compared = 0;
     for (o, g) in oracle.iter().zip(gpu) {
         assert_eq!((&o["px"], &o["py"]), (&g["px"], &g["py"]));
-        if o["min_radius"].as_f64().unwrap() < 3.15 {
+        if o["min_radius"].as_f64().unwrap() < geometry.critical_radius() {
             continue;
         }
         assert_eq!(o["class"], g["class"], "probe ({}, {})", o["px"], o["py"]);
@@ -500,7 +507,7 @@ fn gpu_column_agrees_with_the_oracle_probes() {
             let cos: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
             let pixels = cos.clamp(-1.0, 1.0).acos() / pixel_angle;
             assert!(
-                pixels < 0.5,
+                pixels < diff::acceptance::ACCEPTANCE_LINE_PX,
                 "probe ({}, {}): {pixels} px",
                 o["px"],
                 o["py"]

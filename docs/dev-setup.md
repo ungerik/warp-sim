@@ -75,8 +75,16 @@ assembled shaders and their buffer layouts with naga.
 
 The same run measures the evidence page [`docs/validation.md`](validation.md)
 and fails if a number misses its line; adding `WARP_SIM_UPDATE_DOCS=1`
-rewrites the page's images, charts and generated blocks (commit them with the
-code they come from).
+rewrites the page's images, charts and generated blocks and its HTML
+rendering `docs/validation.html` (commit them with the code they come from).
+After editing only the page's prose, `WARP_SIM_UPDATE_DOCS=1 cargo test -p
+diff --test validation_files` re-renders the HTML without a GPU; CI fails
+when the two disagree.
+
+The CLI renders its GPU column (`<stem>.gpu.png` and `<stem>.gpu.probes.json`)
+on a hardware adapter only, up to 64 Mpx; a software adapter (llvmpipe,
+lavapipe, WARP) is used only with `WARP_SIM_SOFTWARE_GPU=1`. A run without a
+GPU column removes the GPU files an earlier run left next to the PNG.
 
 ## Gyoto (one-time, for the probe-ray fixture)
 

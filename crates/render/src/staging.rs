@@ -21,13 +21,17 @@ enum State {
 struct Slot {
     buffer: wgpu::Buffer,
     state: Arc<Mutex<State>>,
+    /// The caller's label for the result (a batch serial).
     tag: u64,
+    /// Submission order across the ring: several slots may share a tag.
+    sequence: u64,
     len: u64,
     submission: Option<wgpu::SubmissionIndex>,
 }
 
 pub(crate) struct StagingRing {
     slots: Vec<Slot>,
+    submitted: u64,
 }
 
 fn state(slot: &Slot) -> State {
@@ -47,11 +51,15 @@ impl StagingRing {
                 }),
                 state: Arc::new(Mutex::new(State::Free)),
                 tag: 0,
+                sequence: 0,
                 len: 0,
                 submission: None,
             })
             .collect();
-        Self { slots }
+        Self {
+            slots,
+            submitted: 0,
+        }
     }
 
     /// A free slot to copy into, or `None` when every slot is in use.
@@ -70,7 +78,7 @@ impl StagingRing {
     }
 
     /// Starts mapping `len` bytes of `slot` once `submission` (which holds
-    /// the copy into it) has run; `tag` orders the results.
+    /// the copy into it) has run; `tag` labels the result.
     pub fn submitted(
         &mut self,
         slot: usize,
@@ -78,9 +86,11 @@ impl StagingRing {
         len: u64,
         submission: wgpu::SubmissionIndex,
     ) {
+        self.submitted += 1;
         let s = &mut self.slots[slot];
         debug_assert_eq!(state(s), State::Copying);
         s.tag = tag;
+        s.sequence = self.submitted;
         s.len = len;
         s.submission = Some(submission);
         *s.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Pending;
@@ -94,33 +104,33 @@ impl StagingRing {
             });
     }
 
-    /// The bytes of every mapped slot, in tag order; the slots are free
+    /// Hands the tag and the mapped bytes of every mapped slot to `visit`,
+    /// in submission order, straight from the mapping; the slots are free
     /// again afterwards.
-    pub fn collect(&mut self) -> Result<Vec<(u64, Vec<u8>)>, RenderError> {
-        let mut out = Vec::new();
-        for s in &mut self.slots {
-            match state(s) {
-                State::Mapped => {
-                    let bytes = s
-                        .buffer
-                        .get_mapped_range(0..s.len)
-                        .map_err(|err| RenderError::Device(format!("staging buffer: {err}")))?
-                        .to_vec();
-                    s.buffer.unmap();
-                    s.submission = None;
-                    *s.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Free;
-                    out.push((s.tag, bytes));
-                }
-                State::Failed => {
-                    return Err(RenderError::Device(
-                        "mapping a staging buffer failed".into(),
-                    ));
-                }
-                State::Free | State::Copying | State::Pending => {}
-            }
+    pub fn collect(&mut self, mut visit: impl FnMut(u64, &[u8])) -> Result<(), RenderError> {
+        if self.slots.iter().any(|s| state(s) == State::Failed) {
+            return Err(RenderError::Device(
+                "mapping a staging buffer failed".into(),
+            ));
         }
-        out.sort_by_key(|(tag, _)| *tag);
-        Ok(out)
+        let mut mapped: Vec<usize> = (0..self.slots.len())
+            .filter(|&i| state(&self.slots[i]) == State::Mapped)
+            .collect();
+        mapped.sort_by_key(|&i| self.slots[i].sequence);
+        for i in mapped {
+            let s = &mut self.slots[i];
+            {
+                let bytes = s
+                    .buffer
+                    .get_mapped_range(0..s.len)
+                    .map_err(|err| RenderError::Device(format!("staging buffer: {err}")))?;
+                visit(s.tag, &bytes);
+            }
+            s.buffer.unmap();
+            s.submission = None;
+            *s.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Free;
+        }
+        Ok(())
     }
 
     /// Whether `slot`'s mapping has finished, successfully or not.
@@ -136,12 +146,40 @@ impl StagingRing {
             .count()
     }
 
-    /// The submission of the oldest slot still mapping.
-    pub fn oldest_pending(&self) -> Option<wgpu::SubmissionIndex> {
+    /// The oldest slot still mapping and its submission.
+    pub fn oldest_pending(&self) -> Option<(usize, wgpu::SubmissionIndex)> {
         self.slots
             .iter()
-            .filter(|s| state(s) == State::Pending)
-            .min_by_key(|s| s.tag)
-            .and_then(|s| s.submission.clone())
+            .enumerate()
+            .filter(|(_, s)| state(s) == State::Pending)
+            .min_by_key(|(_, s)| s.sequence)
+            .and_then(|(i, s)| Some((i, s.submission.clone()?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Value: protects=a failed mapping makes collect fail, and keeps failing, instead of returning no data as if nothing were ready; fails_when=the Failed state is skipped like Pending or reset to Free; why_new=no test reaches a failed map; seam=none; no_claim=how wgpu reports device loss
+    #[test]
+    fn a_failed_mapping_fails_collect_and_stays_failed() {
+        if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        // Its own Renderer: the destroyed buffer also records a device error.
+        let r = crate::Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
+        let mut ring = StagingRing::new(&r.device, 1, 4, "test");
+        let slot = ring.acquire().expect("a free slot");
+        ring.buffer(slot).destroy();
+        let submission = r.queue.submit([]);
+        ring.submitted(slot, 0, 4, submission.clone());
+        let _ = r.wait_until(Some(submission), || ring.is_settled(slot));
+        assert!(matches!(
+            ring.collect(|_, _| panic!("nothing mapped")),
+            Err(RenderError::Device(_))
+        ));
+        assert!(ring.collect(|_, _| ()).is_err(), "Failed is sticky");
+        assert_eq!(ring.acquire(), None);
     }
 }

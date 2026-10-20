@@ -8,9 +8,9 @@
 //! ```
 //!
 //! The second form also writes the scene files, stills, heatmaps, charts and
-//! `docs/validation/data.json`, and refills the page's generated blocks. Tests
-//! never write tracked files unasked: a plain test run must leave the tree as
-//! it found it.
+//! `docs/validation/data.json`, refills the page's generated blocks and
+//! renders the page as `docs/validation.html`. Tests never write tracked
+//! files unasked: a plain test run must leave the tree as it found it.
 //!
 //! What it measures: four scenes rendered by both columns and compared as
 //! decision D17 defines it; the oracle against Darwin's deflection, the
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use diff::acceptance::{self, Column, Comparison, Geometry};
 use diff::chart::{self, Chart, Legend, Reference, Series, Style};
-use diff::{heatmap, page, stamp};
+use diff::{heatmap, html, page, stamp};
 use geodesic::TerminationClass;
 use metric::wgsl::SceneParams;
 use metric::{Analytic, KerrSchildOrientation, MetricProvider, Schwarzschild, TracingDirection};
@@ -39,6 +39,7 @@ fn repo() -> PathBuf {
 }
 
 const PAGE: &str = "docs/validation.md";
+const PAGE_HTML: &str = "docs/validation.html";
 const OUT: &str = "docs/validation";
 /// Paths in the page are relative to it.
 const LINK: &str = "validation";
@@ -94,6 +95,7 @@ fn scene_file(spec: &Spec, width: u32, height: u32) -> String {
     } else {
         json!([])
     };
+    let oracle_settings = Settings::default();
     let scene = json!({
         "schema_version": 1,
         "name": spec.name,
@@ -110,11 +112,11 @@ fn scene_file(spec: &Spec, width: u32, height: u32) -> String {
         },
         "sky": { "r_sky": 10000.0, "pattern": "numbered_grid" },
         "oracle": {
-            "rtol": 1e-12,
-            "atol": 1e-12,
-            "capture_delta": 0.01,
-            "max_steps": 1000000,
-            "null_tolerance": 1e-6,
+            "rtol": oracle_settings.rtol,
+            "atol": oracle_settings.atol,
+            "capture_delta": oracle_settings.capture_delta,
+            "max_steps": oracle_settings.max_steps,
+            "null_tolerance": oracle_settings.null_tolerance,
         },
     });
     let mut text = serde_json::to_string_pretty(&scene).expect("scene serialises");
@@ -241,13 +243,17 @@ fn render_gpu(r: &Renderer, job: &Job) -> (Vec<PixelRecord>, Vec<u8>) {
 }
 
 /// Median wall time of `runs` GPU renders of `job` as the CLI renders them
-/// (no ray readback), after one warm-up render.
+/// (colours read back; no ray readback, no diagnostics texture), after one
+/// warm-up render.
 fn time_gpu(r: &Renderer, job: &Job, runs: usize) -> Duration {
     let gj = gpu_job(job);
+    let options = SessionOptions {
+        read_diagnostics: false,
+        ..Default::default()
+    };
     let once = || {
         let start = Instant::now();
-        r.render(&gj, SessionOptions::default(), |_| {})
-            .expect("GPU render");
+        r.render(&gj, options.clone(), |_| {}).expect("GPU render");
         start.elapsed()
     };
     once();
@@ -593,7 +599,16 @@ fn scene_block(s: &SceneResult) -> String {
             format!("{judged} | none")
         }
     };
-    b += "| Measure | Judged: outside the mask | Critical mask (r < 3.15 M), for information |\n|---|---|---|\n";
+    let critical_radius = Geometry {
+        width: WIDTH,
+        height: HEIGHT,
+        vertical_fov_deg: 1.0,
+        mass: MASS,
+    }
+    .critical_radius();
+    b += &format!(
+        "| Measure | Outside the mask: displacement judged | Critical mask (r < {critical_radius} M): displacement for information |\n|---|---|---|\n"
+    );
     b += &format!(
         "| Pixels | {} | {} |\n",
         j.pixels,
@@ -606,10 +621,6 @@ fn scene_block(s: &SceneResult) -> String {
         } else {
             "none: flat space has no photon sphere".to_owned()
         }
-    );
-    b += &format!(
-        "| Class flips | {} |\n",
-        cell(j.class_flips.to_string(), k.class_flips.to_string())
     );
     let disp = |t: &acceptance::Stats| {
         if t.sky == 0 {
@@ -646,6 +657,10 @@ fn scene_block(s: &SceneResult) -> String {
         )
     );
     b += "\n| Whole image | |\n|---|---|\n";
+    b += &format!(
+        "| Class flips: judged (off the oracle's class edges) / on a class edge, of {} edge pixels | {} / {} |\n",
+        c.flips.boundary_pixels, c.flips.judged, c.flips.at_boundary
+    );
     b += &format!(
         "| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | {} / {} |\n",
         sci(c.oracle_max_null_drift),
@@ -902,7 +917,11 @@ fn validation_page() {
     );
 
     // Performance: the black-hole scene at three sizes.
-    let spec = &SCENES[1];
+    let black_hole = SCENES
+        .iter()
+        .position(|s| s.name == "black-hole")
+        .expect("the black-hole scene");
+    let spec = &SCENES[black_hole];
     let mut perf = String::from(
         "| Image | Rays | GPU column (median of 3) | GPU rays per second |\n|---|---:|---:|---:|\n",
     );
@@ -919,13 +938,17 @@ fn validation_page() {
         );
         perf_data.push(json!({"width": w, "height": h, "gpu_seconds": time.as_secs_f64()}));
     }
-    let bh = &results[1];
+    let bh = &results[black_hole];
+    let oracle_tolerance = Settings::default().rtol;
+    let gpu_tolerance = GpuSettings::default().rtol;
     perf += &format!(
-        "\nThe f64 oracle renders the 320×180 image in {} on {} CPU threads ({:.0} steps per ray on average against the GPU's {:.0}: its tolerance is 10⁻¹², the GPU's 10⁻⁶).\n",
+        "\nThe f64 oracle renders the {WIDTH}×{HEIGHT} image in {} on {} CPU threads ({:.0} steps per ray on average against the GPU's {:.0}: its tolerance is {}, the GPU's {}).\n",
         seconds(bh.oracle_time),
         threads(),
         bh.comparison.oracle_mean_steps,
-        bh.comparison.gpu_mean_steps
+        bh.comparison.gpu_mean_steps,
+        sci(oracle_tolerance),
+        sci(gpu_tolerance)
     );
     blocks.push(("performance".into(), perf));
     data.insert("performance".into(), json!(perf_data));
@@ -982,7 +1005,7 @@ fn validation_page() {
     );
 
     if !update {
-        eprintln!("measured; set WARP_SIM_UPDATE_DOCS=1 to write {PAGE} and {OUT}/");
+        eprintln!("measured; set WARP_SIM_UPDATE_DOCS=1 to write {PAGE}, {PAGE_HTML} and {OUT}/");
         return;
     }
     let page_path = repo().join(PAGE);
@@ -997,6 +1020,7 @@ fn validation_page() {
             "the page has a block `{name}` nothing fills"
         );
     }
+    files.push((repo().join(PAGE_HTML), html::page(&text).into_bytes()));
     std::fs::write(&page_path, text).expect("write the page");
     files.push((
         out.join("data.json"),
@@ -1006,5 +1030,5 @@ fn validation_page() {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(&path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
     }
-    eprintln!("wrote {PAGE} and {OUT}/");
+    eprintln!("wrote {PAGE}, {PAGE_HTML} and {OUT}/");
 }

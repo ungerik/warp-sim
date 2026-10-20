@@ -18,8 +18,10 @@
 //   fn metric_inside_horizon(x: vec4f) -> bool      // CAPTURED rule r < r_h(1 − δ)
 //   @group(1) @binding(0) var<uniform> scene: SceneParams;
 //
-// Coordinates x = (t, x, y, z); the matrices are symmetric, so column μ of
-// g is row μ.
+// Coordinates x = (t, x, y, z), with t relative to the caller's time origin:
+// the render integrator passes τ = t − t_camera (crates/render/shaders/
+// integrator.wgsl), so a time-dependent metric must add its origin from its
+// scene parameters. The matrices are symmetric, so column μ of g is row μ.
 
 const MAX_ENTITIES: u32 = 8u;
 const ENTITY_NONE: u32 = 0u;

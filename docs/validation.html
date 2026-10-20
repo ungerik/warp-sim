@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How we know the pictures are right</title>
+<style>
+body { margin: 0; color: #1f2328; background: #fff;
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+main { max-width: 1012px; margin: 0 auto; padding: 32px 24px 64px; }
+h1, h2, h3 { line-height: 1.25; margin: 1.6em 0 0.6em; }
+h1, h2 { border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+img { max-width: 100%; height: auto; }
+table { border-collapse: collapse; display: block; overflow-x: auto; margin: 1em 0; }
+th, td { border: 1px solid #d1d9e0; padding: 6px 12px; }
+th { background: #f6f8fa; }
+code { font: 85% ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #eff1f3; padding: 0.15em 0.35em; border-radius: 6px; }
+pre { background: #f6f8fa; padding: 16px; overflow-x: auto; border-radius: 6px; }
+pre code { background: none; padding: 0; }
+summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<!-- Rendered from validation.md by the diff crate (crates/diff/src/html.rs); edit the markdown, not this file. -->
+<main>
+<h1 id="how-we-know-the-pictures-are-right">How we know the pictures are right</h1>
+<p>warp-sim draws what a camera would record near curved spacetime. It has two
+renderers. The <strong>oracle</strong> is slow, runs on the CPU in double precision (f64)
+and is the precision authority. The <strong>GPU column</strong> is fast, runs in single
+precision (f32) on the graphics card and is what the live canvas will use.
+The oracle is checked against published exact answers and independent codes;
+the GPU column is checked against the oracle, pixel by pixel.</p>
+<p>This page shows that evidence. Every image, chart and measured number below
+is written by a test run on the development machine
+(<a href="#regenerating-this-page">regenerating this page</a>); the provenance is at the
+end. The tests that assert the same numbers run in CI (the oracle) or locally
+(the GPU, <a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D7 B</a>).</p>
+<ul>
+<li><a href="#reading-the-pictures">Reading the pictures</a></li>
+<li><a href="#two-renderers">Two renderers</a></li>
+<li><a href="#how-the-two-are-compared">How the two are compared</a></li>
+<li><a href="#the-oracles-referees">The oracle's referees</a></li>
+<li><a href="#the-gpus-metric">The GPU's metric</a></li>
+<li><a href="#speed">Speed</a></li>
+<li><a href="#regenerating-this-page">Regenerating this page</a></li>
+<li><a href="#sources">Sources</a></li>
+</ul>
+<h2 id="reading-the-pictures">Reading the pictures</h2>
+<p>Every scene is traced backwards: from each pixel, a light ray is followed
+back in time from the camera until it ends. Rays that reach the <strong>sky</strong>, a
+sphere at radius 10⁴ M around the hole, take the colour of a sky at infinity
+in the direction they travel as they cross it. Rays that fall into the hole are <strong>captured</strong> and drawn black.
+Lengths are in units of the black hole's mass M (G = c = 1), so the horizon
+is at r = 2M and the photon sphere, where light can circle the hole, at
+r = 3M.</p>
+<h3 id="the-numbered-sky-without-gravity">The numbered sky, without gravity</h3>
+<!-- generated:begin scene-flat -->
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/flat-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/flat-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/flat-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<tr><td>Pixels</td><td>57600</td><td>none: flat space has no photon sphere</td></tr>
+<tr><td>Class flips</td><td>0</td><td>none</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>1.7×10⁻⁵ / 1.0×10⁻⁵ / 3.7×10⁻⁶ px</td><td>none</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>4.6×10⁻⁷ / 1.2×10⁻⁷</td><td>none</td></tr>
+<tr><td>Pixels whose colour differs</td><td>0</td><td>none</td></tr>
+</tbody></table>
+<table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>5.9×10⁻¹⁶ / 3.2×10⁻⁷</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>15 / 17</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>7.6 ms</td></tr>
+<tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/flat.json"><code>validation/scenes/flat.json</code></a>, revision <code>9997e27b1212</code></td></tr>
+</tbody></table>
+<!-- generated:end scene-flat -->
+<p>The sky is a latitude-longitude grid of 10° × 10° cells: twelve hues by
+longitude, a lighter and a darker shade alternating like a chessboard, thin
+dark lines on every cell edge. Distinct cells make distortion readable: when
+a cell appears stretched, doubled or in the wrong place, light from it was
+bent. In flat space (no black hole) the pinhole camera sees the grid
+undistorted: meridians are straight lines, circles of latitude curve as they
+do in any wide-angle photograph. The camera stands 30 M from the origin and
+looks towards it with a 60° vertical field of view; the image is 320 × 180
+pixels.</p>
+<p>The two stills agree to within rounding, so the heatmap is almost uniformly
+at its floor (10⁻⁴ pixel and below).</p>
+<h3 id="a-black-hole-seen-from-30-m">A black hole seen from 30 M</h3>
+<!-- generated:begin scene-black-hole -->
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/black-hole-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/black-hole-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/black-hole-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<tr><td>Pixels</td><td>55388</td><td>2212 (3.84 % of the image)</td></tr>
+<tr><td>Class flips</td><td>0</td><td>0</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>0.107 / 0.0029 / 2.5×10⁻⁵ px</td><td>0.2983 / 0.2983 / 0.249 px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>6.0×10⁻⁷ / 9.4×10⁻⁶</td><td>1.1×10⁻⁶ / 1.3×10⁻⁵</td></tr>
+<tr><td>Pixels whose colour differs</td><td>0</td><td>0</td></tr>
+</tbody></table>
+<table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.9×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 34</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>215.7 ms</td></tr>
+<tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/black-hole.json"><code>validation/scenes/black-hole.json</code></a>, revision <code>e418650c8834</code></td></tr>
+</tbody></table>
+<!-- generated:end scene-black-hole -->
+<p>The same camera, now with a black hole of mass M at the origin.</p>
+<ul>
+<li><strong>The shadow.</strong> The black disc is the set of directions whose rays end in
+the hole. A static observer at radius r sees its edge at angle α from the
+hole with sin α = (3√3 M / r) √(1 − 2M/r) (<a href="#sources">Synge 1966</a>): 9.63°
+at r = 30 M, a disc about 26 pixels in radius at this field of view. The edge corresponds
+to rays with the critical impact parameter b_c = 3√3 M ≈ 5.196 M, which
+approach the photon sphere and orbit it.</li>
+<li><strong>The Einstein ring.</strong> The sky directly behind the hole is magnified into a
+ring around the shadow: the cells in the middle of the image are pulled
+apart and wrapped around the disc.</li>
+<li><strong>The photon ring.</strong> Just outside the shadow the whole sky appears again,
+squeezed into ever thinner rings: these are rays that went once, twice,
+more times around the hole before escaping (<a href="#sources">Johnson et al. 2020</a>
+explain why each ring is exponentially thinner than the last).</li>
+</ul>
+<p>The heatmap is brightest next to the shadow: there the rays pass closest to
+the photon sphere, where a small error grows fastest. The dimmed ring around
+the shadow is the critical mask (next section): sky rays that came within
+3.15 M of the hole, whose displacement is measured but not judged. Captured
+rays come that close too, but their class is still judged, so the shadow
+itself stays black.</p>
+<h3 id="on-the-photon-sphere">On the photon sphere</h3>
+<!-- generated:begin scene-photon-sphere -->
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/photon-sphere-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/photon-sphere-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
+<tr><td>Class flips</td><td>0</td><td>0</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.1496 / 0.033 / 5.3×10⁻⁵ px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>0 / 0</td><td>1.1×10⁻⁶ / 1.8×10⁻⁵</td></tr>
+<tr><td>Pixels whose colour differs</td><td>0</td><td>10</td></tr>
+</tbody></table>
+<table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 3.2×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 24</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>161.1 ms</td></tr>
+<tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/photon-sphere.json"><code>validation/scenes/photon-sphere.json</code></a>, revision <code>da3170c262bd</code></td></tr>
+</tbody></table>
+<!-- generated:end scene-photon-sphere -->
+<p>The camera now sits on the photon sphere, at r = 3M, and looks sideways,
+along the direction in which light could circle the hole (100° field of
+view). Synge's formula gives sin α = 1 here: the shadow edge lies exactly 90°
+from the hole, so the shadow fills the half of the sky facing it. Since the
+hole is on the camera's left, the image is split down the middle: black on
+the left, the whole sky crowded into the right half. A light ray leaving the
+camera exactly along the view direction would circle the hole forever; its
+neighbours spiral away, which is why the sky near the dividing line is
+smeared into thin stripes.</p>
+<h3 id="just-outside-the-horizon">Just outside the horizon</h3>
+<!-- generated:begin scene-near-horizon -->
+<table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
+<tr><td style="text-align: center"><img src="validation/images/near-horizon-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/near-horizon-heatmap.png" alt="displacement heatmap" /></td></tr>
+</tbody></table>
+<table><thead><tr><th>Measure</th><th>Judged: outside the mask</th><th>Critical mask (r &lt; 3.15 M), for information</th></tr></thead><tbody>
+<tr><td>Pixels</td><td>0</td><td>57600 (100.00 % of the image)</td></tr>
+<tr><td>Class flips</td><td>0</td><td>0</td></tr>
+<tr><td>Sky displacement: max / 99th percentile / median</td><td>no sky pixels</td><td>0.8769 / 0.0301 / 0.0011 px</td></tr>
+<tr><td>Travel time / frequency ratio: largest relative difference</td><td>0 / 0</td><td>5.5×10⁻⁶ / 4.6×10⁻⁵</td></tr>
+<tr><td>Pixels whose colour differs</td><td>0</td><td>4</td></tr>
+</tbody></table>
+<table><thead><tr><th>Whole image</th><th></th></tr></thead><tbody>
+<tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 5.4×10⁻⁶</td></tr>
+<tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 14</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>97.6 ms</td></tr>
+<tr><td>Scene file</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/scenes/near-horizon.json"><code>validation/scenes/near-horizon.json</code></a>, revision <code>bb5615b9a913</code></td></tr>
+</tbody></table>
+<!-- generated:end scene-near-horizon -->
+<p>The camera hovers at r = 2.1 M, five percent outside the horizon, and looks
+straight away from the hole (120° field of view). Only rays within the escape
+cone, sin ψ = (3√3 M / r) √(1 − 2M/r), so ψ = 32.7° here, ever reach the sky;
+every other direction ends in the hole. The whole sky is compressed into a
+disc 65° across in the middle of the image. This scene is the hardest for the
+f32 renderer: close to the horizon the components of each ray's momentum
+change by large factors along the ray, which is where the GPU's null
+re-projection (<a href="#two-renderers">Two renderers</a>) earns its place.</p>
+<h2 id="two-renderers">Two renderers</h2>
+<table><thead><tr><th></th><th>Oracle</th><th>GPU column</th></tr></thead><tbody>
+<tr><td>Precision</td><td>f64 (about 16 digits)</td><td>f32 (about 7 digits)</td></tr>
+<tr><td>Runs on</td><td>CPU, tiles on every core; later as WASM in web workers</td><td>GPU via <a href="https://wgpu.rs">wgpu</a> and WGSL compute shaders</td></tr>
+<tr><td>Integrator</td><td>Dormand-Prince 5(4) (<a href="#sources">Dormand &amp; Prince 1980</a>), tolerance 10⁻¹²</td><td>the same tableau ported to WGSL, tolerance 10⁻⁶</td></tr>
+<tr><td>Light-cone constraint</td><td>monitored: a ray whose g(k, k) drifts beyond 10⁻⁶ is flagged</td><td>re-projected after every step: k^t is solved from g(k, k) = 0</td></tr>
+<tr><td>Role</td><td>precision authority, posters, documentary stills</td><td>live canvas, editor, fitting</td></tr>
+<tr><td>Code</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle"><code>crates/oracle</code></a>, <a href="https://github.com/ungerik/warp-sim/blob/main/crates/geodesic"><code>crates/geodesic</code></a></td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/render"><code>crates/render</code></a></td></tr>
+</tbody></table>
+<p>Both integrate the geodesic equation in <strong>coordinate time</strong> rather than the
+affine parameter, which keeps steps finite where the affine form stalls
+(<a href="#sources">Müller &amp; Weiskopf 2011</a>), and both use <strong>outgoing Kerr-Schild
+coordinates</strong>, which stay regular where backward-traced rays cross the
+horizon, so shadow rays end as CAPTURED instead of creeping towards r = 2M
+forever (<a href="#sources">Bozzola et al. 2023</a>). Both start every pixel's ray from
+the same camera frame, computed in f64.</p>
+<p>Why two? WebGPU's shading language has no double precision, and neither does
+Apple's Metal, so no GPU renderer can be the precision authority. The live
+renderer is therefore f32, and an f64 renderer measures how far it strays.</p>
+<h2 id="how-the-two-are-compared">How the two are compared</h2>
+<p>The comparison follows the milestone-1 acceptance definition
+(<a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D17</a>), implemented in
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/acceptance.rs"><code>crates/diff/src/acceptance.rs</code></a>:</p>
+<ul>
+<li><strong>Displacement.</strong> For a pixel whose ray reaches the sky in both renderers,
+the angle between the two exit directions, in pixels (one pixel is the
+vertical field of view divided by the image height). The provisional line
+is 0.5 pixel.</li>
+<li><strong>Critical mask.</strong> Pixels whose oracle ray came within 3M(1 + 0.05) of the
+hole have their displacement reported, not judged. Near the photon sphere
+a ray's error grows exponentially with every half orbit: linearising the
+orbit equation d²u/dφ² + u = 3Mu² around u = 1/(3M) gives δ'' = δ, so a
+deviation δ grows like e^φ, a factor e^π ≈ 23 per half orbit. No finite
+precision renders that region exactly, and the mask's size is reported
+beside every result.</li>
+<li><strong>Class flips.</strong> Both renderers must end every ray in the same class (sky,
+captured, and the failure classes), inside the mask too. A flip is excused
+only on a pixel next to one the oracle ends in another class: there the
+class edge has moved by less than a pixel. The mask excuses no flips,
+because every captured ray also comes within 3M of the hole: it would
+excuse the whole shadow, and a GPU shadow full of failed rays would pass.
+(This amends D17; the review of this page's first version found the gap.)</li>
+</ul>
+<p>The heatmap colours each pixel by its displacement:</p>
+<p><img src="validation/images/heatmap-legend.svg" alt="Heatmap legend" /></p>
+<h2 id="the-oracles-referees">The oracle's referees</h2>
+<p>A referee is an independent source of the right answer: a closed-form
+result, or another program built differently. Each one checks a different
+part of the oracle, so a failure points at its cause.</p>
+<!-- generated:begin referees -->
+<table><thead><tr><th>Referee</th><th>What agrees</th><th>Measured</th><th>Test gate</th><th>Test</th></tr></thead><tbody>
+<tr><td>Darwin's exact deflection</td><td>deflection α on 16 rays, b from b_c(1 + 10⁻³) to 1000 M</td><td>7.5×10⁻¹¹ (largest relative difference)</td><td>10⁻⁶ (guard 10⁻⁸)</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/referees.rs"><code>referees.rs</code></a></td></tr>
+<tr><td>Critical impact parameter b_c = 3√3 M</td><td>capture/escape boundary by bisection: 5.1961524227 M vs 5.1961524227 M</td><td>3.1×10⁻¹³</td><td>10⁻³ (guard 10⁻⁸)</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/referees.rs"><code>referees.rs</code></a></td></tr>
+<tr><td>Synge's shadow edge</td><td>shadow radius seen by a static camera at r = 10, 30, 100 M: 27.6946° at 10 M, 9.6327° at 30 M, 2.9486° at 100 M</td><td>2.1×10⁻¹²</td><td>10⁻⁸</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/referees.rs"><code>referees.rs</code></a></td></tr>
+<tr><td>Gyoto probe rays</td><td>46 escaped rays (swept azimuth, travel time, periapsis, exit momentum) and 12 captured rays (class)</td><td>5.6×10⁻⁹ (worst over the five observables)</td><td>10⁻⁶ (guard 10⁻⁸)</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/external_fixtures.rs"><code>external_fixtures.rs</code></a></td></tr>
+<tr><td>Bruneton's deflection table</td><td>Δ(e, u) at 432 table nodes</td><td>6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values</td><td>10⁻⁶; 3×10⁻⁵ rad</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/external_fixtures.rs"><code>external_fixtures.rs</code></a></td></tr>
+<tr><td>Dop853 (Hairer's 8th-order integrator)</td><td>the same geodesic equation integrated independently through periapsis and through the horizon</td><td>gate only, not re-measured here</td><td>10⁻¹⁰</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/geodesic/tests/dop853_referee.rs"><code>dop853_referee.rs</code></a></td></tr>
+<tr><td>SymPy and the Catalogue of Spacetimes</td><td>metric, inverse, all 40 Christoffel symbols and the acceleration at sample points</td><td>gate only, not re-measured here</td><td>10⁻¹⁰</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/tests/sympy_referee.rs"><code>sympy_referee.rs</code></a>, <a href="https://github.com/ungerik/warp-sim/blob/main/referee/README.md"><code>referee/</code></a></td></tr>
+</tbody></table>
+<!-- generated:end referees -->
+<ul>
+<li>
+<p><strong>Darwin's exact deflection</strong> (<a href="#sources">Darwin 1959</a>). The total angle by
+which a Schwarzschild black hole bends a passing light ray, in closed form
+through elliptic integrals (evaluated with <a href="#sources">Carlson 1995</a>'s
+algorithm). It is exact from the weak field (α ≈ 4M/b far from the hole)
+to the photon sphere (α → ∞ as b → b_c), so it checks the metric, the
+integrator and the sky geometry together over the whole range the images
+span. The comparison corrects for the sky being at 10⁴ M rather than at
+infinity with the closed-form remainder of the path
+(<a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">decision D16</a>).</p>
+<p><img src="validation/images/darwin-deflection.svg" alt="Deflection angle against impact parameter" />
+<img src="validation/images/darwin-residual.svg" alt="Relative difference from Darwin&#39;s formula" /></p>
+</li>
+<li>
+<p><strong>The critical impact parameter</strong> b_c = 3√3 M. Rays aimed closer than b_c
+fall in, rays aimed farther escape; it sets the size of the shadow. The
+test bisects the boundary between the two outcomes.</p>
+</li>
+<li>
+<p><strong>Synge's shadow edge</strong> (<a href="#sources">Synge 1966</a>). The angular radius of the
+shadow seen by a static observer. Unlike the probe rays above it involves
+the camera: its frame, its pixel rays and the capture rule.</p>
+</li>
+<li>
+<p><strong>Gyoto</strong> (<a href="#sources">Vincent et al. 2011</a>;
+<a href="https://gyoto.obspm.fr">website</a>, with a gallery of its images;
+<a href="https://github.com/gyoto/Gyoto">code</a>), an established general-relativistic
+ray tracer from the Observatoire de Paris. It shares nothing with the
+oracle: other coordinates (Boyer-Lindquist), another integrator
+(Runge-Kutta-Fehlberg 7(8)), forward instead of backward tracing. Gyoto is
+GPL-licensed, so it was run once outside the repository and its probe rays
+committed as a fixture (<a href="https://github.com/ungerik/warp-sim/blob/main/fixtures/gyoto/README.md"><code>fixtures/gyoto</code></a>).</p>
+</li>
+<li>
+<p><strong>Bruneton's tables</strong> (<a href="#sources">Bruneton 2020</a>;
+<a href="https://ebruneton.github.io/black_hole_shader/">live demo with images</a>;
+<a href="https://github.com/ebruneton/black_hole_shader">code</a>), the precomputed
+deflection tables behind a real-time black hole shader. The stored values
+carry their generator's own first-order error (up to 2.5 × 10⁻⁵ rad), so
+the oracle is also compared with an independent high-precision evaluation
+of each table node (<a href="https://github.com/ungerik/warp-sim/blob/main/fixtures/bruneton/README.md"><code>fixtures/bruneton</code></a>).</p>
+</li>
+<li>
+<p><strong>Dop853</strong>, the 8th-order Dormand-Prince integrator of
+<a href="#sources">Hairer, Nørsett &amp; Wanner</a> (through the
+<a href="https://crates.io/crates/ode_solvers"><code>ode_solvers</code></a> crate), integrates
+the same equation: if the oracle and Dop853 agree but a physics referee
+disagrees, the fault is in the physics, not in the stepper.</p>
+</li>
+<li>
+<p><strong>SymPy and the Catalogue of Spacetimes</strong> (<a href="#sources">Müller &amp; Grave 2009</a>;
+<a href="https://www.sympy.org">SymPy</a>) recompute the metric and its Christoffel
+symbols symbolically from a published source: if they agree, the fault is
+not in the hand-written metric.</p>
+</li>
+</ul>
+<h2 id="the-gpus-metric">The GPU's metric</h2>
+<p>The GPU evaluates the metric with its own hand-written f32 code
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/metric.wgsl"><code>crates/metric/shaders/metric.wgsl</code></a>).
+A probe harness runs it on the GPU at points from just outside the horizon to
+the sky, in both Kerr-Schild orientations, and compares it with the f64 Rust
+metric at the same inputs:</p>
+<!-- generated:begin metric-probe -->
+<table><thead><tr><th>Quantity</th><th>Largest relative error, 800 points</th></tr></thead><tbody>
+<tr><td>metric g_μν</td><td>7.7×10⁻⁸</td></tr>
+<tr><td>inverse g^μν</td><td>7.6×10⁻⁸</td></tr>
+<tr><td>geodesic acceleration −Γ^μ_αβ k^α k^β</td><td>3.0×10⁻⁷</td></tr>
+</tbody></table>
+<!-- generated:end metric-probe -->
+<h2 id="speed">Speed</h2>
+<!-- generated:begin performance -->
+<table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU column (median of 3)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
+<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.9 ms</td><td style="text-align: right">11.7 million</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">36.7 ms</td><td style="text-align: right">56.5 million</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">136.5 ms</td><td style="text-align: right">60.7 million</td></tr>
+</tbody></table>
+<p>The f64 oracle renders the 320×180 image in 215.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
+<!-- generated:end performance -->
+<p>Each time is the wall-clock time of a whole still as the CLI renders it:
+tracing every ray and reading the colours back to the CPU. The GPU column
+traces rays in batches of about a million and spends a fixed budget of
+integration work per ray and dispatch, so no dispatch runs long enough for a
+browser to kill it, whatever the scene.</p>
+<h2 id="regenerating-this-page">Regenerating this page</h2>
+<pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
+WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
+</code></pre>
+<p>The test (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_page.rs"><code>crates/diff/tests/validation_page.rs</code></a>)
+renders every scene with both renderers, runs the referee measurements, and
+fails if any result misses its line; with <code>WARP_SIM_UPDATE_DOCS=1</code> it also
+rewrites the scene files, images and charts in
+<a href="https://github.com/ungerik/warp-sim/tree/main/docs/validation"><code>docs/validation/</code></a>, the numbers in
+<a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation/data.json"><code>docs/validation/data.json</code></a>, the generated blocks
+of this page and its HTML rendering, <code>docs/validation.html</code>. Regenerate after
+any change to <code>crates/metric</code>, <code>crates/geodesic</code>, <code>crates/oracle</code>,
+<code>crates/render</code>, <code>crates/diff</code>, <code>crates/scene</code>, the referee fixtures in
+<code>fixtures/gyoto</code> and <code>fixtures/bruneton</code>, or <code>Cargo.lock</code>: those are the
+inputs of every figure, recorded below as the evidence fingerprint. After
+editing only the prose, <code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code> re-renders the HTML without a GPU. Every scene file renders
+on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>.</p>
+<!-- generated:begin provenance -->
+<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/3b61f9e1c39a380b2184e9e8b7ab638e3eecf6c8"><code>3b61f9e1c39a</code></a> plus uncommitted changes on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
+</code></pre>
+<details><summary>Evidence fingerprint (decision D18)</summary>
+<table><thead><tr><th>Path</th><th>Git tree</th></tr></thead><tbody>
+<tr><td><code>crates/metric</code></td><td><code>0c8080b078c74e3e39ff14dbf429862f9fe9fa7a</code></td></tr>
+<tr><td><code>crates/geodesic</code></td><td><code>f8bfce0e83c828039b514a666b00f370f2f8802d</code></td></tr>
+<tr><td><code>crates/oracle</code></td><td><code>34ead3e52d8c7105507e5bf320cc121e434604aa</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>ef916fca3770cd747f65ffcaf7ac6278490ca899</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>96912c769eaf8d60c4b6a7f45d10179eb9534477</code></td></tr>
+<tr><td><code>Cargo.lock</code></td><td><code>efcb287179fbf4c36ca360b4d14df6c5d2e0871d</code></td></tr>
+</tbody></table>
+</details>
+<!-- generated:end provenance -->
+<h2 id="sources">Sources</h2>
+<ul>
+<li>Bozzola, G., Chan, C., &amp; Paschalidis, V. (2023). Not all spacetime
+coordinates for general-relativistic ray tracing are created equal.
+<em>Physical Review D</em> 108, 084004.
+<a href="https://doi.org/10.1103/PhysRevD.108.084004">doi:10.1103/PhysRevD.108.084004</a></li>
+<li>Bruneton, E. (2020). Real-time high-quality rendering of non-rotating black
+holes. <a href="https://arxiv.org/abs/2010.08735">arXiv:2010.08735</a></li>
+<li>Carlson, B. C. (1995). Numerical computation of real or complex elliptic
+integrals. <em>Numerical Algorithms</em> 10, 13–26.
+<a href="https://doi.org/10.1007/BF02198293">doi:10.1007/BF02198293</a></li>
+<li>Darwin, C. (1959). The gravity field of a particle. <em>Proceedings of the
+Royal Society A</em> 249, 180–194.
+<a href="https://doi.org/10.1098/rspa.1959.0015">doi:10.1098/rspa.1959.0015</a></li>
+<li>Dormand, J. R., &amp; Prince, P. J. (1980). A family of embedded Runge-Kutta
+formulae. <em>Journal of Computational and Applied Mathematics</em> 6, 19–26.
+<a href="https://doi.org/10.1016/0771-050X(80)90013-3">doi:10.1016/0771-050X(80)90013-3</a></li>
+<li>Hairer, E., Nørsett, S. P., &amp; Wanner, G. (1993). <em>Solving Ordinary
+Differential Equations I: Nonstiff Problems</em>. Springer.
+<a href="https://doi.org/10.1007/978-3-540-78862-1">doi:10.1007/978-3-540-78862-1</a></li>
+<li>Johnson, M. D., Lupsasca, A., Strominger, A., et al. (2020). Universal
+interferometric signatures of a black hole's photon ring. <em>Science
+Advances</em> 6, eaaz1310.
+<a href="https://doi.org/10.1126/sciadv.aaz1310">doi:10.1126/sciadv.aaz1310</a></li>
+<li>Müller, T., &amp; Grave, F. (2009). Catalogue of Spacetimes.
+<a href="https://arxiv.org/abs/0904.4184">arXiv:0904.4184</a></li>
+<li>Müller, T., &amp; Weiskopf, D. (2011). Detailed study of null and time-like
+geodesics in the Alcubierre warp spacetime.
+<a href="https://arxiv.org/abs/1107.5650">arXiv:1107.5650</a></li>
+<li>Synge, J. L. (1966). The escape of photons from gravitationally intense
+stars. <em>Monthly Notices of the Royal Astronomical Society</em> 131, 463–466.
+<a href="https://doi.org/10.1093/mnras/131.3.463">doi:10.1093/mnras/131.3.463</a></li>
+<li>Vincent, F. H., Paumard, T., Gourgoulhon, E., &amp; Perrin, G. (2011). GYOTO: a
+new general relativistic ray-tracing code. <em>Classical and Quantum Gravity</em>
+28, 225011.
+<a href="https://doi.org/10.1088/0264-9381/28/22/225011">doi:10.1088/0264-9381/28/22/225011</a>,
+<a href="https://arxiv.org/abs/1109.4769">arXiv:1109.4769</a></li>
+</ul>
+</main>
+</body>
+</html>

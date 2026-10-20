@@ -1,6 +1,7 @@
 //! GPU detection for the GPU column. Never fails: a missing adapter, a
-//! device that cannot be opened, or a wgpu panic while opening it is
-//! reported and the render goes on with the oracle only.
+//! device that cannot be opened, a software adapter not opted into, or a
+//! wgpu panic while opening it is reported and the render goes on with the
+//! oracle only.
 
 use std::panic;
 
@@ -8,6 +9,10 @@ use render::{AdapterSummary, Frame, GpuJob, RenderError, Renderer, SessionOption
 
 /// The line printed when there is no GPU adapter.
 pub const NO_ADAPTER: &str = "no adapter, oracle only";
+
+/// The environment variable that lets the GPU column run on a software
+/// adapter.
+pub const SOFTWARE_GPU_VAR: &str = "WARP_SIM_SOFTWARE_GPU";
 
 /// The GPU column as the render command uses it; [`Renderer`] is the real
 /// one, tests use a fake.
@@ -24,8 +29,11 @@ impl GpuColumn for Renderer {
     }
 
     fn render(&self, job: &GpuJob, probes: &[(u32, u32)]) -> Result<Frame, RenderError> {
+        // The still needs colours and probes only, not the 16-byte
+        // diagnostics texel of every pixel.
         let options = SessionOptions {
             probes: probes.to_vec(),
+            read_diagnostics: false,
             ..Default::default()
         };
         Renderer::render(self, job, options, |_| {})
@@ -38,7 +46,8 @@ pub enum AdapterStatus<G> {
     Skipped,
     /// No usable adapter (or `WARP_SIM_NO_ADAPTER=1`).
     Missing,
-    /// An adapter exists but its device could not be opened.
+    /// An adapter exists but its device could not be opened, or it is a
+    /// software adapter and [`SOFTWARE_GPU_VAR`] is not set.
     Unavailable(String),
     /// A GPU to render the GPU column on.
     Found(G),
@@ -60,10 +69,13 @@ impl<G: GpuColumn> AdapterStatus<G> {
 }
 
 /// Decides the adapter status. `open` is only called when neither
-/// `oracle_only` nor `force_missing` is set.
-pub fn detect<G>(
+/// `oracle_only` nor `force_missing` is set. A software adapter renders the
+/// GPU column only with `allow_software`: it would trace every pixel on the
+/// CPU, slowly, before the oracle even starts.
+pub fn detect<G: GpuColumn>(
     oracle_only: bool,
     force_missing: bool,
+    allow_software: bool,
     open: impl FnOnce() -> Result<G, RenderError>,
 ) -> AdapterStatus<G> {
     if oracle_only {
@@ -73,6 +85,12 @@ pub fn detect<G>(
         return AdapterStatus::Missing;
     }
     match open() {
+        Ok(gpu) if gpu.adapter().is_software() && !allow_software => {
+            AdapterStatus::Unavailable(format!(
+                "{} is a software adapter; set {SOFTWARE_GPU_VAR}=1 to use it",
+                gpu.adapter().name
+            ))
+        }
         Ok(gpu) => AdapterStatus::Found(gpu),
         Err(RenderError::NoAdapter) => AdapterStatus::Missing,
         Err(err) => AdapterStatus::Unavailable(err.to_string()),
@@ -100,27 +118,47 @@ mod tests {
 
     #[test]
     fn oracle_only_skips_the_probe() {
-        let status = detect::<FakeGpu>(true, false, || panic!("must not probe"));
+        let status = detect::<FakeGpu>(true, false, false, || panic!("must not probe"));
         assert!(matches!(status, AdapterStatus::Skipped));
     }
 
     #[test]
     fn forced_missing_skips_the_probe() {
-        let status = detect::<FakeGpu>(false, true, || panic!("must not probe"));
+        let status = detect::<FakeGpu>(false, true, false, || panic!("must not probe"));
         assert!(matches!(status, AdapterStatus::Missing));
         assert_eq!(status.message(), "no adapter, oracle only");
     }
 
     #[test]
     fn open_result_decides() {
-        let missing = detect::<FakeGpu>(false, false, || Err(RenderError::NoAdapter));
+        let missing = detect::<FakeGpu>(false, false, false, || Err(RenderError::NoAdapter));
         assert!(matches!(missing, AdapterStatus::Missing));
-        let broken = detect::<FakeGpu>(false, false, || Err(RenderError::Device("lost".into())));
+        let broken = detect::<FakeGpu>(false, false, false, || {
+            Err(RenderError::Device("lost".into()))
+        });
         assert_eq!(
             broken.message(),
             "GPU unavailable (GPU device: lost), oracle only"
         );
-        let found = detect(false, false, || Ok(FakeGpu::default()));
+        let found = detect(false, false, false, || Ok(FakeGpu::default()));
         assert_eq!(found.message(), "adapter: Test GPU (Metal, IntegratedGpu)");
+    }
+
+    // Value: protects=a software adapter (llvmpipe, lavapipe, WARP) does not trace the GPU column on the CPU before the oracle starts unless the user opts in; fails_when=the device-type test or the opt-in is dropped; why_new=D4 A of the ship review; seam=GpuColumn::adapter; no_claim=which adapter wgpu picks when a hardware one exists too
+    #[test]
+    fn software_adapters_need_an_opt_in() {
+        let software = || {
+            Ok(FakeGpu {
+                software: true,
+                ..Default::default()
+            })
+        };
+        let refused = detect(false, false, false, software);
+        assert_eq!(
+            refused.message(),
+            "GPU unavailable (Test GPU is a software adapter; set WARP_SIM_SOFTWARE_GPU=1 to use it), oracle only"
+        );
+        let allowed = detect(false, false, true, software);
+        assert_eq!(allowed.message(), "adapter: Test GPU (Metal, Cpu)");
     }
 }
