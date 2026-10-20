@@ -90,6 +90,43 @@ fn page_links_and_blocks_resolve() {
     }
 }
 
+// Value: protects=docs/validation.md and docs/validation/data.json come from one generation run, so the page states the committed data's commit, D18 trees and scene revisions; fails_when=after a regeneration only one of the two is committed, or a merge takes each from a different side; why_new=the other checks compare the scene files with data.json and the page with the file system, never the page with data.json, and validation_page reads neither unless it rewrites them; seam=none; no_claim=the images coming from that run, or two runs on one commit and day
+#[test]
+fn page_and_data_come_from_one_run() {
+    let page = read(PAGE);
+    let data: Value = serde_json::from_str(&read(DATA)).expect("data.json parses");
+    let provenance = &data["provenance"];
+    let commit = provenance["fingerprint"]["commit"]
+        .as_str()
+        .expect("a commit");
+    let date = provenance["date"].as_str().expect("a date");
+    let stamp = format!(
+        "Generated on {date} from commit [`{}`](https://github.com/ungerik/warp-sim/commit/{commit})",
+        &commit[..12]
+    );
+    assert!(page.contains(&stamp), "{PAGE} does not say `{stamp}`");
+    let trees = provenance["fingerprint"]["trees"]
+        .as_array()
+        .expect("trees");
+    assert_eq!(trees.len(), diff::stamp::FINGERPRINT_PATHS.len());
+    for tree in trees {
+        let row = format!(
+            "| `{}` | `{}` |",
+            tree[0].as_str().unwrap(),
+            tree[1].as_str().unwrap()
+        );
+        assert!(page.contains(&row), "{PAGE} has no fingerprint row `{row}`");
+    }
+    for (name, _) in SCENES {
+        let revision = data[name]["revision"].as_str().expect("a revision");
+        let cited = format!("revision `{}`", &revision[..12]);
+        assert!(
+            page.contains(&cited),
+            "{name}: {PAGE} does not cite {cited}"
+        );
+    }
+}
+
 #[test]
 fn relative_links_skip_external_and_anchor_only_targets() {
     let md = "[a](x/y.png) [b](https://doi.org/1) [c](#top) [d](../z.md#part)";

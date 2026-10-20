@@ -337,6 +337,154 @@ mod tests {
         assert!(!c.accepted(), "a class flip fails acceptance");
     }
 
+    /// The GPU direction of a SKY record turned by `px` pixels of `g`.
+    fn turned(o: &PixelRecord, g: &Geometry, px: f64) -> PixelRecord {
+        let a = px * g.pixel_angle();
+        PixelRecord {
+            exit_direction: [a.cos(), a.sin(), 0.0],
+            ..o.clone()
+        }
+    }
+
+    fn compare_records(
+        g: &Geometry,
+        oracle: &[PixelRecord],
+        gpu: &[PixelRecord],
+    ) -> (Comparison, Vec<PixelOutcome>) {
+        let rgba = vec![0u8; 4 * oracle.len()];
+        compare(
+            g,
+            Column {
+                records: oracle,
+                rgba: &rgba,
+            },
+            Column {
+                records: gpu,
+                rgba: &rgba,
+            },
+        )
+    }
+
+    // Value: protects=D17's split: only pixels outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; fails_when=accepted() counts critical flips or displacements, the mask ignores the mass, or `<` becomes `<=`; why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only); seam=none; no_claim=real renders
+    #[test]
+    fn critical_pixels_are_measured_not_judged() {
+        let g = Geometry {
+            width: 4,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 1.0,
+        };
+        let sky = TerminationClass::Sky;
+        let far = record(sky, [1.0, 0.0, 0.0], 10.0);
+        let near = record(sky, [1.0, 0.0, 0.0], 3.0); // inside 3.15 M
+        let stopped = record(TerminationClass::MaxSteps, [0.0; 3], 10.0);
+        let oracle = [far.clone(), near.clone(), near.clone(), stopped.clone()];
+        let gpu = [
+            turned(&far, &g, 0.4),
+            record(TerminationClass::Captured, [0.0; 3], 1.9),
+            turned(&near, &g, 5.0),
+            stopped,
+        ];
+        let (c, outcomes) = compare_records(&g, &oracle, &gpu);
+        let critical: Vec<bool> = outcomes.iter().map(|o| o.critical).collect();
+        assert_eq!(critical, [false, true, true, false]);
+        assert_eq!(outcomes[3].kind, Outcome::Agree);
+        assert_eq!(
+            (c.judged.pixels, c.judged.class_flips, c.judged.sky),
+            (2, 0, 1)
+        );
+        assert_eq!(
+            (c.critical.pixels, c.critical.class_flips, c.critical.sky),
+            (2, 1, 1)
+        );
+        assert!((c.judged.displacement_max_px - 0.4).abs() < 1e-9);
+        assert!((c.critical.displacement_max_px - 5.0).abs() < 1e-9);
+        assert_eq!(c.critical_fraction(), 0.5);
+        assert!(
+            c.accepted(),
+            "a flip and 5 px inside the mask are not judged"
+        );
+
+        // The line itself is outside the acceptance.
+        let at_line = |px: f64| Comparison {
+            judged: Stats {
+                displacement_max_px: px,
+                ..c.judged.clone()
+            },
+            ..c.clone()
+        };
+        assert!(!at_line(ACCEPTANCE_LINE_PX).accepted());
+        assert!(at_line(ACCEPTANCE_LINE_PX - 1e-12).accepted());
+
+        // Flat space has no photon sphere, so nothing is masked and the
+        // flip is judged.
+        let flat = Geometry { mass: 0.0, ..g };
+        let (c, outcomes) = compare_records(&flat, &oracle, &gpu);
+        assert!(outcomes.iter().all(|o| !o.critical));
+        assert_eq!((c.judged.pixels, c.judged.class_flips), (4, 1));
+        assert!(!c.accepted());
+    }
+
+    // Value: protects=the numbers the evidence page prints per region: median and 99th-percentile displacement, largest relative travel-time and frequency-ratio difference, mean steps and right-hand-side evaluations, largest null drift per column; fails_when=a quantile index, a relative difference, a mean's divisor or a column is wrong, or critical pixels leak into the judged numbers; why_new=the existing test checks only pixel counts, flips and the largest displacement, and validation_page prints these numbers without checking them; seam=none; no_claim=the formatting on the page
+    #[test]
+    fn statistics_summarise_each_region() {
+        // 101 judged sky pixels displaced by 0, 0.001, ..., 0.1 px and two
+        // critical ones far off in every measure.
+        let g = Geometry {
+            width: 103,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 1.0,
+        };
+        let sky = TerminationClass::Sky;
+        let mut oracle = vec![record(sky, [1.0, 0.0, 0.0], 10.0); 101];
+        oracle.extend([
+            record(sky, [1.0, 0.0, 0.0], 3.0),
+            record(sky, [1.0, 0.0, 0.0], 3.0),
+        ]);
+        let mut gpu: Vec<PixelRecord> = oracle
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let px = if i < 101 { i as f64 * 1e-3 } else { 2.0 };
+                PixelRecord {
+                    steps: 20,
+                    rhs_evaluations: 120,
+                    ..turned(o, &g, px)
+                }
+            })
+            .collect();
+        gpu[10].travel_time = 100.0 * (1.0 + 1e-6);
+        gpu[20].frequency_ratio = 1.0 - 2e-6;
+        gpu[30].max_null_drift = 1e-5;
+        oracle[40].max_null_drift = 1e-7;
+        gpu[101].travel_time = 150.0;
+        gpu[102].frequency_ratio = 1.25;
+        let (c, _) = compare_records(&g, &oracle, &gpu);
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs().max(1e-3);
+
+        let j = &c.judged;
+        assert_eq!((j.pixels, j.sky, j.class_flips), (101, 101, 0));
+        assert!(close(j.displacement_max_px, 0.1), "{j:?}");
+        assert!(close(j.displacement_p99_px, 0.099), "{j:?}");
+        assert!(close(j.displacement_median_px, 0.05), "{j:?}");
+        assert!(close(j.travel_time_max_rel, 1e-6), "{j:?}");
+        assert!(close(j.frequency_ratio_max_rel, 2e-6), "{j:?}");
+
+        let k = &c.critical;
+        assert_eq!((k.pixels, k.sky), (2, 2));
+        assert!(close(k.displacement_max_px, 2.0), "{k:?}");
+        assert!(close(k.travel_time_max_rel, 0.5), "{k:?}");
+        assert!(close(k.frequency_ratio_max_rel, 0.25), "{k:?}");
+
+        assert_eq!((c.oracle_mean_steps, c.gpu_mean_steps), (10.0, 20.0));
+        assert_eq!((c.oracle_mean_rhs, c.gpu_mean_rhs), (60.0, 120.0));
+        assert_eq!(
+            (c.oracle_max_null_drift, c.gpu_max_null_drift),
+            (1e-7, 1e-5)
+        );
+    }
+
     #[test]
     fn tiny_angles_are_resolved() {
         let a = [1.0, 0.0, 0.0];

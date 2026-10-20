@@ -726,3 +726,73 @@ fn max_steps_ends_every_ray_in_the_oracle_flag_colour() {
         );
     }
 }
+
+// Value: protects=readbacks through one Renderer shared by several threads (probe_metric, a session's texture and probe readbacks) each return their own results; fails_when=a reader stops polling once its submission is done instead of once its own map callback has run (wait_until reverted to wait, or its settled check dropped), so another thread's poll runs the callback late and the reader finds its buffer unmapped; why_new=only the incidental parallelism of this file's tests reached the race (2 of 25 full runs failed before the fix), this failed every run with either reader reverted (20 of 20 each on an M5 Pro); seam=none; no_claim=the MAX_POLLS bound, a failed mapping or device loss
+/// A map callback runs on whichever thread's poll collects it, so threads
+/// reading back through one Renderer at once must each wait for their own
+/// buffer: every thread gets exactly the results it gets alone.
+#[test]
+fn threads_sharing_a_renderer_read_back_their_own_results() {
+    let Some(r) = renderer() else { return };
+    const THREADS: u8 = 8;
+    const ROUNDS: usize = 100;
+    let params = SceneParams::new(
+        &Analytic::Schwarzschild { mass: 1.0 },
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    let options = || SessionOptions {
+        probes: vec![(0, 0), (7, 3), (3, 2)],
+        ..Default::default()
+    };
+    // Thread t probes its own points and renders its own revision.
+    let work = |t: u8| {
+        let radius = 3.0 + f32::from(t);
+        let points: Vec<_> = (0..16u8)
+            .map(|i| {
+                (
+                    [0.0, radius, 0.5, f32::from(i) / 16.0],
+                    [-1.0, 0.6, 0.0, 0.8],
+                )
+            })
+            .collect();
+        (points, gpu_job(&oracle_job(8, 4, 1.0, 20 + t)))
+    };
+    // Each thread's results alone, one thread at a time.
+    let alone: Vec<_> = (0..THREADS)
+        .map(|t| {
+            let (points, job) = work(t);
+            let samples = r.probe_metric(&params, &points).expect("probe");
+            let frame = r.render(&job, options(), |_| {}).expect("render");
+            (samples, frame)
+        })
+        .collect();
+    std::thread::scope(|s| {
+        for (t, (samples, frame)) in (0..THREADS).zip(&alone) {
+            let (points, job) = work(t);
+            let options = options();
+            s.spawn(move || {
+                // Several readbacks of each kind a round, so each kind also
+                // overlaps itself on other threads.
+                for round in 0..ROUNDS {
+                    for _ in 0..4 {
+                        let got = r
+                            .probe_metric(&params, &points)
+                            .unwrap_or_else(|err| panic!("thread {t} round {round}: probe: {err}"));
+                        assert_eq!(&got, samples, "thread {t} round {round}: probe");
+                    }
+                    for _ in 0..2 {
+                        let got = r
+                            .render(&job, options.clone(), |_| {})
+                            .unwrap_or_else(|err| {
+                                panic!("thread {t} round {round}: render: {err}")
+                            });
+                        assert_eq!(&got, frame, "thread {t} round {round}: frame");
+                    }
+                }
+            });
+        }
+    });
+}

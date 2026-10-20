@@ -202,7 +202,13 @@ pub fn render(chart: &Chart) -> String {
         let points: Vec<(f64, f64)> = series
             .points
             .iter()
-            .filter(|(a, b)| a.is_finite() && b.is_finite() && (!chart.x_log || *a > 0.0))
+            // A log axis has no place for zero or negative values.
+            .filter(|(a, b)| {
+                a.is_finite()
+                    && b.is_finite()
+                    && (!chart.x_log || *a > 0.0)
+                    && (!chart.y_log || *b > 0.0)
+            })
             .map(|&(a, b)| (px(a), py(b)))
             .collect();
         match series.style {
@@ -302,5 +308,35 @@ mod tests {
             3,
             "two points and a legend mark"
         );
+    }
+
+    // Value: protects=points a log axis cannot place are left out instead of drawn far outside the plot; fails_when=the y ≤ 0 filter on a log y axis is dropped (a zero residual would be drawn at y ≈ 46680); why_new=only the x filter was exercised; seam=none; no_claim=linear axes
+    #[test]
+    fn log_axes_drop_points_they_cannot_place() {
+        let chart = Chart {
+            title: "t".into(),
+            x_label: "x".into(),
+            y_label: "y".into(),
+            x_log: true,
+            y_log: true,
+            series: vec![Series {
+                label: "s".into(),
+                colour: "#000",
+                style: Style::Markers,
+                points: vec![(10.0, 1e-3), (100.0, 0.0), (0.0, 1e-2), (1000.0, -1.0)],
+            }],
+            references: vec![],
+            legend: Legend::TopLeft,
+        };
+        let svg = render(&chart);
+        assert_eq!(
+            svg.matches("<circle").count(),
+            2,
+            "one point and a legend mark"
+        );
+        for cy in svg.split("cy=\"").skip(1) {
+            let y: f64 = cy.split('"').next().unwrap().parse().unwrap();
+            assert!((0.0..=HEIGHT).contains(&y), "a point drawn at y = {y}");
+        }
     }
 }
