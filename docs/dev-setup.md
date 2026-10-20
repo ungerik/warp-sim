@@ -62,7 +62,7 @@ D7 B): GitHub-hosted runners have no GPU. They are gated by
 adapter fails the run:
 
 ```sh
-WARP_GPU_TESTS=1 cargo test -p render -p cli
+WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
 ```
 
 They check the WGSL metric module against the f64 metric (relative 1e-5),
@@ -72,6 +72,11 @@ image and the CLI's GPU probe dump against the oracle. Run them before
 merging any change to `crates/render`, `crates/metric/shaders` or the
 camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with naga.
+
+The same run measures the evidence page [`docs/validation.md`](validation.md)
+and fails if a number misses its line; adding `WARP_SIM_UPDATE_DOCS=1`
+rewrites the page's images, charts and generated blocks (commit them with the
+code they come from).
 
 ## Gyoto (one-time, for the probe-ray fixture)
 

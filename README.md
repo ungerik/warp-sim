@@ -21,6 +21,9 @@ oracle) that is the precision authority. Design: `docs/designs/warp-sim.md`.
 | `server` | optional render server (later) |
 | `web` | WASM bindings and the embeddable component |
 
+How we know the pictures are right, with the test images, the referees
+and their sources, precision and speed: [`docs/validation.md`](docs/validation.md).
+
 Developer setup: `docs/dev-setup.md`.
 
 ## Licence

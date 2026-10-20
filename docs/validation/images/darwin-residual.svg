@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="white"/>
+<text x="320" y="22" text-anchor="middle" font-size="14">Oracle against Darwin: relative difference</text>
+<line x1="78.0" y1="36" x2="78.0" y2="348.0" stroke="#e4e4e4"/><text x="78.0" y="364.0" text-anchor="middle">1e0</text>
+<line x1="258.7" y1="36" x2="258.7" y2="348.0" stroke="#e4e4e4"/><text x="258.7" y="364.0" text-anchor="middle">1e1</text>
+<line x1="439.3" y1="36" x2="439.3" y2="348.0" stroke="#e4e4e4"/><text x="439.3" y="364.0" text-anchor="middle">1e2</text>
+<line x1="620.0" y1="36" x2="620.0" y2="348.0" stroke="#e4e4e4"/><text x="620.0" y="364.0" text-anchor="middle">1e3</text>
+<line x1="78" y1="348.0" x2="620.0" y2="348.0" stroke="#e4e4e4"/><text x="72.0" y="352.0" text-anchor="end">1e-12</text>
+<line x1="78" y1="296.0" x2="620.0" y2="296.0" stroke="#e4e4e4"/><text x="72.0" y="300.0" text-anchor="end">1e-11</text>
+<line x1="78" y1="244.0" x2="620.0" y2="244.0" stroke="#e4e4e4"/><text x="72.0" y="248.0" text-anchor="end">1e-10</text>
+<line x1="78" y1="192.0" x2="620.0" y2="192.0" stroke="#e4e4e4"/><text x="72.0" y="196.0" text-anchor="end">1e-9</text>
+<line x1="78" y1="140.0" x2="620.0" y2="140.0" stroke="#e4e4e4"/><text x="72.0" y="144.0" text-anchor="end">1e-8</text>
+<line x1="78" y1="88.0" x2="620.0" y2="88.0" stroke="#e4e4e4"/><text x="72.0" y="92.0" text-anchor="end">1e-7</text>
+<line x1="78" y1="36.0" x2="620.0" y2="36.0" stroke="#e4e4e4"/><text x="72.0" y="40.0" text-anchor="end">1e-6</text>
+<rect x="78" y="36" width="542" height="312" fill="none" stroke="black"/>
+<text x="349.0" y="388.0" text-anchor="middle">impact parameter b (M)</text>
+<text transform="translate(18 192.0) rotate(-90)" text-anchor="middle">|α_oracle − α_Darwin| / α_Darwin</text>
+<line x1="78" y1="36.0" x2="620.0" y2="36.0" stroke="#d62728" stroke-dasharray="6 4"/><text x="616.0" y="32.0" text-anchor="end" fill="#d62728">test gate 10⁻⁶</text>
+<line x1="78" y1="140.0" x2="620.0" y2="140.0" stroke="#ff7f0e" stroke-dasharray="6 4"/><text x="616.0" y="136.0" text-anchor="end" fill="#ff7f0e">regression guard 10⁻⁸</text>
+<circle cx="207.4" cy="250.4" r="3.5" fill="#d62728"/>
+<circle cx="208.1" cy="295.1" r="3.5" fill="#d62728"/>
+<circle cx="211.8" cy="307.5" r="3.5" fill="#d62728"/>
+<circle cx="218.6" cy="320.2" r="3.5" fill="#d62728"/>
+<circle cx="230.7" cy="323.2" r="3.5" fill="#d62728"/>
+<circle cx="241.2" cy="325.6" r="3.5" fill="#d62728"/>
+<circle cx="258.7" cy="325.3" r="3.5" fill="#d62728"/>
+<circle cx="273.0" cy="323.5" r="3.5" fill="#d62728"/>
+<circle cx="290.5" cy="322.2" r="3.5" fill="#d62728"/>
+<circle cx="313.1" cy="319.8" r="3.5" fill="#d62728"/>
+<circle cx="344.9" cy="315.5" r="3.5" fill="#d62728"/>
+<circle cx="384.9" cy="308.7" r="3.5" fill="#d62728"/>
+<circle cx="439.3" cy="299.1" r="3.5" fill="#d62728"/>
+<circle cx="493.7" cy="288.3" r="3.5" fill="#d62728"/>
+<circle cx="565.6" cy="278.0" r="3.5" fill="#d62728"/>
+<circle cx="620.0" cy="281.0" r="3.5" fill="#d62728"/>
+<circle cx="99.0" cy="48.0" r="3.5" fill="#d62728"/><text x="114.0" y="52.0">oracle probe rays</text>
+</svg>
