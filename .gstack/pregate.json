@@ -26,7 +26,8 @@
     ".gitignore": [],
     ".gstack/pregate.json": [],
     "LICENSE-*": [],
-    ".gitattributes": []
+    ".gitattributes": [],
+    "docs/validation/**": []
   },
   "guards": [
     {
@@ -39,7 +40,9 @@
         "rust-toolchain.toml",
         "fixtures/**",
         "referee/fixtures/**",
-        "referee/metrics/**"
+        "referee/metrics/**",
+        "docs/validation/**",
+        "docs/validation.md"
       ],
       "command": "cargo test --workspace --locked",
       "fix": "run cargo test --workspace and fix the failing tests",
