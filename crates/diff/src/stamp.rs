@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The inputs of every GPU and oracle figure: the render crates, the scene
 /// schema the page's scene files parse under, the referee fixtures and the
@@ -22,7 +22,7 @@ pub const FINGERPRINT_PATHS: [&str; 9] = [
     "Cargo.lock",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fingerprint {
     /// HEAD when the evidence was generated.
     pub commit: String,

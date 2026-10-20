@@ -1,9 +1,11 @@
 //! The committed evidence of `docs/validation.md` stays consistent (runs in
 //! CI, no GPU): every scene file is still a valid scene and is the one the
-//! evidence was rendered from, every generated block has been filled, every
-//! image and relative link on the page resolves, and `docs/validation.html`
-//! is the page's current rendering. The GPU-side numbers are checked by
-//! `validation_page.rs` (local, `WARP_GPU_TESTS=1`).
+//! evidence was rendered from, every generated block and chart is what
+//! `diff::evidence` makes of the committed `docs/validation/data.json`, the
+//! data meets the claims the page makes, every image and relative link on
+//! the page resolves, and `docs/validation.html` is the page's current
+//! rendering. The GPU-side numbers are measured by `validation_page.rs`
+//! (local, `WARP_GPU_TESTS=1`).
 //!
 //! After editing the page's prose, re-render the HTML without a GPU:
 //!
@@ -13,12 +15,13 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use diff::evidence::Evidence;
 
 const PAGE: &str = "docs/validation.md";
 const PAGE_HTML: &str = "docs/validation.html";
 const DATA: &str = "docs/validation/data.json";
 const SCENES: &str = "docs/validation/scenes";
+const IMAGES: &str = "docs/validation/images";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -28,59 +31,58 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(repo().join(path)).unwrap_or_else(|err| panic!("{path}: {err}"))
 }
 
-/// (name, repository path) of every committed scene file, by name.
+fn evidence() -> Evidence {
+    serde_json::from_str(&read(DATA)).unwrap_or_else(|err| panic!("{DATA}: {err}"))
+}
+
+/// (name, repository path) of every committed scene file, by name; the name
+/// is the path under the scenes directory without `.json`.
 fn scenes() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = std::fs::read_dir(repo().join(SCENES))
-        .expect("the scenes directory")
-        .map(|entry| entry.expect("a directory entry").path())
-        // Only scene files: not a Finder .DS_Store or an editor's swap file.
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .map(|path| {
-            let name = path
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("a scenes directory") {
+            let path = entry.expect("a directory entry").path();
+            let stem = path
                 .file_stem()
                 .expect("a file name")
                 .to_string_lossy()
                 .into_owned();
-            (name.clone(), format!("{SCENES}/{name}.json"))
-        })
-        .collect();
+            if path.is_dir() {
+                walk(&path, &format!("{prefix}{stem}/"), out);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                // Only scene files: not a Finder .DS_Store or an editor's
+                // swap file.
+                let name = format!("{prefix}{stem}");
+                out.push((name.clone(), format!("{SCENES}/{name}.json")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&repo().join(SCENES), "", &mut out);
     out.sort();
     out
 }
 
 /// Value: protects=the committed scene files parse under the current schema
-/// and are the files the committed evidence came from; fails_when=a schema
-/// change invalidates them or a scene is edited without regenerating;
-/// why_new=nothing in CI reads docs/validation; seam=none;
-/// no_claim=the GPU numbers themselves (local only).
+/// and are the files the committed evidence came from, one for one;
+/// fails_when=a schema change invalidates them, a scene is edited without
+/// regenerating, or a file is added or left behind; why_new=nothing else in
+/// CI reads docs/validation/scenes; seam=none; no_claim=the GPU numbers
+/// themselves (local only).
 #[test]
 fn scene_files_are_valid_and_match_the_evidence() {
-    let data: Value = serde_json::from_str(&read(DATA)).expect("data.json parses");
+    let recorded = evidence().scene_revisions();
     let files = scenes();
-    assert!(files.len() >= 4, "only {} scene files", files.len());
-    // Every scene in the data has its file, and every file its data.
-    let mut in_data: Vec<&String> = data
-        .as_object()
-        .expect("an object")
-        .iter()
-        .filter(|(_, v)| v.get("comparison").is_some())
-        .map(|(k, _)| k)
-        .collect();
-    in_data.sort();
     let names: Vec<&String> = files.iter().map(|(name, _)| name).collect();
+    let in_data: Vec<&String> = recorded.iter().map(|(name, _)| name).collect();
     assert_eq!(in_data, names, "{DATA} and {SCENES} list different scenes");
-    for (name, path) in &files {
-        let (scene, revision) =
+    for ((name, path), (_, revision)) in files.iter().zip(&recorded) {
+        let (scene, id) =
             scene::parse_with_revision(&read(path)).unwrap_or_else(|err| panic!("{path}: {err}"));
-        assert_eq!(&scene.name, name, "{path}");
+        assert_eq!(&scene.name, name.rsplit('/').next().unwrap(), "{path}");
         assert_eq!(
-            data[name.as_str()]["revision"].as_str(),
-            Some(revision.to_string().as_str()),
+            revision,
+            &id.to_string(),
             "{path} changed since the evidence was generated: regenerate the page"
-        );
-        assert!(
-            data[name.as_str()]["comparison"]["judged"]["pixels"].is_u64(),
-            "{name}: no comparison in {DATA}"
         );
     }
 }
@@ -99,6 +101,16 @@ fn relative_links(markdown: &str) -> Vec<String> {
         .collect()
 }
 
+/// The inside of block `name` of the page, trimmed.
+fn block<'a>(page: &'a str, name: &str) -> &'a str {
+    let begin = format!("<!-- generated:begin {name} -->");
+    let end = format!("<!-- generated:end {name} -->");
+    page.split_once(&begin)
+        .and_then(|(_, rest)| rest.split_once(&end))
+        .map(|(inside, _)| inside.trim_matches('\n'))
+        .unwrap_or_default()
+}
+
 /// Value: protects=every image, chart and file the page links to exists, and
 /// the generated blocks are filled; fails_when=an image is renamed or not
 /// committed, or the page is committed without its evidence;
@@ -114,54 +126,90 @@ fn page_links_and_blocks_resolve() {
         assert!(base.join(&link).exists(), "{PAGE} links to missing {link}");
     }
     for name in diff::page::block_names(&page) {
-        let begin = format!("<!-- generated:begin {name} -->");
-        let end = format!("<!-- generated:end {name} -->");
-        let inside = page
-            .split_once(&begin)
-            .and_then(|(_, rest)| rest.split_once(&end))
-            .map(|(inside, _)| inside.trim())
-            .unwrap_or_default();
-        assert!(!inside.is_empty(), "block {name} was never generated");
+        assert!(
+            !block(&page, &name).trim().is_empty(),
+            "block {name} was never generated"
+        );
     }
 }
 
-// Value: protects=docs/validation.md and docs/validation/data.json come from one generation run, so the page states the committed data's commit, D18 trees and scene revisions; fails_when=after a regeneration only one of the two is committed, or a merge takes each from a different side; why_new=the other checks compare the scene files with data.json and the page with the file system, never the page with data.json, and validation_page reads neither unless it rewrites them; seam=none; no_claim=the images coming from that run, or two runs on one commit and day
+// Value: protects=every number, table and sentence in the page's generated blocks is what diff::evidence makes of the committed data.json, so the page states the data's measurements, commit, D18 trees and scene revisions; fails_when=a block is edited by hand, a regeneration commits only the page or only the data, a merge mixes two runs, or a formatter changes without regenerating; why_new=the earlier check compared only the provenance and the scene revisions, not the measured numbers (TODOS.md, cycle-3 red team Q3 A); seam=Evidence::blocks; no_claim=the images, which need a GPU
 #[test]
-fn page_and_data_come_from_one_run() {
+fn page_blocks_are_the_rendering_of_the_data() {
     let page = read(PAGE);
-    let data: Value = serde_json::from_str(&read(DATA)).expect("data.json parses");
-    let provenance = &data["provenance"];
-    let commit = provenance["fingerprint"]["commit"]
-        .as_str()
-        .expect("a commit");
-    let date = provenance["date"].as_str().expect("a date");
-    let stamp = format!(
-        "Generated on {date} from commit [`{}`]({}/commit/{commit})",
-        &commit[..12],
-        diff::html::REPOSITORY
-    );
-    assert!(page.contains(&stamp), "{PAGE} does not say `{stamp}`");
-    let trees = provenance["fingerprint"]["trees"]
-        .as_array()
-        .expect("trees");
-    assert_eq!(trees.len(), diff::stamp::FINGERPRINT_PATHS.len());
-    for tree in trees {
-        let row = format!(
-            "| `{}` | `{}` |",
-            tree[0].as_str().unwrap(),
-            tree[1].as_str().unwrap()
-        );
-        assert!(page.contains(&row), "{PAGE} has no fingerprint row `{row}`");
-    }
-    for (name, _) in scenes() {
-        let revision = data[name.as_str()]["revision"]
-            .as_str()
-            .expect("a revision");
-        let cited = format!("revision `{}`", &revision[..12]);
+    let blocks = evidence().blocks();
+    let mut names: Vec<String> = blocks.iter().map(|(name, _)| name.clone()).collect();
+    let mut on_page = diff::page::block_names(&page);
+    names.sort();
+    on_page.sort();
+    assert_eq!(on_page, names, "{PAGE} and {DATA} have different blocks");
+    for (name, content) in &blocks {
         assert!(
-            page.contains(&cited),
-            "{name}: {PAGE} does not cite {cited}"
+            block(&page, name) == content.trim_matches('\n'),
+            "block {name} of {PAGE} is not the rendering of {DATA}: regenerate the page"
         );
+    }
+}
+
+// Value: protects=the committed SVG charts and legends are what diff::evidence draws from the committed data, so a chart cannot show other numbers than its tables; fails_when=a chart is edited or left stale, or a chart's drawing code changes without regenerating; why_new=the charts were checked only for existing; seam=Evidence::charts; no_claim=the PNG stills and heatmaps (GPU)
+#[test]
+fn charts_are_the_rendering_of_the_data() {
+    for (name, svg) in evidence().charts() {
+        let path = format!("{IMAGES}/{name}");
+        assert!(
+            read(&path) == svg,
+            "{path} is not the rendering of {DATA}: regenerate the page"
+        );
+    }
+}
+
+// Value: protects=the committed numbers meet every claim the page makes (gallery accepted, referee gates, the error atlas's law, the tolerance promise, weak-field and stability verdicts, the sky-radius gate), checked without a GPU; fails_when=a regeneration with failing numbers is committed, or a claim's check is weakened in one place only; why_new=the GPU test asserts these on fresh measurements only; seam=Evidence::failed_claims; no_claim=that another adapter measures the same
+#[test]
+fn committed_data_meets_its_claims() {
+    let failed = evidence().failed_claims();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+// Value: protects=each claim failed_claims checks fails when its measurement breaks: the gallery's acceptance, a referee gate, the gallery's tolerance, the error atlas's law, the tolerance promise, the weak-field line, frame stability and the sky-radius gate; fails_when=one of the checks is dropped or inverted (committed_data_meets_its_claims alone passes then); why_new=the claims are new and are otherwise checked only on passing data; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
+#[test]
+fn failed_claims_catch_each_broken_measurement() {
+    let good = evidence();
+    assert!(good.failed_claims().is_empty());
+    type Break = fn(&mut Evidence);
+    let breaks: [(&str, Break); 9] = [
+        ("gallery displacement", |e| {
+            e.scenes[1].comparison.judged.displacement_max_px = 0.6
+        }),
+        ("Darwin gate", |e| e.referees.darwin[0].rel = 1e-5),
+        ("gallery tolerance", |e| e.scenes[1].gpu_tolerance = 1e-6),
+        ("law in the gallery", |e| {
+            e.scenes[1].comparison.judged.angle_max_rad = 1.0
+        }),
+        ("law in the size row", |e| {
+            e.atlas.sizes[0].sweep[0].angle_max_rad = 1.0
+        }),
+        ("tolerance promise", |e| {
+            let row = &mut e.atlas.sizes[0];
+            let chosen = row.choice.tolerance;
+            let point = row
+                .sweep
+                .iter_mut()
+                .find(|p| p.tolerance == chosen)
+                .unwrap();
+            point.accepted = false;
+        }),
+        ("weak field", |e| {
+            e.atlas.weak_field[0].weak.displacement_max_px = 0.6
+        }),
+        ("frame stability", |e| {
+            e.atlas.stability.stability.unmatched = 1
+        }),
+        ("sky radius", |e| e.atlas.sky_radius[0].position_rel = 1e-6),
+    ];
+    for (what, broken) in breaks {
+        let mut e = good.clone();
+        broken(&mut e);
+        assert!(!e.failed_claims().is_empty(), "{what}: not caught");
     }
 }
 
@@ -194,25 +242,22 @@ fn committed_evidence_matches_the_code() {
         return;
     }
     let now = diff::stamp::fingerprint(&root).expect("fingerprint");
-    let data: Value = serde_json::from_str(&read(DATA)).expect("data.json parses");
-    let recorded = &data["provenance"]["fingerprint"];
+    let recorded = evidence().provenance.fingerprint;
     let regenerate =
         "WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page";
-    assert_eq!(
-        recorded["dirty"], false,
+    assert!(
+        !recorded.dirty,
         "{DATA} was generated from uncommitted changes: commit the code, then run {regenerate}"
     );
-    let trees = recorded["trees"].as_array().expect("trees");
     assert_eq!(
-        trees.len(),
+        recorded.trees.len(),
         now.trees.len(),
         "the fingerprinted paths changed: run {regenerate}"
     );
-    for ((path, tree), recorded) in now.trees.iter().zip(trees) {
-        assert_eq!(recorded[0], path.as_str());
+    for ((path, tree), (recorded_path, recorded_tree)) in now.trees.iter().zip(&recorded.trees) {
+        assert_eq!(recorded_path, path);
         assert_eq!(
-            recorded[1],
-            tree.as_str(),
+            recorded_tree, tree,
             "{path} changed since {PAGE} was generated: run {regenerate}"
         );
     }

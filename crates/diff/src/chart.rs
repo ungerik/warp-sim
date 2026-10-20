@@ -9,6 +9,8 @@ use std::fmt::Write;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Style {
     Line,
+    /// A dashed line: a model or prediction beside measured data.
+    Dashed,
     Markers,
 }
 
@@ -28,6 +30,14 @@ pub struct Reference {
     pub y: f64,
 }
 
+/// A vertical reference line (a boundary on the x axis).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vertical {
+    pub label: String,
+    pub colour: &'static str,
+    pub x: f64,
+}
+
 /// Where the legend sits inside the plot.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Legend {
@@ -43,6 +53,7 @@ pub struct Chart {
     pub y_label: String,
     pub series: Vec<Series>,
     pub references: Vec<Reference>,
+    pub verticals: Vec<Vertical>,
     pub legend: Legend,
 }
 
@@ -95,12 +106,20 @@ impl Axis {
     }
 }
 
+fn dash(style: Style) -> &'static str {
+    match style {
+        Style::Dashed => r#" stroke-dasharray="7 4""#,
+        Style::Line | Style::Markers => "",
+    }
+}
+
 /// Renders the chart as a standalone SVG document.
 pub fn render(chart: &Chart) -> String {
     let xs = chart
         .series
         .iter()
-        .flat_map(|s| s.points.iter().map(|p| p.0));
+        .flat_map(|s| s.points.iter().map(|p| p.0))
+        .chain(chart.verticals.iter().map(|v| v.x));
     let ys = chart
         .series
         .iter()
@@ -161,15 +180,37 @@ pub fn render(chart: &Chart) -> String {
     );
     for r in &chart.references {
         let yy = py(r.y);
+        let _ = write!(
+            s,
+            r#"<line x1="{LEFT}" y1="{yy:.1}" x2="{:.1}" y2="{yy:.1}" stroke="{}" stroke-dasharray="6 4"/>"#,
+            LEFT + pw,
+            r.colour
+        );
+        // An unlabelled line is explained by the legend (a series of its
+        // colour).
+        if !r.label.is_empty() {
+            let _ = write!(
+                s,
+                r#"<text x="{:.1}" y="{:.1}" text-anchor="end" fill="{}">{}</text>"#,
+                LEFT + pw - 4.0,
+                yy - 4.0,
+                r.colour,
+                escape(&r.label)
+            );
+        }
+        s.push('\n');
+    }
+    for v in &chart.verticals {
+        let xx = px(v.x);
         let _ = writeln!(
             s,
-            r#"<line x1="{LEFT}" y1="{yy:.1}" x2="{:.1}" y2="{yy:.1}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.1}" y="{:.1}" text-anchor="end" fill="{}">{}</text>"#,
-            LEFT + pw,
-            r.colour,
-            LEFT + pw - 4.0,
-            yy - 4.0,
-            r.colour,
-            escape(&r.label)
+            r#"<line x1="{xx:.1}" y1="{TOP}" x2="{xx:.1}" y2="{:.1}" stroke="{}" stroke-dasharray="6 4"/><text x="{:.1}" y="{:.1}" fill="{}">{}</text>"#,
+            TOP + ph,
+            v.colour,
+            xx + 4.0,
+            TOP + ph - 6.0,
+            v.colour,
+            escape(&v.label)
         );
     }
     for series in &chart.series {
@@ -181,16 +222,17 @@ pub fn render(chart: &Chart) -> String {
             .map(|&(a, b)| (px(a), py(b)))
             .collect();
         match series.style {
-            Style::Line => {
+            Style::Line | Style::Dashed => {
                 let path: Vec<String> = points
                     .iter()
                     .map(|(a, b)| format!("{a:.1},{b:.1}"))
                     .collect();
                 let _ = writeln!(
                     s,
-                    r#"<polyline points="{}" fill="none" stroke="{}" stroke-width="2"/>"#,
+                    r#"<polyline points="{}" fill="none" stroke="{}" stroke-width="2"{}/>"#,
                     path.join(" "),
-                    series.colour
+                    series.colour,
+                    dash(series.style)
                 );
             }
             Style::Markers => {
@@ -218,12 +260,13 @@ pub fn render(chart: &Chart) -> String {
     for (i, series) in chart.series.iter().enumerate() {
         let (lx, ly) = (legend_x, TOP + 16.0 + 18.0 * i as f64);
         let mark = match series.style {
-            Style::Line => format!(
-                r#"<line x1="{lx}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="2"/>"#,
+            Style::Line | Style::Dashed => format!(
+                r#"<line x1="{lx}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="2"{}/>"#,
                 ly - 4.0,
                 lx + 18.0,
                 ly - 4.0,
-                series.colour
+                series.colour,
+                dash(series.style)
             ),
             Style::Markers => format!(
                 r#"<circle cx="{:.1}" cy="{:.1}" r="3.5" fill="{}"/>"#,
@@ -264,6 +307,7 @@ mod tests {
                 colour: "#d62728",
                 y: 1e-6,
             }],
+            verticals: vec![],
             legend: Legend::TopLeft,
         };
         let svg = render(&chart);
@@ -291,6 +335,7 @@ mod tests {
                 points: vec![(10.0, 1e-3), (100.0, 0.0), (0.0, 1e-2), (1000.0, -1.0)],
             }],
             references: vec![],
+            verticals: vec![],
             legend: Legend::TopLeft,
         };
         let svg = render(&chart);
@@ -303,5 +348,33 @@ mod tests {
             let y: f64 = cy.split('"').next().unwrap().parse().unwrap();
             assert!((0.0..=HEIGHT).contains(&y), "a point drawn at y = {y}");
         }
+    }
+
+    // Value: protects=a vertical reference widens the x axis to include it and is drawn dashed with its label; dashed series are dashed in the plot and the legend; fails_when=verticals are left out of the x range or drawn solid; why_new=the error atlas's photon-ring chart marks the mask edge; seam=none; no_claim=label placement
+    #[test]
+    fn verticals_and_dashed_series() {
+        let chart = Chart {
+            title: "t".into(),
+            x_label: "x".into(),
+            y_label: "y".into(),
+            series: vec![Series {
+                label: "model".into(),
+                colour: "#000",
+                style: Style::Dashed,
+                points: vec![(1.0, 1.0), (10.0, 0.01)],
+            }],
+            references: vec![],
+            verticals: vec![Vertical {
+                label: "edge".into(),
+                colour: "#d62728",
+                x: 0.15,
+            }],
+            legend: Legend::TopRight,
+        };
+        let svg = render(&chart);
+        assert!(svg.contains(">1e-1<"), "the x axis reaches the vertical");
+        assert!(svg.contains(">edge<"));
+        assert_eq!(svg.matches("stroke-dasharray=\"7 4\"").count(), 2);
+        assert_eq!(svg.matches("stroke-dasharray=\"6 4\"").count(), 1);
     }
 }

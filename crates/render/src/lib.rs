@@ -37,7 +37,7 @@ pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};
 
 /// What the CLI and the diff harness record about the GPU they ran on.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AdapterSummary {
     /// Adapter name as reported by the driver.
     pub name: String,

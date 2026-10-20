@@ -40,11 +40,24 @@
 //! NULL_DRIFT_EXCEEDED, ...) is never an agreement, even when both columns
 //! fail alike, and a flip to or from one is never a moved edge.
 //!
-//! Class stability across frames (the third part of D17) needs a time
-//! sequence; stills have one frame.
+//! Class stability across frames, the third part of D17 ([`stability`]):
+//! over a sequence of frames, a pixel whose GPU class changes between two
+//! frames fails only where the oracle's class changes too. A class edge
+//! that moves with the camera changes both columns alike; a GPU column that
+//! flickers changes alone.
+//!
+//! ```text
+//!  frame f ──► oracle class o_f, GPU class g_f      (every pixel)
+//!  frame f+1 ► oracle class o_f+1, GPU class g_f+1
+//!
+//!  g_f ≠ g_f+1 and o_f = o_f+1 ─► UNMATCHED: the GPU flickers, judged
+//!  g_f ≠ g_f+1 and o_f ≠ o_f+1 ─► both changed: the edge moved, reported
+//!  g_f = g_f+1 and o_f ≠ o_f+1 ─► MISSED: reported (it is a class flip in
+//!                                 one of the two frames' comparisons)
+//! ```
 
 use oracle::PixelRecord;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use geodesic::TerminationClass;
 
@@ -103,7 +116,7 @@ pub fn settled(class: TerminationClass) -> bool {
 }
 
 /// The image the two columns render.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
     pub width: u32,
     pub height: u32,
@@ -128,6 +141,12 @@ impl Geometry {
         delta / (1.0 + a * a + b * b)
     }
 
+    /// The smallest angle any pixel subtends: a corner pixel's, the unit
+    /// the line is judged in where the frame is most demanding.
+    pub fn smallest_pixel_angle(&self) -> f64 {
+        self.pixel_angle(0, 0)
+    }
+
     /// Radius below which an oracle ray marks its pixel critical.
     pub fn critical_radius(&self) -> f64 {
         3.0 * self.mass * (1.0 + EPSILON_CRIT)
@@ -144,7 +163,7 @@ pub struct Column<'a> {
 
 /// Statistics over one region of pixels (outside the critical mask, or
 /// inside it).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stats {
     pub pixels: usize,
     pub class_flips: usize,
@@ -153,6 +172,9 @@ pub struct Stats {
     pub displacement_max_px: f64,
     pub displacement_p99_px: f64,
     pub displacement_median_px: f64,
+    /// The largest angle between the two exit directions, in radians: the
+    /// error itself, before it is divided by a pixel's angle.
+    pub angle_max_rad: f64,
     /// Largest |GPU − oracle| / oracle of the travel time and the frequency
     /// ratio over the sky pixels.
     pub travel_time_max_rel: f64,
@@ -162,7 +184,7 @@ pub struct Stats {
 }
 
 /// Class flips against the oracle's class edges.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Flips {
     /// Pixels with a 4-neighbour the oracle ends in another class.
     pub boundary_pixels: usize,
@@ -177,7 +199,7 @@ pub struct Flips {
 
 /// The summary of a comparison: the acceptance numbers and the context the
 /// error atlas reports beside them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
     pub pixels: usize,
     /// Pixels outside the critical mask: the displacement judgement.
@@ -234,7 +256,8 @@ impl Tally {
     }
 }
 
-fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+/// The angle between two unit directions, accurate for tiny angles.
+pub fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     // atan2 of |a × b| and a·b keeps tiny angles accurate (acos does not).
     let cross = [
         a[1] * b[2] - a[2] * b[1],
@@ -248,7 +271,7 @@ fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 
 /// |a − b| / |b| (|a| when b = 0); a non-finite result counts as infinite,
 /// so it fails every bound instead of vanishing from a maximum.
-fn relative(a: f64, b: f64) -> f64 {
+pub fn relative(a: f64, b: f64) -> f64 {
     let r = if b == 0.0 {
         a.abs()
     } else {
@@ -258,7 +281,7 @@ fn relative(a: f64, b: f64) -> f64 {
 }
 
 /// The value below which a fraction `q` of the sorted `values` lies.
-fn quantile(sorted: &[f64], q: f64) -> f64 {
+pub fn quantile(sorted: &[f64], q: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
@@ -337,10 +360,12 @@ pub fn compare(
         } else if o.class == TerminationClass::Sky {
             let w = geometry.width as usize;
             let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
-            let px = angle_between(&o.exit_direction, &g.exit_direction) / pixel_angle;
+            let angle = angle_between(&o.exit_direction, &g.exit_direction);
             // A NaN (of either sign) would sort below every displacement and
             // drop out of the maximum: count it as infinitely displaced.
-            let px = if px.is_nan() { f64::INFINITY } else { px };
+            let angle = if angle.is_nan() { f64::INFINITY } else { angle };
+            t.stats.angle_max_rad = t.stats.angle_max_rad.max(angle);
+            let px = angle / pixel_angle;
             t.displacements.push(px);
             t.stats.sky += 1;
             t.stats.travel_time_max_rel = t
@@ -373,6 +398,104 @@ pub fn compare(
     c.judged = judged.finish();
     c.critical = critical.finish();
     (c, outcomes)
+}
+
+/// The relative difference |GPU − oracle| / |oracle| of `field` for every
+/// pixel both columns end on the sky, NaN for every other pixel (a
+/// non-finite difference is infinite): the values of a relative-difference
+/// heatmap.
+pub fn sky_relative(
+    oracle: &[PixelRecord],
+    gpu: &[PixelRecord],
+    field: fn(&PixelRecord) -> f64,
+) -> Vec<f64> {
+    assert_eq!(oracle.len(), gpu.len(), "one record per pixel in each");
+    oracle
+        .iter()
+        .zip(gpu)
+        .map(|(o, g)| {
+            if o.class == TerminationClass::Sky && g.class == TerminationClass::Sky {
+                relative(field(g), field(o))
+            } else {
+                f64::NAN
+            }
+        })
+        .collect()
+}
+
+/// One frame of a sequence: both columns' records, row-major.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame<'a> {
+    pub oracle: &'a [PixelRecord],
+    pub gpu: &'a [PixelRecord],
+}
+
+/// One pixel's class changes over a sequence, counted in frame pairs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PixelStability {
+    /// Pairs in which the oracle's class changed.
+    pub oracle_changes: u32,
+    /// Pairs in which the GPU's class changed and the oracle's did not.
+    pub unmatched: u32,
+    /// Pairs in which the oracle's class changed and the GPU's did not.
+    pub missed: u32,
+}
+
+/// Class stability over a sequence of frames (D17's third part).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stability {
+    pub frames: usize,
+    pub pixels: usize,
+    /// Pixel class changes between consecutive frames, summed over pairs.
+    pub oracle_changes: usize,
+    pub gpu_changes: usize,
+    /// GPU changes where the oracle's class did not change: judged.
+    pub unmatched: usize,
+    /// Oracle changes the GPU did not make: reported.
+    pub missed: usize,
+}
+
+impl Stability {
+    /// Whether the GPU column's classes are as stable as the oracle's: no
+    /// GPU class change the oracle does not also make.
+    pub fn accepted(&self) -> bool {
+        self.unmatched == 0
+    }
+}
+
+/// Compares every pair of consecutive frames. All frames must have the same
+/// number of pixels in both columns.
+pub fn stability(frames: &[Frame<'_>]) -> (Stability, Vec<PixelStability>) {
+    let pixels = frames.first().map_or(0, |f| f.oracle.len());
+    for (i, f) in frames.iter().enumerate() {
+        assert_eq!(f.oracle.len(), pixels, "frame {i}: oracle records");
+        assert_eq!(f.gpu.len(), pixels, "frame {i}: GPU records");
+    }
+    let mut s = Stability {
+        frames: frames.len(),
+        pixels,
+        ..Default::default()
+    };
+    let mut per_pixel = vec![PixelStability::default(); pixels];
+    for pair in frames.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        for (i, p) in per_pixel.iter_mut().enumerate() {
+            let oracle_changed = a.oracle[i].class != b.oracle[i].class;
+            let gpu_changed = a.gpu[i].class != b.gpu[i].class;
+            s.oracle_changes += usize::from(oracle_changed);
+            s.gpu_changes += usize::from(gpu_changed);
+            p.oracle_changes += u32::from(oracle_changed);
+            if gpu_changed && !oracle_changed {
+                s.unmatched += 1;
+                p.unmatched += 1;
+            }
+            if oracle_changed && !gpu_changed {
+                s.missed += 1;
+                p.missed += 1;
+            }
+        }
+    }
+    (s, per_pixel)
 }
 
 #[cfg(test)]
@@ -839,5 +962,83 @@ mod tests {
             assert_eq!(c.judged.travel_time_max_rel, f64::INFINITY);
             assert_eq!(outcomes[1].kind, Outcome::Sky(f64::INFINITY));
         }
+    }
+
+    // Value: protects=D17's class-stability rule: a GPU class change between frames fails only where the oracle's class does not change too, and a change the GPU misses is reported, not judged here; fails_when=unmatched counts every GPU change, ignores the oracle, or compares non-consecutive frames; why_new=the third part of D17 had no implementation (stills have one frame); seam=none; no_claim=real renders (the atlas test runs a camera pan on the GPU)
+    #[test]
+    fn stability_judges_only_gpu_changes_the_oracle_does_not_make() {
+        let (sky, cap) = (TerminationClass::Sky, TerminationClass::Captured);
+        let r = |c| record(c, [1.0, 0.0, 0.0], 10.0);
+        // Pixel 0: the edge moves across it in both columns between frames
+        // 0 and 1. Pixel 1: the GPU flickers in frame 1 only (two unmatched
+        // changes). Pixel 2: the oracle changes, the GPU does not (missed).
+        // Pixel 3: steady.
+        let o0 = [r(sky), r(sky), r(sky), r(cap)];
+        let g0 = [r(sky), r(sky), r(sky), r(cap)];
+        let o1 = [r(cap), r(sky), r(cap), r(cap)];
+        let g1 = [r(cap), r(cap), r(sky), r(cap)];
+        let o2 = [r(cap), r(sky), r(cap), r(cap)];
+        let g2 = [r(cap), r(sky), r(sky), r(cap)];
+        let columns = [(o0, g0), (o1, g1), (o2, g2)];
+        let frames: Vec<Frame> = columns
+            .iter()
+            .map(|(oracle, gpu)| Frame { oracle, gpu })
+            .collect();
+        let (s, per_pixel) = stability(&frames);
+        assert_eq!(
+            s,
+            Stability {
+                frames: 3,
+                pixels: 4,
+                oracle_changes: 2,
+                gpu_changes: 3,
+                unmatched: 2,
+                missed: 1,
+            }
+        );
+        assert!(!s.accepted());
+        assert_eq!(
+            per_pixel,
+            [
+                PixelStability {
+                    oracle_changes: 1,
+                    unmatched: 0,
+                    missed: 0
+                },
+                PixelStability {
+                    oracle_changes: 0,
+                    unmatched: 2,
+                    missed: 0
+                },
+                PixelStability {
+                    oracle_changes: 1,
+                    unmatched: 0,
+                    missed: 1
+                },
+                PixelStability::default(),
+            ]
+        );
+        // The same edge move without the flicker is stable.
+        let (s, _) = stability(&[frames[0], frames[2]]);
+        assert_eq!((s.unmatched, s.missed, s.gpu_changes), (0, 1, 1));
+        assert!(s.accepted());
+        // One frame has no pairs.
+        assert_eq!(stability(&frames[..1]).0.oracle_changes, 0);
+    }
+
+    // Value: protects=the relative-difference heatmaps read only pixels both columns end on the sky, with the same relative() as the statistics (a NaN GPU value counts as infinite); fails_when=a class flip or a captured pixel gets a value, or the difference is taken against the GPU; why_new=new heatmap input; seam=none; no_claim=colours (heatmap tests)
+    #[test]
+    fn sky_relative_reads_sky_pixels_only() {
+        let sky = |t| PixelRecord {
+            travel_time: t,
+            ..record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0)
+        };
+        let captured = record(TerminationClass::Captured, [0.0; 3], 1.9);
+        let oracle = [sky(100.0), sky(100.0), captured.clone(), sky(100.0)];
+        let gpu = [sky(100.5), captured.clone(), captured, sky(f64::NAN)];
+        let v = sky_relative(&oracle, &gpu, |r| r.travel_time);
+        assert!((v[0] - 5e-3).abs() < 1e-15);
+        assert!(v[1].is_nan() && v[2].is_nan());
+        assert_eq!(v[3], f64::INFINITY);
     }
 }

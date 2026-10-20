@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use geodesic::TerminationClass;
-use render::{GpuSettings, RenderError};
+use render::RenderError;
 use scene::RevisionId;
 
 use crate::adapter::{self, AdapterStatus, GpuColumn};
@@ -287,7 +287,7 @@ pub fn run(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Result<(), CliE
         args,
         env,
         reporter,
-        job::build,
+        job::oracle_job,
         adapter::open_without_panicking,
     )
 }
@@ -632,10 +632,11 @@ fn write_gpu_column(
     Ok(())
 }
 
-/// Renders the GPU column (the f32 renderer, default `GpuSettings`) and
-/// encodes its still and probe dump. A GPU failure is the inner error (the
-/// caller warns and goes on with the oracle); failing to encode the outputs
-/// is the outer one, like any output error.
+/// Renders the GPU column (the f32 renderer, at the step tolerance the
+/// pixel size calls for, `diff::tolerance`) and encodes its still and probe
+/// dump. A GPU failure is the inner error (the caller warns and goes on
+/// with the oracle); failing to encode the outputs is the outer one, like
+/// any output error.
 fn gpu_column<G: GpuColumn>(
     gpu: &G,
     inputs: &JobInputs,
@@ -645,7 +646,8 @@ fn gpu_column<G: GpuColumn>(
     reporter: &Reporter,
 ) -> Result<Result<GpuColumnFiles, String>, CliError> {
     let (width, height) = (inputs.camera.width, inputs.camera.height);
-    let settings = GpuSettings::default();
+    let tolerance = diff::tolerance::choose(&job::geometry(inputs));
+    let settings = tolerance.settings();
     let job = match job::gpu_job(inputs, revision, settings.clone()) {
         Ok(job) => job,
         Err(issues) => {
@@ -727,8 +729,17 @@ fn gpu_column<G: GpuColumn>(
     let dump = output::probe_dump_bytes(&header, &records)
         .map_err(|err| CliError::runtime("encoding the GPU probe dump", err))?;
     reporter.line(format_args!(
-        "GPU column: {width}x{height} in {elapsed:.1?}"
+        "GPU column: {width}x{height} in {elapsed:.1?} (step tolerance {:.2e})",
+        settings.rtol
     ));
+    if tolerance.floor_limited() {
+        reporter.line(format_args!(
+            "note: at this pixel size the GPU column may miss the {} px line next to the photon ring \
+             (f32 floor: up to {:.2} of the frame's smallest pixel predicted); the oracle still is the reference",
+            diff::acceptance::ACCEPTANCE_LINE_PX,
+            tolerance.predicted_px
+        ));
+    }
     Ok(Ok(GpuColumnFiles { png, dump }))
 }
 
@@ -1169,6 +1180,25 @@ mod tests {
         report::text(&buffer)
     }
 
+    // Value: protects=the GPU column's tolerance follows the pixel size (TODOS.md P1): a zoomed frame's small pixels get the smallest tolerance, the probe dump records it, and the CLI says when the f32 floor may reach the line; fails_when=gpu_column renders at GpuSettings::default() or drops the note; why_new=the tolerance policy is new; seam=FakeGpu; no_claim=that a real GPU meets the prediction (the atlas measures that)
+    #[test]
+    fn gpu_tolerance_follows_the_pixel_size() {
+        let dir = TempDir::new("cmd-gpu-tolerance");
+        let zoomed = tiny_scene(dir.path(), |v| {
+            v["camera"]["vertical_fov_deg"] = 0.3.into();
+        });
+        let log = run_with_gpu(&args(dir.path(), zoomed), FakeGpu::default());
+        assert!(
+            log.contains("note: at this pixel size the GPU column may miss the 0.5 px line"),
+            "{log}"
+        );
+        let dump: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap())
+                .unwrap();
+        assert_eq!(dump["settings"]["rtol"], render::MIN_TOLERANCE);
+        assert_eq!(dump["settings"]["atol"], render::MIN_TOLERANCE);
+    }
+
     /// With a GPU, the GPU column is rendered first and written next to the
     /// PNG: its pixels, its column and adapter chunks, and a probe dump in
     /// the oracle's format with the GPU settings and the adapter.
@@ -1213,7 +1243,10 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap())
                 .unwrap();
         assert_eq!(dump["adapter"]["name"], "Test GPU");
+        // A 32×18 frame's pixels are large: the loosest tolerance, no note.
         assert_eq!(dump["settings"]["rtol"], 1e-6);
+        assert!(log.contains("(step tolerance 1.00e-6)"), "{log}");
+        assert!(!log.contains("note: at this pixel size"), "{log}");
         let probes = dump["probes"].as_array().unwrap();
         assert_eq!(probes.len(), 257);
         assert_eq!(probes[0]["class"], "SKY");

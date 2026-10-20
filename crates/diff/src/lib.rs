@@ -1,21 +1,28 @@
 //! The validation ladder (milestone 1: columns one and three).
 //!
-//! This first slice compares the f32 GPU column with the f64 oracle the way
-//! decision D17 defines it ([`acceptance`]), draws the displacement heatmap
-//! ([`heatmap`]) and the charts ([`chart`]) of the evidence page
-//! `docs/validation.md`, fills that page's generated blocks ([`page`]),
-//! renders it as HTML ([`html`]) and stamps the evidence with the D18
-//! fingerprint ([`stamp`]). `tests/validation_page.rs` produces the page;
-//! `tests/validation_files.rs` checks the committed evidence in CI. The error
-//! atlas and the travel-time and frequency-shift heatmaps (task T5) build on
-//! these pieces.
+//! A scene maps onto both columns through [`columns`], the GPU column at
+//! the step tolerance its pixel size calls for ([`tolerance`]). The two are
+//! compared the way decision D17 defines it ([`acceptance`]): pixel by
+//! pixel in a still, and class by class over a frame sequence. The
+//! comparison is drawn as heatmaps ([`heatmap`]) and charts ([`chart`]),
+//! and the error atlas ([`atlas`]) records where the f32 column is weakest.
+//! Everything measured for the evidence page `docs/validation.md` is one
+//! [`evidence::Evidence`], from which its generated blocks ([`page`]) and
+//! charts are made; [`html`] renders the page and [`stamp`] stamps it with
+//! the D18 fingerprint. `tests/validation_page.rs` measures and writes the
+//! page on a GPU; `tests/validation_files.rs` rebuilds it from the committed
+//! data and checks it in CI.
 
 pub mod acceptance;
+pub mod atlas;
 pub mod chart;
+pub mod columns;
+pub mod evidence;
 pub mod heatmap;
 pub mod html;
 pub mod page;
 mod record;
 pub mod stamp;
+pub mod tolerance;
 
 pub use record::gpu_record;
