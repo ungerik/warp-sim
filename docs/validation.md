@@ -42,16 +42,16 @@ r = 3M.
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
 |---|---|---|
 | Pixels | 57600 | none: flat space has no photon sphere |
-| Sky displacement: max / 99th percentile / median | 1.7×10⁻⁵ / 1.0×10⁻⁵ / 3.7×10⁻⁶ px | none |
+| Sky displacement: max / 99th percentile / median | 2.6×10⁻⁵ / 1.4×10⁻⁵ / 4.2×10⁻⁶ px | none |
 | Travel time / frequency ratio: largest relative difference | 4.6×10⁻⁷ / 1.2×10⁻⁷ | none |
 | Pixels whose colour differs | 0 | none |
 
 | Whole image | |
 |---|---|
-| Class flips: judged (off the oracle's class edges) / on a class edge, of 0 edge pixels | 0 / 0 |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (0 edge pixels) | 0 / 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 3.2×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 17 |
-| Oracle render time (18 CPU threads) | 7.8 ms |
+| Oracle render time (18 CPU threads) | 9.5 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -78,16 +78,16 @@ at its floor (10⁻⁴ pixel and below).
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
 |---|---|---|
 | Pixels | 55388 | 2212 (3.84 % of the image) |
-| Sky displacement: max / 99th percentile / median | 0.107 / 0.0029 / 2.5×10⁻⁵ px | 0.2983 / 0.2983 / 0.249 px |
+| Sky displacement: max / 99th percentile / median | 0.0991 / 0.0027 / 3.2×10⁻⁵ px | 0.2763 / 0.2763 / 0.2307 px |
 | Travel time / frequency ratio: largest relative difference | 6.0×10⁻⁷ / 9.4×10⁻⁶ | 1.1×10⁻⁶ / 1.3×10⁻⁵ |
 | Pixels whose colour differs | 0 | 0 |
 
 | Whole image | |
 |---|---|
-| Class flips: judged (off the oracle's class edges) / on a class edge, of 300 edge pixels | 0 / 0 |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (300 edge pixels) | 0 / 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.9×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
-| Oracle render time (18 CPU threads) | 220.7 ms |
+| Oracle render time (18 CPU threads) | 242.6 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -124,16 +124,16 @@ itself stays black.
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.1496 / 0.033 / 5.3×10⁻⁵ px |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.2092 / 0.0321 / 1.0×10⁻⁴ px |
 | Travel time / frequency ratio: largest relative difference | 0 / 0 | 1.1×10⁻⁶ / 1.8×10⁻⁵ |
 | Pixels whose colour differs | 0 | 10 |
 
 | Whole image | |
 |---|---|
-| Class flips: judged (off the oracle's class edges) / on a class edge, of 360 edge pixels | 0 / 0 |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (360 edge pixels) | 0 / 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.2×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
-| Oracle render time (18 CPU threads) | 163.5 ms |
+| Oracle render time (18 CPU threads) | 166.0 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -157,16 +157,16 @@ smeared into thin stripes.
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.8769 / 0.0301 / 0.0011 px |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.6865 / 0.0235 / 7.8×10⁻⁴ px |
 | Travel time / frequency ratio: largest relative difference | 0 / 0 | 5.5×10⁻⁶ / 4.6×10⁻⁵ |
 | Pixels whose colour differs | 0 | 4 |
 
 | Whole image | |
 |---|---|
-| Class flips: judged (off the oracle's class edges) / on a class edge, of 380 edge pixels | 0 / 0 |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (380 edge pixels) | 0 / 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 5.4×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 14 |
-| Oracle render time (18 CPU threads) | 99.1 ms |
+| Oracle render time (18 CPU threads) | 103.9 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -319,11 +319,11 @@ metric at the same inputs:
 <!-- generated:begin performance -->
 | Image | Rays | GPU column (median of 3) | GPU rays per second |
 |---|---:|---:|---:|
-| 320×180 | 57600 | 4.0 ms | 14.4 million |
-| 1920×1080 | 2073600 | 25.0 ms | 82.8 million |
-| 3840×2160 | 8294400 | 89.9 ms | 92.3 million |
+| 320×180 | 57600 | 4.1 ms | 13.9 million |
+| 1920×1080 | 2073600 | 25.6 ms | 81.1 million |
+| 3840×2160 | 8294400 | 86.2 ms | 96.3 million |
 
-The f64 oracle renders the 320×180 image in 220.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 242.6 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -355,7 +355,7 @@ validation_files` re-renders the HTML without a GPU. Every scene file renders
 on its own with `warp-sim render docs/validation/scenes/<scene>.json`.
 
 <!-- generated:begin provenance -->
-Generated on 2026-10-20 from commit [`3ae34759371d`](https://github.com/ungerik/warp-sim/commit/3ae34759371de023c7dc286ffa50be5a9a5fc0e0) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-10-20 from commit [`3e58a0c2cb6e`](https://github.com/ungerik/warp-sim/commit/3e58a0c2cb6eab443e4d0e6f17ffafa7ddfbd796) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -368,8 +368,8 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `dca395199eebe8099d4f93e3d3ea1965e28dd21e` |
 | `crates/geodesic` | `f8bfce0e83c828039b514a666b00f370f2f8802d` |
 | `crates/oracle` | `e88a112a9d6d3bc2ebd049ce6f07145be13749be` |
-| `crates/render` | `e650872c168185da32f4f3772c1b278548925bfe` |
-| `crates/diff` | `db1bea7731ec20cd397b43ce3e9711e1b6fa7f4d` |
+| `crates/render` | `9b2669953a6ca95334a1de74ad6b3f0149cad6d8` |
+| `crates/diff` | `e24b879308a1525e7382c77afe08f49693317e2b` |
 | `crates/scene` | `c4f52e6081206a0a5bcb82480e4310db5f6c9b13` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
