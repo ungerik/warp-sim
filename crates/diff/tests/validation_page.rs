@@ -304,6 +304,10 @@ fn sci(x: f64) -> String {
             _ => '⁹',
         })
         .collect();
+    // A setting such as 1e-12 is an exact power of ten: 10⁻¹², not 1.0×10⁻¹².
+    if (mantissa - 1.0).abs() < 1e-9 {
+        return format!("10{superscript}");
+    }
     format!("{mantissa:.1}×10{superscript}")
 }
 
@@ -607,7 +611,8 @@ fn scene_block(s: &SceneResult) -> String {
     }
     .critical_radius();
     b += &format!(
-        "| Measure | Outside the mask: displacement judged | Critical mask (r < {critical_radius} M): displacement for information |\n|---|---|---|\n"
+        "| Measure | Outside the mask: displacement judged | Critical mask (r < {} M): displacement for information |\n|---|---|---|\n",
+        sci(critical_radius)
     );
     b += &format!(
         "| Pixels | {} | {} |\n",
