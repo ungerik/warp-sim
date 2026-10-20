@@ -5,17 +5,10 @@ use metric::{Mat4, MetricProvider, Vec4, inner};
 
 use crate::{Camera, JobError};
 
-/// The camera's static observer u and an orthonormal spatial triad
-/// (forward, right, up), all orthonormal under the metric at the camera.
+/// The camera's tetrad and the image size its pixel rays fill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CameraFrame {
-    position: Vec4,
-    u: Vec4,
-    forward: Vec4,
-    right: Vec4,
-    up: Vec4,
-    tan_half_fov: f64,
-    aspect: f64,
+    pub(crate) tetrad: CameraTetrad,
     width: u32,
     height: u32,
 }
@@ -44,6 +37,24 @@ fn normalized(g: &Mat4, v: &Vec4) -> Option<Vec4> {
     }
     let n = n2.sqrt();
     Some([v[0] / n, v[1] / n, v[2] / n, v[3] / n])
+}
+
+/// The camera's static observer u and orthonormal spatial triad, in the
+/// chart backward null rays use, with the pinhole projection: the pixel ray
+/// through normalised device coordinates (a, b) scaled by `tan_half_fov`
+/// (and `aspect` horizontally) is k = (forward + a right + b up)/√(1 + a² + b²) − u.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraTetrad {
+    /// Camera event (t, x, y, z).
+    pub position: Vec4,
+    pub u: Vec4,
+    pub forward: Vec4,
+    pub right: Vec4,
+    pub up: Vec4,
+    /// tan(vertical field of view / 2).
+    pub tan_half_fov: f64,
+    /// width / height.
+    pub aspect: f64,
 }
 
 impl CameraFrame {
@@ -100,13 +111,15 @@ impl CameraFrame {
             .ok_or_else(|| err("up direction is parallel to the view direction"))?;
 
         Ok(Self {
-            position: x,
-            u,
-            forward,
-            right,
-            up,
-            tan_half_fov: libm::tan(0.5 * camera.vertical_fov_deg.to_radians()),
-            aspect: camera.width as f64 / camera.height as f64,
+            tetrad: CameraTetrad {
+                position: x,
+                u,
+                forward,
+                right,
+                up,
+                tan_half_fov: libm::tan(0.5 * camera.vertical_fov_deg.to_radians()),
+                aspect: camera.width as f64 / camera.height as f64,
+            },
             width: camera.width,
             height: camera.height,
         })
@@ -124,17 +137,15 @@ impl CameraFrame {
     /// tangent k = −u + d for the unit viewing direction d in the observer's
     /// rest space, so g(k, u) = 1 (camera frequency 1).
     pub(crate) fn ray(&self, ndc_x: f64, ndc_y: f64) -> RayState {
-        let a = ndc_x * self.tan_half_fov * self.aspect;
-        let b = ndc_y * self.tan_half_fov;
+        let t = &self.tetrad;
+        let a = ndc_x * t.tan_half_fov * t.aspect;
+        let b = ndc_y * t.tan_half_fov;
         let inv = 1.0 / (1.0 + a * a + b * b).sqrt();
         let mut k = [0.0; 4];
         for mu in 0..4 {
-            let d = (self.forward[mu] + a * self.right[mu] + b * self.up[mu]) * inv;
-            k[mu] = d - self.u[mu];
+            let d = (t.forward[mu] + a * t.right[mu] + b * t.up[mu]) * inv;
+            k[mu] = d - t.u[mu];
         }
-        RayState {
-            x: self.position,
-            k,
-        }
+        RayState { x: t.position, k }
     }
 }

@@ -11,7 +11,7 @@ oracle) that is the precision authority. Design: `docs/designs/warp-sim.md`.
 | `metric` | `MetricProvider` contract, analytic metrics, WGSL function set |
 | `geodesic` | geodesic integration in coordinate time, termination classes |
 | `oracle` | CPU f64 reference renderer (pure tile function) |
-| `render` | wgpu f32 compute renderer |
+| `render` | wgpu f32 compute renderer (the GPU column) |
 | `scene` | canonical JSON scenes and BLAKE3 revision ids |
 | `diff` | validation ladder, heatmaps, error atlas, evidence stamps |
 | `layers` | GR overlays, curvature, labelled non-GR layers (milestone 2+) |
@@ -20,6 +20,11 @@ oracle) that is the precision authority. Design: `docs/designs/warp-sim.md`.
 | `cli` | `warp-sim` native renderer and development harness |
 | `server` | optional render server (later) |
 | `web` | WASM bindings and the embeddable component |
+
+How we know the pictures are right, with the test images, the referees
+and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)
+(also rendered as a standalone page, `docs/validation.html`, to open in a
+browser).
 
 Developer setup: `docs/dev-setup.md`.
 

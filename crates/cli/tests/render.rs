@@ -448,3 +448,117 @@ fn directory_outputs_are_refused_before_rendering() {
         assert!(!dir.path().join("scene.png").exists(), "{label}");
     }
 }
+
+/// The RGBA pixels of a PNG.
+fn pixels(path: &Path) -> Vec<u8> {
+    let bytes = fs::read(path).expect("PNG");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .expect("PNG header");
+    let mut out = vec![0; reader.output_buffer_size().expect("size")];
+    reader.next_frame(&mut out).expect("PNG data");
+    out
+}
+
+/// With a GPU (local only, `WARP_GPU_TESTS=1`, decision D7 B): the GPU
+/// column is written next to the PNG, and its probe dump agrees with the
+/// oracle's: the same probes, the same classes outside the critical region
+/// (oracle ray reaching r < 3M(1 + 0.05)) and exit directions within half a
+/// pixel there. The probes are too sparse to tell a moved class edge from a
+/// failed ray, so the shadow is checked on the stills: every captured
+/// (black) oracle pixel whose 4-neighbours are captured too is captured in
+/// the GPU still, inside the critical mask as everywhere (amended D17).
+#[test]
+fn gpu_column_agrees_with_the_oracle_probes() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let dir = TempDir::new("render-gpu");
+    // The CLI skips software adapters unless asked; the GPU tests run on
+    // whatever adapter Renderer::new finds.
+    let output =
+        run(render(&fixture("schwarzschild-tiny.json"), dir.path())
+            .env("WARP_SIM_SOFTWARE_GPU", "1"));
+    assert_exit(&output, 0);
+    let err = stderr(&output);
+    assert!(err.contains("adapter: "), "{err}");
+    assert!(err.contains("GPU column: 32x18 in"), "{err}");
+
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.path().join(name)).expect(name)).expect(name)
+    };
+    let oracle = read("still.probes.json");
+    let gpu = read("still.gpu.probes.json");
+    assert_eq!(gpu["revision"], oracle["revision"]);
+    assert!(gpu["adapter"]["name"].is_string());
+    let (oracle, gpu) = (
+        oracle["probes"].as_array().unwrap(),
+        gpu["probes"].as_array().unwrap(),
+    );
+    assert_eq!(gpu.len(), oracle.len());
+    // The D17 definitions, from the crate that owns them.
+    let geometry = diff::acceptance::Geometry {
+        width: 32,
+        height: 18,
+        vertical_fov_deg: 60.0,
+        mass: 1.0,
+    };
+    let mut compared = 0;
+    for (o, g) in oracle.iter().zip(gpu) {
+        assert_eq!((&o["px"], &o["py"]), (&g["px"], &g["py"]));
+        if o["min_radius"].as_f64().unwrap() < geometry.critical_radius() {
+            continue;
+        }
+        assert_eq!(o["class"], g["class"], "probe ({}, {})", o["px"], o["py"]);
+        if o["class"] == "SKY" {
+            let d = |v: &serde_json::Value| -> Vec<f64> {
+                v["exit_direction"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_f64().unwrap())
+                    .collect()
+            };
+            let (a, b) = (d(o), d(g));
+            let cos: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            let at = |key: &str| o[key].as_u64().unwrap() as u32;
+            let pixels = cos.clamp(-1.0, 1.0).acos() / geometry.pixel_angle(at("px"), at("py"));
+            assert!(
+                pixels < diff::acceptance::ACCEPTANCE_LINE_PX,
+                "probe ({}, {}): {pixels} px",
+                o["px"],
+                o["py"]
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "only {compared} sky probes compared");
+
+    let (oracle, gpu) = (
+        pixels(&dir.path().join("still.png")),
+        pixels(&dir.path().join("still.gpu.png")),
+    );
+    let (w, h) = (32i32, 18i32);
+    let black = |img: &[u8], x: i32, y: i32| {
+        !(0..w).contains(&x)
+            || !(0..h).contains(&y)
+            || img[4 * (y * w + x) as usize..][..3] == [0, 0, 0]
+    };
+    let mut interior = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let shadow = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .all(|(dx, dy)| black(&oracle, x + dx, y + dy));
+            if shadow {
+                interior += 1;
+                assert!(
+                    black(&gpu, x, y),
+                    "shadow pixel ({x}, {y}) is not captured on the GPU"
+                );
+            }
+        }
+    }
+    assert!(interior > 0, "no interior shadow pixel to compare");
+}

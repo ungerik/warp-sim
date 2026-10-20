@@ -5,10 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use render::AdapterSummary;
+use geodesic::TerminationClass;
+use render::{GpuSettings, RenderError};
 use scene::RevisionId;
 
-use crate::adapter;
+use crate::adapter::{self, AdapterStatus, GpuColumn};
 use crate::checkpoint::{self, CheckpointStore};
 use crate::error::CliError;
 use crate::files;
@@ -44,12 +45,20 @@ pub struct RenderArgs {
     /// Ignore (and overwrite) existing checkpointed tiles.
     #[arg(long)]
     pub no_resume: bool,
-    /// Do not look for a GPU adapter.
+    /// Do not look for a GPU adapter. With an adapter, the GPU column (the
+    /// f32 renderer) renders first and is written after the oracle outputs,
+    /// as <stem>.gpu.png and <stem>.gpu.probes.json; a run without one
+    /// removes the GPU column an earlier run left there (other files with
+    /// those names are kept). Software adapters need WARP_SIM_SOFTWARE_GPU=1.
     #[arg(long)]
     pub oracle_only: bool,
 }
 
 const DEFAULT_TILE_SIZE: u32 = 32;
+/// The largest image the GPU column renders, 64 Mpx (8192×8192): about
+/// 0.6 GiB of image texture and staging on the GPU and 0.25 GiB of colours
+/// in host memory; larger stills are rendered by the oracle only.
+pub const MAX_GPU_COLUMN_PIXELS: u64 = 1 << 26;
 /// Every tile is its own checkpoint file: below 8 pixels the file system,
 /// not the oracle, sets the pace (about 6× slower at 2, and millions of files
 /// for a full-HD still at 1).
@@ -60,6 +69,9 @@ const MIN_TILE_SIZE: u32 = 8;
 pub struct Env {
     /// `WARP_SIM_NO_ADAPTER=1`: behave as if there were no GPU adapter.
     pub no_adapter: bool,
+    /// `WARP_SIM_SOFTWARE_GPU=1`: render the GPU column on a software
+    /// adapter too.
+    pub software_gpu: bool,
     /// `WARP_SIM_TEST_ABORT_AFTER_TILES=N`: exit 1 after N checkpointed
     /// tiles (simulates a kill).
     pub abort_after: Option<usize>,
@@ -70,6 +82,7 @@ pub struct Env {
 impl Env {
     pub fn from_process() -> Result<Self, CliError> {
         let no_adapter = std::env::var_os("WARP_SIM_NO_ADAPTER").is_some_and(|v| v == "1");
+        let software_gpu = std::env::var_os(adapter::SOFTWARE_GPU_VAR).is_some_and(|v| v == "1");
         let abort_after = match std::env::var("WARP_SIM_TEST_ABORT_AFTER_TILES") {
             Ok(value) if !value.is_empty() => Some(value.parse().map_err(|_| {
                 CliError::Usage(format!(
@@ -80,6 +93,7 @@ impl Env {
         };
         Ok(Self {
             no_adapter,
+            software_gpu,
             abort_after,
             build: job::build_identity(),
         })
@@ -91,6 +105,10 @@ impl Env {
 pub struct Paths {
     pub png: PathBuf,
     pub probes: PathBuf,
+    /// The GPU column's still and probe dump, `<png-stem>.gpu.png` and
+    /// `<png-stem>.gpu.probes.json` next to the PNG.
+    pub gpu_png: PathBuf,
+    pub gpu_probes: PathBuf,
     pub checkpoint_dir: PathBuf,
     /// The PNG's output lock file (`files::lock_path`), deleted after the
     /// render.
@@ -98,6 +116,14 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// The PNG's file name, which its GPU column records as the file it
+    /// belongs beside.
+    fn beside(&self) -> String {
+        self.png
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    }
+
     pub fn resolve(args: &RenderArgs) -> Result<Self, CliError> {
         let png = args.output.clone().unwrap_or_else(|| {
             let stem = args.scene.file_stem().unwrap_or("render".as_ref());
@@ -105,20 +131,31 @@ impl Paths {
             name.push(".png");
             PathBuf::from(name)
         });
-        let probes = args.probes.clone().unwrap_or_else(|| {
+        let sibling = |suffix: &str| {
             let mut name = png.file_stem().unwrap_or("render".as_ref()).to_owned();
-            name.push(".probes.json");
+            name.push(suffix);
             png.with_file_name(name)
-        });
+        };
+        let probes = args
+            .probes
+            .clone()
+            .unwrap_or_else(|| sibling(".probes.json"));
+        let gpu_png = sibling(".gpu.png");
+        let gpu_probes = sibling(".gpu.probes.json");
         let checkpoint_dir = args.checkpoint_dir.clone().unwrap_or_else(|| {
             let mut dir = OsString::from(png.as_os_str());
             dir.push(".tiles");
             PathBuf::from(dir)
         });
-        // Both outputs are written only after the render (by renaming a
-        // temporary file over them), so a path that can never hold a regular
+        // Every output is written only after its render (by renaming a
+        // temporary file over it), so a path that can never hold a regular
         // file is refused before any work.
-        for (option, path) in [("-o", &png), ("--probes", &probes)] {
+        for (option, path) in [
+            ("-o", &png),
+            ("--probes", &probes),
+            ("the GPU PNG", &gpu_png),
+            ("the GPU probe dump", &gpu_probes),
+        ] {
             // The last segment as typed: `Path` drops a trailing `.` or
             // separator, which still makes the path name a directory.
             let raw = path.as_os_str().to_string_lossy();
@@ -140,6 +177,8 @@ impl Paths {
         let paths = Self {
             png,
             probes,
+            gpu_png,
+            gpu_probes,
             checkpoint_dir,
             lock,
         };
@@ -147,8 +186,9 @@ impl Paths {
         Ok(paths)
     }
 
-    /// Refuses two of the scene, the PNG, the probe dump, the checkpoint
-    /// directory and the lock file that name the same file, however the
+    /// Refuses two of the scene, the PNG, the probe dump, the GPU column's
+    /// PNG and probe dump, the checkpoint directory and the lock file that
+    /// name the same file, however the
     /// paths are spelled; `note` ends the message. Neither path needs to
     /// exist yet (outputs are created after the first check): each is
     /// resolved component by component, and the part below its deepest
@@ -161,6 +201,8 @@ impl Paths {
             ("the scene", scene),
             ("the PNG", &self.png),
             ("the probe dump", &self.probes),
+            ("the GPU PNG", &self.gpu_png),
+            ("the GPU probe dump", &self.gpu_probes),
             ("the checkpoint directory", &self.checkpoint_dir),
             ("the PNG's lock file", &self.lock),
         ];
@@ -239,24 +281,24 @@ impl FileKey {
     }
 }
 
-/// Runs the command with the oracle and the real adapter probe.
+/// Runs the command with the oracle and the real GPU.
 pub fn run(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Result<(), CliError> {
     execute(
         args,
         env,
         reporter,
         job::build,
-        adapter::probe_without_panicking,
+        adapter::open_without_panicking,
     )
 }
 
-/// The command with the tile source and the adapter probe injected.
-pub fn execute<S: TileSource>(
+/// The command with the tile source and the GPU injected.
+pub fn execute<S: TileSource, G: GpuColumn>(
     args: &RenderArgs,
     env: &Env,
     reporter: &Reporter,
     build: impl FnOnce(&JobInputs, RevisionId) -> Result<S, Vec<scene::Issue>>,
-    probe: impl FnOnce() -> Option<AdapterSummary>,
+    open_gpu: impl FnOnce() -> Result<G, RenderError>,
 ) -> Result<(), CliError> {
     let paths = Paths::resolve(args)?;
     let job::Loaded {
@@ -271,7 +313,8 @@ pub fn execute<S: TileSource>(
         "scene {}, revision {revision}, {width}x{height} pixels",
         scene::Escaped(&scene_name),
     ));
-    reporter.line(adapter::detect(args.oracle_only, env.no_adapter, probe).message());
+    let gpu = adapter::detect(args.oracle_only, env.no_adapter, env.software_gpu, open_gpu);
+    reporter.line(gpu.message());
 
     for path in [&paths.png, &paths.probes] {
         let parent = files::parent_dir(path);
@@ -307,6 +350,37 @@ pub fn execute<S: TileSource>(
             shown(store.base())
         ));
     }
+
+    // The GPU column renders first; its files are written (or an earlier
+    // run's removed) only after the oracle outputs, so an aborted or failed
+    // oracle run leaves every file beside the PNG as the earlier run left it.
+    let gpu_files = match &gpu {
+        AdapterStatus::Found(_) if let Some(reason) = gpu_column_limit(width, height) => {
+            reporter.line(format_args!(
+                "warning: GPU column skipped ({reason}); oracle only"
+            ));
+            None
+        }
+        AdapterStatus::Found(gpu) => {
+            match gpu_column(
+                gpu,
+                &inputs,
+                revision,
+                &scene_name,
+                &paths.beside(),
+                reporter,
+            )? {
+                Ok(files) => Some(files),
+                Err(reason) => {
+                    reporter.line(format_args!(
+                        "warning: GPU column failed ({reason}); oracle only"
+                    ));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
 
     let plan = Plan {
         width,
@@ -354,6 +428,8 @@ pub fn execute<S: TileSource>(
         width: plan.width,
         height: plan.height,
         settings: &inputs.settings,
+        adapter: None,
+        beside: None,
     };
     let dump = output::probe_dump_bytes(&header, &rendered.probes)
         .map_err(|err| CliError::runtime("encoding the probe dump", err))?;
@@ -364,6 +440,10 @@ pub fn execute<S: TileSource>(
     paths.ensure_distinct(&args.scene, "; wrote the PNG only")?;
     files::write_durable(&paths.probes, &dump)
         .map_err(|err| CliError::io("writing", &paths.probes, err))?;
+    match gpu_files {
+        Some(files) => write_gpu_column(&paths, &files, reporter)?,
+        None => remove_stale_gpu_column(&paths, reporter),
+    }
 
     // The default directory belongs to this output, so older renders of the
     // same PNG in it are pruned; an explicit one may be shared.
@@ -385,6 +465,271 @@ pub fn execute<S: TileSource>(
         shown(&paths.probes)
     ));
     Ok(())
+}
+
+/// Why an image is too large for the GPU column, if it is.
+fn gpu_column_limit(width: u32, height: u32) -> Option<String> {
+    let pixels = u64::from(width) * u64::from(height);
+    (pixels > MAX_GPU_COLUMN_PIXELS).then(|| {
+        format!(
+            "{width}x{height} has more pixels than the GPU column's {} Mpx (8192x8192)",
+            MAX_GPU_COLUMN_PIXELS >> 20
+        )
+    })
+}
+
+/// What sits at one of the GPU column's paths.
+#[derive(Debug, PartialEq, Eq)]
+enum Existing {
+    Nothing,
+    /// A GPU column this command wrote for this PNG: the PNG carries the
+    /// `warp-sim:column` = `gpu` chunk, the probe dump an `adapter`, and
+    /// both name this PNG's file as the one they belong beside.
+    GpuColumn,
+    /// Anything else, such as another render's output named
+    /// `<stem>.gpu.png` (guarded by that render's own lock), or a file that
+    /// cannot be read: never removed or replaced.
+    Other,
+}
+
+/// A GPU probe dump is a few tens of KiB; anything far larger is not one,
+/// and is not parsed.
+const MAX_GPU_DUMP_BYTES: u64 = 16 << 20;
+
+fn existing(path: &Path, beside: &str) -> Existing {
+    // Only regular files are opened: a FIFO or a device at the path would
+    // block the open or the read.
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Existing::Nothing,
+        Err(_) => return Existing::Other,
+    };
+    let is_png = path.extension().is_some_and(|e| e == "png");
+    if !meta.is_file() || (!is_png && meta.len() > MAX_GPU_DUMP_BYTES) {
+        return Existing::Other;
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return Existing::Other;
+    };
+    // Only the PNG's header chunks are read, not its image data.
+    let reader = std::io::BufReader::new(file);
+    let is_gpu_column = if is_png {
+        png::Decoder::new(reader).read_info().is_ok_and(|reader| {
+            let info = reader.info();
+            let text = |key: &str| -> Option<String> {
+                info.uncompressed_latin1_text
+                    .iter()
+                    .find(|t| t.keyword == key)
+                    .map(|t| t.text.clone())
+                    .or_else(|| {
+                        info.utf8_text
+                            .iter()
+                            .find(|t| t.keyword == key)
+                            .and_then(|t| t.get_text().ok())
+                    })
+            };
+            text(output::COLUMN_KEY).as_deref() == Some("gpu")
+                && text(output::BESIDE_KEY).as_deref() == Some(beside)
+        })
+    } else {
+        serde_json::from_reader::<_, serde_json::Value>(reader).is_ok_and(|dump| {
+            dump.get("adapter").is_some()
+                && dump.get("beside").and_then(|b| b.as_str()) == Some(beside)
+        })
+    };
+    if is_gpu_column {
+        Existing::GpuColumn
+    } else {
+        Existing::Other
+    }
+}
+
+/// Removes the GPU column an earlier run wrote next to the PNG, so the files
+/// beside a PNG always come from one run. Runs under the output lock, after
+/// the oracle outputs are written; files that are not a GPU column stay.
+fn remove_stale_gpu_column(paths: &Paths, reporter: &Reporter) {
+    for path in [&paths.gpu_png, &paths.gpu_probes] {
+        match existing(path, &paths.beside()) {
+            Existing::Nothing => {}
+            Existing::Other => reporter.line(format_args!(
+                "kept {}: it is not this PNG's GPU column (another render's output?)",
+                shown(path)
+            )),
+            Existing::GpuColumn => {
+                remove_earlier_gpu_file(path, "this run has no GPU column", reporter)
+            }
+        }
+    }
+}
+
+fn remove_earlier_gpu_file(path: &Path, why: &str, reporter: &Reporter) {
+    match fs::remove_file(path) {
+        Ok(()) => reporter.line(format_args!(
+            "removed {} from an earlier run: {why}",
+            shown(path)
+        )),
+        Err(err) => reporter.line(format_args!(
+            "warning: could not remove {} from an earlier run ({err}); it does not belong to this render",
+            shown(path)
+        )),
+    }
+}
+
+/// The GPU column's encoded still and probe dump, held until the oracle
+/// outputs are on disk.
+struct GpuColumnFiles {
+    png: Vec<u8>,
+    dump: Vec<u8>,
+}
+
+/// Writes the GPU column next to the oracle outputs, unless one of its paths
+/// holds a file that is not this PNG's GPU column. A write that fails removes every
+/// GPU file left at the paths (this run's half and the earlier run's), so no
+/// file beside the new PNG comes from another run.
+fn write_gpu_column(
+    paths: &Paths,
+    files: &GpuColumnFiles,
+    reporter: &Reporter,
+) -> Result<(), CliError> {
+    let targets = [
+        (&paths.gpu_png, &files.png),
+        (&paths.gpu_probes, &files.dump),
+    ];
+    if let Some((taken, _)) = targets
+        .iter()
+        .find(|(path, _)| existing(path, &paths.beside()) == Existing::Other)
+    {
+        reporter.line(format_args!(
+            "warning: GPU column not written: {} is not this PNG's GPU column (another render's output?)",
+            shown(taken)
+        ));
+        for (path, _) in &targets {
+            if existing(path, &paths.beside()) == Existing::GpuColumn {
+                remove_earlier_gpu_file(path, "this run's GPU column is not written", reporter);
+            }
+        }
+        return Ok(());
+    }
+    for (path, bytes) in &targets {
+        if let Err(err) = files::write_durable(path, bytes) {
+            for (left, _) in &targets {
+                if existing(left, &paths.beside()) == Existing::GpuColumn {
+                    remove_earlier_gpu_file(
+                        left,
+                        "this run's GPU column failed to write",
+                        reporter,
+                    );
+                }
+            }
+            return Err(CliError::io("writing", path, err));
+        }
+    }
+    reporter.line(format_args!(
+        "wrote {} and {}",
+        shown(&paths.gpu_png),
+        shown(&paths.gpu_probes)
+    ));
+    Ok(())
+}
+
+/// Renders the GPU column (the f32 renderer, default `GpuSettings`) and
+/// encodes its still and probe dump. A GPU failure is the inner error (the
+/// caller warns and goes on with the oracle); failing to encode the outputs
+/// is the outer one, like any output error.
+fn gpu_column<G: GpuColumn>(
+    gpu: &G,
+    inputs: &JobInputs,
+    revision: RevisionId,
+    scene_name: &str,
+    beside: &str,
+    reporter: &Reporter,
+) -> Result<Result<GpuColumnFiles, String>, CliError> {
+    let (width, height) = (inputs.camera.width, inputs.camera.height);
+    let settings = GpuSettings::default();
+    let job = match job::gpu_job(inputs, revision, settings.clone()) {
+        Ok(job) => job,
+        Err(issues) => {
+            let reasons: Vec<String> = issues.iter().map(ToString::to_string).collect();
+            return Ok(Err(reasons.join("; ")));
+        }
+    };
+    let probes = oracle::probe_pixels(width, height);
+    let start = std::time::Instant::now();
+    let frame =
+        match adapter::catching_panics("rendering the GPU column", || gpu.render(&job, &probes)) {
+            Ok(frame) => frame,
+            Err(err) => return Ok(Err(err.to_string())),
+        };
+    let elapsed = start.elapsed();
+    if frame.probes.len() != probes.len() || frame.rgba.len() != 4 * job.pixel_count() as usize {
+        return Ok(Err("the GPU returned a frame of the wrong size".to_owned()));
+    }
+    let mut records = Vec::with_capacity(probes.len());
+    for (&(px, py), ray) in probes.iter().zip(&frame.probes) {
+        match job::gpu_record(ray, inputs) {
+            Ok(record) => records.push((px, py, record)),
+            Err(reason) => return Ok(Err(format!("probe ({px}, {py}): {reason}"))),
+        }
+    }
+    // Probe rays that ended in a failure class (out of steps, step
+    // underflow, null drift, ...) mark parts of the GPU still as unreliable.
+    let mut failed: Vec<(TerminationClass, usize)> = Vec::new();
+    for (_, _, record) in &records {
+        if !diff::acceptance::settled(record.class) {
+            match failed.iter_mut().find(|(class, _)| *class == record.class) {
+                Some((_, n)) => *n += 1,
+                None => failed.push((record.class, 1)),
+            }
+        }
+    }
+    if !failed.is_empty() {
+        let classes: Vec<String> = failed
+            .iter()
+            .map(|(class, n)| {
+                let name = serde_json::to_value(class).expect("a class name");
+                format!("{} {n}", name.as_str().unwrap_or("?"))
+            })
+            .collect();
+        reporter.line(format_args!(
+            "warning: {} of {} GPU probe rays ended in a failure class ({}); the GPU still is unreliable there",
+            failed.iter().map(|(_, n)| n).sum::<usize>(),
+            records.len(),
+            classes.join(", ")
+        ));
+    }
+    let adapter = gpu.adapter();
+    let adapter_line = format!(
+        "{} ({}, {})",
+        adapter.name, adapter.backend, adapter.device_type
+    );
+    let png = output::png_bytes_with(
+        &frame.rgba,
+        width,
+        height,
+        &revision,
+        scene_name,
+        &[
+            (output::COLUMN_KEY, "gpu"),
+            (output::ADAPTER_KEY, &adapter_line),
+            (output::BESIDE_KEY, beside),
+        ],
+    )
+    .map_err(|err| CliError::runtime("encoding the GPU PNG", err))?;
+    let header = DumpHeader {
+        revision: &revision,
+        scene_name,
+        width,
+        height,
+        settings: &settings,
+        adapter: Some(&adapter),
+        beside: Some(beside),
+    };
+    let dump = output::probe_dump_bytes(&header, &records)
+        .map_err(|err| CliError::runtime("encoding the GPU probe dump", err))?;
+    reporter.line(format_args!(
+        "GPU column: {width}x{height} in {elapsed:.1?}"
+    ));
+    Ok(Ok(GpuColumnFiles { png, dump }))
 }
 
 /// Tiles are the only unit of parallelism: warns when the tile size leaves
@@ -433,7 +778,7 @@ fn file_name(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::report;
-    use crate::test_support::{FakeSource, TempDir, fixture, tile_files};
+    use crate::test_support::{FakeGpu, FakeSource, TempDir, fixture, gpu_colour, tile_files};
 
     /// Writes the 32×18 Schwarzschild fixture, edited, to `dir/tiny.json`.
     fn tiny_scene(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
@@ -461,6 +806,7 @@ mod tests {
     fn env() -> Env {
         Env {
             no_adapter: true,
+            software_gpu: false,
             abort_after: None,
             build: [1; 32],
         }
@@ -470,15 +816,15 @@ mod tests {
         Ok(FakeSource::new(*revision.as_bytes()))
     }
 
-    fn no_probe() -> Option<AdapterSummary> {
-        panic!("the adapter must not be probed in tests")
+    fn no_gpu() -> Result<FakeGpu, RenderError> {
+        panic!("the GPU must not be opened in tests")
     }
 
     /// Runs the command with the fake source; returns its status lines.
     #[track_caller]
     fn run(a: &RenderArgs, env: &Env) -> String {
         let (reporter, buffer) = Reporter::buffer();
-        execute(a, env, &reporter, fake, no_probe).unwrap();
+        execute(a, env, &reporter, fake, no_gpu).unwrap();
         report::text(&buffer)
     }
 
@@ -486,7 +832,7 @@ mod tests {
     #[track_caller]
     fn run_err(a: &RenderArgs, env: &Env) -> CliError {
         let (reporter, _) = Reporter::buffer();
-        execute(a, env, &reporter, fake, no_probe).unwrap_err()
+        execute(a, env, &reporter, fake, no_gpu).unwrap_err()
     }
 
     #[test]
@@ -496,11 +842,14 @@ mod tests {
         let paths = Paths::resolve(&a).unwrap();
         assert_eq!(paths.png, PathBuf::from("bh.png"));
         assert_eq!(paths.probes, PathBuf::from("bh.probes.json"));
+        assert_eq!(paths.gpu_png, PathBuf::from("bh.gpu.png"));
+        assert_eq!(paths.gpu_probes, PathBuf::from("bh.gpu.probes.json"));
         assert_eq!(paths.checkpoint_dir, PathBuf::from("bh.png.tiles"));
 
         a.output = Some(PathBuf::from("renders/still.png"));
         let paths = Paths::resolve(&a).unwrap();
         assert_eq!(paths.probes, PathBuf::from("renders/still.probes.json"));
+        assert_eq!(paths.gpu_png, PathBuf::from("renders/still.gpu.png"));
         assert_eq!(
             paths.checkpoint_dir,
             PathBuf::from("renders/still.png.tiles")
@@ -794,14 +1143,7 @@ mod tests {
                 message: "rejected by the oracle: no".into(),
             }])
         };
-        let err = execute(
-            &args(dir.path(), scene),
-            &env(),
-            &reporter,
-            reject,
-            no_probe,
-        )
-        .unwrap_err();
+        let err = execute(&args(dir.path(), scene), &env(), &reporter, reject, no_gpu).unwrap_err();
         assert_eq!(err.exit_code(), 2);
         assert!(err.to_string().contains("camera: rejected by the oracle"));
     }
@@ -814,25 +1156,502 @@ mod tests {
         assert!(err.to_string().contains("nope.json"));
     }
 
-    #[test]
-    fn adapter_found_is_reported() {
-        let dir = TempDir::new("cmd-adapter");
-        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+    /// Runs the command with the fake source and `gpu`; returns its status
+    /// lines.
+    #[track_caller]
+    fn run_with_gpu(a: &RenderArgs, gpu: FakeGpu) -> String {
         let (reporter, buffer) = Reporter::buffer();
-        let found = || {
-            Some(AdapterSummary {
-                name: "Test GPU".into(),
-                backend: "Metal".into(),
-                device_type: "IntegratedGpu".into(),
-            })
-        };
         let env = Env {
             no_adapter: false,
             ..env()
         };
-        execute(&a, &env, &reporter, fake, found).unwrap();
+        execute(a, &env, &reporter, fake, || Ok(gpu)).unwrap();
+        report::text(&buffer)
+    }
+
+    /// With a GPU, the GPU column is rendered first and written next to the
+    /// PNG: its pixels, its column and adapter chunks, and a probe dump in
+    /// the oracle's format with the GPU settings and the adapter.
+    #[test]
+    fn gpu_column_is_written_next_to_the_png() {
+        let dir = TempDir::new("cmd-gpu");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(
+            log.contains("adapter: Test GPU (Metal, IntegratedGpu)"),
+            "{log}"
+        );
+        let gpu_line = log.find("GPU column: 32x18 in").expect("GPU line");
+        assert!(
+            gpu_line < log.find("resumed 0 of 12 tiles").unwrap(),
+            "{log}"
+        );
+
+        let png = fs::read(dir.path().join("out/tiny.gpu.png")).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let texts: Vec<(String, String)> = reader
+            .info()
+            .uncompressed_latin1_text
+            .iter()
+            .map(|t| (t.keyword.clone(), t.text.clone()))
+            .collect();
+        assert!(
+            texts.contains(&(output::COLUMN_KEY.into(), "gpu".into())),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&(
+            output::ADAPTER_KEY.into(),
+            "Test GPU (Metal, IntegratedGpu)".into()
+        )));
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(&pixels[4 * (32 + 5)..4 * (32 + 6)], gpu_colour(5, 1));
+
+        let dump: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap())
+                .unwrap();
+        assert_eq!(dump["adapter"]["name"], "Test GPU");
+        assert_eq!(dump["settings"]["rtol"], 1e-6);
+        let probes = dump["probes"].as_array().unwrap();
+        assert_eq!(probes.len(), 257);
+        assert_eq!(probes[0]["class"], "SKY");
+        assert_eq!(
+            probes[0]["exit_direction"],
+            serde_json::json!([0.0, 1.0, 0.0])
+        );
+        assert_eq!(probes[0]["travel_time"], 1e4);
+        // The oracle outputs are written as before, without an adapter.
+        let oracle_dump: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("out/tiny.probes.json")).unwrap())
+                .unwrap();
+        assert!(oracle_dump.get("adapter").is_none());
+        assert!(dir.path().join("out/tiny.png").exists());
+    }
+
+    /// A GPU that fails is a warning: the oracle still renders, the command
+    /// succeeds, and no GPU output is written.
+    #[test]
+    fn a_failing_gpu_column_falls_back_to_the_oracle() {
+        let dir = TempDir::new("cmd-gpu-fails");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let gpu = FakeGpu {
+            fail: Some(RenderError::Device("device lost".into())),
+            ..FakeGpu::default()
+        };
+        let log = run_with_gpu(&a, gpu);
+        assert!(
+            log.contains("warning: GPU column failed (GPU device: device lost); oracle only"),
+            "{log}"
+        );
+        assert!(dir.path().join("out/tiny.png").exists());
+        assert!(!dir.path().join("out/tiny.gpu.png").exists());
+    }
+
+    // Value: protects=the files next to a PNG come from one run: a run without a GPU column (--oracle-only, a failed GPU, no adapter, an unopenable device) removes the GPU still and probe dump an earlier run wrote, and says so; fails_when=the removal is skipped on one of those paths or removes anything else; why_new=D1 A of the ship review (QA reproduced a stale tiny.gpu.png beside a re-rendered tiny.png); seam=none; no_claim=a removal the file system refuses (only warned about)
+    #[test]
+    fn a_run_without_a_gpu_column_removes_the_earlier_one() {
+        let gpu_png = |dir: &Path| dir.join("out/tiny.gpu.png");
+        let gpu_probes = |dir: &Path| dir.join("out/tiny.gpu.probes.json");
+        let failing = || {
+            Ok(FakeGpu {
+                fail: Some(RenderError::Device("device lost".into())),
+                ..FakeGpu::default()
+            })
+        };
+        type Open = fn() -> Result<FakeGpu, RenderError>;
+        let cases: [(&str, bool, bool, Open); 4] = [
+            ("oracle only", true, false, || Ok(FakeGpu::default())),
+            ("GPU failure", false, false, failing),
+            ("no adapter", false, true, || Ok(FakeGpu::default())),
+            ("unavailable", false, false, || {
+                Err(RenderError::Device("no device".into()))
+            }),
+        ];
+        for (case, oracle_only, no_adapter, open) in cases {
+            let dir = TempDir::new("cmd-gpu-stale");
+            let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+            run_with_gpu(&a, FakeGpu::default());
+            assert!(gpu_png(dir.path()).exists() && gpu_probes(dir.path()).exists());
+
+            // The scene is edited and rendered again without a GPU column.
+            a.scene = tiny_scene(dir.path(), |v| {
+                v["camera"]["vertical_fov_deg"] = 50.0.into()
+            });
+            a.oracle_only = oracle_only;
+            let (reporter, buffer) = Reporter::buffer();
+            let env = Env {
+                no_adapter,
+                ..env()
+            };
+            execute(&a, &env, &reporter, fake, open).unwrap();
+            let log = report::text(&buffer);
+            assert!(!gpu_png(dir.path()).exists(), "{case}: {log}");
+            assert!(!gpu_probes(dir.path()).exists(), "{case}: {log}");
+            for name in ["tiny.gpu.png", "tiny.gpu.probes.json"] {
+                let line = format!("{name} from an earlier run: this run has no GPU column");
+                assert!(log.contains(&line), "{case}: {log}");
+            }
+            assert!(dir.path().join("out/tiny.png").exists(), "{case}");
+            assert!(dir.path().join("out/tiny.probes.json").exists(), "{case}");
+            assert!(dir.path().join("tiny.json").exists(), "{case}");
+        }
+    }
+
+    /// The scene revision recorded in a probe dump.
+    fn dump_revision(path: &Path) -> String {
+        let dump: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        dump["revision"].as_str().expect("a revision").to_owned()
+    }
+
+    // Value: protects=an oracle run that is aborted (or fails) after the GPU column rendered leaves every file beside the PNG as the earlier run left it: the GPU column is written, and an earlier one removed, only after the oracle outputs; fails_when=the GPU files are written or removed before the oracle render finishes; why_new=cycle-2 review and QA (checkpoints 002/004) found this run's GPU column beside the earlier run's PNG after an abort; seam=none; no_claim=a process killed between the oracle and the GPU writes
+    #[test]
+    fn an_aborted_oracle_run_keeps_the_earlier_files_together() {
+        for oracle_only in [false, true] {
+            let dir = TempDir::new("cmd-gpu-abort");
+            let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+            run_with_gpu(&a, FakeGpu::default());
+            let earlier = dump_revision(&dir.path().join("out/tiny.probes.json"));
+
+            a.scene = tiny_scene(dir.path(), |v| {
+                v["camera"]["vertical_fov_deg"] = 50.0.into()
+            });
+            a.oracle_only = oracle_only;
+            let (reporter, _) = Reporter::buffer();
+            let env = Env {
+                no_adapter: false,
+                abort_after: Some(1),
+                ..env()
+            };
+            let err = execute(&a, &env, &reporter, fake, || Ok(FakeGpu::default())).unwrap_err();
+            assert!(matches!(err, CliError::Aborted { .. }), "{err}");
+            for name in ["tiny.probes.json", "tiny.gpu.probes.json"] {
+                let path = dir.path().join("out").join(name);
+                assert_eq!(
+                    dump_revision(&path),
+                    earlier,
+                    "{name}, oracle only {oracle_only}"
+                );
+            }
+            assert!(dir.path().join("out/tiny.gpu.png").exists());
+        }
+    }
+
+    // Value: protects=another render's outputs that happen to be named <stem>.gpu.png and <stem>.gpu.probes.json (scene x.gpu.json, or -o x.gpu.png) are neither removed nor overwritten by this output's GPU column; fails_when=the stale removal or the GPU write picks files by name only; why_new=the cycle-2 red team and QA (checkpoints 006/008) showed an oracle-only run deleting another render's PNG and probe dump; seam=none; no_claim=a third render writing those files between the check and the write
+    #[test]
+    fn another_renders_gpu_named_outputs_are_left_alone() {
+        let dir = TempDir::new("cmd-gpu-other");
+        let scene = tiny_scene(dir.path(), |_| {});
+        // An unrelated oracle render whose output is out/tiny.gpu.png.
+        let mut other = args(dir.path(), scene.clone());
+        other.output = Some(dir.path().join("out/tiny.gpu.png"));
+        other.oracle_only = true;
+        run_with_gpu(&other, FakeGpu::default());
+        let png = fs::read(dir.path().join("out/tiny.gpu.png")).unwrap();
+        let dump = fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap();
+
+        let mut a = args(dir.path(), scene);
+        a.oracle_only = true;
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(
+            log.contains(
+                "tiny.gpu.png: it is not this PNG's GPU column (another render's output?)"
+            ),
+            "{log}"
+        );
+        a.oracle_only = false;
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(
+            log.contains("warning: GPU column not written: ")
+                && log.contains("tiny.gpu.png is not this PNG's GPU column"),
+            "{log}"
+        );
+        assert_eq!(fs::read(dir.path().join("out/tiny.gpu.png")).unwrap(), png);
+        assert_eq!(
+            fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap(),
+            dump
+        );
+        assert!(dir.path().join("out/tiny.png").exists());
+    }
+
+    // Value: protects=the everyday edit-and-rerun case: a GPU rerun replaces the earlier GPU column, so the PNG and both GPU files share the new revision, with no warning or removal line; fails_when=write_gpu_column refuses or removes an earlier GPU column instead of replacing it (the mutation `existing(path) != Existing::Nothing` survived every other test); why_new=cycle-3 testing and state-machines reviews; seam=none; no_claim=a real GPU (FakeGpu stands in)
+    #[test]
+    fn a_gpu_rerun_replaces_the_earlier_gpu_column() {
+        let dir = TempDir::new("cmd-gpu-rerun");
+        let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        run_with_gpu(&a, FakeGpu::default());
+        let earlier = dump_revision(&dir.path().join("out/tiny.gpu.probes.json"));
+        a.scene = tiny_scene(dir.path(), |v| {
+            v["camera"]["vertical_fov_deg"] = 50.0.into()
+        });
+        let log = run_with_gpu(&a, FakeGpu::default());
+        let now = dump_revision(&dir.path().join("out/tiny.probes.json"));
+        assert_ne!(now, earlier);
+        assert_eq!(
+            dump_revision(&dir.path().join("out/tiny.gpu.probes.json")),
+            now,
+            "{log}"
+        );
+        let png = fs::read(dir.path().join("out/tiny.gpu.png")).unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        assert!(
+            reader
+                .info()
+                .uncompressed_latin1_text
+                .iter()
+                .any(|t| t.keyword == output::REVISION_KEY && t.text == now),
+            "{log}"
+        );
+        assert!(
+            !log.contains("not written") && !log.contains("from an earlier run"),
+            "{log}"
+        );
+    }
+
+    // Value: protects=when one GPU path holds another render's file, the GPU column is not written and the earlier run's GPU file at the other path is removed, the foreign file kept; fails_when=the cleanup in write_gpu_column is dropped (a mutation survived every other test) or removes the foreign file; why_new=cycle-3 testing and state-machines reviews (the existing test has both paths foreign); seam=none; no_claim=a third render writing between the check and the write
+    #[test]
+    fn an_earlier_gpu_file_beside_a_foreign_one_is_removed() {
+        let dir = TempDir::new("cmd-gpu-mixed");
+        let scene = tiny_scene(dir.path(), |_| {});
+        let a = args(dir.path(), scene.clone());
+        run_with_gpu(&a, FakeGpu::default());
+        // Another render's probe dump lands on out/tiny.gpu.probes.json.
+        let mut other = args(dir.path(), scene);
+        other.output = Some(dir.path().join("out/other.png"));
+        other.probes = Some(dir.path().join("out/tiny.gpu.probes.json"));
+        other.oracle_only = true;
+        run_with_gpu(&other, FakeGpu::default());
+        let foreign = fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap();
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(
+            log.contains("tiny.gpu.probes.json is not this PNG's GPU column"),
+            "{log}"
+        );
+        assert!(log.contains("tiny.gpu.png from an earlier run"), "{log}");
+        assert!(!dir.path().join("out/tiny.gpu.png").exists(), "{log}");
+        assert_eq!(
+            fs::read(dir.path().join("out/tiny.gpu.probes.json")).unwrap(),
+            foreign
+        );
+    }
+
+    // Value: protects=a GPU column that fails to write after the oracle outputs leaves no earlier run's GPU file beside the new PNG (it removes what it can and says so); fails_when=the failure path removes only this run's half (QA checkpoints 005/007 of cycle 3: the earlier dump stayed); why_new=cycle-3 state-machines review and QA; seam=none; no_claim=other platforms (macOS only: an immutable file cannot be renamed over)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_gpu_write_leaves_no_earlier_gpu_file_beside_the_new_png() {
+        let dir = TempDir::new("cmd-gpu-write-fails");
+        let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        run_with_gpu(&a, FakeGpu::default());
+        let locked = dir.path().join("out/tiny.gpu.png");
+        let chflags = |flag: &str| {
+            std::process::Command::new("chflags")
+                .arg(flag)
+                .arg(&locked)
+                .status()
+                .unwrap()
+        };
+        assert!(chflags("uchg").success());
+        a.scene = tiny_scene(dir.path(), |v| {
+            v["camera"]["vertical_fov_deg"] = 50.0.into()
+        });
+        let (reporter, buffer) = Reporter::buffer();
+        let env = Env {
+            no_adapter: false,
+            ..env()
+        };
+        let result = execute(&a, &env, &reporter, fake, || Ok(FakeGpu::default()));
+        chflags("nouchg");
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("tiny.gpu.png"), "{err}");
         let log = report::text(&buffer);
-        assert!(log.contains("adapter: Test GPU"), "{log}");
-        assert!(log.contains("task T4"), "{log}");
+        let now = dump_revision(&dir.path().join("out/tiny.probes.json"));
+        let gpu_dump = dir.path().join("out/tiny.gpu.probes.json");
+        assert!(
+            !gpu_dump.exists() || dump_revision(&gpu_dump) == now,
+            "the earlier run's GPU probe dump sits beside this run's PNG: {log}"
+        );
+        // The immutable file itself could not be removed, and says so.
+        assert!(log.contains("could not remove"), "{log}");
+    }
+
+    // Value: protects=the GPU column's 64 Mpx cap (D4 A of the ship review): 8192×8192 renders, one pixel more is skipped with the reason; fails_when=the cap moves or its comparison becomes inclusive; why_new=no test reached a size the GPU column refuses; seam=gpu_column_limit; no_claim=the memory a real adapter needs at the cap
+    #[test]
+    fn the_gpu_column_stops_at_64_megapixels() {
+        assert_eq!(gpu_column_limit(8192, 8192), None);
+        assert_eq!(gpu_column_limit(1, 1 << 26), None);
+        assert_eq!(
+            gpu_column_limit(8193, 8192).as_deref(),
+            Some("8193x8192 has more pixels than the GPU column's 64 Mpx (8192x8192)")
+        );
+        assert_eq!(
+            gpu_column_limit(16384, 16384).as_deref(),
+            Some("16384x16384 has more pixels than the GPU column's 64 Mpx (8192x8192)")
+        );
+    }
+
+    // Value: protects=a GPU still whose probe rays end in failure classes is written but flagged: the CLI warns with the count per class; fails_when=the failure-class count is dropped or counts settled classes; why_new=adversarial review at /ship (distant cameras end GPU shadow rays STEP_UNDERFLOW with no warning), D14 A; seam=none; no_claim=failures between the probes (only probe rays are counted)
+    #[test]
+    fn failed_gpu_probe_rays_are_reported() {
+        let dir = TempDir::new("cmd-gpu-failed-probes");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let gpu = FakeGpu {
+            probe_status: Some(TerminationClass::StepUnderflow.code()),
+            ..FakeGpu::default()
+        };
+        let log = run_with_gpu(&a, gpu);
+        assert!(
+            log.contains(
+                "warning: 257 of 257 GPU probe rays ended in a failure class (STEP_UNDERFLOW 257); the GPU still is unreliable there"
+            ),
+            "{log}"
+        );
+        assert!(dir.path().join("out/tiny.gpu.png").exists());
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(!log.contains("failure class"), "{log}");
+    }
+
+    // Value: protects=two outputs whose names differ only by extension (`-o x` and `-o x.png`, both `x.gpu.*`) never take each other's GPU column: each GPU file names the PNG it belongs beside; fails_when=existing() accepts any GPU column, not only this PNG's; why_new=adversarial review at /ship (an oracle-only render of `-o d/out.png` deleted the GPU column of `-o d/out`), D15 A; seam=none; no_claim=concurrent renders (TODO)
+    #[test]
+    fn a_gpu_column_belongs_to_one_png() {
+        let dir = TempDir::new("cmd-gpu-beside");
+        let mut bare = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        bare.output = Some(dir.path().join("out/tiny"));
+        bare.probes = Some(dir.path().join("out/bare.probes.json"));
+        run_with_gpu(&bare, FakeGpu::default());
+        let png = fs::read(dir.path().join("out/tiny.gpu.png")).unwrap();
+        let mut a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        a.oracle_only = true;
+        let log = run_with_gpu(&a, FakeGpu::default());
+        assert!(
+            log.contains("tiny.gpu.png: it is not this PNG's GPU column"),
+            "{log}"
+        );
+        assert_eq!(fs::read(dir.path().join("out/tiny.gpu.png")).unwrap(), png);
+        // Its own GPU column, written and then replaced, is recognised.
+        bare.oracle_only = true;
+        let log = run_with_gpu(&bare, FakeGpu::default());
+        assert!(
+            log.contains("tiny.gpu.png from an earlier run: this run has no GPU column"),
+            "{log}"
+        );
+    }
+
+    // Value: protects=a panic while rendering the GPU column (wgpu, a driver, an internal invariant) is a warning and the oracle still renders, as main.rs promises; fails_when=the render call is not wrapped in catching_panics; why_new=adversarial review at /ship, D15 A; seam=adapter::catching_panics; no_claim=a panic inside the oracle
+    #[test]
+    fn a_panicking_gpu_render_falls_back_to_the_oracle() {
+        let dir = TempDir::new("cmd-gpu-panics");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let gpu = FakeGpu {
+            panic: true,
+            ..FakeGpu::default()
+        };
+        let log = run_with_gpu(&a, gpu);
+        assert!(
+            log.contains(
+                "warning: GPU column failed (GPU device: wgpu panicked rendering the GPU column); oracle only"
+            ),
+            "{log}"
+        );
+        assert!(dir.path().join("out/tiny.png").exists());
+        assert!(!dir.path().join("out/tiny.gpu.png").exists());
+    }
+
+    // Value: protects=a GPU frame the CLI cannot use (one pixel short, or a probe with an unknown class code) is a warning, the oracle still renders and no GPU output is written; fails_when=the size check or the gpu_record error stops being handled; why_new=FakeGpu could only fail as a whole; seam=none; no_claim=what makes a real GPU return such a frame
+    #[test]
+    fn an_unusable_gpu_frame_falls_back_to_the_oracle() {
+        let cases = [
+            (
+                FakeGpu {
+                    short_frame: true,
+                    ..FakeGpu::default()
+                },
+                "the GPU returned a frame of the wrong size",
+            ),
+            (
+                FakeGpu {
+                    probe_status: Some(0x77),
+                    ..FakeGpu::default()
+                },
+                "unknown termination class code 119",
+            ),
+        ];
+        for (gpu, reason) in cases {
+            let dir = TempDir::new("cmd-gpu-unusable");
+            let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+            let log = run_with_gpu(&a, gpu);
+            assert!(log.contains("warning: GPU column failed ("), "{log}");
+            assert!(
+                log.contains(reason) && log.contains("; oracle only"),
+                "{log}"
+            );
+            assert!(dir.path().join("out/tiny.png").exists());
+            assert!(!dir.path().join("out/tiny.gpu.png").exists());
+            assert!(!dir.path().join("out/tiny.gpu.probes.json").exists());
+        }
+    }
+
+    /// An unopenable device is reported and the render goes on.
+    #[test]
+    fn an_unavailable_gpu_is_reported() {
+        let dir = TempDir::new("cmd-gpu-unavailable");
+        let a = args(dir.path(), tiny_scene(dir.path(), |_| {}));
+        let (reporter, buffer) = Reporter::buffer();
+        let env = Env {
+            no_adapter: false,
+            ..env()
+        };
+        execute(&a, &env, &reporter, fake, || {
+            Err::<FakeGpu, _>(RenderError::Device("no device".into()))
+        })
+        .unwrap();
+        let log = report::text(&buffer);
+        assert!(
+            log.contains("GPU unavailable (GPU device: no device), oracle only"),
+            "{log}"
+        );
+        assert!(!dir.path().join("out/tiny.gpu.png").exists());
+    }
+
+    /// The GPU outputs take part in the collision checks.
+    #[test]
+    fn gpu_outputs_cannot_collide_with_other_paths() {
+        let mut a = args(Path::new("x"), PathBuf::from("s.json"));
+        a.output = Some(PathBuf::from("renders/out.png"));
+        a.probes = Some(PathBuf::from("renders/out.gpu.png"));
+        match Paths::resolve(&a) {
+            Err(CliError::Usage(message)) => assert!(
+                message.contains("the probe dump and the GPU PNG would both be"),
+                "{message}"
+            ),
+            other => panic!("{other:?}"),
+        }
+        a.probes = None;
+        a.scene = PathBuf::from("renders/out.gpu.probes.json");
+        match Paths::resolve(&a) {
+            Err(CliError::Usage(message)) => assert!(
+                message.contains("the scene and the GPU probe dump would both be"),
+                "{message}"
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// An existing directory where a GPU output goes is refused up front.
+    #[test]
+    fn a_directory_in_place_of_a_gpu_output_is_refused() {
+        let dir = TempDir::new("cmd-gpu-dir");
+        let mut a = args(dir.path(), PathBuf::from("s.json"));
+        a.output = Some(dir.path().join("out.png"));
+        fs::create_dir_all(dir.path().join("out.gpu.png")).unwrap();
+        match Paths::resolve(&a) {
+            Err(CliError::Usage(message)) => assert!(
+                message.contains("the GPU PNG") && message.contains("must name a file"),
+                "{message}"
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 }

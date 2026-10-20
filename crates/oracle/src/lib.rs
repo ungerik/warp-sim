@@ -12,6 +12,7 @@ pub mod referee;
 pub mod sky;
 
 use camera::CameraFrame;
+pub use camera::CameraTetrad;
 use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
 use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner, spatial_norm};
 use serde::{Deserialize, Serialize};
@@ -212,6 +213,13 @@ impl Job {
     /// The metric provider in the chart backward null rays need (D15).
     pub fn provider(&self) -> &AnalyticProvider {
         &self.provider
+    }
+
+    /// The camera's static observer and orthonormal triad: the GPU column
+    /// starts its pixel rays from the same f64 frame, so the ladder's columns
+    /// differ only by their integration.
+    pub fn camera_tetrad(&self) -> CameraTetrad {
+        self.frame.tetrad
     }
 
     /// The backward camera ray through normalised device coordinates
@@ -427,18 +435,11 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
     let trace = integrate(metric, start, Kind::Null, &job.limits(), |_| {});
     let x = trace.state.x;
     let k = trace.state.k;
-    let mut exit_direction = [0.0; 3];
-    let mut frequency_ratio = 0.0;
-    if trace.class == TerminationClass::Sky {
-        let n = spatial_norm(&k);
-        exit_direction = [k[1] / n, k[2] / n, k[3] / n];
-        // ν_camera / ν_sky = g(k,u)_camera / g(k,u)_sky with g(k,u)_camera = 1.
-        if let Some(xi) = metric.stationarity_frame(&x) {
-            let g = metric.metric(&x);
-            let u_norm = (-inner(&g, &xi, &xi)).sqrt();
-            frequency_ratio = u_norm / inner(&g, &k, &xi);
-        }
-    }
+    let (exit_direction, frequency_ratio) = if trace.class == TerminationClass::Sky {
+        sky_observables(metric, &x, &k)
+    } else {
+        ([0.0; 3], 0.0)
+    };
     PixelRecord {
         class: trace.class,
         steps: trace.steps,
@@ -451,6 +452,31 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
         final_position: x,
         final_momentum: k,
     }
+}
+
+/// The observables of a ray ending on the sky at event `x` with momentum
+/// `k` (the camera ray's normalisation, g(k, u) = 1 at the camera): the unit
+/// Euclidean direction of the spatial momentum, and ν_camera / ν_sky between
+/// the camera's static observer and a static observer at `x` (zero where the
+/// metric has no timelike stationarity frame). One definition for every
+/// column of the ladder: the GPU column evaluates it on its final f32 state.
+pub fn sky_observables<M: MetricProvider + ?Sized>(
+    metric: &M,
+    x: &metric::Vec4,
+    k: &metric::Vec4,
+) -> ([f64; 3], f64) {
+    let n = spatial_norm(k);
+    let exit_direction = [k[1] / n, k[2] / n, k[3] / n];
+    // ν_camera / ν_sky = g(k,u)_camera / g(k,u)_sky with g(k,u)_camera = 1.
+    let frequency_ratio = match metric.stationarity_frame(x) {
+        Some(xi) => {
+            let g = metric.metric(x);
+            let u_norm = (-inner(&g, &xi, &xi)).sqrt();
+            u_norm / inner(&g, k, &xi)
+        }
+        None => 0.0,
+    };
+    (exit_direction, frequency_ratio)
 }
 
 /// The sRGB colour of a traced pixel: the numbered sky grid for SKY rays,

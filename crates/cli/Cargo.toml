@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 blake3.workspace = true
 clap.workspace = true
+diff.workspace = true
 geodesic.workspace = true
 metric.workspace = true
 oracle.workspace = true

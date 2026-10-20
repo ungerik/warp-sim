@@ -12,3 +12,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+geodesic.workspace = true
+metric.workspace = true
+oracle.workspace = true
+pulldown-cmark.workspace = true
+render.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+scene.workspace = true
+serde_json.workspace = true

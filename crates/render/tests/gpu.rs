@@ -1,0 +1,1312 @@
+//! GPU tests, local only (decision D7 B): `WARP_GPU_TESTS=1 cargo test -p
+//! render --test gpu`. Without the variable every test returns at once (CI
+//! runners have no GPU); with it, a missing adapter fails the run.
+//!
+//! - the WGSL metric module against the f64 Rust metric, relative 1e-5;
+//! - the dispatch budget does not change any ray (N = 1 ≡ N = ∞), nor does
+//!   the batch size;
+//! - a revision published mid-flight: rays finish on the revision they
+//!   started on or end CANCELLED, and the diagnostics say which;
+//! - the f32 image against the f64 oracle on the default scene.
+
+use std::sync::OnceLock;
+
+use geodesic::TerminationClass;
+use metric::wgsl::SceneParams;
+use metric::{
+    Analytic, KerrSchildOrientation, MetricProvider, Minkowski, Schwarzschild, TracingDirection,
+};
+use oracle::{Camera, Job, PixelRecord, Settings};
+use render::{
+    BatchReadback, CameraRays, EditPolicy, Frame, GpuJob, GpuRay, GpuSettings, RenderError,
+    Renderer, SessionOptions,
+};
+
+fn renderer() -> Option<&'static Renderer> {
+    static RENDERER: OnceLock<Renderer> = OnceLock::new();
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return None;
+    }
+    Some(RENDERER.get_or_init(|| {
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"))
+    }))
+}
+
+/// The default scene's camera: (0, −30, 0) looking at the origin, +z up,
+/// 60° vertical field of view.
+fn oracle_job(width: u32, height: u32, mass: f64, revision: u8) -> Job {
+    Job::new(
+        Analytic::Schwarzschild { mass },
+        Camera {
+            position: [0.0, 0.0, -30.0, 0.0],
+            forward: [0.0, 30.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 60.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [revision; 32],
+    )
+    .expect("valid job")
+}
+
+/// The GPU job for the oracle job's scene, from the oracle's tetrad.
+fn gpu_job(job: &Job) -> GpuJob {
+    let t = job.camera_tetrad();
+    GpuJob {
+        metric: *job.metric(),
+        camera: CameraRays {
+            position: t.position,
+            u: t.u,
+            forward: t.forward,
+            right: t.right,
+            up: t.up,
+            tan_half_fov: t.tan_half_fov,
+            aspect: t.aspect,
+            width: job.camera().width,
+            height: job.camera().height,
+        },
+        r_sky: job.settings().r_sky,
+        capture_delta: job.settings().capture_delta,
+        length_unit: job.length_unit(),
+        revision: job.revision(),
+        settings: GpuSettings::default(),
+    }
+}
+
+/// Renders `job` and returns the frame and every pixel's final ray.
+fn render(r: &Renderer, job: &GpuJob, options: SessionOptions) -> (Frame, Vec<GpuRay>) {
+    let pixels = job.pixel_count() as usize;
+    let mut rays = vec![None; pixels];
+    let frame = r
+        .render(
+            job,
+            SessionOptions {
+                read_back_rays: true,
+                ..options
+            },
+            |batch: BatchReadback| {
+                for (i, ray) in batch.rays.into_iter().enumerate() {
+                    rays[batch.offset as usize + i] = Some(ray);
+                }
+            },
+        )
+        .expect("render");
+    let rays = rays
+        .into_iter()
+        .map(|r| r.expect("every pixel read back"))
+        .collect();
+    (frame, rays)
+}
+
+fn same_bits(a: &GpuRay, b: &GpuRay) -> bool {
+    bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
+}
+
+/// A small deterministic generator for sample points.
+struct Lcg(u64);
+
+impl Lcg {
+    fn unit(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn direction(&mut self) -> [f64; 3] {
+        let z = 2.0 * self.unit() - 1.0;
+        let phi = std::f64::consts::TAU * self.unit();
+        let s = (1.0 - z * z).sqrt();
+        [s * phi.cos(), s * phi.sin(), z]
+    }
+}
+
+/// Class flips between the GPU rays and the oracle records of a `width`-wide
+/// image: (judged, edge moved). A flip between settled classes (sky,
+/// captured) to the class a 4-neighbour has in both columns is the class
+/// edge moved by less than a pixel; every other flip is judged
+/// (diff::acceptance judges flips the same way).
+fn class_flips(width: u32, oracle: &[PixelRecord], gpu: &[GpuRay]) -> (usize, usize) {
+    let w = width as usize;
+    let h = oracle.len() / w;
+    let class = |x: usize, y: usize| oracle[y * w + x].class;
+    let (mut judged, mut moved) = (0, 0);
+    for (i, ray) in gpu.iter().enumerate() {
+        let (x, y) = (i % w, i / w);
+        let here = class(x, y);
+        if ray.class() == Some(here) {
+            continue;
+        }
+        let settled = |c: Option<TerminationClass>| {
+            matches!(c, Some(TerminationClass::Sky | TerminationClass::Captured))
+        };
+        let moved_to = |nx: usize, ny: usize| {
+            settled(ray.class())
+                && settled(Some(here))
+                && ray.class() == Some(class(nx, ny))
+                && gpu[ny * w + nx].class() == ray.class()
+        };
+        let edge_moved = (x > 0 && moved_to(x - 1, y))
+            || (x + 1 < w && moved_to(x + 1, y))
+            || (y > 0 && moved_to(x, y - 1))
+            || (y + 1 < h && moved_to(x, y + 1));
+        if edge_moved {
+            moved += 1;
+        } else {
+            judged += 1;
+        }
+    }
+    (judged, moved)
+}
+
+/// max |a − b| / max |b|.
+fn relative_error(a: &[f64], b: &[f64]) -> f64 {
+    let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+    if scale == 0.0 { diff } else { diff / scale }
+}
+
+fn flat(m: &[[f64; 4]; 4]) -> Vec<f64> {
+    m.iter().flatten().copied().collect()
+}
+
+fn flat32(m: &[[f32; 4]; 4]) -> Vec<f64> {
+    m.iter().flatten().map(|&v| f64::from(v)).collect()
+}
+
+/// The WGSL metric module (metric_at, geodesic_accel, the flags) agrees
+/// with the hand-written f64 Rust metric to a relative 1e-5 in both
+/// Kerr-Schild orientations, evaluated at the same f32 inputs, from just
+/// outside the horizon to the default sky and inside the horizon.
+#[test]
+fn wgsl_metric_matches_the_f64_metric() {
+    let Some(r) = renderer() else { return };
+    const TOLERANCE: f64 = 1e-5;
+    let mass = 1.0;
+    let delta = 0.01;
+    let mut rng = Lcg(0x5eed);
+    let mut points = Vec::new();
+    for i in 0..600 {
+        // Radii log-spaced over [0.3 M, 1e4 M]; skip the capture threshold
+        // r_h(1 − δ), where a flag may flip on rounding.
+        let radius = 0.3 * (1e4f64 / 0.3).powf(i as f64 / 599.0);
+        if (radius / (2.0 * mass * (1.0 - delta)) - 1.0).abs() < 1e-4 {
+            continue;
+        }
+        let n = rng.direction();
+        let d = rng.direction();
+        let t = 200.0 * rng.unit() - 100.0;
+        let x = [t, radius * n[0], radius * n[1], radius * n[2]];
+        let k = [-(1.0 + rng.unit()), d[0], d[1], d[2]];
+        points.push((x.map(|v| v as f32), k.map(|v| v as f32)));
+    }
+    let mut worst = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (orientation, direction) in [
+        (
+            KerrSchildOrientation::Outgoing,
+            TracingDirection::BackwardNull,
+        ),
+        (
+            KerrSchildOrientation::Ingoing,
+            TracingDirection::ForwardTimelike,
+        ),
+    ] {
+        let params = SceneParams::new(
+            &Analytic::Schwarzschild { mass },
+            direction,
+            1e4,
+            delta,
+            [0; 32],
+        );
+        let reference = Schwarzschild::new(mass, orientation);
+        let samples = r.probe_metric(&params, &points).expect("probe");
+        for ((x, k), s) in points.iter().zip(&samples) {
+            let x = x.map(f64::from);
+            let k = k.map(f64::from);
+            let eg = relative_error(&flat32(&s.g), &flat(&reference.metric(&x)));
+            let ei = relative_error(&flat32(&s.g_inv), &flat(&reference.inverse_metric(&x)));
+            let a: Vec<f64> = s.accel.iter().map(|&v| f64::from(v)).collect();
+            let ea = relative_error(&a, &reference.geodesic_acceleration(&x, &k));
+            worst = (worst.0.max(eg), worst.1.max(ei), worst.2.max(ea));
+            assert!(
+                eg <= TOLERANCE && ei <= TOLERANCE && ea <= TOLERANCE,
+                "{orientation:?} at {x:?}: g {eg:e}, g_inv {ei:e}, accel {ea:e}"
+            );
+            assert_eq!(s.valid, reference.valid(&x), "valid at {x:?}");
+            assert!(s.in_domain);
+            assert_eq!(
+                s.inside_horizon,
+                reference.inside_horizon(&x, delta),
+                "inside_horizon at {x:?}"
+            );
+        }
+    }
+    eprintln!(
+        "worst relative error: g {:e}, g_inv {:e}, accel {:e}",
+        worst.0, worst.1, worst.2
+    );
+
+    // Flat space: η and no acceleration, valid everywhere it is finite.
+    let flat_params = SceneParams::new(
+        &Analytic::Minkowski,
+        TracingDirection::BackwardNull,
+        1e4,
+        delta,
+        [0; 32],
+    );
+    let samples = r.probe_metric(&flat_params, &points[..32]).expect("probe");
+    for ((x, _), s) in points.iter().zip(&samples) {
+        let x = x.map(f64::from);
+        assert_eq!(flat32(&s.g), flat(&Minkowski.metric(&x)));
+        assert_eq!(s.accel, [0.0; 4]);
+        assert!(s.valid && !s.inside_horizon);
+    }
+
+    // Non-finite positions are invalid (checked by bit pattern, so Metal's
+    // fast math cannot fold the test away).
+    let bad = [
+        ([f32::NAN, 5.0, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+        ([0.0, f32::INFINITY, 0.0, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+        ([0.0, 5.0, f32::NAN, 0.0], [-1.0, 1.0, 0.0, 0.0]),
+    ];
+    let params = SceneParams::new(
+        &Analytic::Schwarzschild { mass },
+        TracingDirection::BackwardNull,
+        1e4,
+        delta,
+        [0; 32],
+    );
+    for s in r.probe_metric(&params, &bad).expect("probe") {
+        assert!(!s.valid, "a non-finite position passed metric_valid");
+    }
+}
+
+/// N = 1 ≡ N = ∞: one trial per dispatch and an unlimited budget give the
+/// same rays bit for bit (state, FSAL stage, step size, controller, counts),
+/// the same image and the same diagnostics. Batches of 7 rays (not dividing
+/// the image) stitch to the same result as one batch.
+#[test]
+fn budget_and_batch_size_do_not_change_any_ray() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    let options = |budget, batch| SessionOptions {
+        rhs_budget: budget,
+        batch_size: batch,
+        rounds_per_submit: 8,
+        ..Default::default()
+    };
+    let (unbounded, rays) = render(r, &job, options(u32::MAX, None));
+    let (one_trial, rays_one) = render(r, &job, options(1, None));
+    let (batched, rays_batched) = render(r, &job, options(6 * 3, Some(7)));
+
+    let classes: Vec<_> = rays.iter().map(|r| r.class()).collect();
+    assert!(
+        classes
+            .iter()
+            .all(|c| c.is_some_and(TerminationClass::is_terminal))
+    );
+    assert!(classes.contains(&Some(TerminationClass::Sky)));
+    assert!(classes.contains(&Some(TerminationClass::Captured)));
+    for (i, ((a, b), c)) in rays.iter().zip(&rays_one).zip(&rays_batched).enumerate() {
+        assert!(same_bits(a, b), "pixel {i}: budget 1 differs\n{a:?}\n{b:?}");
+        assert!(
+            same_bits(a, c),
+            "pixel {i}: batches of 7 differ\n{a:?}\n{c:?}"
+        );
+    }
+    assert_eq!(unbounded, one_trial);
+    assert_eq!(unbounded, batched);
+    // A ray that needed many trials really was spread over many dispatches.
+    assert!(rays.iter().map(|r| r.rhs).max().unwrap() > render::TRIAL_COST * 20);
+}
+
+/// The diagnostics texel of every pixel matches its final ray: class,
+/// steps, right-hand-side evaluations, revision word; the probe readback
+/// returns the probe pixels' rays.
+#[test]
+fn diagnostics_and_probes_match_the_rays() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 2));
+    let probes = vec![(0, 0), (16, 9), (31, 17), (16, 9)];
+    let (frame, rays) = render(
+        r,
+        &job,
+        SessionOptions {
+            probes: probes.clone(),
+            batch_size: Some(100),
+            ..Default::default()
+        },
+    );
+    for (i, (ray, texel)) in rays.iter().zip(&frame.diagnostics).enumerate() {
+        assert_eq!(
+            *texel,
+            [ray.status & 0xff, ray.steps, ray.rhs, job.revision_word()],
+            "pixel {i}"
+        );
+        assert_eq!(ray.revision, job.revision_word());
+    }
+    assert_eq!(frame.probes.len(), probes.len());
+    for (&(px, py), probe) in probes.iter().zip(&frame.probes) {
+        assert!(
+            same_bits(probe, &rays[(py * 32 + px) as usize]),
+            "probe ({px}, {py})"
+        );
+    }
+}
+
+/// Steps a fresh session until its first batch is in flight, publishes
+/// `edit` with `policy` and finishes; returns every readback in arrival
+/// order and the frame.
+fn edit_mid_flight(
+    r: &Renderer,
+    first: &GpuJob,
+    edit: &GpuJob,
+    policy: EditPolicy,
+) -> (Vec<BatchReadback>, Frame) {
+    let mut session = r
+        .session(
+            first,
+            SessionOptions {
+                batch_size: Some(100),
+                read_back_rays: true,
+                ..Default::default()
+            },
+        )
+        .expect("session");
+    let mut readbacks = Vec::new();
+    while session.in_flight().is_none() {
+        readbacks.extend(session.step().expect("step").batches);
+    }
+    assert_eq!(session.in_flight().unwrap().generation, 0);
+    assert_eq!(session.publish(edit, policy).expect("publish"), 1);
+    assert!(session.pinned_revisions() <= 2);
+    let frame = loop {
+        let progress = session.step().expect("step");
+        assert!(session.pinned_revisions() <= 2);
+        readbacks.extend(progress.batches);
+        if progress.done {
+            assert_eq!(
+                session.pinned_revisions(),
+                1,
+                "only the latest stays pinned"
+            );
+            break session.read_frame().expect("frame");
+        }
+    };
+    (readbacks, frame)
+}
+
+/// Finish policy: the batch in flight when the edit lands completes on the
+/// old revision (every ray terminal, none cancelled, the old revision word);
+/// then every batch is traced on the new one, and the final diagnostics show
+/// only the new revision.
+#[test]
+fn edit_mid_flight_finishes_on_the_old_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 3));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 4));
+    let (readbacks, frame) = edit_mid_flight(r, &first, &edit, EditPolicy::Finish);
+
+    let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
+    assert_eq!(
+        old.len(),
+        1,
+        "exactly the batch in flight finishes on the old revision"
+    );
+    assert_eq!(old[0].revision, first.revision);
+    for ray in &old[0].rays {
+        assert_eq!(ray.revision, first.revision_word());
+        let class = ray.class().unwrap();
+        assert!(
+            class.is_terminal() && class != TerminationClass::Cancelled,
+            "{class:?}"
+        );
+    }
+    let new: Vec<_> = readbacks.iter().filter(|b| b.generation == 1).collect();
+    assert_eq!(new.len(), 6, "all 576 pixels again, in batches of 100");
+    assert!(
+        new.iter()
+            .all(|b| b.rays.iter().all(|r| r.revision == edit.revision_word()))
+    );
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| t[3] == edit.revision_word())
+    );
+    // The edit changed the picture: a heavier hole captures more rays.
+    let captured = |frame: &Frame| {
+        frame
+            .diagnostics
+            .iter()
+            .filter(|t| t[0] == TerminationClass::Captured.code())
+            .count()
+    };
+    let (unedited, _) = render(r, &first, SessionOptions::default());
+    assert!(captured(&frame) > captured(&unedited));
+}
+
+/// Cancel policy: the batch in flight ends with every active ray CANCELLED
+/// under the old revision word; the image is then traced on the new
+/// revision with no cancelled pixel left.
+#[test]
+fn edit_mid_flight_cancels_the_old_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 5));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 6));
+    let (readbacks, frame) = edit_mid_flight(r, &first, &edit, EditPolicy::Cancel);
+
+    let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
+    assert_eq!(old.len(), 1);
+    // Published right after the batch started: no advance dispatch ran, so
+    // every ray of it (none terminates at its start) is cancelled.
+    for ray in &old[0].rays {
+        assert_eq!(ray.class(), Some(TerminationClass::Cancelled));
+        assert_eq!(ray.revision, first.revision_word());
+    }
+    assert_eq!(readbacks.iter().filter(|b| b.generation == 1).count(), 6);
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| t[3] == edit.revision_word() && t[0] != TerminationClass::Cancelled.code())
+    );
+}
+
+/// The f32 image of the default scene (320×180) against the f64 oracle:
+/// the termination class agrees on every pixel, inside the critical mask
+/// too, except where the class edge moved by less than a pixel; outside the
+/// critical region (oracle ray reaching r < 3M(1 + 0.05), the milestone-1
+/// mask) the sky exit directions agree within 0.5 px (the provisional
+/// milestone-1 acceptance line) and the sky colours almost everywhere. The
+/// numbers are printed for the error atlas; the diff harness (task T5) owns
+/// the full report.
+#[test]
+fn gpu_image_agrees_with_the_oracle() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (320, 180);
+    let oracle = oracle_job(width, height, 1.0, 7);
+    let job = gpu_job(&oracle);
+    let start = std::time::Instant::now();
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    let gpu_time = start.elapsed();
+
+    // The smallest angle each pixel subtends in the pinhole camera, as
+    // diff::acceptance measures it: δ / (1 + a² + b²), δ = 2 tan(fov/2) / height.
+    let delta = 2.0 * 30f64.to_radians().tan() / f64::from(height);
+    let pixel_angle = |i: usize| {
+        let (px, py) = ((i % width as usize) as f64, (i / width as usize) as f64);
+        let a = (px + 0.5 - 0.5 * f64::from(width)) * delta;
+        let b = (0.5 * f64::from(height) - py - 0.5) * delta;
+        delta / (1.0 + a * a + b * b)
+    };
+    let critical = 3.0 * 1.0 * (1.0 + 0.05);
+    let references: Vec<PixelRecord> = (0..height)
+        .flat_map(|py| (0..width).map(move |px| (px, py)))
+        .map(|(px, py)| oracle::trace_pixel(&oracle, px, py))
+        .collect();
+    let (class_flips, edge_flips) = class_flips(width, &references, &rays);
+    let (mut masked, mut colour_diffs, mut worst_px) = (0, 0, 0.0_f64);
+    let mut displacements = Vec::new();
+    let mut worst_radius = 0.0_f64;
+    for (i, reference) in references.iter().enumerate() {
+        if reference.min_radius < critical {
+            masked += 1;
+            continue;
+        }
+        let gpu = &rays[i];
+        if gpu.class() != Some(reference.class) {
+            continue;
+        }
+        let radius_error =
+            (f64::from(gpu.min_radius) - reference.min_radius).abs() / reference.min_radius;
+        worst_radius = worst_radius.max(radius_error);
+        if reference.class == TerminationClass::Sky {
+            let d = gpu.direction();
+            let e = reference.exit_direction;
+            let cos = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]).clamp(-1.0, 1.0);
+            let px_off = cos.acos() / pixel_angle(i);
+            worst_px = worst_px.max(px_off);
+            displacements.push(px_off);
+        }
+        let colour = oracle::pixel_color(reference);
+        if frame.rgba[4 * i..4 * i + 4] != colour {
+            colour_diffs += 1;
+        }
+    }
+    displacements.sort_by(f64::total_cmp);
+    let p99 = displacements[displacements.len() * 99 / 100];
+    let outside = (width * height) as usize - masked;
+    eprintln!(
+        "GPU {width}x{height} in {gpu_time:?} on {}: masked {masked} ({:.2}%), class flips {class_flips} \
+         (edge moved {edge_flips}), displacement max {worst_px:.3e} px, p99 {p99:.3e} px, \
+         colour differences {colour_diffs}",
+        r.adapter().name,
+        100.0 * masked as f64 / (width * height) as f64,
+    );
+    assert_eq!(class_flips, 0, "class flips other than a moved class edge");
+    assert!(
+        worst_px < 0.5,
+        "displacement {worst_px} px outside the critical region"
+    );
+    assert!(
+        (colour_diffs as f64) < 0.01 * outside as f64,
+        "{colour_diffs} of {outside} colours differ"
+    );
+
+    // Value: protects=the GPU min_radius (written to <stem>.gpu.probes.json) against the oracle's, Hermite minimum included; fails_when=hermite_min or its sign test on the backward step is broken, leaving step-endpoint minima; why_new=no test compared any GPU min_radius; seam=none; no_claim=rays inside the critical region
+    eprintln!("min_radius worst relative error {worst_radius:.3e}");
+    assert!(
+        worst_radius < 2e-4,
+        "min_radius differs by {worst_radius:e} (relative) outside the critical region"
+    );
+}
+
+/// Cameras just outside the horizon, looking outward, where k^t starts of
+/// order (1 − 2M/r)^(−1/2) and falls by orders of magnitude along each ray:
+/// without the per-step null re-projection the f32 constraint error reaches
+/// order one here and rays end NULL_DRIFT_EXCEEDED instead of CAPTURED. With
+/// it, the drift stays at the step tolerance, no ray fails, and every class
+/// matches the oracle except on the shadow edge itself.
+#[test]
+fn near_horizon_cameras_keep_the_light_cone() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (64, 36);
+    // Looking away from the hole (the escape cone), and looking at it with a
+    // narrow field of view: there the start ray k = d − u cancels two
+    // vectors of order (1 − 2M/r)^(−1/2), so the f32 camera frame alone
+    // would read as drift unless the start ray is projected first.
+    let cameras = [
+        (2.000001, -1.0, 120.0),
+        (2.001, -1.0, 120.0),
+        (2.1, -1.0, 120.0),
+        (2.0003, 1.0, 2.0),
+        (2.000001, 1.0, 2.0),
+        (2.0003, 1.0, 60.0),
+    ];
+    for (radius, look, vertical_fov_deg) in cameras {
+        let oracle = Job::new(
+            Analytic::Schwarzschild { mass: 1.0 },
+            Camera {
+                position: [0.0, 0.0, -radius, 0.0],
+                forward: [0.0, look, 0.0],
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg,
+                width,
+                height,
+            },
+            Settings::default(),
+            [8; 32],
+        )
+        .expect("valid job");
+        let (_, rays) = render(r, &gpu_job(&oracle), SessionOptions::default());
+        let mut references = Vec::new();
+        for py in 0..height {
+            for px in 0..width {
+                let gpu = &rays[(py * width + px) as usize];
+                assert_ne!(
+                    gpu.class(),
+                    Some(TerminationClass::NullDriftExceeded),
+                    "r = {radius}, look {look}: pixel ({px}, {py})"
+                );
+                assert!(
+                    gpu.max_drift < 1e-4,
+                    "r = {radius}, look {look}: drift {}",
+                    gpu.max_drift
+                );
+                references.push(oracle::trace_pixel(&oracle, px, py));
+            }
+        }
+        let (flips, edge_flips) = class_flips(width, &references, &rays);
+        eprintln!(
+            "camera at r = {radius} M, look {look}: {flips} judged class flips, {edge_flips} where the class edge moved"
+        );
+        assert_eq!(flips, 0, "r = {radius}, look {look}: class flips");
+    }
+}
+
+// Value: protects=image and diagnostics readback at widths whose texture rows need 256-byte copy padding; fails_when=read_texture keeps, misplaces or miscounts row padding; why_new=every other GPU test uses a width (32, 64, 320) whose rows need no padding; seam=none; no_claim=textures larger than one 8 MiB strip (tall_images_read_back_across_strips, tall_images_read_back_each_strip_from_its_own_rows)
+/// Widths whose rows are not a multiple of 256 bytes (8 bytes an image
+/// texel, 16 a diagnostics texel) are copied with padded rows, which the
+/// readback strips: every diagnostics texel matches its pixel's final ray,
+/// and every image texel is the oracle's colour for that ray (the exact flag
+/// colour, or the sky colour of its exit direction, which f32 against f64
+/// rounding may flip only on a grid line).
+#[test]
+fn odd_widths_read_back_without_row_padding() {
+    let Some(r) = renderer() else { return };
+    for (width, height) in [(37, 21), (1, 5)] {
+        let job = gpu_job(&oracle_job(width, height, 1.0, 10));
+        let (frame, rays) = render(r, &job, SessionOptions::default());
+        let pixels = (width * height) as usize;
+        assert_eq!(
+            (frame.rgba.len(), frame.diagnostics.len()),
+            (4 * pixels, pixels),
+            "{width}x{height}"
+        );
+        let mut sky_diffs = 0;
+        for (i, ray) in rays.iter().enumerate() {
+            assert_eq!(
+                frame.diagnostics[i],
+                [ray.status & 0xff, ray.steps, ray.rhs, job.revision_word()],
+                "{width}x{height} pixel {i}"
+            );
+            let class = ray.class().expect("a known class");
+            let rgba = &frame.rgba[4 * i..4 * i + 4];
+            if class == TerminationClass::Sky {
+                assert_eq!(rgba[3], 255, "{width}x{height} pixel {i}: alpha");
+                if rgba != oracle::sky::sky_color(&ray.direction()) {
+                    sky_diffs += 1;
+                }
+            } else {
+                assert_eq!(
+                    rgba,
+                    oracle::sky::class_color(class),
+                    "{width}x{height} pixel {i}: {class:?}"
+                );
+            }
+        }
+        assert!(
+            sky_diffs <= 1 + pixels / 100,
+            "{width}x{height}: {sky_diffs} sky colours differ"
+        );
+    }
+}
+
+// Value: protects=Session and publish refuse bad batch sizes, out-of-image probes, oversized images, invalid jobs, resized revisions; fails_when=a bound check is dropped, off by one (probe x == width aliases the next row) or runs after the schedule moved; why_new=no test reaches any Session::new or publish error path; seam=none; no_claim=device loss, out-of-memory or the probe_metric point limit
+/// Everything a session cannot render is refused with a limit or job error
+/// before any GPU work, and a refused revision publishes nothing: the batch
+/// in flight goes on, and the frame shows the first revision only.
+#[test]
+fn sessions_refuse_what_they_cannot_render() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 11));
+    let limit = |job: &GpuJob, options: SessionOptions| match r.session(job, options).err() {
+        Some(RenderError::Limit(message)) => message,
+        other => panic!("expected a limit error, got {other:?}"),
+    };
+    let with = |batch_size: Option<u32>, probes: &[(u32, u32)]| SessionOptions {
+        batch_size,
+        probes: probes.to_vec(),
+        ..Default::default()
+    };
+    let message = limit(&job, with(Some(0), &[]));
+    assert!(message.contains("batch size must be positive"), "{message}");
+    let message = limit(&job, with(Some(u32::MAX), &[]));
+    assert!(message.contains("exceeds the device's"), "{message}");
+    for probe in [(32, 0), (0, 18)] {
+        let message = limit(&job, with(None, &[(0, 0), probe]));
+        assert!(
+            message.contains(&format!(
+                "({}, {}) is outside the 32x18 image",
+                probe.0, probe.1
+            )),
+            "{message}"
+        );
+    }
+    assert!(
+        r.session(&job, with(None, &[(31, 17)])).is_ok(),
+        "the last pixel is a valid probe"
+    );
+    let mut wide = job.clone();
+    wide.camera.width = r.limits().max_texture_dimension_2d + 1;
+    let message = limit(&wide, SessionOptions::default());
+    assert!(message.contains("texture limit"), "{message}");
+    let mut invalid = job.clone();
+    invalid.settings.max_steps = 0;
+    match r.session(&invalid, SessionOptions::default()).err() {
+        Some(RenderError::Job(err)) => assert_eq!(err.field, "settings.max_steps"),
+        other => panic!("expected a job error, got {other:?}"),
+    }
+
+    let mut session = r.session(&job, with(Some(100), &[])).expect("session");
+    while session.in_flight().is_none() {
+        session.step().expect("step");
+    }
+    let in_flight = session.in_flight();
+    let resized = gpu_job(&oracle_job(16, 18, 1.0, 12));
+    match session.publish(&resized, EditPolicy::Cancel) {
+        Err(RenderError::Limit(message)) => {
+            assert!(message.contains("must keep the image size"), "{message}")
+        }
+        other => panic!("expected a limit error, got {other:?}"),
+    }
+    match session.publish(&invalid, EditPolicy::Cancel) {
+        Err(RenderError::Job(err)) => assert_eq!(err.field, "settings.max_steps"),
+        other => panic!("expected a job error, got {other:?}"),
+    }
+    assert_eq!(
+        (
+            session.generation(),
+            session.in_flight(),
+            session.pinned_revisions()
+        ),
+        (0, in_flight, 1),
+        "a refused revision publishes nothing"
+    );
+    let frame = session.finish(|_| {}).expect("frame");
+    assert!(
+        frame
+            .diagnostics
+            .iter()
+            .all(|t| { t[3] == job.revision_word() && t[0] != TerminationClass::Cancelled.code() })
+    );
+}
+
+// Value: protects=the per-ray accepted-step budget and the MAX_STEPS diagnostics and flag colour shared with the oracle palette; fails_when=the max_steps check is off by one or not packed, or WGSL class_color drifts from sky.rs; why_new=no GPU test ends a ray as anything but SKY, CAPTURED or CANCELLED; seam=none; no_claim=STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED or INVALID_METRIC endings
+/// A ray that has taken `max_steps` accepted steps ends MAX_STEPS. Three
+/// steps take no ray of the default scene to the sky or the horizon, so
+/// every ray, diagnostics texel and pixel says MAX_STEPS after exactly
+/// three steps, in the oracle's flag colour.
+#[test]
+fn max_steps_ends_every_ray_in_the_oracle_flag_colour() {
+    let Some(r) = renderer() else { return };
+    let mut job = gpu_job(&oracle_job(32, 18, 1.0, 13));
+    job.settings.max_steps = 3;
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    let max_steps = TerminationClass::MaxSteps;
+    for (i, ray) in rays.iter().enumerate() {
+        assert_eq!((ray.class(), ray.steps), (Some(max_steps), 3), "pixel {i}");
+        assert_eq!(
+            frame.diagnostics[i][..2],
+            [max_steps.code(), 3],
+            "pixel {i}"
+        );
+        assert_eq!(
+            frame.rgba[4 * i..4 * i + 4],
+            oracle::sky::class_color(max_steps),
+            "pixel {i}"
+        );
+    }
+}
+
+// Value: protects=readbacks through one Renderer shared by several threads (probe_metric, a session's texture and probe readbacks) each return their own results; fails_when=a reader stops polling once its submission is done instead of once its own map callback has run (wait_until reverted to wait, or its settled check dropped), so another thread's poll runs the callback late and the reader finds its buffer unmapped; why_new=only the incidental parallelism of this file's tests reached the race (2 of 25 full runs failed before the fix), this failed every run with either reader reverted (20 of 20 each on an M5 Pro); seam=none; no_claim=the MAX_POLLS bound, a failed mapping or device loss
+/// A map callback runs on whichever thread's poll collects it, so threads
+/// reading back through one Renderer at once must each wait for their own
+/// buffer: every thread gets exactly the results it gets alone.
+#[test]
+fn threads_sharing_a_renderer_read_back_their_own_results() {
+    let Some(r) = renderer() else { return };
+    const THREADS: u8 = 8;
+    const ROUNDS: usize = 100;
+    let params = SceneParams::new(
+        &Analytic::Schwarzschild { mass: 1.0 },
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    let options = || SessionOptions {
+        probes: vec![(0, 0), (7, 3), (3, 2)],
+        ..Default::default()
+    };
+    // Thread t probes its own points and renders its own revision.
+    let work = |t: u8| {
+        let radius = 3.0 + f32::from(t);
+        let points: Vec<_> = (0..16u8)
+            .map(|i| {
+                (
+                    [0.0, radius, 0.5, f32::from(i) / 16.0],
+                    [-1.0, 0.6, 0.0, 0.8],
+                )
+            })
+            .collect();
+        (points, gpu_job(&oracle_job(8, 4, 1.0, 20 + t)))
+    };
+    // Each thread's results alone, one thread at a time.
+    let alone: Vec<_> = (0..THREADS)
+        .map(|t| {
+            let (points, job) = work(t);
+            let samples = r.probe_metric(&params, &points).expect("probe");
+            let frame = r.render(&job, options(), |_| {}).expect("render");
+            (samples, frame)
+        })
+        .collect();
+    std::thread::scope(|s| {
+        for (t, (samples, frame)) in (0..THREADS).zip(&alone) {
+            let (points, job) = work(t);
+            let options = options();
+            s.spawn(move || {
+                // Several readbacks of each kind a round, so each kind also
+                // overlaps itself on other threads.
+                for round in 0..ROUNDS {
+                    for _ in 0..4 {
+                        let got = r
+                            .probe_metric(&params, &points)
+                            .unwrap_or_else(|err| panic!("thread {t} round {round}: probe: {err}"));
+                        assert_eq!(&got, samples, "thread {t} round {round}: probe");
+                    }
+                    for _ in 0..2 {
+                        let got = r
+                            .render(&job, options.clone(), |_| {})
+                            .unwrap_or_else(|err| {
+                                panic!("thread {t} round {round}: render: {err}")
+                            });
+                        assert_eq!(&got, frame, "thread {t} round {round}: frame");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Renders the 32×18 black-hole scene with `edit` applied to its GPU job and
+/// checks that every ray ends in `class` after `steps` steps and `rhs`
+/// evaluations, with the oracle's flag colour and a matching diagnostics
+/// texel.
+fn every_ray_ends(edit: impl Fn(&mut GpuJob), class: TerminationClass, steps: u32, rhs: u32) {
+    let Some(r) = renderer() else { return };
+    let mut job = gpu_job(&oracle_job(32, 18, 1.0, 16));
+    edit(&mut job);
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    for (i, ray) in rays.iter().enumerate() {
+        assert_eq!(
+            (ray.class(), ray.steps, ray.rhs),
+            (Some(class), steps, rhs),
+            "pixel {i}"
+        );
+        assert_eq!(
+            frame.diagnostics[i],
+            [class.code(), steps, rhs, job.revision_word()],
+            "pixel {i}"
+        );
+        assert_eq!(
+            frame.rgba[4 * i..4 * i + 4],
+            oracle::sky::class_color(class),
+            "pixel {i}"
+        );
+    }
+}
+
+// Value: protects=the STEP_UNDERFLOW ending: class, counts, diagnostics and the oracle's flag colour; fails_when=the step-floor check, its class code or its colour drift from the oracle; why_new=no GPU ray ended STEP_UNDERFLOW in any test; seam=none; no_claim=when the floor triggers in real scenes
+#[test]
+fn step_underflow_ends_every_ray_in_the_oracle_flag_colour() {
+    // A step floor of 64 ulp of a 1e10 length unit lies above every first step.
+    every_ray_ends(
+        |job| job.length_unit = 1e10,
+        TerminationClass::StepUnderflow,
+        0,
+        2,
+    );
+}
+
+// Value: protects=the NULL_DRIFT_EXCEEDED ending (at the camera event, after projection); fails_when=the drift check, its class code or its colour drift from the oracle; why_new=GPU tests only asserted its absence; seam=none; no_claim=drift growing during integration
+#[test]
+fn null_drift_ends_every_ray_in_the_oracle_flag_colour() {
+    // No f32 ray meets a 1e-30 null tolerance, even projected.
+    every_ray_ends(
+        |job| job.settings.null_tolerance = 1e-30,
+        TerminationClass::NullDriftExceeded,
+        0,
+        0,
+    );
+}
+
+// Value: protects=the INVALID_METRIC ending; fails_when=metric_valid stops rejecting the singularity or the class code or colour drift; why_new=only metric_valid itself was probed, never a ray ending on it; seam=none; no_claim=NaN produced mid-integration
+#[test]
+fn invalid_metric_ends_every_ray_in_the_oracle_flag_colour() {
+    // The camera at the singularity: Schwarzschild metric_valid needs r > 0.
+    every_ray_ends(
+        |job| job.camera.position = [0.0; 4],
+        TerminationClass::InvalidMetric,
+        0,
+        0,
+    );
+}
+
+// Value: protects=publishing a revision after the frame is done re-traces every batch on it, under either policy, with one revision pinned at the end; fails_when=an idle publish skips batches, cancels nothing wrongly or leaves the old revision pinned; why_new=every publish in the tests had a batch in flight; seam=none; no_claim=publishing while a readback is pending
+#[test]
+fn publishing_after_done_retraces_on_the_new_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 17));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 18));
+    for policy in [render::EditPolicy::Finish, render::EditPolicy::Cancel] {
+        let options = SessionOptions {
+            batch_size: Some(100),
+            read_back_rays: true,
+            ..Default::default()
+        };
+        let mut session = r.session(&first, options).expect("session");
+        while !session.step().expect("step").done {}
+        assert_eq!(session.publish(&edit, policy).expect("publish"), 1);
+        let mut generations = Vec::new();
+        loop {
+            let progress = session.step().expect("step");
+            generations.extend(progress.batches.iter().map(|b| b.generation));
+            if progress.done {
+                break;
+            }
+        }
+        assert_eq!(generations, vec![1; 6], "{policy:?}");
+        assert_eq!(session.pinned_revisions(), 1, "{policy:?}");
+        let frame = session.read_frame().expect("frame");
+        assert!(
+            frame
+                .diagnostics
+                .iter()
+                .all(|t| t[3] == edit.revision_word()),
+            "{policy:?}"
+        );
+    }
+}
+
+// Value: protects=two edits while a batch is in flight keep at most two revisions pinned and the batch completes once on the oldest, never on the intermediate; fails_when=release keeps the intermediate revision or re-pins it; why_new=edit tests publish once; seam=none; no_claim=three or more edits
+#[test]
+fn two_finish_edits_keep_two_revisions_pinned() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(32, 18, 1.0, 19));
+    let mid = gpu_job(&oracle_job(32, 18, 1.2, 20));
+    let last = gpu_job(&oracle_job(32, 18, 1.5, 21));
+    let options = SessionOptions {
+        batch_size: Some(100),
+        read_back_rays: true,
+        ..Default::default()
+    };
+    let mut session = r.session(&first, options).expect("session");
+    let mut readbacks = Vec::new();
+    while session.in_flight().is_none() {
+        readbacks.extend(session.step().expect("step").batches);
+    }
+    session
+        .publish(&mid, render::EditPolicy::Finish)
+        .expect("publish");
+    session
+        .publish(&last, render::EditPolicy::Finish)
+        .expect("publish");
+    assert_eq!(
+        (
+            session.pinned_revisions(),
+            session.in_flight().unwrap().generation
+        ),
+        (2, 0)
+    );
+    loop {
+        let progress = session.step().expect("step");
+        readbacks.extend(progress.batches);
+        if progress.done {
+            break;
+        }
+    }
+    let count = |g| readbacks.iter().filter(|b| b.generation == g).count();
+    assert_eq!((count(0), count(1), count(2)), (1, 0, 6));
+    assert_eq!(session.pinned_revisions(), 1);
+}
+
+// Value: protects=readback of textures larger than one staging strip: every texel arrives; fails_when=the last partial strip or a whole strip is dropped; why_new=every other test reads one strip; seam=none; no_claim=texels landing in their own rows (tall_images_read_back_each_strip_from_its_own_rows) or readback speed
+#[test]
+fn tall_images_read_back_across_strips() {
+    let Some(r) = renderer() else { return };
+    // 4096 × 2100: 17 diagnostics strips (128 rows each) and 9 image strips.
+    let (width, height) = (4096, 2100);
+    let mut job = gpu_job(&oracle_job(width, height, 1.0, 22));
+    job.settings.max_steps = 3;
+    let frame = r
+        .render(&job, SessionOptions::default(), |_| {})
+        .expect("render");
+    let class = TerminationClass::MaxSteps;
+    let colour = oracle::sky::class_color(class);
+    assert_eq!(frame.diagnostics.len(), (width * height) as usize);
+    for (i, t) in frame.diagnostics.iter().enumerate() {
+        assert_eq!(
+            [t[0], t[1], t[3]],
+            [class.code(), 3, job.revision_word()],
+            "pixel {i}"
+        );
+        assert_eq!(frame.rgba[4 * i..4 * i + 4], colour, "pixel {i}");
+    }
+}
+
+// Value: protects=each readback strip lands in its own rows, image and diagnostics alike; fails_when=a strip is copied from or written to the wrong rows (a copy origin of y: 0 instead of the strip's first row passes the uniform max_steps test); why_new=cycle-2 testing review, confirmed by mutation; seam=none; no_claim=readback speed
+#[test]
+fn tall_images_read_back_each_strip_from_its_own_rows() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (4096, 2100);
+    let job = gpu_job(&oracle_job(width, height, 1.0, 24));
+    // Rows on both sides of strip boundaries (128 diagnostics rows, 256
+    // image rows a strip), the centre row where rays are captured, the last.
+    let probes: Vec<(u32, u32)> = [0u32, 127, 128, 255, 256, 1023, 1024, 1050, 2047, 2048, 2099]
+        .iter()
+        .flat_map(|&y| [0u32, 2048, 4095].map(|x| (x, y)))
+        .collect();
+    let frame = r
+        .render(
+            &job,
+            SessionOptions {
+                probes: probes.clone(),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("render");
+    let mut steps = std::collections::BTreeSet::new();
+    for (&(x, y), ray) in probes.iter().zip(&frame.probes) {
+        let i = (y * width + x) as usize;
+        assert_eq!(
+            frame.diagnostics[i],
+            [ray.status & 0xff, ray.steps, ray.rhs, job.revision_word()],
+            "({x}, {y})"
+        );
+        let class = ray.class().expect("a known class");
+        if class != TerminationClass::Sky {
+            assert_eq!(
+                frame.rgba[4 * i..4 * i + 4],
+                oracle::sky::class_color(class),
+                "({x}, {y})"
+            );
+        }
+        steps.insert(ray.steps);
+    }
+    // The probes differ, so a misplaced strip shows.
+    assert!(steps.len() > 3, "{steps:?}");
+}
+
+// Value: protects=a still without diagnostics keeps colours and probes and returns no diagnostics; fails_when=the 1×1 stand-in texture breaks the image or the probes, or diagnostics are read anyway; why_new=read_diagnostics is new; seam=none; no_claim=GPU memory saved
+#[test]
+fn stills_without_diagnostics_keep_colours_and_probes() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 23));
+    let probes = vec![(0, 0), (16, 9)];
+    let with = r
+        .render(
+            &job,
+            SessionOptions {
+                probes: probes.clone(),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("render");
+    let without = r
+        .render(
+            &job,
+            SessionOptions {
+                probes,
+                read_diagnostics: false,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("render");
+    assert!(without.diagnostics.is_empty());
+    assert_eq!(without.rgba, with.rgba);
+    assert!(
+        without
+            .probes
+            .iter()
+            .zip(&with.probes)
+            .all(|(a, b)| same_bits(a, b))
+    );
+}
+
+// Value: protects=edits that land while the CPU is behind the GPU: a Finish or Cancel publish after the batch already ended on the GPU changes no ray, a Cancel while rays are active ends them CANCELLED, and the old batch's finished count never ends the next batch early; fails_when=the cancel pass touches ended rays, or a stale counter readback (another serial) counts for the new batch; why_new=cycle-2 state-machines review (batch-ended-on-gpu and batch-advancing × publish cells); seam=none; no_claim=edits racing more than one batch
+#[test]
+fn edits_while_the_cpu_is_behind_the_gpu() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 70));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 71));
+    let (_, reference) = render(r, &job, SessionOptions::default());
+    let (_, edited) = render(r, &edit, SessionOptions::default());
+    for policy in [EditPolicy::Finish, EditPolicy::Cancel] {
+        // Unlimited budget: every ray ends in the first dispatch. Budget 1:
+        // rays are still active when the edit lands.
+        for (budget, steps) in [(u32::MAX, 1), (1, 3)] {
+            let options = SessionOptions {
+                read_back_rays: true,
+                rhs_budget: budget,
+                rounds_per_submit: 1,
+                ..Default::default()
+            };
+            let mut session = r.session(&job, options).expect("session");
+            let mut readbacks = Vec::new();
+            while session.in_flight().is_none() {
+                readbacks.extend(session.step().expect("step").batches);
+            }
+            for _ in 0..steps {
+                readbacks.extend(session.step().expect("step").batches);
+            }
+            assert!(session.in_flight().is_some());
+            session.publish(&edit, policy).expect("publish");
+            session.finish(|b| readbacks.push(b)).expect("finish");
+            let old: Vec<_> = readbacks.iter().filter(|b| b.generation == 0).collect();
+            assert_eq!(old.len(), 1, "{policy:?} budget {budget}");
+            for (i, ray) in old[0].rays.iter().enumerate() {
+                match (policy, budget) {
+                    (EditPolicy::Cancel, 1) => {
+                        assert_eq!(ray.class(), Some(TerminationClass::Cancelled), "ray {i}")
+                    }
+                    _ => assert!(
+                        same_bits(ray, &reference[i]),
+                        "{policy:?} budget {budget} ray {i}"
+                    ),
+                }
+            }
+            let new: Vec<_> = readbacks.iter().filter(|b| b.generation == 1).collect();
+            assert_eq!(new.len(), 1, "{policy:?} budget {budget}");
+            for (i, ray) in new[0].rays.iter().enumerate() {
+                assert!(
+                    same_bits(ray, &edited[i]),
+                    "{policy:?} budget {budget} ray {i}"
+                );
+            }
+        }
+    }
+}
+
+// Value: protects=ray readbacks collected while end_batch waits for a full ray ring are held and delivered once each, in completion order; fails_when=held readbacks are dropped, delivered twice or out of order; why_new=cycle-2 state-machines review (the held-readback path had no test); seam=none; no_claim=how often the ring fills in a real render
+#[test]
+fn readbacks_held_while_the_ray_ring_is_full_arrive_once_in_order() {
+    let Some(r) = renderer() else { return };
+    let jobs: Vec<_> = (0..4u8)
+        .map(|i| gpu_job(&oracle_job(256, 256, 1.0 + 0.1 * f64::from(i), 50 + i)))
+        .collect();
+    for policies in [
+        [EditPolicy::Cancel; 3],
+        [EditPolicy::Cancel, EditPolicy::Cancel, EditPolicy::Finish],
+    ] {
+        let options = SessionOptions {
+            batch_size: Some(16384),
+            read_back_rays: true,
+            rhs_budget: u32::MAX,
+            rounds_per_submit: 8,
+            ..Default::default()
+        };
+        let mut session = r.session(&jobs[0], options).expect("session");
+        let mut readbacks = Vec::new();
+        for (edit, policy) in jobs[1..].iter().zip(policies) {
+            while session.in_flight().is_none() {
+                readbacks.extend(session.step().expect("step").batches);
+            }
+            readbacks.extend(session.step().expect("step").batches);
+            session.publish(edit, policy).expect("publish");
+        }
+        session.finish(|b| readbacks.push(b)).expect("finish");
+        let order: Vec<_> = readbacks.iter().map(|b| (b.generation, b.offset)).collect();
+        assert_eq!(
+            order,
+            vec![
+                (0, 0),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (3, 16384),
+                (3, 32768),
+                (3, 49152)
+            ],
+            "{policies:?}"
+        );
+    }
+}
+
+// Value: protects=a cancel pass leaves every ray that already ended as it ended, in each terminal class (SKY, CAPTURED, MAX_STEPS, STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED, INVALID_METRIC), bit for bit; fails_when=cancel overwrites an ended ray's status or state; why_new=cycle-2 state-machines review (terminal class × cancel cells); seam=none; no_claim=OUT_OF_DOMAIN (unreachable in milestone 1)
+#[test]
+fn a_cancel_pass_keeps_every_ray_that_already_ended() {
+    let Some(r) = renderer() else { return };
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 43));
+    type Edit = fn(&mut GpuJob);
+    let cases: [(Edit, Option<TerminationClass>); 5] = [
+        // SKY and CAPTURED, checked bit for bit below.
+        (|_| {}, None),
+        (
+            |j| j.settings.max_steps = 1,
+            Some(TerminationClass::MaxSteps),
+        ),
+        (
+            |j| j.length_unit = 1e10,
+            Some(TerminationClass::StepUnderflow),
+        ),
+        (
+            |j| j.settings.null_tolerance = 1e-30,
+            Some(TerminationClass::NullDriftExceeded),
+        ),
+        (
+            |j| j.camera.position = [0.0; 4],
+            Some(TerminationClass::InvalidMetric),
+        ),
+    ];
+    for (edit_job, class) in cases {
+        let mut job = gpu_job(&oracle_job(32, 18, 1.0, 42));
+        edit_job(&mut job);
+        let (_, reference) = render(r, &job, SessionOptions::default());
+        // An unlimited budget ends every ray in the first advance dispatch,
+        // queued before the cancel pass; the CPU has not read the count yet.
+        let options = SessionOptions {
+            read_back_rays: true,
+            rhs_budget: u32::MAX,
+            rounds_per_submit: 1,
+            ..Default::default()
+        };
+        let mut session = r.session(&job, options).expect("session");
+        let mut readbacks = Vec::new();
+        while session.in_flight().is_none() {
+            readbacks.extend(session.step().expect("step").batches);
+        }
+        readbacks.extend(session.step().expect("step").batches);
+        session.publish(&edit, EditPolicy::Cancel).expect("publish");
+        session.finish(|b| readbacks.push(b)).expect("finish");
+        let old = readbacks
+            .iter()
+            .find(|b| b.generation == 0)
+            .expect("cancelled batch");
+        for (i, ray) in old.rays.iter().enumerate() {
+            assert!(same_bits(ray, &reference[i]), "{class:?} ray {i}");
+            if let Some(class) = class {
+                assert_eq!(ray.class(), Some(class), "ray {i}");
+            }
+        }
+    }
+}
+
+// Value: protects=a cancel pass ends every active ray, including one that holds a rejected step (STATUS_REJECTED above the class byte), so no ray of a cancelled batch reads back ACTIVE; fails_when=cancel compares the whole status word with ACTIVE instead of its class byte (that mutation passed every other test); why_new=cycle-3 state-machines review; seam=none; no_claim=which rays hold a rejected step when the edit lands
+#[test]
+fn a_cancel_pass_cancels_rays_that_hold_a_rejected_step() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 44));
+    let edit = gpu_job(&oracle_job(32, 18, 1.5, 45));
+    let mut flagged = 0;
+    for steps in 12..=24 {
+        let options = SessionOptions {
+            read_back_rays: true,
+            rhs_budget: 1,
+            rounds_per_submit: 1,
+            ..Default::default()
+        };
+        let mut session = r.session(&job, options).expect("session");
+        let mut readbacks = Vec::new();
+        while session.in_flight().is_none() {
+            readbacks.extend(session.step().expect("step").batches);
+        }
+        for _ in 0..steps {
+            readbacks.extend(session.step().expect("step").batches);
+        }
+        if session.in_flight().is_none() {
+            continue;
+        }
+        session.publish(&edit, EditPolicy::Cancel).expect("publish");
+        session.finish(|b| readbacks.push(b)).expect("finish");
+        let old = readbacks
+            .iter()
+            .find(|b| b.generation == 0)
+            .expect("cancelled batch");
+        for (i, ray) in old.rays.iter().enumerate() {
+            assert_ne!(
+                ray.class(),
+                Some(TerminationClass::Active),
+                "steps {steps} ray {i}"
+            );
+            if ray.status & 0x100 != 0 && ray.class() == Some(TerminationClass::Cancelled) {
+                flagged += 1;
+            }
+        }
+    }
+    assert!(
+        flagged > 0,
+        "no ray held a rejected step when the edit landed"
+    );
+}

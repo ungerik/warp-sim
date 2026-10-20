@@ -1,0 +1,769 @@
+// warp-sim integrator module, milestone 1: the f32 port of the oracle's
+// coordinate-time Dormand-Prince integrator (crates/geodesic/src/dopri5.rs and
+// integrate.rs), with persistent ray state across dispatches (decision D10).
+// Concatenated after the metric module (decision D8) by
+// render::shader::integrator_source; it calls only the provider interface
+// declared there (metric_at, geodesic_accel, metric_valid, metric_in_domain,
+// metric_inside_horizon, scene).
+//
+// Time origin. The ray state carries τ = t − t_camera in x.x, as the oracle
+// carries the elapsed time instead of t, so a large camera time costs no
+// precision. The metric is evaluated at (τ, x⃗): exact for the static
+// milestone-1 metrics; a time-dependent metric adds its time origin as a
+// scene parameter.
+//
+// Fast math. wgpu compiles Metal shaders with Apple's default options, which
+// enable fast math: NaN and infinity need not survive comparisons, so every
+// finiteness test here reads the bit pattern instead (is_finite).
+//
+// Null re-projection. Unlike the f64 oracle, which only monitors the null
+// constraint, this integrator puts the momentum back on the light cone after
+// every accepted step: g(k,k) = 0 is solved for k^t with the spatial part kept
+// (geodesic::complete_time_component), and the FSAL stage is re-evaluated at
+// the projected state. Without it, a camera just outside the horizon fails:
+// there k^t is of order (1 − 2M/r)^(−1/2) at the start and falls by orders of
+// magnitude along the ray, so the f32 error budget of the early steps becomes
+// a relative constraint error of order one near the horizon. The drift check
+// therefore bounds the drift one step introduces (measured before its
+// projection), and max_drift is the largest of those.
+//
+// Budget. One advance dispatch spends at most `batch.rhs_budget`
+// right-hand-side evaluations per ray, counting rejected trials (Codex #6); a
+// trial costs at most TRIAL_COST (six stages, FSAL, plus the re-evaluation
+// after an accepted step's projection), and every dispatch makes at least one
+// trial, so a budget below TRIAL_COST means one trial per dispatch. The ray
+// carries everything the next trial needs (state, FSAL derivative, step size,
+// controller), so the result does not depend on the budget.
+
+const CLASS_ACTIVE: u32 = 0u;
+const CLASS_SKY: u32 = 1u;
+const CLASS_CAPTURED: u32 = 2u;
+const CLASS_HULL: u32 = 3u;
+const CLASS_MAX_STEPS: u32 = 4u;
+const CLASS_STEP_UNDERFLOW: u32 = 5u;
+const CLASS_NULL_DRIFT_EXCEEDED: u32 = 6u;
+const CLASS_OUT_OF_DOMAIN: u32 = 7u;
+const CLASS_INVALID_METRIC: u32 = 8u;
+const CLASS_CANCELLED: u32 = 9u;
+
+// Right-hand-side evaluations of one trial, at most: six stages and the FSAL
+// re-evaluation after an accepted step's null re-projection.
+const TRIAL_COST: u32 = 7u;
+
+// Ray.status: the class in the low byte, the controller's "last trial was
+// rejected" flag above it.
+const STATUS_CLASS_MASK: u32 = 0xffu;
+const STATUS_REJECTED: u32 = 0x100u;
+
+// One ray in flight, mirrored by render::layout::GpuRay (96 bytes).
+struct Ray {
+    // (τ, x, y, z), τ = t − t_camera.
+    x: vec4f,
+    // Affine momentum k^μ, past-directed for camera rays.
+    k: vec4f,
+    // dY/dt at (x, k), the first stage of the next trial (FSAL):
+    // fx = dx/dt = (1, k⃗/k^t), fk = dk/dt = a/k^t.
+    fx: vec4f,
+    fk: vec4f,
+    // Next trial step Δt, signed like k^t.
+    h: f32,
+    // ln of the previous accepted error, floored at 1e-4 (PI controller).
+    ln_facold: f32,
+    // Smallest Euclidean coordinate radius so far.
+    min_radius: f32,
+    // Largest relative null-constraint drift one step introduced (before its
+    // re-projection).
+    max_drift: f32,
+    // Accepted steps.
+    steps: u32,
+    // Right-hand-side evaluations, including rejected trials (saturating).
+    rhs: u32,
+    status: u32,
+    // First word of the revision id the ray was started on.
+    revision: u32,
+}
+
+// Per-revision render parameters, mirrored by render::layout::RenderParams.
+// The camera tetrad is computed in f64 on the CPU (the oracle's camera frame).
+struct RenderParams {
+    // Camera event (0, x, y, z): τ = 0 at the camera.
+    origin: vec4f,
+    // The camera's static observer and its orthonormal spatial triad.
+    u: vec4f,
+    forward: vec4f,
+    right: vec4f,
+    up: vec4f,
+    width: u32,
+    height: u32,
+    max_steps: u32,
+    _pad0: u32,
+    tan_half_fov: f32,
+    aspect: f32,
+    rtol: f32,
+    atol: f32,
+    null_tolerance: f32,
+    // The scene's unit of length (geodesic::Limits::length_unit).
+    length_unit: f32,
+    _pad1: f32,
+    _pad2: f32,
+}
+
+// Per-batch parameters, mirrored by render::layout::BatchParams.
+struct BatchParams {
+    // First pixel (row-major) of the batch and its ray count.
+    offset: u32,
+    count: u32,
+    rhs_budget: u32,
+    probe_count: u32,
+}
+
+@group(0) @binding(0) var<storage, read_write> rays: array<Ray>;
+@group(0) @binding(1) var image: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var diagnostics: texture_storage_2d<rgba32uint, write>;
+@group(0) @binding(3) var<uniform> batch: BatchParams;
+@group(0) @binding(4) var<storage, read_write> finished: atomic<u32>;
+@group(0) @binding(5) var<storage, read> probe_pixels: array<u32>;
+@group(0) @binding(6) var<storage, read_write> probe_rays: array<Ray>;
+@group(1) @binding(1) var<uniform> render: RenderParams;
+
+// Dormand-Prince 5(4) tableau; the system is autonomous, so no c_i.
+const A21: f32 = 1.0 / 5.0;
+const A31: f32 = 3.0 / 40.0;
+const A32: f32 = 9.0 / 40.0;
+const A41: f32 = 44.0 / 45.0;
+const A42: f32 = -56.0 / 15.0;
+const A43: f32 = 32.0 / 9.0;
+const A51: f32 = 19372.0 / 6561.0;
+const A52: f32 = -25360.0 / 2187.0;
+const A53: f32 = 64448.0 / 6561.0;
+const A54: f32 = -212.0 / 729.0;
+const A61: f32 = 9017.0 / 3168.0;
+const A62: f32 = -355.0 / 33.0;
+const A63: f32 = 46732.0 / 5247.0;
+const A64: f32 = 49.0 / 176.0;
+const A65: f32 = -5103.0 / 18656.0;
+const A71: f32 = 35.0 / 384.0;
+const A73: f32 = 500.0 / 1113.0;
+const A74: f32 = 125.0 / 192.0;
+const A75: f32 = -2187.0 / 6784.0;
+const A76: f32 = 11.0 / 84.0;
+const E1: f32 = 71.0 / 57600.0;
+const E3: f32 = -71.0 / 16695.0;
+const E4: f32 = 71.0 / 1920.0;
+const E5: f32 = -17253.0 / 339200.0;
+const E6: f32 = 22.0 / 525.0;
+const E7: f32 = -1.0 / 40.0;
+
+// DOPRI5 step control, as in dopri5.rs.
+const SAFE: f32 = 0.9;
+const BETA: f32 = 0.04;
+const EXPO1: f32 = 0.17; // 0.2 − 0.75 BETA
+const FACC1: f32 = 5.0;
+const FACC2: f32 = 0.1;
+const FACOLD_FLOOR: f32 = 1e-4;
+const LN_FACOLD_FLOOR: f32 = -9.210340371976184; // ln 1e-4
+// log(0) is −∞; errors below this floor give the same clamped step factor.
+const ERR_FLOOR: f32 = 1e-30;
+
+// geodesic::MAX_STEP_OVER_R and the step floor of integrate.rs, in f32.
+const MAX_STEP_OVER_R: f32 = 1.0;
+const F32_EPSILON: f32 = 1.1920929e-7;
+const STEP_FLOOR_ULPS: f32 = 64.0;
+
+// The integrated state Y = (x^μ, k^μ), or its derivative dY/dt.
+struct Y {
+    x: vec4f,
+    k: vec4f,
+}
+
+fn is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn is_finite4(v: vec4f) -> bool {
+    let e = bitcast<vec4u>(v) & vec4u(0x7f800000u);
+    return all(e != vec4u(0x7f800000u));
+}
+
+// dY/dt: dx/dt = k/k^t, dk/dt = a/k^t (integrate.rs `rhs`).
+fn rhs(y: Y) -> Y {
+    let a = geodesic_accel(y.x, y.k);
+    let inv = 1.0 / y.k.x;
+    return Y(vec4f(1.0, y.k.yzw * inv), a * inv);
+}
+
+fn add_scaled(y: Y, h: f32, f: Y) -> Y {
+    return Y(y.x + h * f.x, y.k + h * f.k);
+}
+
+struct Trial {
+    // Fifth-order solution at t + h and its derivative (FSAL).
+    y: Y,
+    f: Y,
+    // Error norm; meaningful only when `finite`.
+    err: f32,
+    finite: bool,
+}
+
+// One Dormand-Prince step of size h from y with derivative f0: six
+// right-hand-side evaluations.
+fn dp_step(y: Y, f0: Y, h: f32) -> Trial {
+    let k2 = rhs(Y(y.x + h * (A21 * f0.x), y.k + h * (A21 * f0.k)));
+    let k3 = rhs(Y(
+        y.x + h * (A31 * f0.x + A32 * k2.x),
+        y.k + h * (A31 * f0.k + A32 * k2.k),
+    ));
+    let k4 = rhs(Y(
+        y.x + h * (A41 * f0.x + A42 * k2.x + A43 * k3.x),
+        y.k + h * (A41 * f0.k + A42 * k2.k + A43 * k3.k),
+    ));
+    let k5 = rhs(Y(
+        y.x + h * (A51 * f0.x + A52 * k2.x + A53 * k3.x + A54 * k4.x),
+        y.k + h * (A51 * f0.k + A52 * k2.k + A53 * k3.k + A54 * k4.k),
+    ));
+    let k6 = rhs(Y(
+        y.x + h * (A61 * f0.x + A62 * k2.x + A63 * k3.x + A64 * k4.x + A65 * k5.x),
+        y.k + h * (A61 * f0.k + A62 * k2.k + A63 * k3.k + A64 * k4.k + A65 * k5.k),
+    ));
+    let y1 = Y(
+        y.x + h * (A71 * f0.x + A73 * k3.x + A74 * k4.x + A75 * k5.x + A76 * k6.x),
+        y.k + h * (A71 * f0.k + A73 * k3.k + A74 * k4.k + A75 * k5.k + A76 * k6.k),
+    );
+    let k7 = rhs(y1);
+
+    let ex = h * (E1 * f0.x + E3 * k3.x + E4 * k4.x + E5 * k5.x + E6 * k6.x + E7 * k7.x);
+    let ek = h * (E1 * f0.k + E3 * k3.k + E4 * k4.k + E5 * k5.k + E6 * k6.k + E7 * k7.k);
+    let qx = ex / (render.atol + render.rtol * max(abs(y.x), abs(y1.x)));
+    let qk = ek / (render.atol + render.rtol * max(abs(y.k), abs(y1.k)));
+    let err = sqrt((dot(qx, qx) + dot(qk, qk)) / 8.0);
+    let finite = is_finite(err) && is_finite4(y1.x) && is_finite4(y1.k)
+        && is_finite4(k7.x) && is_finite4(k7.k);
+    return Trial(y1, k7, err, finite);
+}
+
+// Hairer's initial step guess (dopri5.rs `initial_step`): one
+// right-hand-side evaluation.
+fn initial_step(y0: Y, f0: Y, direction: f32, h_max: f32, unit: f32) -> f32 {
+    let skx = render.atol + render.rtol * abs(y0.x);
+    let skk = render.atol + render.rtol * abs(y0.k);
+    let dnf = dot(f0.x / skx, f0.x / skx) + dot(f0.k / skk, f0.k / skk);
+    let dny = dot(y0.x / skx, y0.x / skx) + dot(y0.k / skk, y0.k / skk);
+    var h = 1e-6 * unit;
+    if (!(dnf <= 1e-10 || dny <= 1e-10)) {
+        h = sqrt(dny / dnf) * 0.01;
+    }
+    h = min(h, h_max) * direction;
+    let f1 = rhs(add_scaled(y0, h, f0));
+    let dx = (f1.x - f0.x) / skx;
+    let dk = (f1.k - f0.k) / skk;
+    let der2 = sqrt(dot(dx, dx) + dot(dk, dk)) / abs(h);
+    let der12 = max(der2, sqrt(dnf));
+    var h1 = max(abs(h) * 1e-3, 1e-6 * unit);
+    if (der12 > 1e-15) {
+        h1 = pow(0.01 / der12, 0.2);
+    }
+    let hh = min(min(100.0 * abs(h), h1), h_max);
+    if (is_finite(hh) && hh > 0.0) {
+        return hh * direction;
+    }
+    return 1e-6 * unit * direction;
+}
+
+fn radius(x: vec4f) -> f32 {
+    return length(x.yzw);
+}
+
+// d|x⃗|/dt from a state and its derivative.
+fn radial_rate(y: Y, f: Y) -> f32 {
+    return dot(y.x.yzw, f.x.yzw) / radius(y.x);
+}
+
+// The step cap max_step_over_r · max(r, L) (integrate.rs `h_cap`).
+fn step_cap(r: f32) -> f32 {
+    return MAX_STEP_OVER_R * max(r, render.length_unit);
+}
+
+// Minimum over s ∈ [0, 1] of the cubic Hermite interpolant of r(t) on a step
+// of size h (integrate.rs `hermite_min`).
+fn hermite_min(r0: f32, r1: f32, v0: f32, v1: f32, h: f32) -> f32 {
+    let d0 = v0 * h;
+    let d1 = v1 * h;
+    let c2 = 3.0 * (r1 - r0) - 2.0 * d0 - d1;
+    let c3 = 2.0 * (r0 - r1) + d0 + d1;
+    var best = min(r0, r1);
+    let qa = 3.0 * c3;
+    let qb = 2.0 * c2;
+    let qc = d0;
+    var roots = array<f32, 2>(-1.0, -1.0);
+    if (abs(qa) < 1e-30) {
+        if (qb != 0.0) {
+            roots[0] = -qc / qb;
+        }
+    } else {
+        let disc = qb * qb - 4.0 * qa * qc;
+        if (disc >= 0.0) {
+            let sq = sqrt(disc);
+            roots[0] = (-qb + sq) / (2.0 * qa);
+            roots[1] = (-qb - sq) / (2.0 * qa);
+        }
+    }
+    for (var i = 0u; i < 2u; i++) {
+        let s = roots[i];
+        if (s >= 0.0 && s <= 1.0) {
+            best = min(best, r0 + s * (d0 + s * (c2 + s * c3)));
+        }
+    }
+    return best;
+}
+
+// Cubic Hermite interpolation of the state across a step of size h, and its
+// t-derivative, at fraction s.
+fn hermite_at(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, s: f32) -> Y {
+    let s2 = s * s;
+    let s3 = s2 * s;
+    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+    let h10 = (s3 - 2.0 * s2 + s) * h;
+    let h01 = 3.0 * s2 - 2.0 * s3;
+    let h11 = (s3 - s2) * h;
+    return Y(
+        h00 * y0.x + h10 * f0.x + h01 * y1.x + h11 * f1.x,
+        h00 * y0.k + h10 * f0.k + h01 * y1.k + h11 * f1.k,
+    );
+}
+
+fn hermite_rate_at(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, s: f32) -> Y {
+    let s2 = s * s;
+    let d00 = (6.0 * s2 - 6.0 * s) / h;
+    let d10 = 3.0 * s2 - 4.0 * s + 1.0;
+    let d01 = (6.0 * s - 6.0 * s2) / h;
+    let d11 = 3.0 * s2 - 2.0 * s;
+    return Y(
+        d00 * y0.x + d10 * f0.x + d01 * y1.x + d11 * f1.x,
+        d00 * y0.k + d10 * f0.k + d01 * y1.k + d11 * f1.k,
+    );
+}
+
+// The fraction s ∈ (0, 1] of the step at which the Hermite interpolant
+// crosses r = r_sky, given r(0) < r_sky ≤ r(1). The oracle re-takes the step
+// with Newton iteration instead; interpolation costs no right-hand-side
+// evaluation, and on the weak-field step that reaches the sky its error is
+// far below f32 resolution of the exit direction.
+fn sky_fraction(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> f32 {
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var i = 0u; i < 24u; i++) {
+        let mid = 0.5 * (lo + hi);
+        if (radius(hermite_at(y0, f0, y1, f1, h, mid).x) < scene.r_sky) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return hi;
+}
+
+// Puts k back on the null cone of g by solving g(k,k) = 0 for k^t with the
+// spatial part kept, as geodesic::complete_time_component does, taking the
+// root on k's side of the cone (the sign of k^t) nearest the current k^t.
+// Inside a horizon a spatial momentum at the edge of the cone has a double
+// root, and f32 rounding of the state puts the discriminant on either side of
+// zero; then the vertex of the parabola, the k^t closest to the cone, is
+// taken if its residual drift is within the null tolerance. Returns the
+// drift left after the projection (0 on an exact root), or −1 when the
+// momentum cannot be put back on the cone.
+fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
+    let kv = *k;
+    // g_tt (k^t)² + b k^t + c = 0 with b = 2 g_ti k^i, c = g_ij k^i k^j.
+    let a = g[0][0];
+    let b = 2.0 * dot(g[0].yzw, kv.yzw);
+    let spatial = vec4f(0.0, kv.yzw);
+    let c = dot(spatial, g * spatial);
+    if (a == 0.0) {
+        // On a Kerr-Schild horizon the constraint is linear in k^t.
+        let t = -c / b;
+        if (is_finite(t) && t * kv.x > 0.0) {
+            (*k).x = t;
+            return 0.0;
+        }
+        return -1.0;
+    }
+    let disc = b * b - 4.0 * a * c;
+    if (!(disc >= 0.0)) {
+        // No exact root (so a c > 0 and a ≠ 0): the vertex, with residual
+        // g(k,k) = −disc / (4a).
+        let t = -b / (2.0 * a);
+        let residual = abs(disc / (4.0 * a)) / (alpha2 * t * t);
+        if (is_finite(residual) && residual <= render.null_tolerance && t * kv.x > 0.0) {
+            (*k).x = t;
+            return residual;
+        }
+        return -1.0;
+    }
+    // Numerically stable roots q/a and c/q.
+    var sb = 1.0;
+    if (b < 0.0) {
+        sb = -1.0;
+    }
+    let q = -0.5 * (b + sb * sqrt(disc));
+    var roots = array<f32, 2>(q / a, 0.0);
+    if (q != 0.0) {
+        roots[1] = c / q;
+    }
+    var found = false;
+    var best = kv.x;
+    for (var i = 0u; i < 2u; i++) {
+        let t = roots[i];
+        if (is_finite(t) && t * kv.x > 0.0
+            && (!found || abs(t - kv.x) < abs(best - kv.x))) {
+            best = t;
+            found = true;
+        }
+    }
+    if (!found) {
+        return -1.0;
+    }
+    (*k).x = best;
+    return 0.0;
+}
+
+// Checks on an accepted state, as integrate.rs `state_checks` (finite and
+// valid metric, inside the domain, constraint drift within tolerance, the
+// capture rule), with the null re-projection between the drift check and the
+// capture rule: a momentum that cannot be put back on the light cone ends
+// NULL_DRIFT_EXCEEDED, so an untrusted state is never reported CAPTURED.
+// Records the step's drift (and any residual the projection leaves) in
+// max_drift. Returns CLASS_ACTIVE, with k projected, when the ray goes on.
+//
+// At the camera (`at_camera`) k is projected before its drift is judged: the
+// start ray k = d − u is a difference of two vectors that near a horizon are
+// both of order (1 − 2M/r)^(−1/2), so the f32 rounding of the camera frame
+// alone can exceed the tolerance, and that rounding is not integration drift.
+fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>, at_camera: bool) -> u32 {
+    if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
+        return CLASS_INVALID_METRIC;
+    }
+    if (!metric_in_domain(x)) {
+        return CLASS_OUT_OF_DOMAIN;
+    }
+    let m = metric_at(x);
+    let alpha2 = -1.0 / m.g_inv[0][0];
+    if (at_camera && project_null(m.g, alpha2, k) < 0.0) {
+        return CLASS_NULL_DRIFT_EXCEEDED;
+    }
+    let kv = *k;
+    let drift = abs(dot(kv, m.g * kv)) / (alpha2 * kv.x * kv.x);
+    if (!is_finite(drift)) {
+        return CLASS_NULL_DRIFT_EXCEEDED;
+    }
+    (*ray).max_drift = max((*ray).max_drift, drift);
+    if (drift > render.null_tolerance) {
+        return CLASS_NULL_DRIFT_EXCEEDED;
+    }
+    let residual = project_null(m.g, alpha2, k);
+    if (residual < 0.0) {
+        return CLASS_NULL_DRIFT_EXCEEDED;
+    }
+    (*ray).max_drift = max((*ray).max_drift, residual);
+    if (metric_inside_horizon(x)) {
+        return CLASS_CAPTURED;
+    }
+    return CLASS_ACTIVE;
+}
+
+// The numbered sky grid of crates/oracle/src/sky.rs: 10° cells, dark lines
+// 0.35° either side of every cell edge, twelve hues by longitude cell,
+// checkered by 0.55.
+fn near_line(angle: f32) -> bool {
+    let m = angle % 10.0;
+    return m < 0.35 || 10.0 - m < 0.35;
+}
+
+fn sky_color(d: vec3f) -> vec3f {
+    let theta = degrees(acos(clamp(d.z, -1.0, 1.0)));
+    var phi = degrees(atan2(d.y, d.x));
+    if (phi < 0.0) {
+        phi += 360.0;
+    }
+    if (phi >= 360.0) {
+        phi -= 360.0;
+    }
+    if (near_line(theta) || near_line(phi)) {
+        return vec3f(20.0);
+    }
+    var palette = array<vec3f, 12>(
+        vec3f(230.0, 25.0, 75.0),
+        vec3f(245.0, 130.0, 48.0),
+        vec3f(255.0, 225.0, 25.0),
+        vec3f(210.0, 245.0, 60.0),
+        vec3f(60.0, 180.0, 75.0),
+        vec3f(70.0, 240.0, 240.0),
+        vec3f(0.0, 130.0, 200.0),
+        vec3f(145.0, 30.0, 180.0),
+        vec3f(240.0, 50.0, 230.0),
+        vec3f(250.0, 190.0, 212.0),
+        vec3f(170.0, 255.0, 195.0),
+        vec3f(255.0, 250.0, 200.0),
+    );
+    let lat = min(u32(theta / 10.0), 17u);
+    let lon = min(u32(phi / 10.0), 35u);
+    var scale = 0.55;
+    if ((lat + lon) % 2u == 0u) {
+        scale = 1.0;
+    }
+    return floor(palette[lon % 12u] * scale);
+}
+
+// Flag colours of sky.rs `class_color`.
+fn class_color(code: u32) -> vec3f {
+    switch code {
+        case CLASS_CAPTURED: { return vec3f(0.0, 0.0, 0.0); }
+        case CLASS_HULL: { return vec3f(128.0, 128.0, 128.0); }
+        case CLASS_MAX_STEPS: { return vec3f(255.0, 0.0, 255.0); }
+        case CLASS_STEP_UNDERFLOW: { return vec3f(255.0, 255.0, 0.0); }
+        case CLASS_NULL_DRIFT_EXCEEDED: { return vec3f(255.0, 128.0, 0.0); }
+        case CLASS_OUT_OF_DOMAIN: { return vec3f(0.0, 255.0, 255.0); }
+        case CLASS_INVALID_METRIC: { return vec3f(255.0, 0.0, 0.0); }
+        default: { return vec3f(0.0, 0.0, 96.0); }
+    }
+}
+
+// Terminates ray i of the batch with `class`: the image texel (8-bit sRGB
+// values / 255, so a readback recovers the bytes exactly), the diagnostics
+// texel (class, steps, right-hand-side evaluations, revision word) and the
+// finished counter.
+fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
+    (*ray).status = ((*ray).status & ~STATUS_CLASS_MASK) | code;
+    var rgb = class_color(code);
+    if (code == CLASS_SKY) {
+        rgb = sky_color(normalize((*ray).k.yzw));
+    }
+    let p = batch.offset + i;
+    let texel = vec2u(p % render.width, p / render.width);
+    textureStore(image, texel, vec4f(rgb / 255.0, 1.0));
+    textureStore(diagnostics, texel, vec4u(code, (*ray).steps, (*ray).rhs, (*ray).revision));
+    atomicAdd(&finished, 1u);
+}
+
+fn add_rhs(count: u32, n: u32) -> u32 {
+    if (count > 0xffffffffu - n) {
+        return 0xffffffffu;
+    }
+    return count + n;
+}
+
+// Starts ray i of the batch at the camera: the backward pixel ray of the
+// oracle's camera frame (k = d − u, so g(k, u) = 1), the start checks of
+// integrate.rs, the FSAL derivative and the initial step (two right-hand-side
+// evaluations).
+@compute @workgroup_size(64)
+fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
+    let i = gid.x;
+    if (i >= batch.count) {
+        return;
+    }
+    let p = batch.offset + i;
+    let px = p % render.width;
+    let py = p / render.width;
+    let ndc_x = 2.0 * ((f32(px) + 0.5) / f32(render.width)) - 1.0;
+    let ndc_y = 1.0 - 2.0 * ((f32(py) + 0.5) / f32(render.height));
+    let a = ndc_x * render.tan_half_fov * render.aspect;
+    let b = ndc_y * render.tan_half_fov;
+    let inv = 1.0 / sqrt(1.0 + a * a + b * b);
+    let d = (render.forward + a * render.right + b * render.up) * inv;
+
+    var ray: Ray;
+    ray.x = render.origin;
+    ray.k = d - render.u;
+    ray.fx = vec4f(0.0);
+    ray.fk = vec4f(0.0);
+    ray.h = 0.0;
+    ray.ln_facold = LN_FACOLD_FLOOR;
+    ray.min_radius = radius(ray.x);
+    ray.max_drift = 0.0;
+    ray.steps = 0u;
+    ray.rhs = 0u;
+    ray.status = CLASS_ACTIVE;
+    ray.revision = scene.revision.x;
+
+    var code = CLASS_ACTIVE;
+    if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
+        code = CLASS_INVALID_METRIC;
+    }
+    if (code == CLASS_ACTIVE) {
+        code = accept_state(ray.x, &ray.k, &ray, true);
+    }
+    if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
+        && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
+        // Already on or beyond the sky sphere and moving outward.
+        code = CLASS_SKY;
+    }
+    if (code == CLASS_ACTIVE) {
+        let y = Y(ray.x, ray.k);
+        let f = rhs(y);
+        let direction = sign(ray.k.x);
+        ray.h = initial_step(y, f, direction, step_cap(radius(y.x)), render.length_unit);
+        ray.fx = f.x;
+        ray.fk = f.k;
+        ray.rhs = 2u;
+    }
+    if (code != CLASS_ACTIVE) {
+        finish(i, &ray, code);
+    }
+    rays[i] = ray;
+}
+
+// Advances every active ray of the batch by at most `batch.rhs_budget`
+// right-hand-side evaluations (at least one trial). The loop body is the
+// loop of integrate.rs `integrate` without t_end.
+@compute @workgroup_size(64)
+fn advance(@builtin(global_invocation_id) gid: vec3u) {
+    let i = gid.x;
+    if (i >= batch.count) {
+        return;
+    }
+    // Every ray of the batch has finished: the dispatches queued before the
+    // CPU learns so are no-ops, and this skips loading 96 bytes per ray.
+    if (atomicLoad(&finished) >= batch.count) {
+        return;
+    }
+    var ray = rays[i];
+    if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
+        return;
+    }
+    if (ray.revision != scene.revision.x) {
+        // Advanced with another revision's parameters: never mix two
+        // revisions in one ray.
+        finish(i, &ray, CLASS_CANCELLED);
+        rays[i] = ray;
+        return;
+    }
+    let direction = sign(ray.k.x);
+    let unit = render.length_unit;
+    var y = Y(ray.x, ray.k);
+    var f = Y(ray.fx, ray.fk);
+    var code = CLASS_ACTIVE;
+    var used = 0u;
+    loop {
+        if (used > 0u && (used >= batch.rhs_budget || batch.rhs_budget - used < TRIAL_COST)) {
+            break;
+        }
+        if (ray.steps >= render.max_steps) {
+            code = CLASS_MAX_STEPS;
+            break;
+        }
+        let r0 = radius(y.x);
+        let h_try = min(abs(ray.h), step_cap(r0)) * direction;
+        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * max(abs(y.x.x), unit)) {
+            code = CLASS_STEP_UNDERFLOW;
+            break;
+        }
+
+        let trial = dp_step(y, f, h_try);
+        used += 6u;
+        ray.rhs = add_rhs(ray.rhs, 6u);
+
+        // PI controller (dopri5.rs `Controller::decide`).
+        let rejected_before = (ray.status & STATUS_REJECTED) != 0u;
+        if (!trial.finite) {
+            ray.status |= STATUS_REJECTED;
+            ray.h = h_try * FACC2;
+            continue;
+        }
+        let ln_err = log(max(trial.err, ERR_FLOOR));
+        if (trial.err > 1.0) {
+            ray.status |= STATUS_REJECTED;
+            ray.h = h_try / min(FACC1, exp(EXPO1 * ln_err) / SAFE);
+            continue;
+        }
+        let fac = clamp(exp(EXPO1 * ln_err - BETA * ray.ln_facold) / SAFE, FACC2, FACC1);
+        var h_next = h_try / fac;
+        if (rejected_before && abs(h_next) > abs(h_try)) {
+            h_next = h_try;
+        }
+        if (trial.err > FACOLD_FLOOR) {
+            ray.ln_facold = ln_err;
+        } else {
+            ray.ln_facold = LN_FACOLD_FLOOR;
+        }
+        ray.status &= ~STATUS_REJECTED;
+
+        // Accepted.
+        var y1 = trial.y;
+        var f1 = trial.f;
+        var h_taken = h_try;
+        var sky = false;
+        // Outward means dr/dλ = x⃗·k⃗/r > 0.
+        if (radius(y1.x) >= scene.r_sky && dot(y1.x.yzw, y1.k.yzw) > 0.0) {
+            if (r0 < scene.r_sky) {
+                let s = sky_fraction(y, f, y1, f1, h_try);
+                let y_s = hermite_at(y, f, y1, f1, h_try, s);
+                f1 = hermite_rate_at(y, f, y1, f1, h_try, s);
+                y1 = y_s;
+                h_taken = s * h_try;
+            }
+            sky = true;
+        }
+        ray.steps += 1u;
+        let r1 = radius(y1.x);
+        let v0 = radial_rate(y, f);
+        let v1 = radial_rate(y1, f1);
+        var segment_min = min(r0, r1);
+        if (v0 * h_taken < 0.0 && v1 * h_taken > 0.0) {
+            segment_min = hermite_min(r0, r1, v0, v1, h_taken);
+        }
+        ray.min_radius = min(ray.min_radius, segment_min);
+        y = y1;
+        f = f1;
+        ray.h = h_next;
+
+        code = accept_state(y.x, &y.k, &ray, false);
+        if (code != CLASS_ACTIVE) {
+            break;
+        }
+        if (sky) {
+            code = CLASS_SKY;
+            break;
+        }
+        // The FSAL stage of the projected state.
+        f = rhs(y);
+        used += 1u;
+        ray.rhs = add_rhs(ray.rhs, 1u);
+    }
+    ray.x = y.x;
+    ray.k = y.k;
+    ray.fx = f.x;
+    ray.fk = f.k;
+    if (code != CLASS_ACTIVE) {
+        finish(i, &ray, code);
+    }
+    rays[i] = ray;
+}
+
+// Cancels every active ray of the batch (its revision was superseded).
+@compute @workgroup_size(64)
+fn cancel(@builtin(global_invocation_id) gid: vec3u) {
+    let i = gid.x;
+    if (i >= batch.count) {
+        return;
+    }
+    var ray = rays[i];
+    if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
+        return;
+    }
+    finish(i, &ray, CLASS_CANCELLED);
+    rays[i] = ray;
+}
+
+// Copies the rays of the probe pixels that lie in this batch to their probe
+// slots; run once the batch has finished.
+@compute @workgroup_size(64)
+fn gather_probes(@builtin(global_invocation_id) gid: vec3u) {
+    let j = gid.x;
+    if (j >= batch.probe_count) {
+        return;
+    }
+    let p = probe_pixels[j];
+    if (p >= batch.offset && p - batch.offset < batch.count) {
+        probe_rays[j] = rays[p - batch.offset];
+    }
+}

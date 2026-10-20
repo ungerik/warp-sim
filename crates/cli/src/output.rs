@@ -3,6 +3,7 @@
 //! an uninterrupted one.
 
 use oracle::{PixelRecord, Settings};
+use render::AdapterSummary;
 use scene::RevisionId;
 use serde::Serialize;
 
@@ -13,6 +14,15 @@ pub const SCENE_KEY: &str = "warp-sim:scene";
 /// The `Software` text value.
 pub const SOFTWARE: &str = concat!("warp-sim ", env!("CARGO_PKG_VERSION"));
 
+/// PNG text keyword naming the ladder column of a GPU still (`gpu`).
+pub const COLUMN_KEY: &str = "warp-sim:column";
+/// PNG text keyword carrying the GPU adapter of a GPU still.
+pub const ADAPTER_KEY: &str = "warp-sim:adapter";
+/// Text chunk of a GPU column's PNG: the file name of the PNG it belongs
+/// next to, so `out.gpu.png` of `-o out` is not taken for that of
+/// `-o out.png`.
+pub const BESIDE_KEY: &str = "warp-sim:beside";
+
 /// Encodes an 8-bit sRGB RGBA PNG with the revision, scene and software
 /// text chunks (tEXt; iTXt for a scene name outside Latin-1).
 pub fn png_bytes(
@@ -22,16 +32,31 @@ pub fn png_bytes(
     revision: &RevisionId,
     scene_name: &str,
 ) -> Result<Vec<u8>, png::EncodingError> {
+    png_bytes_with(rgba, width, height, revision, scene_name, &[])
+}
+
+/// [`png_bytes`] with `extra` (keyword, text) chunks after the scene's,
+/// iTXt where the text is outside Latin-1.
+pub fn png_bytes_with(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    revision: &RevisionId,
+    scene_name: &str,
+    extra: &[(&str, &str)],
+) -> Result<Vec<u8>, png::EncodingError> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     encoder.add_text_chunk(REVISION_KEY.to_owned(), revision.to_string())?;
-    if scene_name.chars().all(|c| u32::from(c) <= 0xff) {
-        encoder.add_text_chunk(SCENE_KEY.to_owned(), scene_name.to_owned())?;
-    } else {
-        encoder.add_itxt_chunk(SCENE_KEY.to_owned(), scene_name.to_owned())?;
+    for (keyword, text) in std::iter::once((SCENE_KEY, scene_name)).chain(extra.iter().copied()) {
+        if text.chars().all(|c| u32::from(c) <= 0xff) {
+            encoder.add_text_chunk(keyword.to_owned(), text.to_owned())?;
+        } else {
+            encoder.add_itxt_chunk(keyword.to_owned(), text.to_owned())?;
+        }
     }
     encoder.add_text_chunk("Software".to_owned(), SOFTWARE.to_owned())?;
     let mut writer = encoder.write_header()?;
@@ -40,22 +65,32 @@ pub fn png_bytes(
     Ok(bytes)
 }
 
-/// Everything in the probe dump besides the probes.
-pub struct DumpHeader<'a> {
+/// Everything in the probe dump besides the probes. `S` is the column's
+/// integrator settings: `oracle::Settings` or `render::GpuSettings`.
+pub struct DumpHeader<'a, S = Settings> {
     pub revision: &'a RevisionId,
     pub scene_name: &'a str,
     pub width: u32,
     pub height: u32,
-    pub settings: &'a Settings,
+    pub settings: &'a S,
+    /// The GPU column's adapter; absent from the oracle's dump.
+    pub adapter: Option<&'a AdapterSummary>,
+    /// The GPU column's: the file name of the PNG it belongs next to;
+    /// absent from the oracle's dump.
+    pub beside: Option<&'a str>,
 }
 
 #[derive(Serialize)]
-struct Dump<'a> {
+struct Dump<'a, S> {
     revision: String,
     scene: &'a str,
     width: u32,
     height: u32,
-    settings: &'a Settings,
+    settings: &'a S,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adapter: Option<&'a AdapterSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    beside: Option<&'a str>,
     probes: Vec<Probe<'a>>,
 }
 
@@ -71,8 +106,8 @@ struct Probe<'a> {
 /// and every float in shortest round-trip form, so the bytes are a
 /// checksum-able function of the records. One entry per
 /// `oracle::probe_pixels` pixel, in that order (duplicates kept).
-pub fn probe_dump_bytes(
-    header: &DumpHeader<'_>,
+pub fn probe_dump_bytes<S: Serialize>(
+    header: &DumpHeader<'_, S>,
     probes: &[(u32, u32, PixelRecord)],
 ) -> serde_json::Result<Vec<u8>> {
     let dump = Dump {
@@ -81,6 +116,8 @@ pub fn probe_dump_bytes(
         width: header.width,
         height: header.height,
         settings: header.settings,
+        adapter: header.adapter,
+        beside: header.beside,
         probes: probes
             .iter()
             .map(|(px, py, record)| Probe {
@@ -138,6 +175,65 @@ mod tests {
         );
     }
 
+    /// GPU stills carry their column and adapter after the scene chunk.
+    #[test]
+    fn extra_text_chunks_follow_the_scene() {
+        let bytes = png_bytes_with(
+            &[0; 4],
+            1,
+            1,
+            &revision(),
+            "s.json",
+            &[(COLUMN_KEY, "gpu"), (ADAPTER_KEY, "GPU ψ")],
+        )
+        .unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+            .read_info()
+            .unwrap();
+        let latin1: Vec<_> = reader
+            .info()
+            .uncompressed_latin1_text
+            .iter()
+            .map(|t| t.keyword.as_str())
+            .collect();
+        assert_eq!(latin1, [REVISION_KEY, SCENE_KEY, COLUMN_KEY, "Software"]);
+        let itxt = &reader.info().utf8_text;
+        assert_eq!(
+            (
+                itxt[0].keyword.as_str(),
+                itxt[0].get_text().unwrap().as_str()
+            ),
+            (ADAPTER_KEY, "GPU ψ")
+        );
+    }
+
+    /// The GPU dump has its own settings and the adapter before the probes.
+    #[test]
+    fn gpu_probe_dump_names_its_adapter() {
+        let settings = render::GpuSettings::default();
+        let adapter = AdapterSummary {
+            name: "Test GPU".into(),
+            backend: "Metal".into(),
+            device_type: "IntegratedGpu".into(),
+        };
+        let header = DumpHeader {
+            revision: &revision(),
+            scene_name: "s.json",
+            width: 32,
+            height: 18,
+            settings: &settings,
+            adapter: Some(&adapter),
+            beside: Some("still.png"),
+        };
+        let bytes = probe_dump_bytes(&header, &[(1, 2, record_for(1, 2))]).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["adapter"]["name"], "Test GPU");
+        assert_eq!(value["settings"]["rtol"], 1e-6);
+        assert_eq!(value["settings"]["max_steps"], 100_000);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.find("\"adapter\"").unwrap() < text.find("\"probes\"").unwrap());
+    }
+
     #[test]
     fn non_latin1_scene_names_use_itxt() {
         let bytes = png_bytes(&[0; 4], 1, 1, &revision(), "szene-ψ.json").unwrap();
@@ -159,6 +255,8 @@ mod tests {
             width: 32,
             height: 18,
             settings: &settings,
+            adapter: None,
+            beside: None,
         };
         let probes = vec![(1, 2, record_for(1, 2)), (1, 2, record_for(1, 2))];
         let bytes = probe_dump_bytes(&header, &probes).unwrap();

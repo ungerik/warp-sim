@@ -12,5 +12,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-wgpu.workspace = true
+bytemuck.workspace = true
+geodesic.workspace = true
+half.workspace = true
+metric.workspace = true
 pollster.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+naga.workspace = true
+oracle.workspace = true
