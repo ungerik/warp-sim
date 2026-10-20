@@ -134,8 +134,9 @@ fn page_and_data_come_from_one_run() {
         .expect("a commit");
     let date = provenance["date"].as_str().expect("a date");
     let stamp = format!(
-        "Generated on {date} from commit [`{}`](https://github.com/ungerik/warp-sim/commit/{commit})",
-        &commit[..12]
+        "Generated on {date} from commit [`{}`]({}/commit/{commit})",
+        &commit[..12],
+        diff::html::REPOSITORY
     );
     assert!(page.contains(&stamp), "{PAGE} does not say `{stamp}`");
     let trees = provenance["fingerprint"]["trees"]

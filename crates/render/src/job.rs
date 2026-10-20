@@ -124,12 +124,7 @@ impl GpuJob {
     /// The first word of the revision id (little-endian), as the shader
     /// writes it into every ray and diagnostics texel.
     pub fn revision_word(&self) -> u32 {
-        u32::from_le_bytes([
-            self.revision[0],
-            self.revision[1],
-            self.revision[2],
-            self.revision[3],
-        ])
+        u32::from_le_bytes(self.revision.as_chunks::<4>().0[0])
     }
 
     /// Checks everything the f32 packing needs; the oracle's `Job::new`

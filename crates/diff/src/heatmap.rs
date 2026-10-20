@@ -5,8 +5,9 @@
 //! ramp from [`FLOOR_PX`] (and below) to [`CEILING_PX`]; displacements at or
 //! above the acceptance line are red. Class flips are magenta, pixels both
 //! columns end in the same non-SKY class black. Outcomes measured but not
-//! judged (displacements inside the critical mask, flips on an oracle class
-//! edge) keep their colour, dimmed halfway to grey.
+//! judged (displacements inside the critical mask, flips where the oracle's
+//! class edge moved by less than a pixel) keep their colour, dimmed halfway
+//! to grey.
 
 use crate::acceptance::{ACCEPTANCE_LINE_PX, Outcome, PixelOutcome};
 
@@ -152,6 +153,7 @@ mod tests {
             kind,
             critical: false,
             boundary: false,
+            edge_moved: false,
         };
         assert_eq!(colour(judged(Outcome::Sky(1e-6))), ramp(0.0));
         assert_eq!(ramp(0.0), [68, 1, 84]);
@@ -162,21 +164,23 @@ mod tests {
         assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
     }
 
-    // Value: protects=the heatmap dims exactly what the acceptance does not judge: critical displacements and flips on a class edge, not critical flips or agreeing shadow pixels; fails_when=dimming follows the critical flag alone again; why_new=D2 B of the ship review split the judgement by outcome; seam=PixelOutcome::judged; no_claim=the legend's layout
+    // Value: protects=the heatmap dims exactly what the acceptance does not judge: critical displacements and flips where the class edge moved, not critical flips, failure classes on an edge or agreeing shadow pixels; fails_when=dimming follows the critical or edge flag alone; why_new=D2 B of the ship review split the judgement by outcome; seam=PixelOutcome::judged; no_claim=the legend's layout
     #[test]
     fn only_outcomes_not_judged_are_dimmed() {
-        let at = |kind, critical, boundary| {
+        let at = |kind, critical, boundary, edge_moved| {
             colour(PixelOutcome {
                 kind,
                 critical,
                 boundary,
+                edge_moved,
             })
         };
-        assert_eq!(at(Outcome::Sky(1e-6), true, false), dim(ramp(0.0)));
-        assert_eq!(at(Outcome::Sky(1e-6), false, true), ramp(0.0));
-        assert_eq!(at(Outcome::ClassFlip, true, false), CLASS_FLIP);
-        assert_eq!(at(Outcome::ClassFlip, false, true), dim(CLASS_FLIP));
-        assert_eq!(at(Outcome::Agree, true, true), AGREE);
+        assert_eq!(at(Outcome::Sky(1e-6), true, false, false), dim(ramp(0.0)));
+        assert_eq!(at(Outcome::Sky(1e-6), false, true, false), ramp(0.0));
+        assert_eq!(at(Outcome::ClassFlip, true, false, false), CLASS_FLIP);
+        assert_eq!(at(Outcome::ClassFlip, false, true, false), CLASS_FLIP);
+        assert_eq!(at(Outcome::ClassFlip, false, true, true), dim(CLASS_FLIP));
+        assert_eq!(at(Outcome::Agree, true, true, false), AGREE);
         assert_eq!(dim(AGREE), [64, 64, 64]);
     }
 }

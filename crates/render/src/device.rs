@@ -300,6 +300,11 @@ impl Renderer {
                 caught.get_or_insert(err);
             }
         }
+        // A lost device makes every later call fail validation; its reason
+        // says more than the follow-on error.
+        if let Some(message) = &*self.lost.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Err(RenderError::Device(message.clone()));
+        }
         match caught {
             Some(err) => Err(RenderError::Device(err.to_string())),
             None => result,
@@ -420,5 +425,27 @@ mod tests {
         let params = crate::job::tests::job().scene_params();
         let probe = r.probe_metric(&params, &[([0.0, 10.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0])]);
         assert!(probe.is_ok(), "{probe:?}");
+    }
+
+    // Value: protects=device loss stays sticky and names itself: after the device is lost, check() and every later call (a new session, a metric probe) fail with the device-lost reason, not a follow-on validation error; fails_when=the lost slot is cleared like the stray one, or scoped() reports the follow-on error first; why_new=cycle-2 state-machines review (the device-lost cells were untested); seam=none; no_claim=a real driver reset
+    #[test]
+    fn a_lost_device_fails_every_later_call_with_its_reason() {
+        if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let r = Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
+        r.device.destroy();
+        let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
+        let lost = |result: Result<(), RenderError>| match result {
+            Err(RenderError::Device(message)) => message.contains("device lost"),
+            _ => false,
+        };
+        assert!(lost(r.check()), "{:?}", r.check());
+        assert!(lost(r.check()), "sticky");
+        let job = crate::job::tests::job();
+        assert!(lost(r.session(&job, Default::default()).map(|_| ())));
+        let params = job.scene_params();
+        let probe = r.probe_metric(&params, &[([0.0, 10.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0])]);
+        assert!(lost(probe.map(|_| ())));
     }
 }

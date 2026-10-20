@@ -138,11 +138,12 @@ impl StagingRing {
         matches!(state(&self.slots[slot]), State::Mapped | State::Failed)
     }
 
-    /// Slots submitted and not yet collected.
+    /// Slots submitted and not yet collected; a failed slot counts, so the
+    /// caller goes on to [`StagingRing::collect`] and sees the failure.
     pub fn pending(&self) -> usize {
         self.slots
             .iter()
-            .filter(|s| matches!(state(s), State::Pending | State::Mapped))
+            .filter(|s| matches!(state(s), State::Pending | State::Mapped | State::Failed))
             .count()
     }
 
@@ -180,6 +181,7 @@ mod tests {
             Err(RenderError::Device(_))
         ));
         assert!(ring.collect(|_, _| ()).is_err(), "Failed is sticky");
+        assert_eq!(ring.pending(), 1, "a failed slot is still outstanding");
         assert_eq!(ring.acquire(), None);
     }
 }

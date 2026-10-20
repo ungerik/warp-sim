@@ -209,9 +209,12 @@ The comparison follows the milestone-1 acceptance definition
 [`crates/diff/src/acceptance.rs`](../crates/diff/src/acceptance.rs):
 
 - **Displacement.** For a pixel whose ray reaches the sky in both renderers,
-  the angle between the two exit directions, in pixels (one pixel is the
-  vertical field of view divided by the image height). The provisional line
-  is 0.5 pixel.
+  the angle between the two exit directions, in units of the angle that
+  pixel itself subtends. A pinhole camera's pixels shrink towards the edges
+  of the frame: in a 60° frame a corner pixel spans about half the angle of
+  a centre one, so a shared unit such as the field of view divided by the
+  height would let a whole real pixel of error at a corner pass. The
+  provisional line is 0.5 pixel.
 - **Critical mask.** Pixels whose oracle ray came within 3M(1 + 0.05) of the
   hole have their displacement reported, not judged. Near the photon sphere
   a ray's error grows exponentially with every half orbit: linearising the
@@ -221,11 +224,13 @@ The comparison follows the milestone-1 acceptance definition
   beside every result.
 - **Class flips.** Both renderers must end every ray in the same class (sky,
   captured, and the failure classes), inside the mask too. A flip is excused
-  only on a pixel next to one the oracle ends in another class: there the
-  class edge has moved by less than a pixel. The mask excuses no flips,
-  because every captured ray also comes within 3M of the hole: it would
-  excuse the whole shadow, and a GPU shadow full of failed rays would pass.
-  (This amends D17; the review of this page's first version found the gap.)
+  only when the GPU ends the ray in the class the oracle gives a neighbouring
+  pixel: then the class edge has moved by less than a pixel. A GPU ray that
+  ends in a failure class on the shadow's rim still fails. The mask excuses
+  no flips, because every captured ray also comes within 3M of the hole: it
+  would excuse the whole shadow, and a GPU shadow full of failed rays would
+  pass. (This amends D17; the review of this page's first version found the
+  gap.)
 
 The heatmap colours each pixel by its displacement:
 

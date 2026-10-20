@@ -9,7 +9,7 @@
 //!          │ no
 //!          ▼
 //!  both SKY ? ───────────── yes ─► displacement = ∠(d₁, d₂) / pixel angle,
-//!          │ no                    pixel angle = vertical field of view / height
+//!          │ no                    the angle this pixel subtends in the camera
 //!          ▼
 //!  AGREE (both CAPTURED, ...)
 //!
@@ -17,17 +17,25 @@
 //!                                             (photon-ring rays amplify any error)
 //!                                      no  ─► judged: below the line (0.5 px,
 //!                                             provisional)
-//!  class flip:   a 4-neighbour ends in another oracle class ?
-//!                                      yes ─► BOUNDARY: the edge moved by less
-//!                                             than a pixel, reported, not judged
+//!  class flip:   class₂ is the oracle class of a 4-neighbour ?
+//!                                      yes ─► EDGE MOVED by less than a pixel:
+//!                                             reported, not judged
 //!                                      no  ─► judged: fails, critical or not
 //! ```
 //!
 //! The critical mask excuses displacements only: every captured ray also
 //! passes inside 3M, so a mask on flips would excuse the whole shadow (the
-//! ship review's amendment of D17). A camera inside 3M(1 + ε_crit) makes
+//! ship review's amendment of D17). A flip is excused only when the GPU's
+//! class is the one the oracle gives a neighbouring pixel: a GPU ray that
+//! ends in a failure class on the shadow's rim still fails. A camera inside 3M(1 + ε_crit) makes
 //! every pixel critical: the displacement judgement is then empty and the
 //! critical measurements and the flips are the evidence.
+//!
+//! A pinhole camera's pixels subtend smaller angles towards the edges of the
+//! frame (in a 60° frame a corner pixel is half the angle of a centre one),
+//! so the displacement is measured in the pixel's own angle, not in the
+//! field of view divided by the height (the ship review's second amendment
+//! of D17: in the mean unit a whole real pixel at a corner passed the line).
 //!
 //! Class stability across frames (the third part of D17) needs a time
 //! sequence; stills have one frame.
@@ -50,16 +58,19 @@ pub struct PixelOutcome {
     /// The oracle ray came within the critical radius: its displacement is
     /// measured, not judged.
     pub critical: bool,
-    /// A 4-neighbour ends in another oracle class: a class flip here is
-    /// reported, not judged.
+    /// A 4-neighbour ends in another oracle class (the pixel is on a class
+    /// edge).
     pub boundary: bool,
+    /// A class flip to the oracle class of a 4-neighbour: the class edge
+    /// moved by less than a pixel, so the flip is reported, not judged.
+    pub edge_moved: bool,
 }
 
 impl PixelOutcome {
     /// Whether the acceptance judgement counts this pixel's outcome.
     pub fn judged(&self) -> bool {
         match self.kind {
-            Outcome::ClassFlip => !self.boundary,
+            Outcome::ClassFlip => !self.edge_moved,
             Outcome::Sky(_) => !self.critical,
             Outcome::Agree => true,
         }
@@ -87,9 +98,17 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    /// Angle subtended by one pixel, in radians.
-    pub fn pixel_angle(&self) -> f64 {
-        self.vertical_fov_deg.to_radians() / f64::from(self.height)
+    /// The angle pixel (`px`, `py`) subtends in the pinhole camera both
+    /// columns use, in radians: the side of a square of the pixel's solid
+    /// angle. On the image plane at unit distance the pixels are squares of
+    /// side δ = 2 tan(fov/2) / height; the one centred at (a, b) subtends
+    /// δ² / (1 + a² + b²)^(3/2) steradians, so its angle is
+    /// δ / (1 + a² + b²)^(3/4): δ at the centre, less towards the edges.
+    pub fn pixel_angle(&self, px: u32, py: u32) -> f64 {
+        let delta = 2.0 * (0.5 * self.vertical_fov_deg.to_radians()).tan() / f64::from(self.height);
+        let a = (f64::from(px) + 0.5 - 0.5 * f64::from(self.width)) * delta;
+        let b = (0.5 * f64::from(self.height) - f64::from(py) - 0.5) * delta;
+        delta / (1.0 + a * a + b * b).powf(0.75)
     }
 
     /// Radius below which an oracle ray marks its pixel critical.
@@ -125,16 +144,16 @@ pub struct Stats {
     pub colour_differences: usize,
 }
 
-/// Class flips against the oracle's class boundaries.
+/// Class flips against the oracle's class edges.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Flips {
     /// Pixels with a 4-neighbour the oracle ends in another class.
     pub boundary_pixels: usize,
-    /// Flips on those pixels: a class edge moved by less than a pixel,
-    /// reported, not judged.
-    pub at_boundary: usize,
-    /// Flips everywhere else, inside the critical mask too: the class
-    /// judgement.
+    /// Flips to the oracle class of a 4-neighbour: a class edge moved by less
+    /// than a pixel, reported, not judged.
+    pub edge_moved: usize,
+    /// Every other flip, inside the critical mask too, failure classes on a
+    /// class edge included: the class judgement.
     pub judged: usize,
 }
 
@@ -223,20 +242,23 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
     sorted[i]
 }
 
-/// Per pixel, whether a 4-neighbour ends in another oracle class.
-fn class_boundaries(geometry: &Geometry, records: &[PixelRecord]) -> Vec<bool> {
+/// The oracle classes of pixel `i`'s 4-neighbours (inside the image).
+fn neighbour_classes(
+    geometry: &Geometry,
+    records: &[PixelRecord],
+    i: usize,
+) -> impl Iterator<Item = TerminationClass> {
     let (w, h) = (geometry.width as usize, geometry.height as usize);
-    let class = |x: usize, y: usize| records[y * w + x].class;
-    (0..w * h)
-        .map(|i| {
-            let (x, y) = (i % w, i / w);
-            let here = class(x, y);
-            (x > 0 && class(x - 1, y) != here)
-                || (x + 1 < w && class(x + 1, y) != here)
-                || (y > 0 && class(x, y - 1) != here)
-                || (y + 1 < h && class(x, y + 1) != here)
-        })
-        .collect()
+    let (x, y) = (i % w, i / w);
+    [
+        (x > 0).then(|| i - 1),
+        (x + 1 < w).then(|| i + 1),
+        (y > 0).then(|| i - w),
+        (y + 1 < h).then(|| i + w),
+    ]
+    .into_iter()
+    .flatten()
+    .map(move |n| records[n].class)
 }
 
 /// Compares the GPU column with the oracle. Both columns must cover the
@@ -251,9 +273,7 @@ pub fn compare(
     assert_eq!(gpu.records.len(), pixels, "GPU records");
     assert_eq!(oracle.rgba.len(), 4 * pixels, "oracle colours");
     assert_eq!(gpu.rgba.len(), 4 * pixels, "GPU colours");
-    let pixel_angle = geometry.pixel_angle();
     let critical_radius = geometry.critical_radius();
-    let boundary = class_boundaries(geometry, oracle.records);
     let mut outcomes = Vec::with_capacity(pixels);
     let (mut judged, mut critical) = (Tally::default(), Tally::default());
     let mut c = Comparison {
@@ -277,16 +297,21 @@ pub fn compare(
         if oracle.rgba[4 * i..4 * i + 4] != gpu.rgba[4 * i..4 * i + 4] {
             t.stats.colour_differences += 1;
         }
-        c.flips.boundary_pixels += usize::from(boundary[i]);
+        let boundary = neighbour_classes(geometry, oracle.records, i).any(|n| n != o.class);
+        c.flips.boundary_pixels += usize::from(boundary);
+        let mut edge_moved = false;
         let kind = if o.class != g.class {
             t.stats.class_flips += 1;
-            if boundary[i] {
-                c.flips.at_boundary += 1;
+            edge_moved = neighbour_classes(geometry, oracle.records, i).any(|n| n == g.class);
+            if edge_moved {
+                c.flips.edge_moved += 1;
             } else {
                 c.flips.judged += 1;
             }
             Outcome::ClassFlip
         } else if o.class == TerminationClass::Sky {
+            let w = geometry.width as usize;
+            let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
             let px = angle_between(&o.exit_direction, &g.exit_direction) / pixel_angle;
             // A NaN (of either sign) would sort below every displacement and
             // drop out of the maximum: count it as infinitely displaced.
@@ -308,7 +333,8 @@ pub fn compare(
         outcomes.push(PixelOutcome {
             kind,
             critical: is_critical,
-            boundary: boundary[i],
+            boundary,
+            edge_moved,
         });
     }
     let n = pixels.max(1) as f64;
@@ -348,7 +374,7 @@ mod tests {
         // Row 0: sky, critical sky, sky, captured; rows 1-3 sky. The
         // captured pixel's neighbours (2 and 7) and itself are on a class
         // edge.
-        // 4×4 image, 90° vertical field of view: 22.5° per pixel.
+        // 4×4 image, 90° vertical field of view.
         let g = Geometry {
             width: 4,
             height: 4,
@@ -356,7 +382,7 @@ mod tests {
             mass: 1.0,
         };
         let sky = TerminationClass::Sky;
-        let a = 22.5f64.to_radians() * 0.25; // a quarter pixel
+        let a = 0.25 * g.pixel_angle(0, 0); // a quarter of the corner pixel
         let oracle = vec![
             record(sky, [1.0, 0.0, 0.0], 10.0),
             record(sky, [1.0, 0.0, 0.0], 3.0), // inside 3.15: critical
@@ -396,10 +422,11 @@ mod tests {
             (Outcome::ClassFlip, true, false)
         );
         assert!(at(1).judged());
-        // Next to the captured pixel: the edge moved, reported only.
+        // Next to the captured pixel and captured on the GPU: the edge
+        // moved, reported only.
         assert_eq!(
-            (at(2).kind, at(2).critical, at(2).boundary),
-            (Outcome::ClassFlip, false, true)
+            (at(2).kind, at(2).critical, at(2).boundary, at(2).edge_moved),
+            (Outcome::ClassFlip, false, true, true)
         );
         assert!(!at(2).judged());
         assert_eq!((at(3).kind, at(3).critical), (Outcome::Agree, true));
@@ -409,7 +436,7 @@ mod tests {
             c.flips,
             Flips {
                 boundary_pixels: 3,
-                at_boundary: 1,
+                edge_moved: 1,
                 judged: 1
             }
         );
@@ -419,9 +446,11 @@ mod tests {
         assert!(!c.accepted(), "a class flip off a class edge fails");
     }
 
-    /// The GPU direction of a SKY record turned by `px` pixels of `g`.
-    fn turned(o: &PixelRecord, g: &Geometry, px: f64) -> PixelRecord {
-        let a = px * g.pixel_angle();
+    /// The GPU direction of the SKY record of pixel `i` turned by `px` of
+    /// that pixel's angles.
+    fn turned(o: &PixelRecord, g: &Geometry, i: usize, px: f64) -> PixelRecord {
+        let w = g.width as usize;
+        let a = px * g.pixel_angle((i % w) as u32, (i / w) as u32);
         PixelRecord {
             exit_direction: [a.cos(), a.sin(), 0.0],
             ..o.clone()
@@ -462,10 +491,11 @@ mod tests {
         let stopped = record(TerminationClass::MaxSteps, [0.0; 3], 10.0);
         let oracle = [far.clone(), near.clone(), near.clone(), stopped.clone()];
         let gpu = [
-            turned(&far, &g, 0.4),
-            turned(&near, &g, 5.0),
-            // Next to the MAX_STEPS pixel: on a class edge.
-            record(TerminationClass::Captured, [0.0; 3], 1.9),
+            turned(&far, &g, 0, 0.4),
+            turned(&near, &g, 1, 5.0),
+            // Takes the class of the MAX_STEPS pixel next to it: the class
+            // edge moved.
+            record(TerminationClass::MaxSteps, [0.0; 3], 3.0),
             stopped,
         ];
         let (c, outcomes) = compare_records(&g, &oracle, &gpu);
@@ -485,7 +515,7 @@ mod tests {
         assert_eq!(c.critical_fraction(), 0.5);
         assert!(
             c.accepted(),
-            "5 px inside the mask and a flip on a class edge are not judged"
+            "5 px inside the mask and a moved class edge are not judged"
         );
 
         // The line itself is outside the acceptance.
@@ -508,9 +538,9 @@ mod tests {
         assert!(!c.accepted());
     }
 
-    // Value: protects=the ship review's amendment of D17: a class flip fails acceptance anywhere, inside the critical mask too, unless a 4-neighbour ends in another oracle class; fails_when=flips inside the mask go back to being excused (the whole shadow would be: every captured ray passes inside 3M), or the edge test looks at the GPU's classes or misses a neighbour; why_new=D2 B of the ship review; seam=none; no_claim=real renders
+    // Value: protects=the ship review's amendment of D17: a class flip fails acceptance anywhere, inside the critical mask too, unless the GPU ends the ray in the oracle class of a 4-neighbour (the class edge moved by less than a pixel); fails_when=flips inside the mask go back to being excused (the whole shadow would be: every captured ray passes inside 3M), a failure class on the shadow's rim is excused as an edge, or the edge test misses a neighbour; why_new=D2 B of the ship review and the cycle-2 red team (failed rim rays passed); seam=none; no_claim=real renders
     #[test]
-    fn flips_inside_the_shadow_fail_unless_on_its_edge() {
+    fn flips_inside_the_shadow_fail_unless_the_edge_moved() {
         // A strip across the shadow's edge: captured, captured, captured,
         // sky, sky. Pixels 2 and 3 are on the edge.
         let g = Geometry {
@@ -530,13 +560,25 @@ mod tests {
         ];
         let boundary = |o: &[PixelOutcome]| o.iter().map(|o| o.boundary).collect::<Vec<_>>();
 
-        // The edge moved by a pixel: reported, accepted.
+        // The edge moved by a pixel, both ways: reported, accepted.
+        for (i, class) in [(2, &sky), (3, &captured)] {
+            let mut gpu = oracle.clone();
+            gpu[i] = class.clone();
+            let (c, outcomes) = compare_records(&g, &oracle, &gpu);
+            assert_eq!(boundary(&outcomes), [false, false, true, true, false]);
+            assert_eq!((c.flips.edge_moved, c.flips.judged), (1, 0));
+            assert!(c.accepted(), "{:?}", c.flips);
+        }
+
+        // Rays on the rim ending in failure classes: the edge did not move,
+        // so both flips are judged.
         let mut gpu = oracle.clone();
-        gpu[2] = sky.clone();
+        gpu[2] = record(TerminationClass::MaxSteps, [0.0; 3], 1.9);
+        gpu[3] = record(TerminationClass::NullDriftExceeded, [0.0; 3], 3.0);
         let (c, outcomes) = compare_records(&g, &oracle, &gpu);
-        assert_eq!(boundary(&outcomes), [false, false, true, true, false]);
-        assert_eq!((c.flips.at_boundary, c.flips.judged), (1, 0));
-        assert!(c.accepted(), "{:?}", c.flips);
+        assert!(outcomes[2].boundary && !outcomes[2].edge_moved && outcomes[2].judged());
+        assert_eq!((c.flips.edge_moved, c.flips.judged), (0, 2));
+        assert!(!c.accepted());
 
         // A shadow pixel off the edge ending in a failure class: judged,
         // although every captured pixel is inside the critical mask.
@@ -583,7 +625,7 @@ mod tests {
                 PixelRecord {
                     steps: 20,
                     rhs_evaluations: 120,
-                    ..turned(o, &g, px)
+                    ..turned(o, &g, i, px)
                 }
             })
             .collect();
@@ -616,6 +658,65 @@ mod tests {
             (c.oracle_max_null_drift, c.gpu_max_null_drift),
             (1e-7, 1e-5)
         );
+    }
+
+    /// Solid angle of the spherical triangle of unit vectors a, b, c (Van
+    /// Oosterom and Strackee 1983).
+    fn triangle(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+        let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let cross = [
+            b[1] * c[2] - b[2] * c[1],
+            b[2] * c[0] - b[0] * c[2],
+            b[0] * c[1] - b[1] * c[0],
+        ];
+        2.0 * dot(a, cross)
+            .abs()
+            .atan2(1.0 + dot(a, b) + dot(b, c) + dot(c, a))
+    }
+
+    // Value: protects=the pixel unit of the displacement (ship review D9 B): each pixel's own angle, equal to δ = 2 tan(fov/2)/height at the centre and shrinking towards the corners as the pinhole projection does; fails_when=the unit goes back to fov/height, a or b is off by half a pixel, or the exponent is wrong; why_new=cycle-2 red team (a whole corner pixel passed the 0.5 px line); seam=none; no_claim=lensing magnification between the sky and the image
+    #[test]
+    fn pixel_angles_follow_the_pinhole_projection() {
+        let g = Geometry {
+            width: 320,
+            height: 180,
+            vertical_fov_deg: 60.0,
+            mass: 0.0,
+        };
+        let delta = 2.0 * 30f64.to_radians().tan() / 180.0;
+        // Independently: the solid angle of the pixel's four corner rays.
+        for (px, py) in [(0, 0), (160, 90), (319, 179), (40, 150)] {
+            let corner = |dx: f64, dy: f64| {
+                let a = (f64::from(px) + dx - 160.0) * delta;
+                let b = (90.0 - f64::from(py) - dy) * delta;
+                let n = (1.0 + a * a + b * b).sqrt();
+                [a / n, b / n, 1.0 / n]
+            };
+            let (c00, c10, c11, c01) = (
+                corner(0.0, 0.0),
+                corner(1.0, 0.0),
+                corner(1.0, 1.0),
+                corner(0.0, 1.0),
+            );
+            let solid = triangle(c00, c10, c11) + triangle(c00, c11, c01);
+            let angle = g.pixel_angle(px, py);
+            assert!(
+                (angle - solid.sqrt()).abs() < 1e-4 * angle,
+                "({px}, {py}): {angle} vs {}",
+                solid.sqrt()
+            );
+        }
+        // The centre of an odd-sized image is exactly δ; a corner pixel of a
+        // 60° 16:9 frame about 0.52 of it.
+        let odd = Geometry {
+            width: 321,
+            height: 181,
+            ..g
+        };
+        let centre = 2.0 * 30f64.to_radians().tan() / 181.0;
+        assert!((odd.pixel_angle(160, 90) - centre).abs() < 1e-15);
+        let ratio = g.pixel_angle(0, 0) / g.pixel_angle(160, 90);
+        assert!((0.50..0.55).contains(&ratio), "{ratio}");
     }
 
     #[test]

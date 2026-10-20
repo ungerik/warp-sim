@@ -63,7 +63,10 @@ pub struct SessionOptions {
     /// (an attempted step costs at most [`TRIAL_COST`], rejected ones
     /// included); at least one trial is made whatever the budget.
     pub rhs_budget: u32,
-    /// Advance dispatches per queue submission.
+    /// Advance dispatches per queue submission. With the counter ring three
+    /// submissions deep, two rounds keep the GPU busy without queuing many
+    /// dispatches a finished batch no longer needs (measured on a 4K still:
+    /// 84 ms at 2, 88 ms at 4).
     pub rounds_per_submit: u32,
     /// Read every finished batch's rays back ([`Progress::batches`]).
     pub read_back_rays: bool,
@@ -73,7 +76,7 @@ pub struct SessionOptions {
     /// only colours and probes saves a quarter of a gigabyte per 4K frame
     /// on the GPU and in host memory.
     pub read_diagnostics: bool,
-    /// Pixels (x, y) whose final rays [`Session::read_probes`] returns, in
+    /// Pixels (x, y) whose final rays [`Frame::probes`] holds, in
     /// this order; duplicates allowed.
     pub probes: Vec<(u32, u32)>,
 }
@@ -83,7 +86,7 @@ impl Default for SessionOptions {
         Self {
             batch_size: None,
             rhs_budget: DEFAULT_RHS_BUDGET,
-            rounds_per_submit: 4,
+            rounds_per_submit: 2,
             read_back_rays: false,
             read_diagnostics: true,
             probes: Vec::new(),
@@ -407,12 +410,6 @@ impl<'r> Session<'r> {
         session.pin(0, job);
         renderer.check()?;
         Ok(session)
-    }
-
-    /// The image texture (8-bit sRGB values / 255 in rgba16float); pixels not
-    /// finished yet are zero.
-    pub fn image(&self) -> &wgpu::Texture {
-        &self.image
     }
 
     /// The latest published revision.
@@ -773,19 +770,15 @@ impl<'r> Session<'r> {
             height: self.height,
             rgba,
             diagnostics,
-            probes: self.read_probes_scoped()?,
+            probes: self.read_probes()?,
         })
     }
 
     /// The probe rays as of the last finished batch (zeroed, so ACTIVE, for
     /// probes not traced yet). Blocks until submitted work has finished: the
-    /// CLI and the diff harness read once at the end; a live view takes rays
-    /// from [`Progress::batches`] instead.
-    pub fn read_probes(&self) -> Result<Vec<GpuRay>, RenderError> {
-        self.renderer.scoped(|| self.read_probes_scoped())
-    }
-
-    fn read_probes_scoped(&self) -> Result<Vec<GpuRay>, RenderError> {
+    /// CLI and the diff harness read them once, in the frame; a live view
+    /// takes rays from [`Progress::batches`] instead.
+    fn read_probes(&self) -> Result<Vec<GpuRay>, RenderError> {
         if self.probe_count == 0 {
             return Ok(Vec::new());
         }
@@ -800,7 +793,7 @@ impl<'r> Session<'r> {
     }
 
     /// Copies a texture back in strips of rows, each staging buffer at most
-    /// 64 MiB and two of them in turn (the GPU copies one strip while the CPU
+    /// 8 MiB and two of them in turn (the GPU copies one strip while the CPU
     /// reads the other), and hands every row's texels, unpadded, to
     /// `row(y, texels)` straight from the mapping.
     fn read_texture(
@@ -809,7 +802,10 @@ impl<'r> Session<'r> {
         texel_bytes: u32,
         mut row: impl FnMut(u32, &[u8]),
     ) -> Result<(), RenderError> {
-        const STRIP_BYTES: u32 = 64 << 20;
+        // Small enough that a 4K image takes several strips, so copying and
+        // converting overlap (measured: 8 MiB strips beat 64 MiB ones by
+        // about 2 ms on a 4K still), and staging memory stays bounded.
+        const STRIP_BYTES: u32 = 8 << 20;
         let unpadded = self.width * texel_bytes;
         let padded = unpadded.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let rows_per_strip = (STRIP_BYTES / padded).clamp(1, self.height);

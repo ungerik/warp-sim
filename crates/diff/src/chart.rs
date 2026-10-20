@@ -1,6 +1,7 @@
-//! Minimal SVG charts for the evidence page: lines and markers on linear or
-//! logarithmic axes, with labelled reference lines. Deterministic output, so
-//! a regenerated chart diffs only where its data changed.
+//! Minimal SVG charts for the evidence page: lines and markers on
+//! logarithmic axes (the page's errors span many decades), with labelled
+//! reference lines. Deterministic output, so a regenerated chart diffs only
+//! where its data changed.
 
 use std::fmt::Write;
 
@@ -40,8 +41,6 @@ pub struct Chart {
     pub title: String,
     pub x_label: String,
     pub y_label: String,
-    pub x_log: bool,
-    pub y_log: bool,
     pub series: Vec<Series>,
     pub references: Vec<Reference>,
     pub legend: Legend,
@@ -60,64 +59,39 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// An axis: data range, scale and tick values.
+/// A logarithmic axis: its range in whole decades.
 struct Axis {
-    log: bool,
     lo: f64,
     hi: f64,
 }
 
 impl Axis {
-    fn new(values: impl Iterator<Item = f64>, log: bool) -> Self {
+    fn new(values: impl Iterator<Item = f64>) -> Self {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for v in values.filter(|v| v.is_finite() && (!log || *v > 0.0)) {
-            let v = if log { v.log10() } else { v };
-            lo = lo.min(v);
-            hi = hi.max(v);
+        for v in values.filter(|v| v.is_finite() && *v > 0.0) {
+            lo = lo.min(v.log10());
+            hi = hi.max(v.log10());
         }
         if !lo.is_finite() {
             (lo, hi) = (0.0, 1.0);
         }
-        if log {
-            (lo, hi) = (lo.floor(), hi.ceil().max(lo.floor() + 1.0));
-        } else {
-            let pad = 0.05 * (hi - lo).max(1e-12);
-            (lo, hi) = (lo - pad, hi + pad);
+        Self {
+            lo: lo.floor(),
+            hi: hi.ceil().max(lo.floor() + 1.0),
         }
-        Self { log, lo, hi }
     }
 
     /// Position in [0, 1] of a data value.
     fn at(&self, v: f64) -> f64 {
-        let v = if self.log { v.max(1e-300).log10() } else { v };
-        (v - self.lo) / (self.hi - self.lo)
+        (v.max(1e-300).log10() - self.lo) / (self.hi - self.lo)
     }
 
     fn ticks(&self) -> Vec<(f64, String)> {
-        if self.log {
-            let step = ((self.hi - self.lo) / 8.0).ceil().max(1.0) as i32;
-            (self.lo as i32..=self.hi as i32)
-                .step_by(step as usize)
-                .map(|d| (10f64.powi(d), format!("1e{d}")))
-                .collect()
-        } else {
-            let span = self.hi - self.lo;
-            let raw = span / 6.0;
-            let mag = 10f64.powf(raw.log10().floor());
-            let step = [1.0, 2.0, 5.0, 10.0]
-                .into_iter()
-                .map(|m| m * mag)
-                .find(|s| *s >= raw)
-                .unwrap_or(10.0 * mag);
-            let first = (self.lo / step).ceil() as i64;
-            let last = (self.hi / step).floor() as i64;
-            (first..=last)
-                .map(|i| {
-                    let v = i as f64 * step;
-                    (v, format!("{}", (v * 1e9).round() / 1e9))
-                })
-                .collect()
-        }
+        let step = ((self.hi - self.lo) / 8.0).ceil().max(1.0) as i32;
+        (self.lo as i32..=self.hi as i32)
+            .step_by(step as usize)
+            .map(|d| (10f64.powi(d), format!("1e{d}")))
+            .collect()
     }
 }
 
@@ -132,8 +106,8 @@ pub fn render(chart: &Chart) -> String {
         .iter()
         .flat_map(|s| s.points.iter().map(|p| p.1))
         .chain(chart.references.iter().map(|r| r.y));
-    let x = Axis::new(xs, chart.x_log);
-    let y = Axis::new(ys, chart.y_log);
+    let x = Axis::new(xs);
+    let y = Axis::new(ys);
     let (pw, ph) = (WIDTH - LEFT - RIGHT, HEIGHT - TOP - BOTTOM);
     let px = |v: f64| LEFT + pw * x.at(v);
     let py = |v: f64| TOP + ph * (1.0 - y.at(v));
@@ -203,12 +177,7 @@ pub fn render(chart: &Chart) -> String {
             .points
             .iter()
             // A log axis has no place for zero or negative values.
-            .filter(|(a, b)| {
-                a.is_finite()
-                    && b.is_finite()
-                    && (!chart.x_log || *a > 0.0)
-                    && (!chart.y_log || *b > 0.0)
-            })
+            .filter(|(a, b)| a.is_finite() && b.is_finite() && *a > 0.0 && *b > 0.0)
             .map(|&(a, b)| (px(a), py(b)))
             .collect();
         match series.style {
@@ -284,8 +253,6 @@ mod tests {
             title: "t <1>".into(),
             x_label: "b".into(),
             y_label: "rel".into(),
-            x_log: true,
-            y_log: true,
             series: vec![Series {
                 label: "oracle".into(),
                 colour: "#1f77b4",
@@ -317,8 +284,6 @@ mod tests {
             title: "t".into(),
             x_label: "x".into(),
             y_label: "y".into(),
-            x_log: true,
-            y_log: true,
             series: vec![Series {
                 label: "s".into(),
                 colour: "#000",

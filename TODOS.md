@@ -130,11 +130,35 @@
 
 ### Non-blocking probe readback for the live canvas
 
-**What:** A probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of `Session::read_probes`, which waits for the GPU.
+**What:** A probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of the probe read in `Session::read_frame`, which waits for the GPU.
 
 **Why:** The CLI and the diff harness read probes once at the end; the embeddable component (task T8) wants live probe values without stalling a frame.
 
-**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there. The same holds for `Session::end_batch` when both ray-readback slots are pending, for `finish`, `read_frame` and `Renderer::wait_until`, and for the error-scope pops in `Renderer::scoped` (`pollster::block_on`): on wasm32 they must defer instead of waiting (or exist only natively).
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes` (private since the GPU renderer /ship review; the live canvas needs a public non-blocking one, and an accessor for the progressive image texture, removed there as unused). On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there. The same holds for `Session::end_batch` when both ray-readback slots are pending, for `finish`, `read_frame` and `Renderer::wait_until`, and for the error-scope pops in `Renderer::scoped` (`pollster::block_on`): on wasm32 they must defer instead of waiting (or exist only natively).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** Task T8 (the web component).
+
+### Convert the image to 8 bits on the GPU before readback
+
+**What:** A final pass that packs the rgba16float image into 8-bit RGBA (`pack4x8unorm`) in a storage buffer, read back instead of the half-float texture.
+
+**Why:** The CPU conversion (one table lookup per channel) is the largest cost of reading a still back: about 6 ms of 84 ms at 4K on an M5 Pro, single-threaded. Packing on the GPU halves the bytes copied and leaves a plain copy on the CPU (cycle-2 performance review at /ship of the GPU renderer, deferred by the user, D10 A).
+
+**Context:** `crates/render/src/dispatch.rs` `read_frame`, `byte_of_half`, `read_texture`. Only CLI stills and the diff harness read the image back; the live canvas samples the texture.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Qualify batch size and dispatch budget on the target browser
+
+**What:** Measure one advance dispatch's duration in Chrome, Safari and Firefox on a 2024 laptop GPU and choose `SessionOptions::batch_size`, `rhs_budget` and `rounds_per_submit` for the web build so no dispatch nears the browser's GPU watchdog and the page stays responsive.
+
+**Why:** The design says batch size and budget are "qualified together on the target browser"; the GPU renderer /ship review (2026-10-20, D8 A) accepted shipping T4 without it, because the check needs the web component. Today's defaults are qualified on a native M5 Pro only (4K still in about 85 ms).
+
+**Context:** `crates/render/src/dispatch.rs` `SessionOptions`, `DEFAULT_RHS_BUDGET`, `DEFAULT_MAX_BATCH`; the CLI uses the defaults. Record the chosen values and the measurements in docs/validation.md (Speed).
 
 **Effort:** S
 **Priority:** P2

@@ -3,10 +3,11 @@
 //! `docs/validation.md`).
 //!
 //! Headings get GitHub's anchor ids, so the page's in-page links work.
-//! Images stay relative: they sit beside the page in `docs/validation/`.
-//! Every other relative link (source files, the design document, the data
-//! and scene files) points at the file on GitHub, so the links work the same
-//! from a checkout, a static host or a download of the page alone.
+//! Images, and links to the evidence files beside the page in
+//! `docs/validation/` (data and scene files), stay relative: they come from
+//! the same generation as the page's numbers. Every other relative link
+//! (source files, the design document, directories) points at `main` on
+//! GitHub, so it works from a checkout or a static host alike.
 
 use std::collections::HashMap;
 
@@ -49,8 +50,8 @@ fn slug(text: &str) -> String {
 }
 
 /// `target`, relative to `docs/`, as a URL on GitHub; `None` for targets
-/// that stay as they are (absolute URLs, in-page anchors, and paths leaving
-/// the repository).
+/// that stay as they are (absolute URLs, in-page anchors, evidence files in
+/// `docs/validation/`, and paths leaving the repository).
 fn github_url(target: &str) -> Option<String> {
     if target.is_empty() || target.starts_with('#') || target.contains("://") {
         return None;
@@ -72,7 +73,11 @@ fn github_url(target: &str) -> Option<String> {
             part => parts.push(part),
         }
     }
-    let kind = if path.ends_with('/') { "tree" } else { "blob" };
+    let directory = path.ends_with('/');
+    if !directory && parts.starts_with(&["docs", "validation"]) {
+        return None;
+    }
+    let kind = if directory { "tree" } else { "blob" };
     Some(format!(
         "{REPOSITORY}/{kind}/{BRANCH}/{}{fragment}",
         parts.join("/")
@@ -172,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn relative_links_point_at_github_and_images_stay() {
+    fn relative_links_point_at_github_and_evidence_stays() {
         assert_eq!(
             github_url("../crates/diff/src/acceptance.rs").as_deref(),
             Some("https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/acceptance.rs")
@@ -185,6 +190,8 @@ mod tests {
             github_url("validation/").as_deref(),
             Some("https://github.com/ungerik/warp-sim/tree/main/docs/validation")
         );
+        assert_eq!(github_url("validation/data.json"), None);
+        assert_eq!(github_url("validation/scenes/flat.json#x"), None);
         assert_eq!(github_url("https://doi.org/10.1/x"), None);
         assert_eq!(github_url("#sources"), None);
         assert_eq!(github_url("../../outside"), None);

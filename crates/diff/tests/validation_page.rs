@@ -44,6 +44,8 @@ const OUT: &str = "docs/validation";
 /// Paths in the page are relative to it.
 const LINK: &str = "validation";
 const MASS: f64 = 1.0;
+/// GPU timings are the median of this many renders.
+const TIMING_RUNS: usize = 3;
 
 /// One gallery scene: its file name, its camera, and what it is for.
 struct Spec {
@@ -287,22 +289,11 @@ fn sci(x: f64) -> String {
         exponent += 1;
         mantissa /= 10.0;
     }
+    const SUPERSCRIPT: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
     let superscript: String = exponent
         .to_string()
         .chars()
-        .map(|c| match c {
-            '-' => '⁻',
-            '0' => '⁰',
-            '1' => '¹',
-            '2' => '²',
-            '3' => '³',
-            '4' => '⁴',
-            '5' => '⁵',
-            '6' => '⁶',
-            '7' => '⁷',
-            '8' => '⁸',
-            _ => '⁹',
-        })
+        .map(|c| c.to_digit(10).map_or('⁻', |d| SUPERSCRIPT[d as usize]))
         .collect();
     // A setting such as 1e-12 is an exact power of ten: 10⁻¹², not 1.0×10⁻¹².
     if (mantissa - 1.0).abs() < 1e-9 {
@@ -434,6 +425,13 @@ fn fixture(path: &str) -> Value {
     serde_json::from_str(&text).expect("fixture parses")
 }
 
+/// The larger of `m` and `v`, a NaN counting as infinite: `f64::max`
+/// ignores a NaN, which would let a broken measurement vanish from a worst
+/// case and pass its gate.
+fn worst(m: f64, v: f64) -> f64 {
+    if v.is_nan() { f64::INFINITY } else { m.max(v) }
+}
+
 fn rel(a: f64, b: f64) -> f64 {
     if b == 0.0 {
         a.abs()
@@ -468,7 +466,7 @@ fn gyoto() -> (usize, usize, [f64; 5]) {
         ];
         let theirs = ["dphi", "dt", "r_min", "exit_kr", "exit_kphi"].map(num);
         for i in 0..5 {
-            worst[i] = worst[i].max(rel(ours[i], theirs[i]));
+            worst[i] = self::worst(worst[i], rel(ours[i], theirs[i]));
         }
     }
     (escaped, captured, worst)
@@ -497,9 +495,11 @@ fn bruneton() -> (usize, f64, f64) {
         let p = probe::trace_equatorial(&provider(), MASS, b, r, Leg::Outgoing, &limits(r_sky))
             .expect("outgoing ray");
         let delta = p.tangent_turning + referee::direction_tail(b, r_sky, MASS);
-        stored_worst = stored_worst.max((delta - stored).abs());
-        reference_worst =
-            reference_worst.max((delta - reference).abs() / reference.abs().max(1e-6));
+        stored_worst = worst(stored_worst, (delta - stored).abs());
+        reference_worst = worst(
+            reference_worst,
+            (delta - reference).abs() / reference.abs().max(1e-6),
+        );
         n += 1;
     }
     (n, stored_worst, reference_worst)
@@ -556,17 +556,23 @@ fn metric_probe(r: &Renderer) -> ([f64; 3], usize) {
                 let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
                 a.iter()
                     .zip(&b)
-                    .fold(0.0_f64, |m, (p, q)| m.max((p - q).abs()))
+                    .fold(0.0_f64, |m, (p, q)| self::worst(m, (p - q).abs()))
                     / scale
             };
             let flat32 = |m: [[f32; 4]; 4]| m.iter().flatten().map(|&v| f64::from(v)).collect();
             let flat = |m: [[f64; 4]; 4]| m.iter().flatten().copied().collect();
-            worst[0] = worst[0].max(rel_err(flat32(s.g), flat(reference.metric(&x))));
-            worst[1] = worst[1].max(rel_err(flat32(s.g_inv), flat(reference.inverse_metric(&x))));
-            worst[2] = worst[2].max(rel_err(
-                s.accel.iter().map(|&v| f64::from(v)).collect(),
-                reference.geodesic_acceleration(&x, &k).to_vec(),
-            ));
+            worst[0] = self::worst(worst[0], rel_err(flat32(s.g), flat(reference.metric(&x))));
+            worst[1] = self::worst(
+                worst[1],
+                rel_err(flat32(s.g_inv), flat(reference.inverse_metric(&x))),
+            );
+            worst[2] = self::worst(
+                worst[2],
+                rel_err(
+                    s.accel.iter().map(|&v| f64::from(v)).collect(),
+                    reference.geodesic_acceleration(&x, &k).to_vec(),
+                ),
+            );
         }
     }
     (worst, 2 * points.len())
@@ -663,8 +669,8 @@ fn scene_block(s: &SceneResult) -> String {
     );
     b += "\n| Whole image | |\n|---|---|\n";
     b += &format!(
-        "| Class flips: judged (off the oracle's class edges) / on a class edge, of {} edge pixels | {} / {} |\n",
-        c.flips.boundary_pixels, c.flips.judged, c.flips.at_boundary
+        "| Class flips: judged / where the oracle's class edge moved by less than a pixel ({} edge pixels) | {} / {} |\n",
+        c.flips.boundary_pixels, c.flips.judged, c.flips.edge_moved
     );
     b += &format!(
         "| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | {} / {} |\n",
@@ -764,7 +770,7 @@ fn validation_page() {
 
     // Referees of the oracle.
     let darwin = darwin_rows();
-    let darwin_worst = darwin.iter().fold(0.0_f64, |m, row| m.max(row.3));
+    let darwin_worst = darwin.iter().fold(0.0_f64, |m, row| worst(m, row.3));
     let (bc_estimate, bc_exact) = bc_bisection();
     let bc_rel = rel(bc_estimate, bc_exact);
     let synge_rows: Vec<(f64, f64, f64)> = [10.0, 30.0, 100.0]
@@ -776,7 +782,7 @@ fn validation_page() {
         .collect();
     let synge_worst = synge_rows
         .iter()
-        .fold(0.0_f64, |m, (_, a, b)| m.max(rel(*a, *b)));
+        .fold(0.0_f64, |m, (_, a, b)| worst(m, rel(*a, *b)));
     let (gyoto_escaped, gyoto_captured, gyoto_worst) = gyoto();
     let (bruneton_n, bruneton_stored, bruneton_reference) = bruneton();
     let mut t = String::from(
@@ -806,7 +812,7 @@ fn validation_page() {
         "| Gyoto probe rays | {} escaped rays (swept azimuth, travel time, periapsis, exit momentum) and {} captured rays (class) | {} (worst over the five observables) | 10⁻⁶ (guard 10⁻⁸) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
         gyoto_escaped,
         gyoto_captured,
-        sci(gyoto_worst.iter().fold(0.0_f64, |m, v| m.max(*v)))
+        sci(gyoto_worst.iter().fold(0.0_f64, |m, v| worst(m, *v)))
     );
     t += &format!(
         "| Bruneton's deflection table | Δ(e, u) at {} table nodes | {} relative to the mpmath value of each node; {} rad from the stored float32 values | 10⁻⁶; 3×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
@@ -833,8 +839,6 @@ fn validation_page() {
         title: "Deflection of light by a Schwarzschild black hole".into(),
         x_label: "impact parameter b (M)".into(),
         y_label: "deflection angle α (rad)".into(),
-        x_log: true,
-        y_log: true,
         series: vec![
             Series {
                 label: "Darwin's exact formula".into(),
@@ -870,8 +874,6 @@ fn validation_page() {
         title: "Oracle against Darwin: relative difference".into(),
         x_label: "impact parameter b (M)".into(),
         y_label: "|α_oracle − α_Darwin| / α_Darwin".into(),
-        x_log: true,
-        y_log: true,
         series: vec![Series {
             label: "oracle probe rays".into(),
             colour: "#d62728",
@@ -927,13 +929,13 @@ fn validation_page() {
         .position(|s| s.name == "black-hole")
         .expect("the black-hole scene");
     let spec = &SCENES[black_hole];
-    let mut perf = String::from(
-        "| Image | Rays | GPU column (median of 3) | GPU rays per second |\n|---|---:|---:|---:|\n",
+    let mut perf = format!(
+        "| Image | Rays | GPU column (median of {TIMING_RUNS}) | GPU rays per second |\n|---|---:|---:|---:|\n",
     );
     let mut perf_data = Vec::new();
     for (w, h) in [(320, 180), (1920, 1080), (3840, 2160)] {
         let (job, _) = oracle_job(&scene_file(spec, w, h));
-        let time = time_gpu(r, &job, 3);
+        let time = time_gpu(r, &job, TIMING_RUNS);
         let rays = u64::from(w) * u64::from(h);
         let rate = rays as f64 / time.as_secs_f64();
         perf += &format!(
@@ -962,9 +964,10 @@ fn validation_page() {
     let print = stamp::fingerprint(&repo()).expect("git fingerprint");
     let adapter = r.adapter();
     let mut p = format!(
-        "Generated on {} from commit [`{}`](https://github.com/ungerik/warp-sim/commit/{}){} on {} ({}, {}) with {} CPU threads, by\n\n```sh\nWARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture\n```\n\n",
+        "Generated on {} from commit [`{}`]({}/commit/{}){} on {} ({}, {}) with {} CPU threads, by\n\n```sh\nWARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture\n```\n\n",
         today(),
         &print.commit[..12],
+        html::REPOSITORY,
         print.commit,
         if print.dirty {
             " plus uncommitted changes"
@@ -1036,4 +1039,15 @@ fn validation_page() {
         std::fs::write(&path, bytes).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
     }
     eprintln!("wrote {PAGE}, {PAGE_HTML} and {OUT}/");
+}
+
+// Value: protects=the numbers the evidence page prints: settings that are exact powers of ten read 10⁻¹², measurements keep one decimal, mid-range values print plainly and a mantissa that rounds up carries into the exponent; fails_when=sci() changes format; why_new=sci() runs only inside the GPU-gated page test, so CI never checked it; seam=none; no_claim=the page's other formatting
+#[test]
+fn sci_prints_the_page_numbers() {
+    assert_eq!(sci(1e-12), "10⁻¹²");
+    assert_eq!(sci(2.5e-7), "2.5×10⁻⁷");
+    assert_eq!(sci(9.96e-5), "1.0×10⁻⁴");
+    assert_eq!(sci(1.00001e-5), "1.0×10⁻⁵");
+    assert_eq!(sci(3.15), "3.15");
+    assert_eq!(sci(0.0), "0");
 }
