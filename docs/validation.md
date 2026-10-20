@@ -53,7 +53,7 @@ r = 3M.
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 3.2×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 17 |
-| Oracle render time (18 CPU threads) | 8.0 ms |
+| Oracle render time (18 CPU threads) | 7.8 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -90,7 +90,7 @@ at its floor (10⁻⁴ pixel and below).
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.9×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
-| Oracle render time (18 CPU threads) | 219.1 ms |
+| Oracle render time (18 CPU threads) | 236.5 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -139,7 +139,7 @@ itself stays black.
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.2×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
-| Oracle render time (18 CPU threads) | 157.3 ms |
+| Oracle render time (18 CPU threads) | 192.0 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -173,7 +173,7 @@ smeared into thin stripes.
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 5.4×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 14 |
-| Oracle render time (18 CPU threads) | 107.3 ms |
+| Oracle render time (18 CPU threads) | 104.5 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -333,11 +333,11 @@ metric at the same inputs:
 <!-- generated:begin performance -->
 | Image | Rays | GPU column (median of 3) | GPU rays per second |
 |---|---:|---:|---:|
-| 320×180 | 57600 | 4.1 ms | 13.9 million |
-| 1920×1080 | 2073600 | 24.4 ms | 85.1 million |
-| 3840×2160 | 8294400 | 84.0 ms | 98.7 million |
+| 320×180 | 57600 | 4.1 ms | 14.2 million |
+| 1920×1080 | 2073600 | 26.3 ms | 78.7 million |
+| 3840×2160 | 8294400 | 90.0 ms | 92.2 million |
 
-The f64 oracle renders the 320×180 image in 219.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 236.5 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -355,6 +355,14 @@ smaller pixels, so the same angle covers more of them. The black-hole scene
 at the sizes of the speed table, judged as above, for information:
 
 <!-- generated:begin resolution -->
+| Image | Largest judged displacement | 99th percentile | Accepted |
+|---|---:|---:|:---:|
+| 320×180 | 0.0998 px | 0.0027 px | yes |
+| 960×540 | 0.4187 px | 0.0082 px | yes |
+| 1920×1080 | 0.8475 px | 0.0163 px | no |
+| 3840×2160 | 1.7544 px | 0.0327 px | no |
+
+With the GPU's default tolerance (10⁻⁶) the line holds up to 960×540 for this scene.
 <!-- generated:end resolution -->
 
 Above that size the photon ring's neighbourhood misses the line, so the
@@ -387,7 +395,7 @@ validation_files` re-renders the HTML without a GPU. Every scene file renders
 on its own with `warp-sim render docs/validation/scenes/<scene>.json`.
 
 <!-- generated:begin provenance -->
-Generated on 2026-10-20 from commit [`c89de6cb507b`](https://github.com/ungerik/warp-sim/commit/c89de6cb507b469e45a1c3fae54e1dda7e1495b2) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-10-20 from commit [`27a9fd622480`](https://github.com/ungerik/warp-sim/commit/27a9fd622480005e42a6274c5a0a4404d0f364e3) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -400,8 +408,8 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `dca395199eebe8099d4f93e3d3ea1965e28dd21e` |
 | `crates/geodesic` | `f8bfce0e83c828039b514a666b00f370f2f8802d` |
 | `crates/oracle` | `e88a112a9d6d3bc2ebd049ce6f07145be13749be` |
-| `crates/render` | `1458e3f18acf9d4f9b055c28c4cc073de6608c8b` |
-| `crates/diff` | `19ee12b3ffb5a2246132d13ae082c2713f90bd87` |
+| `crates/render` | `21ab8431847f13f894ce722a818572c52fed95c5` |
+| `crates/diff` | `07619dd51d6d39b339c9139b0ae96b1bf1b28ef0` |
 | `crates/scene` | `c4f52e6081206a0a5bcb82480e4310db5f6c9b13` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |

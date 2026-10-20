@@ -45,6 +45,7 @@ end. The tests that assert the same numbers run in CI (the oracle) or locally
 <li><a href="#the-oracles-referees">The oracle's referees</a></li>
 <li><a href="#the-gpus-metric">The GPU's metric</a></li>
 <li><a href="#speed">Speed</a></li>
+<li><a href="#precision-at-larger-sizes">Precision at larger sizes</a></li>
 <li><a href="#regenerating-this-page">Regenerating this page</a></li>
 <li><a href="#sources">Sources</a></li>
 </ul>
@@ -72,7 +73,7 @@ r = 3M.</p>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>5.9×10⁻¹⁶ / 3.2×10⁻⁷</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>15 / 17</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>8.0 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>7.8 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/flat.json"><code>validation/scenes/flat.json</code></a>, revision <code>9997e27b1212</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-flat -->
@@ -103,7 +104,7 @@ at its floor (10⁻⁴ pixel and below).</p>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.9×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 34</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>219.1 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>236.5 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/black-hole.json"><code>validation/scenes/black-hole.json</code></a>, revision <code>e418650c8834</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-black-hole -->
@@ -147,7 +148,7 @@ itself stays black.</p>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 3.2×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 24</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>157.3 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>192.0 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/photon-sphere.json"><code>validation/scenes/photon-sphere.json</code></a>, revision <code>da3170c262bd</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-photon-sphere -->
@@ -176,7 +177,7 @@ smeared into thin stripes.</p>
 <tr><td>Rays that failed in both columns (a failure class, never an agreement)</td><td>0</td></tr>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 5.4×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 14</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>107.3 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>104.5 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/near-horizon.json"><code>validation/scenes/near-horizon.json</code></a>, revision <code>bb5615b9a913</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-near-horizon -->
@@ -333,17 +334,37 @@ metric at the same inputs:</p>
 <h2 id="speed">Speed</h2>
 <!-- generated:begin performance -->
 <table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU column (median of 3)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
-<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.1 ms</td><td style="text-align: right">13.9 million</td></tr>
-<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">24.4 ms</td><td style="text-align: right">85.1 million</td></tr>
-<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">84.0 ms</td><td style="text-align: right">98.7 million</td></tr>
+<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">4.1 ms</td><td style="text-align: right">14.2 million</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">26.3 ms</td><td style="text-align: right">78.7 million</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">90.0 ms</td><td style="text-align: right">92.2 million</td></tr>
 </tbody></table>
-<p>The f64 oracle renders the 320×180 image in 219.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
+<p>The f64 oracle renders the 320×180 image in 236.5 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
 <!-- generated:end performance -->
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU. The GPU column
 traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.</p>
+<h2 id="precision-at-larger-sizes">Precision at larger sizes</h2>
+<p>The 0.5 px line is measured in pixels, but the GPU's error is an angle, set
+by its f32 tolerance and largest next to the photon ring. A larger image has
+smaller pixels, so the same angle covers more of them. The black-hole scene
+at the sizes of the speed table, judged as above, for information:</p>
+<!-- generated:begin resolution -->
+<table><thead><tr><th>Image</th><th style="text-align: right">Largest judged displacement</th><th style="text-align: right">99th percentile</th><th style="text-align: center">Accepted</th></tr></thead><tbody>
+<tr><td>320×180</td><td style="text-align: right">0.0998 px</td><td style="text-align: right">0.0027 px</td><td style="text-align: center">yes</td></tr>
+<tr><td>960×540</td><td style="text-align: right">0.4187 px</td><td style="text-align: right">0.0082 px</td><td style="text-align: center">yes</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">0.8475 px</td><td style="text-align: right">0.0163 px</td><td style="text-align: center">no</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">1.7544 px</td><td style="text-align: right">0.0327 px</td><td style="text-align: center">no</td></tr>
+</tbody></table>
+<p>With the GPU's default tolerance (10⁻⁶) the line holds up to 960×540 for this scene.</p>
+<!-- generated:end resolution -->
+<p>Above that size the photon ring's neighbourhood misses the line, so the
+acceptance of milestone 1 is shown here at 320×180. A GPU tolerance that
+follows the pixel size is on the <a href="https://github.com/ungerik/warp-sim/blob/main/TODOS.md">TODO list</a> for the error atlas
+(task T5), where the provisional 0.5 px line is to be revisited. These rows
+are measured only when the page is written: the larger oracle renders take
+most of a minute.</p>
 <h2 id="regenerating-this-page">Regenerating this page</h2>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -362,7 +383,7 @@ inputs of every figure, recorded below as the evidence fingerprint. After
 editing only the prose, <code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code> re-renders the HTML without a GPU. Every scene file renders
 on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>.</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/c89de6cb507b469e45a1c3fae54e1dda7e1495b2"><code>c89de6cb507b</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-10-20 from commit <a href="https://github.com/ungerik/warp-sim/commit/27a9fd622480005e42a6274c5a0a4404d0f364e3"><code>27a9fd622480</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -370,8 +391,8 @@ on its own with <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json<
 <tr><td><code>crates/metric</code></td><td><code>dca395199eebe8099d4f93e3d3ea1965e28dd21e</code></td></tr>
 <tr><td><code>crates/geodesic</code></td><td><code>f8bfce0e83c828039b514a666b00f370f2f8802d</code></td></tr>
 <tr><td><code>crates/oracle</code></td><td><code>e88a112a9d6d3bc2ebd049ce6f07145be13749be</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>1458e3f18acf9d4f9b055c28c4cc073de6608c8b</code></td></tr>
-<tr><td><code>crates/diff</code></td><td><code>19ee12b3ffb5a2246132d13ae082c2713f90bd87</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>21ab8431847f13f894ce722a818572c52fed95c5</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>07619dd51d6d39b339c9139b0ae96b1bf1b28ef0</code></td></tr>
 <tr><td><code>crates/scene</code></td><td><code>c4f52e6081206a0a5bcb82480e4310db5f6c9b13</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
