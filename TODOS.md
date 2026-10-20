@@ -176,22 +176,6 @@
 **Priority:** P2
 **Depends on:** Task T8 (the web component).
 
-## Metric compiler
-
-### Input caps for user-supplied metric expressions (milestone 2)
-
-**What:** Expression size and depth limits and a compile timeout before the compiler emits WGSL from editor-typed metrics; the optional render server never compiles user expressions to native code.
-
-**Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
-
-**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in the engine explainer page.
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** The milestone-2 compiler.
-
-## Validation evidence
-
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -215,6 +199,22 @@
 **Effort:** S
 **Priority:** P2
 **Depends on:** None.
+
+## Metric compiler
+
+### Input caps for user-supplied metric expressions (milestone 2)
+
+**What:** Expression size and depth limits and a compile timeout before the compiler emits WGSL from editor-typed metrics; the optional render server never compiles user expressions to native code.
+
+**Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
+
+**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in the engine explainer page.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** The milestone-2 compiler.
+
+## Validation evidence
 
 ### A GPU tolerance that follows the pixel size
 
