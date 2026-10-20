@@ -15,7 +15,8 @@
 //! What it measures: four scenes rendered by both columns and compared as
 //! decision D17 defines it; the oracle against Darwin's deflection, the
 //! critical impact parameter, Synge's shadow edge, Gyoto's probe rays and
-//! Bruneton's tables; the WGSL metric against the f64 metric; render times.
+//! Bruneton's tables; the WGSL metric against the f64 metric; render times;
+//! and, when writing, the black-hole scene's precision at larger sizes.
 
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
@@ -972,6 +973,64 @@ fn validation_page() {
     );
     blocks.push(("performance".into(), perf));
     data.insert("performance".into(), json!(perf_data));
+
+    // Precision against image size (information, not judged): the
+    // black-hole scene at the sizes of the speed table. Measured only when
+    // writing the page: the larger oracle renders take most of a minute.
+    if update {
+        let mut res = String::from(
+            "| Image | Largest judged displacement | 99th percentile | Accepted |\n|---|---:|---:|:---:|\n",
+        );
+        let mut res_data = Vec::new();
+        // The largest size up to which every size is accepted.
+        let (mut holds, mut holds_up_to) = (true, None);
+        for (w, h) in [(320, 180), (960, 540), (1920, 1080), (3840, 2160)] {
+            let comparison = if (w, h) == (WIDTH, HEIGHT) {
+                results[black_hole].comparison.clone()
+            } else {
+                let (job, _) = oracle_job(&scene_file(spec, w, h));
+                let (oracle_records, oracle_rgba, _) = render_oracle(&job);
+                let (gpu_records, gpu_rgba) = render_gpu(r, &job);
+                let geometry = Geometry {
+                    width: w,
+                    height: h,
+                    vertical_fov_deg: spec.vertical_fov_deg,
+                    mass: MASS,
+                };
+                acceptance::compare(
+                    &geometry,
+                    Column {
+                        records: &oracle_records,
+                        rgba: &oracle_rgba,
+                    },
+                    Column {
+                        records: &gpu_records,
+                        rgba: &gpu_rgba,
+                    },
+                )
+                .0
+            };
+            let accepted = comparison.accepted();
+            holds &= accepted;
+            if holds {
+                holds_up_to = Some((w, h));
+            }
+            res += &format!(
+                "| {w}×{h} | {} px | {} px | {} |\n",
+                sci(comparison.judged.displacement_max_px),
+                sci(comparison.judged.displacement_p99_px),
+                if accepted { "yes" } else { "no" }
+            );
+            res_data.push(json!({"width": w, "height": h, "comparison": comparison}));
+        }
+        let (w, h) = holds_up_to.expect("320×180 is accepted (checked below)");
+        res += &format!(
+            "\nWith the GPU's default tolerance ({}) the line holds up to {w}×{h} for this scene.\n",
+            sci(gpu_tolerance)
+        );
+        blocks.push(("resolution".into(), res));
+        data.insert("resolution".into(), json!(res_data));
+    }
 
     // Provenance.
     let print = stamp::fingerprint(&repo()).expect("git fingerprint");

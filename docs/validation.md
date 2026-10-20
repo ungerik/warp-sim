@@ -19,6 +19,7 @@ end. The tests that assert the same numbers run in CI (the oracle) or locally
 - [The oracle's referees](#the-oracles-referees)
 - [The GPU's metric](#the-gpus-metric)
 - [Speed](#speed)
+- [Precision at larger sizes](#precision-at-larger-sizes)
 - [Regenerating this page](#regenerating-this-page)
 - [Sources](#sources)
 
@@ -344,6 +345,24 @@ tracing every ray and reading the colours back to the CPU. The GPU column
 traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.
+
+
+## Precision at larger sizes
+
+The 0.5 px line is measured in pixels, but the GPU's error is an angle, set
+by its f32 tolerance and largest next to the photon ring. A larger image has
+smaller pixels, so the same angle covers more of them. The black-hole scene
+at the sizes of the speed table, judged as above, for information:
+
+<!-- generated:begin resolution -->
+<!-- generated:end resolution -->
+
+Above that size the photon ring's neighbourhood misses the line, so the
+acceptance of milestone 1 is shown here at 320×180. A GPU tolerance that
+follows the pixel size is on the [TODO list](../TODOS.md) for the error atlas
+(task T5), where the provisional 0.5 px line is to be revisited. These rows
+are measured only when the page is written: the larger oracle renders take
+most of a minute.
 
 ## Regenerating this page
 

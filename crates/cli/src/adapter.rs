@@ -100,23 +100,21 @@ pub fn detect<G: GpuColumn>(
 /// [`Renderer::new`], with a panic inside wgpu treated as an unavailable
 /// device (and its message suppressed: the status line says it all).
 pub fn open_without_panicking() -> Result<Renderer, RenderError> {
-    catching_panics(Renderer::new)
+    catching_panics("opening the device", Renderer::new)
 }
 
-/// `open`, with a panic turned into a device error and its message
-/// suppressed; the previous panic hook is restored afterwards.
-fn catching_panics<G>(
-    open: impl FnOnce() -> Result<G, RenderError> + panic::UnwindSafe,
-) -> Result<G, RenderError> {
+/// `work`, with a panic inside it (wgpu, a driver, an internal invariant)
+/// turned into a device error naming `what` and its message suppressed; the
+/// previous panic hook is restored afterwards.
+pub fn catching_panics<T>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, RenderError>,
+) -> Result<T, RenderError> {
     let previous_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
-    let result = panic::catch_unwind(open);
+    let result = panic::catch_unwind(panic::AssertUnwindSafe(work));
     panic::set_hook(previous_hook);
-    result.unwrap_or_else(|_| {
-        Err(RenderError::Device(
-            "wgpu panicked opening the device".into(),
-        ))
-    })
+    result.unwrap_or_else(|_| Err(RenderError::Device(format!("wgpu panicked {what}"))))
 }
 
 #[cfg(test)]
@@ -156,14 +154,14 @@ mod tests {
     #[test]
     fn a_panic_opening_the_device_is_an_unavailable_gpu() {
         let status = detect(false, false, false, || {
-            catching_panics::<FakeGpu>(|| panic!("driver"))
+            catching_panics::<FakeGpu>("opening the device", || panic!("driver"))
         });
         assert_eq!(
             status.message(),
             "GPU unavailable (GPU device: wgpu panicked opening the device), oracle only"
         );
         assert!(
-            matches!(catching_panics(|| Ok(7)), Ok(7)),
+            matches!(catching_panics("working", || Ok(7)), Ok(7)),
             "no panic, no error"
         );
     }

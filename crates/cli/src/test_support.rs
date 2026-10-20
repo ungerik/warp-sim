@@ -122,6 +122,8 @@ pub struct FakeGpu {
     pub short_frame: bool,
     /// Report a CPU (software) adapter.
     pub software: bool,
+    /// Panic while rendering.
+    pub panic: bool,
 }
 
 /// The colour [`FakeGpu`] gives pixel (px, py).
@@ -147,6 +149,7 @@ impl GpuColumn for FakeGpu {
         if let Some(err) = &self.fail {
             return Err(err.clone());
         }
+        assert!(!self.panic, "a GPU that panics while rendering");
         let (width, height) = (job.camera.width, job.camera.height);
         let mut rgba = Vec::new();
         for py in 0..height {

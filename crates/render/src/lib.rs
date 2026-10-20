@@ -28,8 +28,8 @@ mod staging;
 
 pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer};
 pub use dispatch::{
-    BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, Progress, Session, SessionOptions,
-    TRIAL_COST,
+    BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_ROUNDS_PER_SUBMIT, Progress,
+    Session, SessionOptions, TRIAL_COST,
 };
 pub use job::{CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE};
 pub use layout::GpuRay;

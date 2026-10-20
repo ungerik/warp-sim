@@ -18,6 +18,10 @@ pub const SOFTWARE: &str = concat!("warp-sim ", env!("CARGO_PKG_VERSION"));
 pub const COLUMN_KEY: &str = "warp-sim:column";
 /// PNG text keyword carrying the GPU adapter of a GPU still.
 pub const ADAPTER_KEY: &str = "warp-sim:adapter";
+/// Text chunk of a GPU column's PNG: the file name of the PNG it belongs
+/// next to, so `out.gpu.png` of `-o out` is not taken for that of
+/// `-o out.png`.
+pub const BESIDE_KEY: &str = "warp-sim:beside";
 
 /// Encodes an 8-bit sRGB RGBA PNG with the revision, scene and software
 /// text chunks (tEXt; iTXt for a scene name outside Latin-1).
@@ -71,6 +75,9 @@ pub struct DumpHeader<'a, S = Settings> {
     pub settings: &'a S,
     /// The GPU column's adapter; absent from the oracle's dump.
     pub adapter: Option<&'a AdapterSummary>,
+    /// The GPU column's: the file name of the PNG it belongs next to;
+    /// absent from the oracle's dump.
+    pub beside: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +89,8 @@ struct Dump<'a, S> {
     settings: &'a S,
     #[serde(skip_serializing_if = "Option::is_none")]
     adapter: Option<&'a AdapterSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    beside: Option<&'a str>,
     probes: Vec<Probe<'a>>,
 }
 
@@ -108,6 +117,7 @@ pub fn probe_dump_bytes<S: Serialize>(
         height: header.height,
         settings: header.settings,
         adapter: header.adapter,
+        beside: header.beside,
         probes: probes
             .iter()
             .map(|(px, py, record)| Probe {
@@ -213,6 +223,7 @@ mod tests {
             height: 18,
             settings: &settings,
             adapter: Some(&adapter),
+            beside: Some("still.png"),
         };
         let bytes = probe_dump_bytes(&header, &[(1, 2, record_for(1, 2))]).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -245,6 +256,7 @@ mod tests {
             height: 18,
             settings: &settings,
             adapter: None,
+            beside: None,
         };
         let probes = vec![(1, 2, record_for(1, 2)), (1, 2, record_for(1, 2))];
         let bytes = probe_dump_bytes(&header, &probes).unwrap();

@@ -51,6 +51,10 @@ pub const TRIAL_COST: u32 = 7;
 /// Default right-hand-side budget per ray and dispatch: 32 trial steps.
 pub const DEFAULT_RHS_BUDGET: u32 = TRIAL_COST * 32;
 
+/// Most advance dispatches one submission may queue: every queued dispatch
+/// is recorded on the CPU, and a batch finishes within a handful.
+pub const MAX_ROUNDS_PER_SUBMIT: u32 = 64;
+
 /// How a session uses the device; the batch size and the budget are qualified
 /// together on the target device (they bound one dispatch's duration).
 #[derive(Clone, Debug, PartialEq)]
@@ -62,11 +66,13 @@ pub struct SessionOptions {
     /// Right-hand-side evaluations one advance dispatch may spend per ray
     /// (an attempted step costs at most [`TRIAL_COST`], rejected ones
     /// included); at least one trial is made whatever the budget.
+    /// `u32::MAX` traces every ray to its end in one dispatch, with no bound
+    /// on the dispatch's duration (tests, not a browser).
     pub rhs_budget: u32,
     /// Advance dispatches per queue submission. With the counter ring three
     /// submissions deep, two rounds keep the GPU busy without queuing many
     /// dispatches a finished batch no longer needs (measured on a 4K still:
-    /// 84 ms at 2, 88 ms at 4).
+    /// 84 ms at 2, 88 ms at 4). 1 to [`MAX_ROUNDS_PER_SUBMIT`].
     pub rounds_per_submit: u32,
     /// Read every finished batch's rays back ([`Progress::batches`]).
     pub read_back_rays: bool,
@@ -79,6 +85,19 @@ pub struct SessionOptions {
     /// Pixels (x, y) whose final rays [`Frame::probes`] holds, in
     /// this order; duplicates allowed.
     pub probes: Vec<(u32, u32)>,
+}
+
+impl SessionOptions {
+    /// Refuses settings no session can honour.
+    fn check(&self) -> Result<(), RenderError> {
+        if !(1..=MAX_ROUNDS_PER_SUBMIT).contains(&self.rounds_per_submit) {
+            return Err(RenderError::Limit(format!(
+                "rounds_per_submit must be 1 to {MAX_ROUNDS_PER_SUBMIT}, got {}",
+                self.rounds_per_submit
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl Default for SessionOptions {
@@ -230,6 +249,7 @@ impl<'r> Session<'r> {
         options: SessionOptions,
     ) -> Result<Self, RenderError> {
         job.validate()?;
+        options.check()?;
         let device = &renderer.device;
         let limits = renderer.limits();
         let (width, height) = (job.camera.width, job.camera.height);
@@ -629,7 +649,7 @@ impl<'r> Session<'r> {
             &self.renderer.pipelines.advance,
             flight.assignment.generation,
             flight.range.end - flight.range.start,
-            self.options.rounds_per_submit.max(1),
+            self.options.rounds_per_submit,
         );
         encoder.copy_buffer_to_buffer(&self.finished, 0, self.counters.buffer(slot), 0, 4);
         let submission = self.renderer.queue.submit([encoder.finish()]);
@@ -896,6 +916,23 @@ mod tests {
         assert_eq!(DEFAULT_RHS_BUDGET % TRIAL_COST, 0);
         let options = SessionOptions::default();
         assert!(!options.read_back_rays && options.probes.is_empty());
+    }
+
+    // Value: protects=a session refuses a rounds_per_submit that would record billions of dispatches on the CPU (or none); fails_when=the check is dropped or its bounds move; why_new=adversarial review at /ship, D15 A; seam=SessionOptions::check (Session::new calls it); no_claim=rhs_budget, whose unbounded value tests use on purpose
+    #[test]
+    fn sessions_refuse_unbounded_rounds() {
+        let with = |rounds| SessionOptions {
+            rounds_per_submit: rounds,
+            ..Default::default()
+        };
+        assert!(with(1).check().is_ok() && with(MAX_ROUNDS_PER_SUBMIT).check().is_ok());
+        for rounds in [0, MAX_ROUNDS_PER_SUBMIT + 1, u32::MAX] {
+            assert!(
+                matches!(with(rounds).check(), Err(RenderError::Limit(_))),
+                "{rounds}"
+            );
+        }
+        assert!(SessionOptions::default().check().is_ok());
     }
 
     #[test]

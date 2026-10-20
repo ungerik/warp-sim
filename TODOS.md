@@ -192,6 +192,42 @@
 
 ## Validation evidence
 
+### Keep a session consistent after an error mid-step
+
+**What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
+
+**Why:** `step` takes the finished batch out of flight and completes it in the schedule before `end_batch`'s fallible wait; a one-off error there leaves the session half-updated (adversarial review at /ship of the GPU renderer, D15 A). It is narrow today: the crate's own calls run in error scopes and callers stop at the first error, but the live canvas (T8) will keep a session running.
+
+**Context:** `crates/render/src/dispatch.rs` `step_scoped`, `end_batch`; `crates/render/src/schedule.rs` `complete_current`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### A GPU step floor for distant cameras
+
+**What:** Base the integrator's step-size floor on the ray's distance from the hole (or carry τ as a compensated two-float sum) instead of on |τ|, the time since the camera event, for static metrics.
+
+**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶.
+
+**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### A GPU tolerance that follows the pixel size
+
+**What:** Choose the GPU column's integration tolerance from the image's pixel angle (or the camera's, for zoomed views) so the displacement stays under the acceptance line at any size, and qualify the f32 noise floor it reaches.
+
+**Why:** At the default 10⁻⁶ the black-hole scene meets the 0.5 px line up to about 960×540 but reaches about 0.85 px at 1920×1080 and 1.75 px at 3840×2160: the error is an angle near the photon ring, and larger images have smaller pixels (adversarial review at /ship of the GPU renderer, D13 A; the page's "Precision at larger sizes" shows it). 3×10⁻⁷ brings full HD to about 0.36 px, close to what f32 resolves.
+
+**Context:** `crates/render/src/job.rs` `GpuSettings::default`, `crates/cli/src/render_cmd.rs` `gpu_column`; the error atlas of task T5 and the provisional 0.5 px line (docs/designs/warp-sim.md, milestone-1 criteria).
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** Task T5 (error atlas).
+
 ### Check the evidence page's numbers against data.json in CI
 
 **What:** Move the generated-block formatters of `crates/diff/tests/validation_page.rs` into the `diff` library, so `validation_files.rs` rebuilds every generated block of docs/validation.md from docs/validation/data.json and compares them byte for byte.
