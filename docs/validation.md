@@ -57,7 +57,7 @@ r = 3M.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 3.2×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 17 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 8.0 ms |
+| Oracle render time (18 CPU threads) | 7.5 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -97,7 +97,7 @@ at its floor (10⁻⁴ pixel and below).
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.9×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 222.7 ms |
+| Oracle render time (18 CPU threads) | 287.2 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -149,7 +149,7 @@ shadow itself stays black.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.2×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 172.8 ms |
+| Oracle render time (18 CPU threads) | 252.3 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -186,7 +186,7 @@ smeared into thin stripes.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.8×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 15 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.1×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 98.2 ms |
+| Oracle render time (18 CPU threads) | 139.7 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -441,7 +441,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 280.0 ms |
+| Oracle render time (18 CPU threads) | 646.5 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -559,11 +559,11 @@ residual does not depend on where the sky is:
 <!-- generated:begin performance -->
 | Image | Rays | GPU step tolerance | GPU column (median of 3) | GPU rays per second |
 |---|---:|---:|---:|---:|
-| 320×180 | 57600 | 10⁻⁶ | 15.7 ms | 3.7 million |
-| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 107.8 ms | 19.2 million |
-| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 187.2 ms | 44.3 million |
+| 320×180 | 57600 | 10⁻⁶ | 4.3 ms | 13.4 million |
+| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 31.2 ms | 66.5 million |
+| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 114.8 ms | 72.2 million |
 
-The f64 oracle renders the 320×180 image in 222.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 287.2 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -608,7 +608,7 @@ both renderers with the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-10-21 from commit [`8c115619c1e5`](https://github.com/ungerik/warp-sim/commit/8c115619c1e5120c0421312b053bf12e111f1b2f) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-10-21 from commit [`95f68f56f567`](https://github.com/ungerik/warp-sim/commit/95f68f56f5675f6b393222a6222117ecf41a68f4) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -621,12 +621,12 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `dca395199eebe8099d4f93e3d3ea1965e28dd21e` |
 | `crates/geodesic` | `f8bfce0e83c828039b514a666b00f370f2f8802d` |
 | `crates/oracle` | `e88a112a9d6d3bc2ebd049ce6f07145be13749be` |
-| `crates/render` | `9755d42975cb55852db49f59369be16814a3a7ec` |
+| `crates/render` | `b1d76000579e552dea3c95d2480e49031b353acc` |
 | `crates/diff` | `113c6a563a8daaa02ab8217d2ea4c9e7009e4f0c` |
 | `crates/scene` | `c4f52e6081206a0a5bcb82480e4310db5f6c9b13` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `b7f207f6e7e92b94b32c304f828760a1331fe5c4` |
+| `Cargo.lock` | `f3fd01851646e881570ef170b06567d245e445c6` |
 
 </details>
 <!-- generated:end provenance -->
