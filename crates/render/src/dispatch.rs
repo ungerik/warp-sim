@@ -168,9 +168,10 @@ struct InFlight {
     finished: u32,
 }
 
-/// One image being rendered, possibly across several revisions.
-pub struct Session<'r> {
-    renderer: &'r Renderer,
+/// One image being rendered, possibly across several revisions. It owns a
+/// clone of its renderer, so a live view can keep it beside the renderer.
+pub struct Session {
+    renderer: Renderer,
     options: SessionOptions,
     width: u32,
     height: u32,
@@ -221,11 +222,7 @@ fn byte_of_half() -> &'static [u8; 1 << 16] {
 impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
     /// not pack or exceeds the device's limits.
-    pub fn session(
-        &self,
-        job: &GpuJob,
-        options: SessionOptions,
-    ) -> Result<Session<'_>, RenderError> {
+    pub fn session(&self, job: &GpuJob, options: SessionOptions) -> Result<Session, RenderError> {
         let session = self.scoped(|| Session::new(self, job, options))?;
         Ok(session)
     }
@@ -242,9 +239,9 @@ impl Renderer {
     }
 }
 
-impl<'r> Session<'r> {
+impl Session {
     fn new(
-        renderer: &'r Renderer,
+        renderer: &Renderer,
         job: &GpuJob,
         options: SessionOptions,
     ) -> Result<Self, RenderError> {
@@ -398,7 +395,7 @@ impl<'r> Session<'r> {
         });
         let batches = schedule::batches(pixels, batch_size);
         let mut session = Self {
-            renderer,
+            renderer: renderer.clone(),
             width,
             height,
             schedule: Schedule::new(batches.len()),
@@ -440,6 +437,40 @@ impl<'r> Session<'r> {
     /// The batch being traced and its revision.
     pub fn in_flight(&self) -> Option<Assignment> {
         self.in_flight.as_ref().map(|f| f.assignment)
+    }
+
+    /// The progressive image: texels of finished rays hold their colour
+    /// (sRGB bytes / 255) with alpha 1, texels not traced yet are zero.
+    pub(crate) fn image(&self) -> &wgpu::Texture {
+        &self.image
+    }
+
+    /// The image's size in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The share of the image traced on the latest revision, from the
+    /// finished-ray counts read back so far: 1 when every batch is done.
+    pub fn traced_fraction(&self) -> f64 {
+        let latest = self.schedule.latest();
+        let mut traced: u64 = 0;
+        for (batch, range) in self.batches.iter().enumerate() {
+            let in_flight = self
+                .in_flight
+                .as_ref()
+                .filter(|f| f.assignment.batch == batch);
+            traced += match in_flight {
+                Some(f) if f.assignment.generation == latest => {
+                    u64::from(f.finished.min(range.end - range.start))
+                }
+                Some(_) => 0,
+                None if self.schedule.is_queued(batch) => 0,
+                None => u64::from(range.end - range.start),
+            };
+        }
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        traced as f64 / pixels.max(1) as f64
     }
 
     /// How many revisions hold GPU parameters right now (at most two).
@@ -506,7 +537,7 @@ impl<'r> Session<'r> {
     /// is traced again on it; the batch in flight finishes on its own
     /// revision or is cancelled, per `policy`.
     pub fn publish(&mut self, job: &GpuJob, policy: EditPolicy) -> Result<Generation, RenderError> {
-        let renderer = self.renderer;
+        let renderer = self.renderer.clone();
         renderer.scoped(|| self.publish_scoped(job, policy))
     }
 
@@ -569,7 +600,7 @@ impl<'r> Session<'r> {
     /// ring is full: starts a batch, submits advance rounds, or finishes a
     /// batch whose rays have all terminated.
     pub fn step(&mut self) -> Result<Progress, RenderError> {
-        let renderer = self.renderer;
+        let renderer = self.renderer.clone();
         renderer.scoped(|| self.step_scoped())
     }
 

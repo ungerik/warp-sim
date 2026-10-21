@@ -103,6 +103,11 @@ impl Schedule {
         (self.latest, cancelled)
     }
 
+    /// Whether `batch` waits to be traced on the latest generation.
+    pub fn is_queued(&self, batch: usize) -> bool {
+        self.pending.contains(&batch)
+    }
+
     /// Whether every batch has been traced on the latest generation.
     pub fn is_done(&self) -> bool {
         self.current.is_none() && self.pending.is_empty()
@@ -147,6 +152,19 @@ mod tests {
         assert_eq!(order, vec![0, 1, 2]);
         assert!(s.is_done());
         assert_eq!(s.start_next(), None);
+    }
+
+    // Value: protects=the live view's progress readout knows which batches still wait: queued until started, not while in flight or done, queued again after a publish; fails_when=is_queued reads the wrong queue or publish stops re-queueing; why_new=Session::traced_fraction is new (task T8); seam=none; no_claim=the pixel counts
+    #[test]
+    fn queued_batches_are_the_ones_waiting() {
+        let mut s = Schedule::new(2);
+        assert!(s.is_queued(0) && s.is_queued(1));
+        s.start_next();
+        assert!(!s.is_queued(0) && s.is_queued(1));
+        s.complete_current();
+        assert!(!s.is_queued(0));
+        s.publish(EditPolicy::Finish);
+        assert!(s.is_queued(0) && s.is_queued(1));
     }
 
     /// Finish: the batch in flight keeps its generation, every batch is

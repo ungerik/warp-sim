@@ -29,6 +29,8 @@ jobs:
         run: cargo fmt --all --check
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo clippy (wasm32, the live canvas)
+        run: cargo clippy --target wasm32-unknown-unknown -p web -p render --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
       - name: wasm32 build of the web crate
@@ -39,6 +41,42 @@ jobs:
           tool: wasm-bindgen-cli@0.2.129
       - name: Rust/WASM revision-id parity (Node)
         run: cargo test --target wasm32-unknown-unknown -p web --locked
+
+  site:
+    name: Site (vitest, Playwright without a GPU)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+        working-directory: .
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install wasm-bindgen-cli (must match the wasm-bindgen crate)
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - name: WASM bindings of the web crate
+        run: npm run wasm
+      - run: npm run typecheck
+      - name: vitest (component lifecycle, tile queue, Rust/WASM revision-id parity)
+        run: npm test
+      - run: npm run build
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      # The WebGPU cases need a GPU and run locally only (decision D7 B).
+      - name: Playwright (poster first, fallbacks, lazy activation)
+        run: npx playwright test
 
   referee:
     name: SymPy referee

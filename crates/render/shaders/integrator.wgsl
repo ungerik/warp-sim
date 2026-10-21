@@ -438,7 +438,7 @@ fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
 // start ray k = d − u is a difference of two vectors that near a horizon are
 // both of order (1 − 2M/r)^(−1/2), so the f32 rounding of the camera frame
 // alone can exceed the tolerance, and that rounding is not integration drift.
-fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>, at_camera: bool) -> u32 {
+fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>, at_camera: bool) -> u32 {
     if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
         return CLASS_INVALID_METRIC;
     }
@@ -455,7 +455,7 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>, at_c
     if (!is_finite(drift)) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
-    (*ray).max_drift = max((*ray).max_drift, drift);
+    *max_drift = max(*max_drift, drift);
     if (drift > render.null_tolerance) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
@@ -463,7 +463,7 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, ray: ptr<function, Ray>, at_c
     if (residual < 0.0) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
-    (*ray).max_drift = max((*ray).max_drift, residual);
+    *max_drift = max(*max_drift, residual);
     if (metric_inside_horizon(x)) {
         return CLASS_CAPTURED;
     }
@@ -590,7 +590,12 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
         code = CLASS_INVALID_METRIC;
     }
     if (code == CLASS_ACTIVE) {
-        code = accept_state(ray.x, &ray.k, &ray, true);
+        // WGSL forbids two pointer arguments into one variable when one is
+        // written (Tint rejects `&ray.k, &ray.max_drift`): k goes through a
+        // copy.
+        var k = ray.k;
+        code = accept_state(ray.x, &k, &ray.max_drift, true);
+        ray.k = k;
     }
     if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
         && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
@@ -716,7 +721,7 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         f = f1;
         ray.h = h_next;
 
-        code = accept_state(y.x, &y.k, &ray, false);
+        code = accept_state(y.x, &y.k, &ray.max_drift, false);
         if (code != CLASS_ACTIVE) {
             break;
         }

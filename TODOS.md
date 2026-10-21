@@ -142,15 +142,15 @@
 
 ### Non-blocking probe readback for the live canvas
 
-**What:** A probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of the probe read in `Session::read_frame`, which waits for the GPU.
+**What:** A public probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of the probe read in `Session::read_frame`, which waits for the GPU.
 
-**Why:** The CLI and the diff harness read probes once at the end; the embeddable component (task T8) wants live probe values without stalling a frame.
+**Why:** The CLI and the diff harness read probes once at the end; a live figure that shows probe values (a geodesic bundle, a diagnostics panel) needs them without stalling a frame. The live canvas of task T8 shows the image only, so nothing needs it yet.
 
-**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes` (private since the GPU renderer /ship review; the live canvas needs a public non-blocking one, and an accessor for the progressive image texture, removed there as unused). On the web, `device.poll` is a no-op and map callbacks fire from the event loop, so nothing may block there. The same holds for `Session::end_batch` when both ray-readback slots are pending, for `finish`, `read_frame` and `Renderer::wait_until`, and for the error-scope pops in `Renderer::scoped` (`pollster::block_on`): on wasm32 they must defer instead of waiting (or exist only natively).
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. In a browser nothing may block: since task T8, `Renderer::create` is awaited, `Renderer::scoped` runs without error scopes on wasm32 (errors reach the uncaptured-error handler and the next `check`), and the live view calls only `step` (without a ray ring) and `Presenter::present`; `finish`, `read_frame`, `wait_until` and `end_batch` with a full ray ring still wait and are used natively only.
 
 **Effort:** S
-**Priority:** P2
-**Depends on:** Task T8 (the web component).
+**Priority:** P3
+**Depends on:** A live figure that shows probe values (milestone 2).
 
 ### Convert the image to 8 bits on the GPU before readback
 
@@ -164,17 +164,17 @@
 **Priority:** P3
 **Depends on:** None.
 
-### Qualify batch size and dispatch budget on the target browser
+### Qualify batch size and dispatch budget in Safari and Firefox
 
-**What:** Measure one advance dispatch's duration in Chrome, Safari and Firefox on a 2024 laptop GPU and choose `SessionOptions::batch_size`, `rhs_budget` and `rounds_per_submit` for the web build so no dispatch nears the browser's GPU watchdog and the page stays responsive.
+**What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and on a 2024 laptop GPU, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting.
 
-**Why:** The design says batch size and budget are "qualified together on the target browser"; the GPU renderer /ship review (2026-10-20, D8 A) accepted shipping T4 without it, because the check needs the web component. Today's defaults are qualified on a native M5 Pro only (4K still in about 85 ms).
+**Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in 52 ms over 2 animation frames and a 4K frame in 158 ms over 11, the longest frame 16.8 ms, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today.
 
-**Context:** `crates/render/src/dispatch.rs` `SessionOptions`, `DEFAULT_RHS_BUDGET`, `DEFAULT_MAX_BATCH`; the CLI uses the defaults. Record the chosen values and the measurements in docs/validation.md (Speed).
+**Context:** `crates/render/src/dispatch.rs` `SessionOptions`, `DEFAULT_RHS_BUDGET`, `DEFAULT_MAX_BATCH`; `crates/web/src/live.rs` `STEPS_PER_FRAME`; the site's Playwright config (`channel: 'chrome'`).
 
 **Effort:** S
-**Priority:** P2
-**Depends on:** Task T8 (the web component).
+**Priority:** P3
+**Depends on:** WebGPU in Playwright's WebKit or Firefox, or a manual run.
 
 ### Lower the f32 floor next to the photon ring
 
@@ -192,7 +192,7 @@
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
 
-**Why:** `step` takes the finished batch out of flight and completes it in the schedule before `end_batch`'s fallible wait; a one-off error there leaves the session half-updated (adversarial review at /ship of the GPU renderer, D15 A). It is narrow today: the crate's own calls run in error scopes and callers stop at the first error, but the live canvas (T8) will keep a session running.
+**Why:** `step` takes the finished batch out of flight and completes it in the schedule before `end_batch`'s fallible wait; a one-off error there leaves the session half-updated (adversarial review at /ship of the GPU renderer, D15 A). It is narrow: the crate's own calls run in error scopes and every caller stops at the first error; the live canvas (T8) drops its session on the first error and shows the poster.
 
 **Context:** `crates/render/src/dispatch.rs` `step_scoped`, `end_batch`; `crates/render/src/schedule.rs` `complete_current`.
 
@@ -239,3 +239,7 @@
 ### Share the scene-to-render mapping between the CLI and the evidence page
 
 **Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::columns` maps a scene onto the oracle job and the GPU job for both, inside the D18 fingerprint.
+
+### Qualify batch size and dispatch budget on the target browser (Chrome)
+
+**Completed:** branch `ungerik/web-component` (2026-10-21). The site's local WebGPU test measures the page's longest frame while a full-HD and a 4K frame render in Chrome (16.8 ms at most on an M5 Pro); Safari and Firefox remain, as "Qualify batch size and dispatch budget in Safari and Firefox".

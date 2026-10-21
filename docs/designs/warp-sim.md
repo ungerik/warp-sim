@@ -1098,7 +1098,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Section 2 C6; Section 1 failure-mode table
   - Files: crates/cli/src/main.rs, crates/cli/tests/
   - Verify: CLI tests for each error path; resume after kill
-- [ ] **T8 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — web — Component with poster-first load, lazy activation, one live canvas, `device.lost` and `uncapturederror` handling, worker-death reassignment hook (used in milestone 2), vitest + Playwright with WebGPU-dependent cases local-only
+- [x] **T8 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — web — Component with poster-first load, lazy activation, one live canvas, `device.lost` and `uncapturederror` handling, worker-death reassignment hook (used in milestone 2), vitest + Playwright with WebGPU-dependent cases local-only
   - Surfaced by: Section 1 A15; Section 2 C6; D13; D5
   - Files: crates/web/src/*, site/src/components/Renderer.tsx, site/tests/
   - Verify: Playwright WebGPU-absent cases in CI; WebGPU cases local

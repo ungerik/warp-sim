@@ -29,6 +29,7 @@ pub enum RenderError {
 }
 
 /// The compute pipelines and their bind group layouts.
+#[derive(Clone)]
 pub(crate) struct Pipelines {
     /// `@group(0)` of the integrator: per-frame resources.
     pub frame_layout: wgpu::BindGroupLayout,
@@ -44,12 +45,20 @@ pub(crate) struct Pipelines {
     pub probe: wgpu::ComputePipeline,
 }
 
-/// A headless GPU device with the integrator and probe pipelines built.
+/// A GPU device with the integrator and probe pipelines built: headless for
+/// the CLI and the diff harness, or created for a canvas on the web
+/// ([`Renderer::create`]). Cloning is cheap and shares the device, its
+/// pipelines and its error reporting (wgpu's handles are reference
+/// counted), so a [`crate::Session`] owns a clone and can outlive the
+/// borrow it was started from.
+#[derive(Clone)]
 pub struct Renderer {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) pipelines: Pipelines,
-    adapter: AdapterSummary,
+    /// The adapter itself, for the capabilities of a surface to present to.
+    handle: wgpu::Adapter,
+    adapter: Arc<AdapterSummary>,
     /// Why the device was lost: every later call fails with it.
     lost: Arc<Mutex<Option<String>>>,
     /// The first error wgpu reported outside every error scope, reported
@@ -192,15 +201,30 @@ impl Pipelines {
 
 impl Renderer {
     /// Opens the high-performance adapter and builds the pipelines over the
-    /// milestone-1 metric module.
+    /// milestone-1 metric module, blocking until the device exists (native
+    /// only: a browser cannot block; it awaits [`Renderer::create`]).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Result<Self, RenderError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|_| RenderError::NoAdapter)?;
+        pollster::block_on(Self::create(&instance, None))
+    }
+
+    /// Opens the high-performance adapter of `instance` (one that can
+    /// present to `compatible_surface`, when given) and builds the
+    /// pipelines. The surface must come from the same instance.
+    pub async fn create(
+        instance: &wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, RenderError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface,
+                ..Default::default()
+            })
+            .await
+            .map_err(|_| RenderError::NoAdapter)?;
         let info = adapter.get_info();
         let summary = AdapterSummary {
             name: info.name,
@@ -216,12 +240,14 @@ impl Renderer {
             max_buffer_size: available.max_buffer_size,
             ..wgpu::Limits::default()
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("warp-sim"),
-            required_limits: limits,
-            ..Default::default()
-        }))
-        .map_err(|err| RenderError::Device(err.to_string()))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("warp-sim"),
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .map_err(|err| RenderError::Device(err.to_string()))?;
 
         let record = |slot: &Arc<Mutex<Option<String>>>| {
             let slot = slot.clone();
@@ -240,7 +266,7 @@ impl Renderer {
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = Pipelines::new(&device, METRIC_WGSL);
-        if let Some(err) = pollster::block_on(scope.pop()) {
+        if let Some(err) = scope.pop().await {
             return Err(RenderError::Device(format!(
                 "building the pipelines: {err}"
             )));
@@ -249,7 +275,8 @@ impl Renderer {
             device,
             queue,
             pipelines,
-            adapter: summary,
+            handle: adapter,
+            adapter: Arc::new(summary),
             lost,
             stray,
         })
@@ -263,6 +290,68 @@ impl Renderer {
     /// The device's limits.
     pub fn limits(&self) -> wgpu::Limits {
         self.device.limits()
+    }
+
+    /// Configures `surface` (from the instance this renderer was created
+    /// on) for `width`×`height` frames from a [`crate::Presenter`]: the
+    /// first non-sRGB format it offers, premultiplied alpha where it
+    /// supports it, so pixels not traced yet let the page show through.
+    /// Returns the format the presenter must draw.
+    pub fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::TextureFormat, RenderError> {
+        let caps = surface.get_capabilities(&self.handle);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .ok_or_else(|| {
+                RenderError::Device(format!(
+                    "the surface offers only sRGB formats: {:?}",
+                    caps.formats
+                ))
+            })?;
+        let alpha_mode = if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else {
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
+        self.scoped(|| {
+            surface.configure(
+                &self.device,
+                &wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format,
+                    width,
+                    height,
+                    present_mode: wgpu::PresentMode::Fifo,
+                    desired_maximum_frame_latency: 2,
+                    alpha_mode,
+                    view_formats: vec![],
+                    // sRGB for 8-bit formats: the canvas shows the image's
+                    // sRGB bytes as they are.
+                    color_space: wgpu::SurfaceColorSpace::Auto,
+                },
+            );
+            Ok(format)
+        })
+    }
+
+    /// Destroys the device, as a driver reset or the browser would: every
+    /// later call fails with the device-lost reason. For drills of the
+    /// device-lost path (the live canvas's tests).
+    pub fn destroy_device(&self) {
+        self.device.destroy();
     }
 
     /// Fails once the device is lost, and once with an error wgpu reported
@@ -282,6 +371,7 @@ impl Renderer {
     /// it belongs to, without failing later sessions on the same renderer.
     /// Scopes are per thread, so threads sharing the renderer never see each
     /// other's errors.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn scoped<T>(
         &self,
         work: impl FnOnce() -> Result<T, RenderError>,
@@ -309,6 +399,22 @@ impl Renderer {
             Some(err) => Err(RenderError::Device(err.to_string())),
             None => result,
         }
+    }
+
+    /// In a browser an error scope resolves only on a later turn of the
+    /// event loop, and nothing may block until it does: `work` runs without
+    /// scopes, and an error it causes reaches the uncaptured-error handler,
+    /// so the next [`Renderer::check`] (every call makes one) reports it.
+    /// The live view stops at the first error, so an error reported a call
+    /// late fails the same view.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn scoped<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
+        let result = work();
+        self.check()?;
+        result
     }
 
     pub(crate) fn encoder(&self) -> wgpu::CommandEncoder {

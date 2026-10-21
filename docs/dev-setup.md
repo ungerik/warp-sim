@@ -86,6 +86,39 @@ on a hardware adapter only, up to 64 Mpx; a software adapter (llvmpipe,
 lavapipe, WARP) is used only with `WARP_SIM_SOFTWARE_GPU=1`. A run without a
 GPU column removes the GPU files an earlier run left next to the PNG.
 
+## Site (the live component and the explainer pages)
+
+`site/` is a Vite, React and TypeScript project (decision D13: vitest and
+Playwright). It needs Node 24 and the same wasm-bindgen-cli as above:
+
+```sh
+cd site
+npm ci
+npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
+npm run typecheck
+npm test              # vitest: the figure's lifecycle, the tile queue, Rust/WASM id parity
+npm run dev           # http://localhost:5173/
+npm run build         # dist/, the static site
+npx playwright install chromium
+npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation
+```
+
+`npm run wasm -- --dev` builds faster and unoptimised. The scene files and
+posters the pages show are the evidence page's (`docs/validation/` is the
+site's public directory), so they stay checked against the code (D18).
+
+The WebGPU cases run locally only (decision D7 B), in Google Chrome, which
+Playwright drives with `channel: 'chrome'`:
+
+```sh
+WARP_GPU_TESTS=1 npx playwright test
+```
+
+They check that the live canvas renders the black-hole scene to the oracle's
+still pixel for pixel, that one canvas is live at a time, the device-lost
+fallback and its Retry, and that the page keeps painting while a full-HD and
+a 4K frame render (the batch size and dispatch budget on the browser).
+
 ## Gyoto (one-time, for the probe-ray fixture)
 
 Gyoto is GPL and never linked; it is built once, outside the repository, to

@@ -1790,10 +1790,15 @@ dependencies = [
 name = "web"
 version = "0.1.0"
 dependencies = [
+ "diff",
+ "render",
  "scene",
  "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-sys",
+ "wgpu",
 ]
 
 [[package]]
