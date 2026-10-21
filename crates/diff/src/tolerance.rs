@@ -3,21 +3,24 @@
 //! The f32 column's sky-direction error is an angle, so the same tolerance
 //! that keeps a small image under the acceptance line misses it on a large
 //! one, whose pixels are smaller. The error is largest just outside the
-//! critical mask, on rays that pass close to the photon sphere: a ray whose
-//! closest approach is d = r_min − 3M exits with an angular error that
-//! grows like 1/d², because the deflection's sensitivity to the impact
-//! parameter, dα/db ≈ 1/(b − b_c), grows like that (b − b_c ≈ (b_c/6M) d²
-//! near the photon sphere). At the mask's edge, d = 3M ε_crit, the error the
-//! error atlas measures (`docs/validation.md`, "The error atlas") is about
+//! critical mask, on rays that pass close to the photon sphere: the
+//! deflection's sensitivity to the impact parameter is dα/db ≈ 1/(b − b_c)
+//! ([Bozza 2002](https://arxiv.org/abs/gr-qc/0208075)), so whatever error
+//! the integrator makes along a ray is multiplied by about M/(b − b_c) by
+//! the time it leaves (b − b_c ≈ (b_c/6M) d² for a closest approach
+//! d = r_min − 3M above the photon sphere). The error atlas
+//! (`docs/validation.md`, "The error atlas") measures
 //!
 //! ```text
-//!   θ_edge ≈ K · tol + F        K = EDGE_ERROR_PER_TOLERANCE, F = EDGE_ERROR_FLOOR_RAD
+//!   θ(r_min) ≈ (A · tol + B) · M / (b(r_min) − b_c)     A = ERROR_PER_TOLERANCE, B = ERROR_FLOOR
 //! ```
 //!
 //! with the step tolerance `tol` (rtol = atol): the integration error, and
-//! a floor that f32 rounding leaves however small the tolerance. The column
-//! takes the largest tolerance that keeps θ_edge at half the line in the
-//! frame's smallest pixel angle (its corners), clamped to
+//! a floor that f32 rounding leaves however small the tolerance. A and B
+//! belong to the integrator; the critical mask decides where the law is
+//! judged, at its edge r_min = 3M(1 + ε_crit), where θ_edge = K · tol + F.
+//! The column takes the largest tolerance that keeps θ_edge at half the
+//! line in the frame's smallest pixel angle (its corners), clamped to
 //! [`render::MIN_TOLERANCE`, `MAX_TOLERANCE`]. Where even the smallest
 //! tolerance cannot, the f32 floor is reached: the prediction says so
 //! ([`Choice::floor_limited`]) and the oracle remains the reference.
@@ -25,20 +28,19 @@
 use render::{GpuSettings, MIN_TOLERANCE};
 use serde::{Deserialize, Serialize};
 
-use crate::acceptance::{ACCEPTANCE_LINE_PX, Geometry};
+use crate::acceptance::{ACCEPTANCE_LINE_PX, EPSILON_CRIT, Geometry};
 
-/// Angular error per unit of tolerance just outside the critical mask, in
-/// radians: the slope of the atlas's tolerance sweep (about 7 × 10² to
-/// 9 × 10²), raised until K · tol + F bounds every measurement with a
-/// tenth to spare (the largest: 1.26 × 10⁻³ rad at 10⁻⁶, from the camera
-/// 1000 M away). The atlas test fails if a measurement exceeds the bound.
-pub const EDGE_ERROR_PER_TOLERANCE: f64 = 1200.0;
+/// A: the angular error per unit of tolerance, times (b − b_c)/M, in
+/// radians. Fitted where the law is tightest, on the rays just outside
+/// r_min = 3.15 M (the error atlas's first run, with ε_crit = 0.05): it
+/// follows the measurements from there to the photon sphere, and at the
+/// current mask's edge (3.3 M) it bounds every judged measurement with at
+/// least a sixth to spare. The atlas test fails if one exceeds the law.
+pub const ERROR_PER_TOLERANCE: f64 = 20.6;
 
-/// What f32 rounding leaves just outside the mask however small the
-/// tolerance, in radians: the intercept of the sweep (1.7 × 10⁻⁴), rounded
-/// up. At [`MIN_TOLERANCE`] the sweep measured 1.6 × 10⁻⁴ to
-/// 2.9 × 10⁻⁴ rad, under the bound's 3.4 × 10⁻⁴.
-pub const EDGE_ERROR_FLOOR_RAD: f64 = 2e-4;
+/// B: what f32 rounding leaves however small the tolerance, times
+/// (b − b_c)/M, in radians: the intercept of the same fit, rounded up.
+pub const ERROR_FLOOR: f64 = 3.43e-6;
 
 /// The loosest tolerance the column uses: `GpuSettings::default`'s. Looser
 /// saves little (34 steps per ray at 10⁻⁶ on the black-hole scene).
@@ -79,12 +81,6 @@ impl Choice {
     }
 }
 
-/// The predicted angular error just outside the mask, in radians, for step
-/// tolerance `tolerance`.
-pub fn edge_error(tolerance: f64) -> f64 {
-    EDGE_ERROR_PER_TOLERANCE * tolerance + EDGE_ERROR_FLOOR_RAD
-}
-
 /// The impact parameter of the Schwarzschild null geodesic whose closest
 /// approach is `r_min` (outside the photon sphere): b = r^{3/2} / √(r − 2M).
 pub fn impact_parameter(r_min: f64, mass: f64) -> f64 {
@@ -92,15 +88,35 @@ pub fn impact_parameter(r_min: f64, mass: f64) -> f64 {
 }
 
 /// The angular error the law predicts for a ray of closest approach
-/// `r_min` around a hole of `mass`: θ_edge scaled by the deflection's
-/// sensitivity to the impact parameter, 1 / (b − b_c), relative to the
-/// mask's edge. Outside the mask it falls below θ_edge; inside it grows
-/// without bound towards the photon sphere.
+/// `r_min` around a hole of `mass`, in radians: (A · tol + B) · M /
+/// (b − b_c). It grows without bound towards the photon sphere.
 pub fn predicted_error(tolerance: f64, r_min: f64, mass: f64) -> f64 {
     let bc = 3.0 * 3f64.sqrt() * mass;
-    let edge = 3.0 * mass * (1.0 + crate::acceptance::EPSILON_CRIT);
-    edge_error(tolerance) * (impact_parameter(edge, mass) - bc)
-        / (impact_parameter(r_min, mass) - bc)
+    (ERROR_PER_TOLERANCE * tolerance + ERROR_FLOOR) * mass / (impact_parameter(r_min, mass) - bc)
+}
+
+/// M / (b − b_c) at the mask's edge, r_min = 3M(1 + ε_crit): the factor
+/// that turns A and B into the edge's K and F.
+pub fn edge_sensitivity() -> f64 {
+    let bc = 3.0 * 3f64.sqrt();
+    1.0 / (impact_parameter(3.0 * (1.0 + EPSILON_CRIT), 1.0) - bc)
+}
+
+/// K: the angular error just outside the mask per unit of tolerance (rad).
+pub fn edge_error_per_tolerance() -> f64 {
+    ERROR_PER_TOLERANCE * edge_sensitivity()
+}
+
+/// F: what f32 rounding leaves just outside the mask (rad).
+pub fn edge_error_floor() -> f64 {
+    ERROR_FLOOR * edge_sensitivity()
+}
+
+/// The predicted angular error just outside the mask, in radians, for step
+/// tolerance `tolerance`: θ_edge = K · tol + F, the largest the law allows
+/// on a judged pixel.
+pub fn edge_error(tolerance: f64) -> f64 {
+    edge_error_per_tolerance() * tolerance + edge_error_floor()
 }
 
 /// The tolerance for the frame `geometry` describes. Flat space has no
@@ -115,7 +131,7 @@ pub fn choose(geometry: &Geometry) -> Choice {
         };
     }
     let target = TARGET_SHARE_OF_LINE * ACCEPTANCE_LINE_PX * pixel_angle;
-    let wanted = (target - EDGE_ERROR_FLOOR_RAD) / EDGE_ERROR_PER_TOLERANCE;
+    let wanted = (target - edge_error_floor()) / edge_error_per_tolerance();
     // A target below the floor gives a negative (or NaN) wish: the smallest
     // tolerance is then the best the column can do.
     let tolerance = if wanted >= MIN_TOLERANCE {
@@ -172,14 +188,18 @@ mod tests {
             assert_eq!(c.settings().atol, c.tolerance);
             assert_eq!(c.settings().max_steps, GpuSettings::default().max_steps);
         }
-        // The page's gallery frame: between the limits, under the line.
-        let gallery = choose(&frame(320, 180, 60.0));
-        assert!(gallery.tolerance > MIN_TOLERANCE && gallery.tolerance < MAX_TOLERANCE);
-        assert!(!gallery.floor_limited());
-        // Full HD's corners already sit on the f32 floor; 4K's centre too.
-        let hd = choose(&frame(1920, 1080, 60.0));
-        assert_eq!(hd.tolerance, MIN_TOLERANCE);
-        assert!(hd.floor_limited());
+        // The page's gallery frame keeps the loosest tolerance; 960×540
+        // lies between the limits; neither is near the line.
+        assert_eq!(choose(&frame(320, 180, 60.0)).tolerance, MAX_TOLERANCE);
+        let mid = choose(&frame(960, 540, 60.0));
+        assert!(mid.tolerance > MIN_TOLERANCE && mid.tolerance < MAX_TOLERANCE);
+        assert!(!mid.floor_limited());
+        // 4K's corners need the smallest tolerance; a 1° view of the
+        // shadow's edge is below the f32 floor.
+        assert_eq!(choose(&frame(3840, 2160, 60.0)).tolerance, MIN_TOLERANCE);
+        let zoomed = choose(&frame(320, 180, 1.0));
+        assert_eq!(zoomed.tolerance, MIN_TOLERANCE);
+        assert!(zoomed.floor_limited());
         // A thumbnail keeps the loosest tolerance.
         assert_eq!(choose(&frame(64, 36, 60.0)).tolerance, MAX_TOLERANCE);
     }
@@ -195,15 +215,16 @@ mod tests {
         assert!(!c.floor_limited());
     }
 
-    // Value: protects=the law the photon-ring chart draws: equal to θ_edge at the mask's edge, falling outside it and growing as 1/(b − b_c) inside, scale-free in the mass; fails_when=the impact parameter or the edge radius is wrong, or the law is not normalised at the edge; why_new=new; seam=none; no_claim=that the GPU follows it (the atlas measures that)
+    // Value: protects=the law the photon-ring chart draws and the policy judges by: θ_edge is the law at the mask's edge, smaller outside it and growing as 1/(b − b_c) inside, scale-free in the mass; fails_when=the impact parameter or the edge radius is wrong, or K and F stop being the law at the edge; why_new=new; seam=none; no_claim=that the GPU follows it (the atlas measures that)
     #[test]
-    fn the_law_is_normalised_at_the_mask_edge() {
+    fn edge_error_is_the_law_at_the_mask_edge() {
         let bc = 3.0 * 3f64.sqrt();
         assert!((impact_parameter(3.0, 1.0) - bc).abs() < 1e-12);
         assert!((impact_parameter(1e6, 1.0) - 1e6).abs() < 1.01);
-        let edge = 3.0 * (1.0 + crate::acceptance::EPSILON_CRIT);
+        let edge = 3.0 * (1.0 + EPSILON_CRIT);
         let tol = 1e-6;
         assert!((predicted_error(tol, edge, 1.0) - edge_error(tol)).abs() < 1e-15);
+        assert!((edge_error(0.0) - edge_error_floor()).abs() < 1e-18);
         assert!(predicted_error(tol, 4.0, 1.0) < edge_error(tol));
         assert!(predicted_error(tol, 3.01, 1.0) > 10.0 * edge_error(tol));
         // b − b_c ≈ (b_c / 6M) d² near the photon sphere.

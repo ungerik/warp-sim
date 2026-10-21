@@ -181,7 +181,7 @@ fn failed_claims_catch_each_broken_measurement() {
             e.scenes[1].comparison.judged.displacement_max_px = 0.6
         }),
         ("Darwin gate", |e| e.referees.darwin[0].rel = 1e-5),
-        ("gallery tolerance", |e| e.scenes[1].gpu_tolerance = 1e-6),
+        ("gallery tolerance", |e| e.scenes[1].gpu_tolerance /= 2.0),
         ("law in the gallery", |e| {
             e.scenes[1].comparison.judged.angle_max_rad = 1.0
         }),

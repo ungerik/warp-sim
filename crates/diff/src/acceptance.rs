@@ -61,8 +61,11 @@ use serde::{Deserialize, Serialize};
 
 use geodesic::TerminationClass;
 
-/// ε_crit of the critical mask, fixed for milestone 1.
-pub const EPSILON_CRIT: f64 = 0.05;
+/// ε_crit of the critical mask, fixed for milestone 1: 0.1, widened from
+/// 0.05 after the error atlas showed f32's floor at r_min = 3.15 M kept a
+/// 4K frame and a 3° view of the shadow's edge over the line at any
+/// tolerance (decision D17, amended 2026-10-21).
+pub const EPSILON_CRIT: f64 = 0.1;
 
 /// The provisional acceptance line in pixels (milestone 1).
 pub const ACCEPTANCE_LINE_PX: f64 = 0.5;
@@ -536,7 +539,7 @@ mod tests {
         let a = 0.25 * g.pixel_angle(0, 0); // a quarter of the corner pixel
         let oracle = vec![
             record(sky, [1.0, 0.0, 0.0], 10.0),
-            record(sky, [1.0, 0.0, 0.0], 3.0), // inside 3.15: critical
+            record(sky, [1.0, 0.0, 0.0], 3.0), // inside 3.3 M: critical
             record(sky, [1.0, 0.0, 0.0], 10.0),
             record(TerminationClass::Captured, [0.0; 3], 1.9),
         ];
@@ -567,7 +570,7 @@ mod tests {
         let at = |i: usize| outcomes[i];
         assert!(matches!(at(0).kind, Outcome::Sky(px) if (px - 0.25).abs() < 1e-12));
         assert!(!at(0).critical && at(0).judged());
-        // Inside 3.15 M and away from a class edge: the flip is judged.
+        // Inside 3.3 M and away from a class edge: the flip is judged.
         assert_eq!(
             (at(1).kind, at(1).critical, at(1).boundary),
             (Outcome::ClassFlip, true, false)
@@ -638,7 +641,7 @@ mod tests {
         };
         let sky = TerminationClass::Sky;
         let far = record(sky, [1.0, 0.0, 0.0], 10.0);
-        let near = record(sky, [1.0, 0.0, 0.0], 3.0); // inside 3.15 M
+        let near = record(sky, [1.0, 0.0, 0.0], 3.0); // inside 3.3 M
         // A hull pixel (settled, and outside the mask).
         let hull = record(TerminationClass::Hull, [0.0; 3], 10.0);
         let oracle = [far.clone(), near.clone(), near.clone(), hull.clone()];

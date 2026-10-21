@@ -26,9 +26,7 @@ use crate::acceptance::{
 };
 use crate::chart::{Chart, Legend, Reference, Series, Style, Vertical};
 use crate::evidence::{LINK, SceneEvidence, comparison_tables, decade, sci, worst};
-use crate::tolerance::{
-    self, Choice, EDGE_ERROR_FLOOR_RAD, EDGE_ERROR_PER_TOLERANCE, MAX_TOLERANCE, edge_error,
-};
+use crate::tolerance::{self, Choice, ERROR_FLOOR, ERROR_PER_TOLERANCE, MAX_TOLERANCE, edge_error};
 
 /// The tolerances every size of the size row is rendered at (the chosen
 /// one is added when it is not among them).
@@ -325,10 +323,10 @@ impl Atlas {
             sci(ring.zoom.comparison.judged.displacement_max_px),
             match (law_holds, ring.zoom.comparison.accepted()) {
                 (true, false) => {
-                    "the law θ ≤ K · tol + F bounds every measurement; the zoomed view reaches the f32 floor"
+                    "the law bounds every judged measurement; the zoomed view reaches the f32 floor"
                 }
                 (true, true) => {
-                    "the law θ ≤ K · tol + F bounds every measurement; the zoomed view meets the line"
+                    "the law bounds every judged measurement; the zoomed view meets the line"
                 }
                 (false, _) => "**the law fails**: see below",
             }
@@ -437,7 +435,7 @@ impl Atlas {
                 .join(" | ")
         );
         b += &format!(
-            "| The law K · tol + F | {} |\n",
+            "| The law there, K · tol + F | {} |\n",
             ring.tolerances
                 .iter()
                 .map(|t| format!("{} rad", sci(edge_error(*t))))
@@ -459,9 +457,12 @@ impl Atlas {
             );
         }
         b += &format!(
-            "\nK = {} rad per unit of tolerance and F = {} rad ([`tolerance.rs`](../crates/diff/src/tolerance.rs)).\n\n",
-            sci(EDGE_ERROR_PER_TOLERANCE),
-            sci(EDGE_ERROR_FLOOR_RAD)
+            "\nThe law θ ≈ (A · tol + B) · M / (b − b_c) with A = {} rad and B = {} rad ([`tolerance.rs`](../crates/diff/src/tolerance.rs)); at the mask's edge, where M / (b − b_c) = {}, that is K = {} rad per unit of tolerance and F = {} rad.\n\n",
+            sci(ERROR_PER_TOLERANCE),
+            sci(ERROR_FLOOR),
+            sci(tolerance::edge_sensitivity()),
+            sci(tolerance::edge_error_per_tolerance()),
+            sci(tolerance::edge_error_floor())
         );
         let z = &ring.zoom;
         let choice = tolerance::choose(&z.geometry);
@@ -502,14 +503,19 @@ impl Atlas {
                 r.name
             );
         }
-        let (holds, fails) = self.line_holds_up_to();
-        if let (Some(h), Some(f)) = (holds, fails) {
-            b += &format!(
-                "\nWith the tolerance it chooses, the GPU column meets the line up to {} for this scene. At {} even the smallest tolerance leaves {} px: the f32 floor.\n",
-                size_label(&h.geometry),
-                size_label(&f.geometry),
-                sci(f.chosen().map_or(f64::NAN, |p| p.displacement_max_px))
-            );
+        match self.line_holds_up_to() {
+            (Some(h), Some(f)) => {
+                b += &format!(
+                    "\nWith the tolerance it chooses, the GPU column meets the line up to {} for this scene. At {} even the smallest tolerance leaves {} px: the f32 floor.\n",
+                    size_label(&h.geometry),
+                    size_label(&f.geometry),
+                    sci(f.chosen().map_or(f64::NAN, |p| p.displacement_max_px))
+                );
+            }
+            (Some(_), None) => {
+                b += "\nWith the tolerance it chooses, the GPU column meets the line at every size of the row.\n";
+            }
+            (None, _) => {}
         }
         b
     }

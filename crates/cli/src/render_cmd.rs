@@ -1185,7 +1185,7 @@ mod tests {
     fn gpu_tolerance_follows_the_pixel_size() {
         let dir = TempDir::new("cmd-gpu-tolerance");
         let zoomed = tiny_scene(dir.path(), |v| {
-            v["camera"]["vertical_fov_deg"] = 0.3.into();
+            v["camera"]["vertical_fov_deg"] = 0.1.into();
         });
         let log = run_with_gpu(&args(dir.path(), zoomed), FakeGpu::default());
         assert!(
