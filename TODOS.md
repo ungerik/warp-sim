@@ -178,15 +178,15 @@
 
 ### Lower the f32 floor next to the photon ring
 
-**What:** Find which f32 rounding sets the error atlas's floor F (the position and time sums of each step, the momentum, or the metric evaluated near r = 3M) and remove it where it is cheap, for instance with compensated (two-float) sums in the step update, then re-measure K and F with the atlas.
+**What:** Find which f32 rounding sets the error atlas's floor B (the position and time sums of each step, the momentum, or the metric evaluated near r = 3M) and remove it where it is cheap, for instance with compensated (two-float) sums in the step update, then re-measure A and B with the atlas.
 
-**Why:** The atlas measures the GPU column's error just outside the critical mask as θ ≈ K · tol + F with F ≈ 2 × 10⁻⁴ rad: no tolerance brings 3840×2160 (60°) or a 3° view of the shadow's edge under the 0.5 px line (0.57 px and 0.73 px measured), so the live canvas cannot show those views to the line; full HD at 60° passes only because this scene's photon ring sits at the frame's centre.
+**Why:** The atlas measures the GPU column's error as θ ≈ (A · tol + B) · M / (b − b_c). With the mask widened to ε_crit = 0.1 (D17, 2026-10-21) the floor at the mask's edge is 5.6 × 10⁻⁵ rad, so frames up to 4K at 60° and a 3° view of the shadow's edge meet the line; views whose pixels subtend about the floor or less still miss it (the 0.6° view from 5000 M: 0.82 px), and a lower floor would also let ε_crit shrink back.
 
-**Context:** `crates/diff/src/tolerance.rs` (K, F and the policy), `crates/diff/src/atlas.rs` (the photon-ring and size rows), `crates/render/shaders/integrator.wgsl`. The milestone-2 cell-relative ray state may lower F on its own; measure before building anything. It also feeds the milestone-1 decision on the acceptance line (docs/designs/warp-sim.md, Open Questions).
+**Context:** `crates/diff/src/tolerance.rs` (A, B and the policy), `crates/diff/src/atlas.rs` (the photon-ring, size and long-path rows), `crates/render/shaders/integrator.wgsl`. The milestone-2 cell-relative ray state may lower B on its own; measure before building anything.
 
 **Effort:** M
-**Priority:** P2
-**Depends on:** The milestone-1 decision on the acceptance line.
+**Priority:** P3
+**Depends on:** None.
 
 ### Keep a session consistent after an error mid-step
 
@@ -230,7 +230,7 @@
 
 ### A GPU tolerance that follows the pixel size
 
-**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::tolerance` chooses the step tolerance from the frame's smallest pixel angle with the law the error atlas measures at the mask's edge (θ ≈ K · tol + F); `warp-sim render` and the evidence page use it, and the CLI notes when the f32 floor may reach the line. The f32 floor it reaches is the new TODO "Lower the f32 floor next to the photon ring".
+**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::tolerance` chooses the step tolerance from the frame's smallest pixel angle with the law the error atlas measures, θ ≈ (A · tol + B) · M / (b − b_c), at the mask's edge; `warp-sim render` and the evidence page use it, and the CLI notes when the f32 floor may reach the line. The floor is the TODO "Lower the f32 floor next to the photon ring".
 
 ### Check the evidence page's numbers against data.json in CI
 

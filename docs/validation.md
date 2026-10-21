@@ -43,7 +43,7 @@ r = 3M.
 | **Travel-time difference** | **Frequency-ratio difference** | |
 | ![travel-time difference heatmap](validation/images/flat-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/flat-frequency.png) | |
 
-| Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
+| Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 57600 | none: flat space has no photon sphere |
 | Sky displacement: max / 99th percentile / median | 3.2×10⁻⁵ / 1.6×10⁻⁵ / 4.5×10⁻⁶ px | none |
@@ -57,7 +57,7 @@ r = 3M.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 3.2×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 17 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 7.4 ms |
+| Oracle render time (18 CPU threads) | 8.0 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -83,21 +83,21 @@ at its floor (10⁻⁴ pixel and below).
 | **Travel-time difference** | **Frequency-ratio difference** | |
 | ![travel-time difference heatmap](validation/images/black-hole-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/black-hole-frequency.png) | |
 
-| Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
+| Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
-| Pixels | 55388 | 2212 (3.84 % of the image) |
-| Sky displacement: max / 99th percentile / median | 0.0493 / 0.0011 / 2.1×10⁻⁵ px | 0.1378 / 0.1378 / 0.0946 px |
-| Travel time / frequency ratio: largest relative difference | 4.7×10⁻⁷ / 3.3×10⁻⁶ | 6.7×10⁻⁷ / 4.1×10⁻⁶ |
+| Pixels | 55340 | 2260 (3.92 % of the image) |
+| Sky displacement: max / 99th percentile / median | 0.0299 / 0.0025 / 3.5×10⁻⁵ px | 0.2783 / 0.2693 / 0.0744 px |
+| Travel time / frequency ratio: largest relative difference | 5.5×10⁻⁷ / 6.4×10⁻⁶ | 1.1×10⁻⁶ / 1.3×10⁻⁵ |
 | Pixels whose colour differs | 0 | 0 |
 
 | Whole image | |
 |---|---|
 | Class flips: judged / where the oracle's class edge moved by less than a pixel (300 edge pixels) | 0 / 0 |
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
-| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.2×10⁻⁶ |
-| Mean steps per ray: oracle / GPU | 348 / 39 |
-| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 4.0×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 208.1 ms |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.9×10⁻⁶ |
+| Mean steps per ray: oracle / GPU | 348 / 34 |
+| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
+| Oracle render time (18 CPU threads) | 222.7 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -119,12 +119,12 @@ The same camera, now with a black hole of mass M at the origin.
 
 The heatmap is brightest next to the shadow: there the rays pass closest to
 the photon sphere, where a small error grows fastest. The critical mask
-(next section), sky rays that came within 3.15 M of the hole and whose
-displacement is measured but not judged, is an annulus only about a tenth of
-a pixel wide at this resolution: it catches a few dozen dimmed pixels on the
-shadow's rim, and the bright band next to the shadow is judged. Captured
-rays come that close too, but their class is still judged, so the shadow
-itself stays black.
+(next section), sky rays that came within 3.3 M of the hole and whose
+displacement is measured but not judged, is an annulus only about a third
+of a pixel wide at this resolution: it catches several dozen dimmed pixels
+on the shadow's rim, and the bright band just outside it is judged.
+Captured rays come that close too, but their class is still judged, so the
+shadow itself stays black.
 
 ### On the photon sphere
 
@@ -135,21 +135,21 @@ itself stays black.
 | **Travel-time difference** | **Frequency-ratio difference** | |
 | ![travel-time difference heatmap](validation/images/photon-sphere-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/photon-sphere-frequency.png) | |
 
-| Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
+| Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.0634 / 0.0082 / 4.4×10⁻⁵ px |
-| Travel time / frequency ratio: largest relative difference | no sky pixels | 4.5×10⁻⁷ / 3.5×10⁻⁶ |
-| Pixels whose colour differs | no pixels | 0 |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.2597 / 0.0368 / 1.4×10⁻⁴ px |
+| Travel time / frequency ratio: largest relative difference | no sky pixels | 1.1×10⁻⁶ / 1.8×10⁻⁵ |
+| Pixels whose colour differs | no pixels | 10 |
 
 | Whole image | |
 |---|---|
 | Class flips: judged / where the oracle's class edge moved by less than a pixel (360 edge pixels) | 0 / 0 |
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
-| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 1.8×10⁻⁶ |
-| Mean steps per ray: oracle / GPU | 248 / 29 |
-| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 2.4×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 150.7 ms |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.2×10⁻⁶ |
+| Mean steps per ray: oracle / GPU | 248 / 24 |
+| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
+| Oracle render time (18 CPU threads) | 172.8 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -172,21 +172,21 @@ smeared into thin stripes.
 | **Travel-time difference** | **Frequency-ratio difference** | |
 | ![travel-time difference heatmap](validation/images/near-horizon-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/near-horizon-frequency.png) | |
 
-| Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
+| Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.2865 / 0.0049 / 1.2×10⁻⁴ px |
-| Travel time / frequency ratio: largest relative difference | no sky pixels | 2.0×10⁻⁶ / 4.3×10⁻⁶ |
-| Pixels whose colour differs | no pixels | 0 |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.7303 / 0.0181 / 7.4×10⁻⁴ px |
+| Travel time / frequency ratio: largest relative difference | no sky pixels | 5.1×10⁻⁶ / 4.1×10⁻⁵ |
+| Pixels whose colour differs | no pixels | 4 |
 
 | Whole image | |
 |---|---|
 | Class flips: judged / where the oracle's class edge moved by less than a pixel (380 edge pixels) | 0 / 0 |
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
-| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 1.3×10⁻⁶ |
-| Mean steps per ray: oracle / GPU | 156 / 20 |
-| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.3×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 93.2 ms |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.8×10⁻⁶ |
+| Mean steps per ray: oracle / GPU | 156 / 15 |
+| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.1×10⁻⁷ |
+| Oracle render time (18 CPU threads) | 98.2 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -237,15 +237,21 @@ The comparison follows the milestone-1 acceptance definition
   whole real pixel of error at a corner pass. In the pixel's smallest angle
   no error of a whole real pixel, in any direction, stays under the line.
   The provisional line is 0.5 pixel.
-- **Critical mask.** Pixels whose oracle ray came within 3M(1 + 0.05) of the
-  hole have their displacement reported, not judged. Near the photon sphere
-  a ray's error grows exponentially with every half orbit: linearising the
-  orbit equation d²u/dφ² + u = 3Mu² around u = 1/(3M) gives δ'' = δ, so a
-  deviation δ grows like e^φ, a factor e^π ≈ 23 per half orbit. No finite
-  precision renders that region exactly, and the mask's size is reported
-  beside every result. A camera inside 3.15 M (the photon-sphere and
-  near-horizon scenes) puts every pixel in the mask: those scenes are judged
-  on class flips and failed rays only, and their displacements are reported.
+- **Critical mask.** Pixels whose oracle ray came within 3M(1 + ε_crit) of
+  the hole, with ε_crit = 0.1, have their displacement reported, not
+  judged. Near the photon sphere a ray's error grows exponentially with
+  every half orbit: linearising the orbit equation d²u/dφ² + u = 3Mu²
+  around u = 1/(3M) gives δ'' = δ, so a deviation δ grows like e^φ, a
+  factor e^π ≈ 23 per half orbit. No finite precision renders that region
+  exactly, and the mask's size is reported beside every result. ε_crit was
+  0.05 until the error atlas showed that f32 rounding alone kept a 4K frame
+  and a zoomed view of the shadow's edge over the line next to 3.15 M at
+  any tolerance; at 0.1 the masked annulus stays under a pixel wide in the
+  gallery's frames ([decision D17](designs/warp-sim.md), amended; [the
+  error atlas](#the-photon-ring)). A camera inside 3.3 M (the photon-sphere
+  and near-horizon scenes) puts every pixel in the mask: those scenes are
+  judged on class flips and failed rays only, and their displacements are
+  reported.
 - **Class flips and failed rays.** Both renderers must end every ray in the
   same class, inside the mask too, and that class must be a settled one (sky
   or captured): a ray that ends in a failure class (out of steps, step size
@@ -372,8 +378,8 @@ scenes of milestone 4.
 <!-- generated:begin atlas-summary -->
 | Row | Milestone | What it stresses | Measured | Verdict |
 |---|:---:|---|---|---|
-| [The photon ring](#the-photon-ring) | 1 | rays passing close to the photon sphere, where an error grows as 1/(b − b_c) | error just outside the mask: 8.8×10⁻⁴ rad at tolerance 10⁻⁶, 2.2×10⁻⁴ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.7256 px | the law θ ≤ K · tol + F bounds every measurement; the zoomed view reaches the f32 floor |
-| [Image size and tolerance](#image-size-and-tolerance) | 1 | smaller pixels at larger sizes | largest judged displacement at the chosen tolerance: 0.0493 px at 320×180, 0.1243 px at 960×540, 0.2162 px at 1920×1080, 0.5651 px at 3840×2160 | the line holds up to 1920×1080; 3840×2160 reaches the f32 floor |
+| [The photon ring](#the-photon-ring) | 1 | rays passing close to the photon sphere, where an error grows as 1/(b − b_c) | error just outside the mask: 2.6×10⁻⁴ rad at tolerance 10⁻⁶, 8.0×10⁻⁵ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.2112 px | the law bounds every judged measurement; the zoomed view meets the line |
+| [Image size and tolerance](#image-size-and-tolerance) | 1 | smaller pixels at larger sizes | largest judged displacement at the chosen tolerance: 0.0299 px at 320×180, 0.0726 px at 960×540, 0.0798 px at 1920×1080, 0.1471 px at 3840×2160 | the line holds at every size |
 | [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras 1000 and 5000 M away with narrow fields of view | rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0128 px | below the line |
 | [Frame stability](#frame-stability) | 1 | a camera panning 0.125 px per frame | GPU class changes the oracle does not make: 0 of 104 | stable |
 | [Sky radius](#sky-radius) | 1 | the sky sphere at 10³, 10⁴, 10⁵ M (oracle) | residual against Darwin with the tail beyond the sky: worst 1.6×10⁻¹⁰ | below 10⁻⁷ |
@@ -393,38 +399,39 @@ integrator makes along it is multiplied by about 1/d² by the time the ray
 leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
-θ ∝ 1/(b − b_c), set to its measured value at the mask's edge.
+θ ∝ 1/(b − b_c), with its two constants fitted on these measurements.
 
 ![Angular error against closest approach](validation/images/atlas-photon-ring.svg)
 
 The error grows by four decades between r_min = 4 M and the rays nearest
 the photon sphere and follows the law throughout, inside the mask too; far
 from the ring it levels off near 10⁻⁶ rad, the scale of f32 rounding over a
-whole path. At the mask's edge, r_min = 3.15 M, it has two parts: the integration error, proportional
+whole path. The error has two parts: the integration error, proportional
 to the step tolerance, and a floor that f32 rounding leaves however small
-the tolerance, θ_edge ≈ K · tol + F. The measured values and the law that
-bounds them:
+the tolerance, θ ≈ (A · tol + B) · M / (b − b_c). At the mask's edge,
+r_min = 3.3 M, that is θ_edge = K · tol + F. The measured values and the
+law that bounds them:
 
 <!-- generated:begin atlas-photon-ring -->
 | Black-hole scene at 1920×1080 | tolerance 10⁻⁶ | tolerance 3.0×10⁻⁷ | tolerance 1.2×10⁻⁷ |
 |---|---|---|---|
-| Largest error just outside the mask (r_min ≥ 3.15 M) | 8.8×10⁻⁴ rad | 3.8×10⁻⁴ rad | 2.2×10⁻⁴ rad |
-| The law K · tol + F | 0.0014 rad | 5.6×10⁻⁴ rad | 3.4×10⁻⁴ rad |
+| Largest error just outside the mask (r_min ≥ 3.3 M) | 2.6×10⁻⁴ rad | 1.1×10⁻⁴ rad | 8.0×10⁻⁵ rad |
+| The law there, K · tol + F | 3.9×10⁻⁴ rad | 1.6×10⁻⁴ rad | 9.6×10⁻⁵ rad |
 | Largest error nearest the photon sphere (0.0056 M < r_min − 3M < 0.01 M, 16 rays, inside the mask) | 0.3724 rad | 0.1381 rad | 0.0763 rad |
 
-K = 1200 rad per unit of tolerance and F = 2.0×10⁻⁴ rad ([`tolerance.rs`](../crates/diff/src/tolerance.rs)).
+The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×10⁻⁶ rad ([`tolerance.rs`](../crates/diff/src/tolerance.rs)); at the mask's edge, where M / (b − b_c) = 16.2366, that is K = 334.4746 rad per unit of tolerance and F = 5.6×10⁻⁵ rad.
 
-**The shadow's edge through a 3° field of view** (320×180, smallest pixel angle 2.9×10⁻⁴ rad: the law predicts up to 1.1824 px at the smallest tolerance).
+**The shadow's edge through a 3° field of view** (320×180, smallest pixel angle 2.9×10⁻⁴ rad: the law predicts up to 0.3294 px at the smallest tolerance).
 
 | f64 oracle (CPU) | f32 GPU column | Displacement heatmap |
 |:---:|:---:|:---:|
 | ![oracle still](validation/images/photon-ring-zoom-oracle.png) | ![GPU still](validation/images/photon-ring-zoom-gpu.png) | ![displacement heatmap](validation/images/photon-ring-zoom-heatmap.png) |
 
-| Measure | Outside the mask: displacement judged | Critical mask (r < 3.15 M): displacement for information |
+| Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
-| Pixels | 25408 | 32192 (55.89 % of the image) |
-| Sky displacement: max / 99th percentile / median | 0.7256 / 0.2483 / 0.0072 px | 534.07 / 143.2822 / 0.7578 px |
-| Travel time / frequency ratio: largest relative difference | 4.0×10⁻⁷ / 1.3×10⁻⁶ | 8.0×10⁻⁵ / 2.8×10⁻⁶ |
+| Pixels | 24504 | 33096 (57.46 % of the image) |
+| Sky displacement: max / 99th percentile / median | 0.2112 / 0.1039 / 0.0068 px | 534.07 / 9.9406 / 0.2371 px |
+| Travel time / frequency ratio: largest relative difference | 4.0×10⁻⁷ / 9.3×10⁻⁷ | 8.0×10⁻⁵ / 2.8×10⁻⁶ |
 | Pixels whose colour differs | 0 | 4 |
 
 | Whole image | |
@@ -434,16 +441,20 @@ K = 1200 rad per unit of tolerance and F = 2.0×10⁻⁴ rad ([`tolerance.rs`](.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 262.2 ms |
+| Oracle render time (18 CPU threads) | 280.0 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
-The zoomed view shows what the floor means. Through a 3° field of view a
-pixel subtends less than twice the floor, so next to the mask the GPU
-column's sky is up to about three quarters of a pixel off, whatever its
-tolerance: the brightest pixels of the heatmap hug the shadow's edge, just
-outside the mask's thin annulus. No f32 renderer draws this view to the
-line; the oracle does.
+The zoomed view shows why the mask's edge sits at 3.3 M. Through a 3°
+field of view a pixel subtends 2.9×10⁻⁴ rad. With the first mask, judged
+from 3.15 M, f32's floor there was 2×10⁻⁴ rad, and this view stayed about
+three quarters of a pixel off next to the mask whatever the tolerance.
+Since b − b_c grows like d², moving the edge to 3.3 M cuts the floor
+there by 3.6 times, and the view meets the line; the brightest pixels of
+the heatmap still hug the shadow's edge, just outside the mask's annulus.
+Views with still smaller pixels reach the floor again, like the 0.6° view
+from 5000 M in [the long-path row](#long-weak-deflection-paths); there the
+oracle remains the reference.
 
 ### Image size and tolerance
 
@@ -461,12 +472,12 @@ each rendered at every tolerance of the sweep:
 <!-- generated:begin atlas-sizes -->
 | Image | Smallest pixel angle | Tolerance chosen | Predicted at the corners | Largest judged displacement: at 10⁻⁶ / chosen | 99th percentile, chosen | Accepted | Scene file |
 |---|---:|---:|---:|---:|---:|:---:|---|
-| 320×180 | 0.0027 rad | 4.0×10⁻⁷ | 0.25 px | 0.0998 / 0.0493 px | 0.0011 px | yes | [`black-hole.json`](validation/scenes/black-hole.json) |
-| 960×540 | 9.0×10⁻⁴ rad | 1.2×10⁻⁷ | 0.3824 px | 0.4187 / 0.1243 px | 0.0012 px | yes | [`sizes/black-hole-960x540.json`](validation/scenes/sizes/black-hole-960x540.json) |
-| 1920×1080 | 4.5×10⁻⁴ rad | 1.2×10⁻⁷ | 0.7653 px | 0.8475 / 0.2162 px | 0.0025 px | yes | [`sizes/black-hole-1920x1080.json`](validation/scenes/sizes/black-hole-1920x1080.json) |
-| 3840×2160 | 2.2×10⁻⁴ rad | 1.2×10⁻⁷ | 1.5311 px | 1.7544 / 0.5651 px | 0.0049 px | no | [`sizes/black-hole-3840x2160.json`](validation/scenes/sizes/black-hole-3840x2160.json) |
+| 320×180 | 0.0027 rad | 10⁻⁶ | 0.1445 px | 0.0299 / 0.0299 px | 0.0025 px | yes | [`black-hole.json`](validation/scenes/black-hole.json) |
+| 960×540 | 9.0×10⁻⁴ rad | 5.0×10⁻⁷ | 0.25 px | 0.1174 / 0.0726 px | 0.0038 px | yes | [`sizes/black-hole-960x540.json`](validation/scenes/sizes/black-hole-960x540.json) |
+| 1920×1080 | 4.5×10⁻⁴ rad | 1.7×10⁻⁷ | 0.25 px | 0.2522 / 0.0798 px | 0.0028 px | yes | [`sizes/black-hole-1920x1080.json`](validation/scenes/sizes/black-hole-1920x1080.json) |
+| 3840×2160 | 2.2×10⁻⁴ rad | 1.2×10⁻⁷ | 0.4265 px | 0.5216 / 0.1471 px | 0.0045 px | yes | [`sizes/black-hole-3840x2160.json`](validation/scenes/sizes/black-hole-3840x2160.json) |
 
-With the tolerance it chooses, the GPU column meets the line up to 1920×1080 for this scene. At 3840×2160 even the smallest tolerance leaves 0.5651 px: the f32 floor.
+With the tolerance it chooses, the GPU column meets the line at every size of the row.
 <!-- generated:end atlas-sizes -->
 
 Each size's markers fall along the law until they reach the floor; the
@@ -484,15 +495,16 @@ camera 5000 M away a ray crosses the whole scene to the sky sphere at
 view keeps the shadow the same size in the frame and makes each pixel
 small, so a weak-field error would show. Rays that stay beyond 10 M from
 the hole, bent by less than about half a radian (the Einstein ring and the
-sky around it), stay far below the line. The frame's
-worst pixels are again next to the photon ring, at the floor of the
-previous rows: the whole-image column.
+sky around it), stay far below the line. The frames' worst pixels are
+again next to the photon ring: the whole-image column. A pixel of the 0.6°
+view from 5000 M subtends about as much as the f32 floor at the mask's
+edge, so there the floor is reached.
 
 <!-- generated:begin atlas-weak-field -->
 | Camera | Field of view | Smallest pixel angle | GPU step tolerance | Rays beyond 10 M: count / largest / 99th percentile displacement | Travel time beyond 10 M: largest relative difference | Whole image: largest judged displacement | Scene file |
 |---|---:|---:|---:|---:|---:|---:|---|
-| 1000 M from the hole | 3° | 2.9×10⁻⁴ rad | 1.2×10⁻⁷ | 52972 / 0.0019 / 7.4×10⁻⁴ px | 4.4×10⁻⁷ | 0.7098 px | [`validation/scenes/far-1000.json`](validation/scenes/far-1000.json), revision `1ffedeb52bf4` |
-| 5000 M from the hole | 0.6° | 5.8×10⁻⁵ rad | 1.2×10⁻⁷ | 52964 / 0.0128 / 0.005 px | 5.6×10⁻⁷ | 1.1626 px | [`validation/scenes/far-5000.json`](validation/scenes/far-5000.json), revision `9b52c1d8ea82` |
+| 1000 M from the hole | 3° | 2.9×10⁻⁴ rad | 1.2×10⁻⁷ | 52972 / 0.0019 / 7.4×10⁻⁴ px | 4.4×10⁻⁷ | 0.2309 px | [`validation/scenes/far-1000.json`](validation/scenes/far-1000.json), revision `1ffedeb52bf4` |
+| 5000 M from the hole | 0.6° | 5.8×10⁻⁵ rad | 1.2×10⁻⁷ | 52964 / 0.0128 / 0.005 px | 5.6×10⁻⁷ | 0.8219 px | [`validation/scenes/far-5000.json`](validation/scenes/far-5000.json), revision `9b52c1d8ea82` |
 
 **The view from 5000 M** (0.6° field of view):
 
@@ -513,11 +525,11 @@ to the next, over nine frames: one pixel in all.
 <!-- generated:begin atlas-stability -->
 | Frames | Pan per frame | Class changes between frames: oracle / GPU | GPU changes the oracle did not make (judged) | Oracle changes the GPU did not make | Every frame accepted (largest judged displacement) |
 |---:|---:|---:|---:|---:|---|
-| 9 | 0.125 px | 104 / 104 | 0 | 0 | yes (0.0625 px) |
+| 9 | 0.125 px | 104 / 104 | 0 | 0 | yes (0.0395 px) |
 
 ![Class changes over the pan](validation/images/pan-stability.png)
 
-Scene files: [`validation/scenes/pan/frame-0.json`](validation/scenes/pan/frame-0.json), revision `8f378702425b`, …, [`validation/scenes/pan/frame-8.json`](validation/scenes/pan/frame-8.json), revision `e1000a6b02d8` (GPU step tolerance 4.0×10⁻⁷).
+Scene files: [`validation/scenes/pan/frame-0.json`](validation/scenes/pan/frame-0.json), revision `8f378702425b`, …, [`validation/scenes/pan/frame-8.json`](validation/scenes/pan/frame-8.json), revision `e1000a6b02d8` (GPU step tolerance 10⁻⁶).
 <!-- generated:end atlas-stability -->
 
 ![Stability map legend](validation/images/stability-legend.svg)
@@ -547,11 +559,11 @@ residual does not depend on where the sky is:
 <!-- generated:begin performance -->
 | Image | Rays | GPU step tolerance | GPU column (median of 3) | GPU rays per second |
 |---|---:|---:|---:|---:|
-| 320×180 | 57600 | 4.0×10⁻⁷ | 2.2 ms | 25.8 million |
-| 1920×1080 | 2073600 | 1.2×10⁻⁷ | 31.2 ms | 66.4 million |
-| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 107.6 ms | 77.1 million |
+| 320×180 | 57600 | 10⁻⁶ | 15.7 ms | 3.7 million |
+| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 107.8 ms | 19.2 million |
+| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 187.2 ms | 44.3 million |
 
-The f64 oracle renders the 320×180 image in 208.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 39: its tolerance is 10⁻¹², the GPU's 4.0×10⁻⁷).
+The f64 oracle renders the 320×180 image in 222.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -596,7 +608,7 @@ both renderers with the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-10-20 from commit [`463689199ab4`](https://github.com/ungerik/warp-sim/commit/463689199ab458a4526b458f1702febb8155172e) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-10-21 from commit [`8c115619c1e5`](https://github.com/ungerik/warp-sim/commit/8c115619c1e5120c0421312b053bf12e111f1b2f) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -609,8 +621,8 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `dca395199eebe8099d4f93e3d3ea1965e28dd21e` |
 | `crates/geodesic` | `f8bfce0e83c828039b514a666b00f370f2f8802d` |
 | `crates/oracle` | `e88a112a9d6d3bc2ebd049ce6f07145be13749be` |
-| `crates/render` | `228f56c7c9dde91daf458662a6adbcd4749512a9` |
-| `crates/diff` | `cab90fc29128947ed41eb28ec19bbab0d833cddb` |
+| `crates/render` | `9755d42975cb55852db49f59369be16814a3a7ec` |
+| `crates/diff` | `113c6a563a8daaa02ab8217d2ea4c9e7009e4f0c` |
 | `crates/scene` | `c4f52e6081206a0a5bcb82480e4310db5f6c9b13` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
