@@ -12,8 +12,6 @@ export interface LiveHandle {
   check(): void;
   /** The adapter's name, backend and device type. */
   readonly adapter: string;
-  /** The GPU step tolerance the pixel size called for. */
-  readonly tolerance: number;
   /** Destroys the device (the device-lost drill). */
   loseDevice(): void;
   /** Releases the device and its resources. */
@@ -23,8 +21,23 @@ export interface LiveHandle {
 export interface Engine {
   /** Whether the browser offers WebGPU at all. */
   available(): boolean;
-  /** Starts rendering `sceneJson` onto `canvas`. */
+  /** Loads the renderer ahead of `start`, while the scene file loads. */
+  prepare?(): Promise<unknown>;
+  /** Starts rendering `sceneJson` onto `canvas`; a scene it cannot render rejects with a `SceneError`. */
   start(canvas: HTMLCanvasElement, sceneJson: string): Promise<LiveHandle>;
+}
+
+/**
+ * A scene that cannot be rendered: the file is missing, is not a scene
+ * file, or the validator rejected it. `LiveView.start` throws the same name.
+ */
+export class SceneError extends Error {
+  override name = 'SceneError';
+}
+
+/** Whether `err` is a scene's fault rather than the GPU's. */
+export function isSceneError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'SceneError';
 }
 
 /** Whether `navigator.gpu` exists: WebGPU is exposed (an adapter may still be refused). */
@@ -34,18 +47,24 @@ export function webgpuExposed(): boolean {
 
 let wasm: Promise<typeof import('../wasm/warp_sim.js')> | undefined;
 
-/** The WASM module, loaded and instantiated once. */
+/** The WASM module, loaded and instantiated once; a failed load is tried again next time. */
 function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
-  wasm ??= import('../wasm/warp_sim.js').then(async (module) => {
-    await module.default();
-    return module;
-  });
+  if (!wasm) {
+    wasm = import('../wasm/warp_sim.js').then(async (module) => {
+      await module.default();
+      return module;
+    });
+    wasm.catch(() => {
+      wasm = undefined;
+    });
+  }
   return wasm;
 }
 
 /** The `web` crate's LiveView. */
 export const wasmEngine: Engine = {
   available: webgpuExposed,
+  prepare: loadWasm,
   async start(canvas, sceneJson) {
     const { LiveView } = await loadWasm();
     return LiveView.start(canvas, sceneJson);

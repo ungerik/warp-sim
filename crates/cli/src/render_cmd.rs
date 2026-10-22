@@ -735,7 +735,7 @@ fn gpu_column<G: GpuColumn>(
     if tolerance.floor_limited() {
         reporter.line(format_args!(
             "note: at this pixel size the GPU column may miss the {} px line next to the photon ring \
-             (f32 floor: up to {:.2} of the frame's smallest pixel predicted); the oracle still is the reference",
+             (the f32 floor predicts up to {:.2} px in the frame's smallest pixels); the oracle still is the reference",
             diff::acceptance::ACCEPTANCE_LINE_PX,
             tolerance.predicted_px
         ));

@@ -5,21 +5,28 @@
 //
 //   poster ──visible──► starting ──LiveView.start──► live ──done──► done
 //     ▲                   │                            │              │
-//     │   not visible,    │ start failed               │ frame failed │ check failed
-//     │   or slot taken   ▼                            ▼              ▼
+//     ├◄── stop: not visible, or another figure took the slot ◄───────┤
+//     │                   │                            │              │
+//     │                   │ start failed               │ frame failed │ check failed
+//     │                   │ or timed out               │              │
+//     │ retry             ▼                            ▼              ▼
 //     └────────────────── failed (poster, label, Retry) ◄─────────────┘
-//            retry
 //
 // A figure holds the page's live slot (one live canvas at a time) from
 // `starting` until it leaves the viewport, the slot is taken by another
-// figure, or it fails; while it holds none it has no GPU device. A done
-// figure keeps its device to keep its canvas, and checks it once a second,
-// so a device lost after the render still falls back to the poster.
+// figure, or it fails; while it holds none it has no GPU device (freeing a
+// LiveView destroys its device). A done figure keeps its device to keep its
+// canvas, and checks it once a second, so a device lost after the render
+// still falls back to the poster. A failure is the scene's (the file is
+// missing or invalid) or the GPU's (everything else).
 
-import type { Engine, LiveHandle } from './engine';
+import { type Engine, isSceneError, type LiveHandle } from './engine';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
+
+/** Whose fault a failure is: the scene file's, or the GPU's. */
+export type Failure = 'scene' | 'gpu';
 
 export interface Snapshot {
   state: FigureState;
@@ -27,10 +34,9 @@ export interface Snapshot {
   progress: number;
   /** Why the figure failed. */
   error?: string;
+  failure?: Failure;
   /** The adapter of the live render. */
   adapter?: string;
-  /** The GPU step tolerance of the live render. */
-  tolerance?: number;
 }
 
 /** Frame and timer scheduling, injectable for tests. */
@@ -39,6 +45,8 @@ export interface Scheduler {
   frame(callback: () => void): () => void;
   /** Runs `callback` every `ms` milliseconds; returns a cancel function. */
   every(ms: number, callback: () => void): () => void;
+  /** Runs `callback` once, after `ms` milliseconds; returns a cancel function. */
+  after(ms: number, callback: () => void): () => void;
 }
 
 export const browserScheduler: Scheduler = {
@@ -50,10 +58,20 @@ export const browserScheduler: Scheduler = {
     const id = setInterval(callback, ms);
     return () => clearInterval(id);
   },
+  after(ms, callback) {
+    const id = setTimeout(callback, ms);
+    return () => clearTimeout(id);
+  },
 };
 
 /** How often a finished figure checks its device. */
 export const CHECK_INTERVAL_MS = 1000;
+
+/**
+ * How long a start may take before the figure gives up: a WASM trap or an
+ * adapter request that never settles would otherwise leave it starting.
+ */
+export const START_TIMEOUT_MS = 30_000;
 
 export interface ControllerOptions {
   id: string;
@@ -71,13 +89,28 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Frees `handle`; a WASM instance that trapped cannot, and is let go. */
+function free(handle: LiveHandle | undefined): void {
+  try {
+    handle?.free();
+  } catch {
+    // The trapped instance's memory goes with the page.
+  }
+}
+
 export class FigureController {
   private snapshot: Snapshot;
   private visible = false;
   private handle: LiveHandle | undefined;
   private cancel: (() => void) | undefined;
+  private cancelTimeout: (() => void) | undefined;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
+  /**
+   * The latest engine.start, settled or not: the next start waits for it,
+   * so a stale start cannot configure the canvas after the current one.
+   */
+  private starting: Promise<unknown> = Promise.resolve();
   private readonly scheduler: Scheduler;
 
   constructor(private readonly options: ControllerOptions) {
@@ -120,10 +153,17 @@ export class FigureController {
     this.handle?.loseDevice();
   }
 
-  /** The figure is gone. */
+  /**
+   * The figure is gone. Its snapshot goes back to the poster without a
+   * change notification, so a remounted figure can go live again.
+   */
   dispose(): void {
     this.visible = false;
     this.end();
+    const { state } = this.snapshot;
+    if (state === 'starting' || state === 'live' || state === 'done') {
+      this.snapshot = { ...this.snapshot, state: 'poster', progress: 0 };
+    }
   }
 
   private async start(): Promise<void> {
@@ -133,24 +173,35 @@ export class FigureController {
       // Another figure took the slot.
       if (this.run === run) this.stop();
     });
-    this.set({ state: 'starting', progress: 0, error: undefined });
+    this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
+    this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
+      if (this.run === run) {
+        this.fail(new Error(`the GPU did not start within ${START_TIMEOUT_MS / 1000} s`));
+      }
+    });
     let handle: LiveHandle;
     try {
-      const scene = await this.options.loadScene();
+      // The renderer loads while the scene file does.
+      const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
       const canvas = this.options.canvas();
       if (!canvas) throw new Error('the figure has no canvas');
+      await this.starting;
       if (this.run !== run) return;
-      handle = await engine.start(canvas, scene);
+      const started = engine.start(canvas, scene);
+      this.starting = started.catch(() => undefined);
+      handle = await started;
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
     }
     if (this.run !== run) {
-      handle.free();
+      free(handle);
       return;
     }
+    this.cancelTimeout?.();
+    this.cancelTimeout = undefined;
     this.handle = handle;
-    this.set({ state: 'live', adapter: handle.adapter, tolerance: handle.tolerance });
+    this.set({ state: 'live', adapter: handle.adapter });
     this.loop(run);
   }
 
@@ -178,14 +229,17 @@ export class FigureController {
     });
   }
 
-  /** Releases the device and the slot. */
+  /** Releases the device and the slot, even when freeing the device throws. */
   private end(): void {
     this.run += 1;
     this.cancel?.();
     this.cancel = undefined;
-    this.handle?.free();
+    this.cancelTimeout?.();
+    this.cancelTimeout = undefined;
+    const handle = this.handle;
     this.handle = undefined;
     this.options.slot.release(this.options.id);
+    free(handle);
   }
 
   /** Back to the poster, ready to go live again. */
@@ -196,6 +250,7 @@ export class FigureController {
 
   private fail(err: unknown): void {
     this.end();
-    this.set({ state: 'failed', progress: 0, error: message(err) });
+    const failure: Failure = isSceneError(err) ? 'scene' : 'gpu';
+    this.set({ state: 'failed', progress: 0, error: message(err), failure });
   }
 }

@@ -629,6 +629,8 @@
             "displacement_max_px": 0.029910511378592183,
             "displacement_p99_px": 0.002487568894045311,
             "angle_max_rad": 0.00018633578918685108,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 246.07340277777777
           },
@@ -637,6 +639,8 @@
             "displacement_max_px": 0.015662710879260747,
             "displacement_p99_px": 0.001222244378496396,
             "angle_max_rad": 0.0000975751820338786,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 272.41425347222224
           },
@@ -645,6 +649,8 @@
             "displacement_max_px": 0.011332253487668503,
             "displacement_p99_px": 0.0007895471456318427,
             "angle_max_rad": 0.00007059740203577704,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 294.0407465277778
           },
@@ -653,6 +659,8 @@
             "displacement_max_px": 0.00899361634990651,
             "displacement_p99_px": 0.0005102166859956002,
             "angle_max_rad": 0.0000560282162679117,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 312.65057291666665
           },
@@ -661,6 +669,8 @@
             "displacement_max_px": 0.008519680364560765,
             "displacement_p99_px": 0.00041560529362249507,
             "angle_max_rad": 0.00005307570118932785,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 326.6052951388889
           },
@@ -669,6 +679,8 @@
             "displacement_max_px": 0.006632489964436978,
             "displacement_p99_px": 0.00036432108172843356,
             "angle_max_rad": 0.000041318927521974176,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 338.3276388888889
           }
@@ -694,6 +706,8 @@
             "displacement_max_px": 0.11739582070911916,
             "displacement_p99_px": 0.007563460821731114,
             "angle_max_rad": 0.00024383303185739278,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 246.0345351080247
           },
@@ -702,6 +716,8 @@
             "displacement_max_px": 0.07259461425513739,
             "displacement_p99_px": 0.003827409006496316,
             "angle_max_rad": 0.00015077885696678425,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 272.04962191358027
           },
@@ -710,6 +726,8 @@
             "displacement_max_px": 0.07365302084993335,
             "displacement_p99_px": 0.003769417676489117,
             "angle_max_rad": 0.00015297037128023623,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 272.38439043209877
           },
@@ -718,6 +736,8 @@
             "displacement_max_px": 0.05092849701775258,
             "displacement_p99_px": 0.0023060998047721997,
             "angle_max_rad": 0.0001057793178732314,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 294.0159375
           },
@@ -726,6 +746,8 @@
             "displacement_max_px": 0.040399964886150976,
             "displacement_p99_px": 0.0015896926231933988,
             "angle_max_rad": 0.00008391138513806734,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 312.60798032407405
           },
@@ -734,6 +756,8 @@
             "displacement_max_px": 0.033970431665567485,
             "displacement_p99_px": 0.0012550956354930763,
             "angle_max_rad": 0.00007054335435289249,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 326.57135416666665
           },
@@ -742,6 +766,8 @@
             "displacement_max_px": 0.03040117794465909,
             "displacement_p99_px": 0.0011159472889964086,
             "angle_max_rad": 0.00006314037664560012,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 338.2839178240741
           }
@@ -767,6 +793,8 @@
             "displacement_max_px": 0.25220753745675345,
             "displacement_p99_px": 0.01517696311768984,
             "angle_max_rad": 0.0002619176914230176,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 246.0257455632716
           },
@@ -775,6 +803,8 @@
             "displacement_max_px": 0.1414362594209899,
             "displacement_p99_px": 0.007598266741335453,
             "angle_max_rad": 0.00014687708095204488,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 272.37194878472224
           },
@@ -783,6 +813,8 @@
             "displacement_max_px": 0.10818197696105764,
             "displacement_p99_px": 0.0047035976040733065,
             "angle_max_rad": 0.000112347053323404,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 293.99703703703705
           },
@@ -791,6 +823,8 @@
             "displacement_max_px": 0.08185000714583328,
             "displacement_p99_px": 0.003169631995880066,
             "angle_max_rad": 0.00008500109681262243,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 312.5979697145062
           },
@@ -799,6 +833,8 @@
             "displacement_max_px": 0.07980641745754684,
             "displacement_p99_px": 0.0027683361928507702,
             "angle_max_rad": 0.00008287883230713722,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 320.8059481095679
           },
@@ -807,6 +843,8 @@
             "displacement_max_px": 0.07551280936509355,
             "displacement_p99_px": 0.0025638608903015866,
             "angle_max_rad": 0.00007841870842954457,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 326.5595206404321
           },
@@ -815,6 +853,8 @@
             "displacement_max_px": 0.07656660035765954,
             "displacement_p99_px": 0.002274063582167014,
             "angle_max_rad": 0.00007951110941286002,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 338.2711154513889
           }
@@ -840,6 +880,8 @@
             "displacement_max_px": 0.5215858259278681,
             "displacement_p99_px": 0.030325114602105643,
             "angle_max_rad": 0.0002708343236620114,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": false,
             "gpu_mean_rhs": 246.0277296730324
           },
@@ -848,6 +890,8 @@
             "displacement_max_px": 0.29450713436033654,
             "displacement_p99_px": 0.01518719148363732,
             "angle_max_rad": 0.0001529242622851629,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 272.3726648099923
           },
@@ -856,6 +900,8 @@
             "displacement_max_px": 0.2254825911484839,
             "displacement_p99_px": 0.009318701807501033,
             "angle_max_rad": 0.00011708202241365073,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 293.99812849633486
           },
@@ -864,6 +910,8 @@
             "displacement_max_px": 0.17524688137800673,
             "displacement_p99_px": 0.006332237618336246,
             "angle_max_rad": 0.00009099466363957922,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 312.60114486882713
           },
@@ -872,6 +920,8 @@
             "displacement_max_px": 0.15125070786211436,
             "displacement_p99_px": 0.005108143463832867,
             "angle_max_rad": 0.00007853300077477029,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 326.5630554349923
           },
@@ -880,6 +930,8 @@
             "displacement_max_px": 0.14712583254521105,
             "displacement_p99_px": 0.004542291450811709,
             "angle_max_rad": 0.00007639376855766316,
+            "judged_flips": 0,
+            "failed": 0,
             "accepted": true,
             "gpu_mean_rhs": 338.2689907648534
           }

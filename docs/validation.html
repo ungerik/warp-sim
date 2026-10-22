@@ -292,7 +292,7 @@ part of the oracle, so a failure points at its cause.</p>
 <tr><td>Critical impact parameter b_c = 3√3 M</td><td>capture/escape boundary by bisection: 5.1961524227 M vs 5.1961524227 M</td><td>3.1×10⁻¹³</td><td>10⁻³ (guard 10⁻⁸)</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/referees.rs"><code>referees.rs</code></a></td></tr>
 <tr><td>Synge's shadow edge</td><td>shadow radius seen by a static camera at r = 10, 30, 100 M: 27.6946° at 10 M, 9.6327° at 30 M, 2.9486° at 100 M</td><td>2.1×10⁻¹²</td><td>10⁻⁸</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/referees.rs"><code>referees.rs</code></a></td></tr>
 <tr><td>Gyoto probe rays</td><td>46 escaped rays (swept azimuth, travel time, periapsis, exit momentum) and 12 captured rays (class)</td><td>5.6×10⁻⁹ (worst over the five observables)</td><td>10⁻⁶ (guard 10⁻⁸)</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/external_fixtures.rs"><code>external_fixtures.rs</code></a></td></tr>
-<tr><td>Bruneton's deflection table</td><td>Δ(e, u) at 432 table nodes</td><td>6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values</td><td>10⁻⁶; 3×10⁻⁵ rad</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/external_fixtures.rs"><code>external_fixtures.rs</code></a></td></tr>
+<tr><td>Bruneton's deflection table</td><td>Δ(e, u) at 432 table nodes</td><td>6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values</td><td>10⁻⁶; 3.0×10⁻⁵ rad</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/external_fixtures.rs"><code>external_fixtures.rs</code></a></td></tr>
 <tr><td>Dop853 (Hairer's 8th-order integrator)</td><td>the same geodesic equation integrated independently through periapsis and through the horizon</td><td>gate only, not re-measured here</td><td>10⁻¹⁰</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/geodesic/tests/dop853_referee.rs"><code>dop853_referee.rs</code></a></td></tr>
 <tr><td>SymPy and the Catalogue of Spacetimes</td><td>metric, inverse, all 40 Christoffel symbols and the acceleration at sample points</td><td>gate only, not re-measured here</td><td>10⁻¹⁰</td><td><a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/tests/sympy_referee.rs"><code>sympy_referee.rs</code></a>, <a href="https://github.com/ungerik/warp-sim/blob/main/referee/README.md"><code>referee/</code></a></td></tr>
 </tbody></table>
@@ -395,7 +395,10 @@ integrator makes along it is multiplied by about 1/d² by the time the ray
 leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
-θ ∝ 1/(b − b_c), with its two constants fitted on these measurements.</p>
+θ ∝ 1/(b − b_c), with its two constants fitted once, on the atlas's first
+run (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/tolerance.rs"><code>tolerance.rs</code></a>), and checked
+against every regeneration since: a measurement above its line fails the
+page's claims.</p>
 <p><img src="validation/images/atlas-photon-ring.svg" alt="Angular error against closest approach" /></p>
 <p>The error grows by four decades between r_min = 4 M and the rays nearest
 the photon sphere and follows the law throughout, inside the mask too; far
@@ -534,6 +537,14 @@ tolerance the image's pixel size calls for
 traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.</p>
+<!-- generated:begin laptop-estimate -->
+<p><strong>On an average laptop.</strong> These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 (<a href="https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html">Notebookcheck</a>), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 (<a href="https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu">NanoReview</a>): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 85 to 160 ms there (6 to 12 frames per second), and a 960×540 frame, a quarter of the rays, roughly 21 to 40 ms (25 to 47 frames per second): the live canvas updates in real time (24 frames per second or more) on such hardware at about half of full-HD resolution.</p>
+<!-- generated:end laptop-estimate -->
+<p>This is an estimate, not a measurement: the benchmark is not
+this shader, and the scaling assumes the integrator is bound by arithmetic
+the way the benchmark is. In the browser (Chrome, same machine) a full-HD
+frame is traced in about 60 ms, four animation frames, while the page keeps
+painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests).</p>
 <h2 id="regenerating-this-page">Regenerating this page</h2>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture

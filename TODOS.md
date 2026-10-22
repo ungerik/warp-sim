@@ -166,9 +166,9 @@
 
 ### Qualify batch size and dispatch budget in Safari and Firefox
 
-**What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and on a 2024 laptop GPU, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting.
+**What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting.
 
-**Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in 52 ms over 2 animation frames and a 4K frame in 158 ms over 11, the longest frame 16.8 ms, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today.
+**Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in about 60 ms (4 animation frames) and a 4K frame in about 175 ms (11), the longest frame 16.8 ms from the frame before the figure goes live to the frame after it is done, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today. Average laptop GPUs are estimated, not measured, at three to five times slower (docs/validation.md, Speed: real time at about 960×540), which the plan accepts (2026-10-21).
 
 **Context:** `crates/render/src/dispatch.rs` `SessionOptions`, `DEFAULT_RHS_BUDGET`, `DEFAULT_MAX_BATCH`; `crates/web/src/live.rs` `STEPS_PER_FRAME`; the site's Playwright config (`channel: 'chrome'`).
 
@@ -230,16 +230,16 @@
 
 ### A GPU tolerance that follows the pixel size
 
-**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::tolerance` chooses the step tolerance from the frame's smallest pixel angle with the law the error atlas measures, θ ≈ (A · tol + B) · M / (b − b_c), at the mask's edge; `warp-sim render` and the evidence page use it, and the CLI notes when the f32 floor may reach the line. The floor is the TODO "Lower the f32 floor next to the photon ring".
+**Completed:** branch `ungerik/error-atlas-live-canvas` (2026-10-20). `diff::tolerance` chooses the step tolerance from the frame's smallest pixel angle with the law the error atlas measures, θ ≈ (A · tol + B) · M / (b − b_c), at the mask's edge; `warp-sim render` and the evidence page use it, and the CLI notes when the f32 floor may reach the line. The floor is the TODO "Lower the f32 floor next to the photon ring".
 
 ### Check the evidence page's numbers against data.json in CI
 
-**Completed:** branch `ungerik/error-atlas` (2026-10-20). The page's data is one `diff::evidence::Evidence`; `validation_files.rs` rebuilds every generated block and chart from the committed `data.json`, compares them byte for byte, and checks the page's claims on the committed numbers.
+**Completed:** branch `ungerik/error-atlas-live-canvas` (2026-10-20). The page's data is one `diff::evidence::Evidence`; `validation_files.rs` rebuilds every generated block and chart from the committed `data.json`, compares them byte for byte, and checks the page's claims on the committed numbers.
 
 ### Share the scene-to-render mapping between the CLI and the evidence page
 
-**Completed:** branch `ungerik/error-atlas` (2026-10-20). `diff::columns` maps a scene onto the oracle job and the GPU job for both, inside the D18 fingerprint.
+**Completed:** branch `ungerik/error-atlas-live-canvas` (2026-10-20). `diff::columns` maps a scene onto the oracle job and the GPU job for both, inside the D18 fingerprint.
 
 ### Qualify batch size and dispatch budget on the target browser (Chrome)
 
-**Completed:** branch `ungerik/web-component` (2026-10-21). The site's local WebGPU test measures the page's longest frame while a full-HD and a 4K frame render in Chrome (16.8 ms at most on an M5 Pro); Safari and Firefox remain, as "Qualify batch size and dispatch budget in Safari and Firefox".
+**Completed:** branch `ungerik/error-atlas-live-canvas` (2026-10-21). The site's local WebGPU test measures the page's longest frame while a full-HD and a 4K frame render in Chrome (16.8 ms at most on an M5 Pro); Safari and Firefox remain, as "Qualify batch size and dispatch budget in Safari and Firefox".

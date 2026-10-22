@@ -302,7 +302,7 @@ part of the oracle, so a failure points at its cause.
 | Critical impact parameter b_c = 3√3 M | capture/escape boundary by bisection: 5.1961524227 M vs 5.1961524227 M | 3.1×10⁻¹³ | 10⁻³ (guard 10⁻⁸) | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Synge's shadow edge | shadow radius seen by a static camera at r = 10, 30, 100 M: 27.6946° at 10 M, 9.6327° at 30 M, 2.9486° at 100 M | 2.1×10⁻¹² | 10⁻⁸ | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Gyoto probe rays | 46 escaped rays (swept azimuth, travel time, periapsis, exit momentum) and 12 captured rays (class) | 5.6×10⁻⁹ (worst over the five observables) | 10⁻⁶ (guard 10⁻⁸) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
-| Bruneton's deflection table | Δ(e, u) at 432 table nodes | 6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values | 10⁻⁶; 3×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
+| Bruneton's deflection table | Δ(e, u) at 432 table nodes | 6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values | 10⁻⁶; 3.0×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
 | Dop853 (Hairer's 8th-order integrator) | the same geodesic equation integrated independently through periapsis and through the horizon | gate only, not re-measured here | 10⁻¹⁰ | [`dop853_referee.rs`](../crates/geodesic/tests/dop853_referee.rs) |
 | SymPy and the Catalogue of Spacetimes | metric, inverse, all 40 Christoffel symbols and the acceleration at sample points | gate only, not re-measured here | 10⁻¹⁰ | [`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs), [`referee/`](../referee/README.md) |
 <!-- generated:end referees -->
@@ -399,7 +399,10 @@ integrator makes along it is multiplied by about 1/d² by the time the ray
 leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
-θ ∝ 1/(b − b_c), with its two constants fitted on these measurements.
+θ ∝ 1/(b − b_c), with its two constants fitted once, on the atlas's first
+run ([`tolerance.rs`](../crates/diff/src/tolerance.rs)), and checked
+against every regeneration since: a measurement above its line fails the
+page's claims.
 
 ![Angular error against closest approach](validation/images/atlas-photon-ring.svg)
 
@@ -573,6 +576,16 @@ tolerance the image's pixel size calls for
 traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.
+
+<!-- generated:begin laptop-estimate -->
+**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 85 to 160 ms there (6 to 12 frames per second), and a 960×540 frame, a quarter of the rays, roughly 21 to 40 ms (25 to 47 frames per second): the live canvas updates in real time (24 frames per second or more) on such hardware at about half of full-HD resolution.
+<!-- generated:end laptop-estimate -->
+
+This is an estimate, not a measurement: the benchmark is not
+this shader, and the scaling assumes the integrator is bound by arithmetic
+the way the benchmark is. In the browser (Chrome, same machine) a full-HD
+frame is traced in about 60 ms, four animation frames, while the page keeps
+painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests).
 
 
 ## Regenerating this page

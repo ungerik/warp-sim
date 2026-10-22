@@ -630,7 +630,38 @@ mod tests {
         )
     }
 
-    // Value: protects=D17's split: only displacements outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; fails_when=accepted() counts critical displacements or edge flips, the mask ignores the mass, or `<` becomes `<=`; why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only); seam=none; no_claim=real renders
+    // Value: protects=T5's own check of the measure: identical columns read zero and are accepted, and every pixel's exit direction turned by exactly its own smallest angle reads one pixel everywhere in the frame (centre and corners alike) and misses the line; fails_when=the displacement is divided by another unit than each pixel's smallest angle, or identical directions do not read exactly zero; why_new=the plan's T5 Verify line ("identical → zero; 1 px shift → 1 px") had no direct test, only 0.25 and 0.4 px cases; seam=none; no_claim=real renders
+    #[test]
+    fn identical_columns_read_zero_and_a_one_pixel_turn_reads_one_pixel() {
+        let g = Geometry {
+            width: 16,
+            height: 9,
+            vertical_fov_deg: 60.0,
+            mass: 1.0,
+        };
+        let sky = record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0);
+        let oracle = vec![sky.clone(); 16 * 9];
+        let (same, _) = compare_records(&g, &oracle, &oracle);
+        assert_eq!(same.judged.displacement_max_px, 0.0);
+        assert_eq!(same.judged.angle_max_rad, 0.0);
+        assert!(same.accepted());
+
+        let gpu: Vec<PixelRecord> = (0..oracle.len())
+            .map(|i| turned(&oracle[i], &g, i, 1.0))
+            .collect();
+        let (shifted, outcomes) = compare_records(&g, &oracle, &gpu);
+        for (i, o) in outcomes.iter().enumerate() {
+            assert!(
+                matches!(o.kind, Outcome::Sky(px) if (px - 1.0).abs() < 1e-9),
+                "pixel {i}: {o:?}"
+            );
+        }
+        assert!((shifted.judged.displacement_max_px - 1.0).abs() < 1e-9);
+        assert!((shifted.judged.displacement_median_px - 1.0).abs() < 1e-9);
+        assert!(!shifted.accepted(), "a whole pixel misses the 0.5 px line");
+    }
+
+    // Value: protects=D17's split: only displacements outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; each region's largest angular error is the angle in radians of its own sky pixels, the number the error atlas's law is fitted to and judged by; fails_when=accepted() counts critical displacements or edge flips, the mask ignores the mass, `<` becomes `<=`, or angle_max_rad stays 0, records pixels instead of radians, or takes the critical region's angles into the judged one (the law check would then pass vacuously or falsely); why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only), and nothing read angle_max_rad from compare() except the GPU-gated page test; seam=none; no_claim=real renders
     #[test]
     fn critical_pixels_are_measured_not_judged() {
         let g = Geometry {
@@ -667,6 +698,19 @@ mod tests {
         );
         assert!((c.judged.displacement_max_px - 0.4).abs() < 1e-9);
         assert!((c.critical.displacement_max_px - 5.0).abs() < 1e-9);
+        // The same errors as angles, before the division by each pixel's
+        // angle: 0.4 of pixel 0's outside the mask, 5 of pixel 1's inside.
+        let angle = |px: u32, of: f64| of * g.pixel_angle(px, 0);
+        assert!(
+            (c.judged.angle_max_rad - angle(0, 0.4)).abs() < 1e-12,
+            "{:?}",
+            c.judged
+        );
+        assert!(
+            (c.critical.angle_max_rad - angle(1, 5.0)).abs() < 1e-12,
+            "{:?}",
+            c.critical
+        );
         assert_eq!(c.critical_fraction(), 0.5);
         assert!(
             c.accepted(),
@@ -963,6 +1007,8 @@ mod tests {
             );
             assert_eq!(c.judged.displacement_max_px, f64::INFINITY);
             assert_eq!(c.judged.travel_time_max_rel, f64::INFINITY);
+            // The error atlas's law reads the angle: NaN must not slip past it.
+            assert_eq!(c.judged.angle_max_rad, f64::INFINITY);
             assert_eq!(outcomes[1].kind, Outcome::Sky(f64::INFINITY));
         }
     }
@@ -1027,6 +1073,26 @@ mod tests {
         assert!(s.accepted());
         // One frame has no pairs.
         assert_eq!(stability(&frames[..1]).0.oracle_changes, 0);
+        // Both columns change, to different classes: the GPU's change is
+        // matched (D17 asks only that the oracle changes too); which class
+        // each ends in is the frame comparison's class judgement.
+        let max_steps = TerminationClass::MaxSteps;
+        let (o3, g3) = ([r(sky)], [r(sky)]);
+        let (o4, g4) = ([r(cap)], [r(max_steps)]);
+        let (s, _) = stability(&[
+            Frame {
+                oracle: &o3,
+                gpu: &g3,
+            },
+            Frame {
+                oracle: &o4,
+                gpu: &g4,
+            },
+        ]);
+        assert_eq!(
+            (s.oracle_changes, s.gpu_changes, s.unmatched, s.missed),
+            (1, 1, 0, 0)
+        );
     }
 
     // Value: protects=the relative-difference heatmaps read only pixels both columns end on the sky, with the same relative() as the statistics (a NaN GPU value counts as infinite); fails_when=a class flip or a captured pixel gets a value, or the difference is taken against the GPU; why_new=new heatmap input; seam=none; no_claim=colours (heatmap tests)

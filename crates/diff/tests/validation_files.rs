@@ -170,46 +170,171 @@ fn committed_data_meets_its_claims() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-// Value: protects=each claim failed_claims checks fails when its measurement breaks: the gallery's acceptance, a referee gate, the gallery's tolerance, the error atlas's law, the tolerance promise, the weak-field line, frame stability and the sky-radius gate; fails_when=one of the checks is dropped or inverted (committed_data_meets_its_claims alone passes then); why_new=the claims are new and are otherwise checked only on passing data; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
+// Value: protects=each claim failed_claims checks fails, with its own message, when its measurement breaks: the gallery's acceptance, every referee and metric-probe gate, the tolerance the pixel size calls for (gallery and atlas scenes), the error atlas's law (gallery, size row, zoom, weak-field and pan scenes), the tolerance promise (size row and atlas scenes), class flips and failed rays in every atlas measurement (floor-limited ones included), the weak-field line and its ray count, frame stability with every frame accepted and at least two frames, and the sky-radius gate on both residuals at D16's three radii; fails_when=one of the checks is dropped, inverted or stops naming what failed (committed_data_meets_its_claims alone passes then, and a break that also trips a neighbouring check would hide it); why_new=the claims are new and are otherwise checked only on passing data, and the first version of this table broke 9 of them and asserted only that something failed; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
 #[test]
 fn failed_claims_catch_each_broken_measurement() {
     let good = evidence();
     assert!(good.failed_claims().is_empty());
+    fn chosen_point(row: &mut diff::atlas::SizeRow) -> &mut diff::atlas::SweepPoint {
+        let chosen = row.choice.tolerance;
+        row.sweep
+            .iter_mut()
+            .find(|p| p.tolerance == chosen)
+            .expect("the chosen tolerance is swept")
+    }
     type Break = fn(&mut Evidence);
-    let breaks: [(&str, Break); 9] = [
-        ("gallery displacement", |e| {
-            e.scenes[1].comparison.judged.displacement_max_px = 0.6
+    // (what breaks, a fragment of the failure that names it, the break)
+    let breaks: [(&str, &str, Break); 32] = [
+        (
+            "gallery displacement",
+            "black-hole: the GPU column misses the acceptance line",
+            |e| e.scenes[1].comparison.judged.displacement_max_px = 0.6,
+        ),
+        ("Darwin gate", "Darwin: ", |e| {
+            e.referees.darwin[0].rel = 1e-5
         }),
-        ("Darwin gate", |e| e.referees.darwin[0].rel = 1e-5),
-        ("gallery tolerance", |e| e.scenes[1].gpu_tolerance /= 2.0),
-        ("law in the gallery", |e| {
-            e.scenes[1].comparison.judged.angle_max_rad = 1.0
+        ("b_c gate", "b_c: ", |e| {
+            e.referees.critical_impact_parameter.rel = 1e-3
         }),
-        ("law in the size row", |e| {
-            e.atlas.sizes[0].sweep[0].angle_max_rad = 1.0
+        ("Synge gate", "Synge: ", |e| {
+            e.referees.synge[0].measured_rad *= 1.0 + 1e-7
         }),
-        ("tolerance promise", |e| {
-            let row = &mut e.atlas.sizes[0];
-            let chosen = row.choice.tolerance;
-            let point = row
-                .sweep
-                .iter_mut()
-                .find(|p| p.tolerance == chosen)
-                .unwrap();
-            point.accepted = false;
+        ("Gyoto gate", "Gyoto: ", |e| {
+            e.referees.gyoto.worst_rel.exit_kphi = 1e-6
         }),
-        ("weak field", |e| {
+        ("Bruneton reference gate", "Bruneton reference: ", |e| {
+            e.referees.bruneton.worst_rel_reference = 1e-6
+        }),
+        ("Bruneton stored gate", "Bruneton stored: ", |e| {
+            e.referees.bruneton.worst_abs_stored_rad = 3e-5
+        }),
+        ("metric probe g", "metric probe g: ", |e| {
+            e.metric_probe.g = 1e-5
+        }),
+        ("metric probe g_inv", "metric probe g_inv: ", |e| {
+            e.metric_probe.g_inv = 1e-5
+        }),
+        ("metric probe accel", "metric probe accel: ", |e| {
+            e.metric_probe.accel = 1e-5
+        }),
+        (
+            "gallery tolerance",
+            "black-hole: rendered at tolerance",
+            |e| e.scenes[1].gpu_tolerance /= 2.0,
+        ),
+        (
+            "law in the gallery",
+            "black-hole: judged angular error",
+            |e| e.scenes[1].comparison.judged.angle_max_rad = 1.0,
+        ),
+        (
+            "law in the size row",
+            "black-hole at 1e-6: judged angular error",
+            |e| e.atlas.sizes[0].sweep[0].angle_max_rad = 1.0,
+        ),
+        (
+            "law in the zoomed view",
+            "photon-ring-zoom: judged angular error",
+            |e| e.atlas.photon_ring.zoom.comparison.judged.angle_max_rad = 1.0,
+        ),
+        (
+            "law in a weak-field scene",
+            "far-5000: judged angular error",
+            |e| e.atlas.weak_field[1].scene.comparison.judged.angle_max_rad = 1.0,
+        ),
+        (
+            "law in a pan frame",
+            "pan/frame-3: judged angular error",
+            |e| e.atlas.stability.frames[3].comparison.judged.angle_max_rad = 1.0,
+        ),
+        ("tolerance promise", "black-hole: predicted", |e| {
+            chosen_point(&mut e.atlas.sizes[0]).accepted = false
+        }),
+        (
+            "tolerance of an atlas scene",
+            "far-1000: rendered at tolerance",
+            |e| e.atlas.weak_field[0].scene.gpu_tolerance *= 2.0,
+        ),
+        (
+            "tolerance promise in an atlas scene",
+            "pan/frame-0: predicted",
+            |e| {
+                e.atlas.stability.frames[0]
+                    .comparison
+                    .judged
+                    .displacement_max_px = 0.6
+            },
+        ),
+        (
+            "every pan frame accepted",
+            "pan/frame-0: frame not accepted",
+            |e| {
+                e.atlas.stability.frames[0]
+                    .comparison
+                    .judged
+                    .displacement_max_px = 0.6
+            },
+        ),
+        ("weak field", "far-1000: weak-field rays reach", |e| {
             e.atlas.weak_field[0].weak.displacement_max_px = 0.6
         }),
-        ("frame stability", |e| {
+        ("weak field without rays", "(0 rays)", |e| {
+            e.atlas.weak_field[0].weak.rays = 0
+        }),
+        ("frame stability", "frame stability: Stability", |e| {
             e.atlas.stability.stability.unmatched = 1
         }),
-        ("sky radius", |e| e.atlas.sky_radius[0].position_rel = 1e-6),
+        (
+            "frames compared and recorded differ",
+            "frame stability: 8 frames compared, 9 recorded",
+            |e| e.atlas.stability.stability.frames = 8,
+        ),
+        (
+            "a single frame",
+            "frame stability: 1 frames compared, 1 recorded",
+            |e| {
+                e.atlas.stability.frames.truncate(1);
+                e.atlas.stability.stability.frames = 1;
+            },
+        ),
+        ("sky radius position", "sky radius 1000: ", |e| {
+            e.atlas.sky_radius[0].position_rel = 1e-6
+        }),
+        ("sky radius direction", "sky radius 10000: ", |e| {
+            e.atlas.sky_radius[1].direction_rel = 1e-6
+        }),
+        ("sky radii", "sky radii [1000.0, 10000.0] measured", |e| {
+            e.atlas.sky_radius.pop();
+        }),
+        (
+            "a sky radius measured twice",
+            "sky radii [10000.0, 10000.0, 100000.0]",
+            |e| e.atlas.sky_radius[0].r_sky = 1e4,
+        ),
+        (
+            "a judged flip in a floor-limited scene",
+            "far-5000: 1 judged class flips",
+            |e| e.atlas.weak_field[1].scene.comparison.flips.judged = 1,
+        ),
+        (
+            "a failed ray in a floor-limited scene",
+            "far-5000: 0 judged class flips, 1 rays failed",
+            |e| e.atlas.weak_field[1].scene.comparison.failed = 1,
+        ),
+        (
+            "a judged flip in a size row",
+            "black-hole: 1 judged class flips",
+            |e| chosen_point(&mut e.atlas.sizes[0]).judged_flips = 1,
+        ),
     ];
-    for (what, broken) in breaks {
+    for (what, names, broken) in breaks {
         let mut e = good.clone();
         broken(&mut e);
-        assert!(!e.failed_claims().is_empty(), "{what}: not caught");
+        let failed = e.failed_claims();
+        assert!(
+            failed.iter().any(|f| f.contains(names)),
+            "{what}: no failure contains {names:?}: {failed:#?}"
+        );
     }
 }
 
@@ -243,8 +368,7 @@ fn committed_evidence_matches_the_code() {
     }
     let now = diff::stamp::fingerprint(&root).expect("fingerprint");
     let recorded = evidence().provenance.fingerprint;
-    let regenerate =
-        "WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page";
+    let regenerate = diff::evidence::REGENERATE;
     assert!(
         !recorded.dirty,
         "{DATA} was generated from uncommitted changes: commit the code, then run {regenerate}"

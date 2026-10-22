@@ -293,9 +293,8 @@ impl Renderer {
     }
 
     /// Configures `surface` (from the instance this renderer was created
-    /// on) for `width`×`height` frames from a [`crate::Presenter`]: the
-    /// first non-sRGB format it offers, premultiplied alpha where it
-    /// supports it, so pixels not traced yet let the page show through.
+    /// on) for `width`×`height` frames from a [`crate::Presenter`], in the
+    /// format and alpha mode [`surface_choice`] picks from its capabilities.
     /// Returns the format the presenter must draw.
     pub fn configure_surface(
         &self,
@@ -304,28 +303,8 @@ impl Renderer {
         height: u32,
     ) -> Result<wgpu::TextureFormat, RenderError> {
         let caps = surface.get_capabilities(&self.handle);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .ok_or_else(|| {
-                RenderError::Device(format!(
-                    "the surface offers only sRGB formats: {:?}",
-                    caps.formats
-                ))
-            })?;
-        let alpha_mode = if caps
-            .alpha_modes
-            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
-        {
-            wgpu::CompositeAlphaMode::PreMultiplied
-        } else {
-            caps.alpha_modes
-                .first()
-                .copied()
-                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
-        };
+        let browser = self.handle.get_info().backend == wgpu::Backend::BrowserWebGpu;
+        let (format, alpha_mode) = surface_choice(&caps.formats, &caps.alpha_modes, browser)?;
         self.scoped(|| {
             surface.configure(
                 &self.device,
@@ -494,9 +473,100 @@ impl Renderer {
     }
 }
 
+/// The format and alpha mode a surface is configured with, from the formats
+/// and alpha modes it offers: the first non-sRGB format (the image holds
+/// sRGB values already), and premultiplied alpha, so pixels not traced yet
+/// let the page (the oracle's still under the live canvas) show through.
+/// A browser canvas always supports premultiplied alpha (WebGPU's
+/// `GPUCanvasAlphaMode`), although wgpu's WebGPU backend lists only
+/// `Opaque`; elsewhere the first mode offered stands in when it is missing.
+pub fn surface_choice(
+    formats: &[wgpu::TextureFormat],
+    alpha_modes: &[wgpu::CompositeAlphaMode],
+    browser: bool,
+) -> Result<(wgpu::TextureFormat, wgpu::CompositeAlphaMode), RenderError> {
+    let format = formats
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb())
+        .ok_or_else(|| {
+            RenderError::Device(format!("the surface offers only sRGB formats: {formats:?}"))
+        })?;
+    let premultiplied = wgpu::CompositeAlphaMode::PreMultiplied;
+    let alpha_mode = if browser || alpha_modes.contains(&premultiplied) {
+        premultiplied
+    } else {
+        alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+    };
+    Ok((format, alpha_mode))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration
+    #[test]
+    fn surfaces_take_a_non_srgb_format_and_premultiplied_alpha() {
+        use wgpu::{CompositeAlphaMode as A, TextureFormat as F};
+        let srgb_first = [F::Bgra8UnormSrgb, F::Bgra8Unorm];
+        // wgpu's WebGPU backend: only Opaque listed, premultiplied chosen.
+        assert_eq!(
+            surface_choice(&srgb_first, &[A::Opaque], true).unwrap(),
+            (F::Bgra8Unorm, A::PreMultiplied)
+        );
+        assert_eq!(
+            surface_choice(&srgb_first, &[A::Opaque, A::PreMultiplied], false).unwrap(),
+            (F::Bgra8Unorm, A::PreMultiplied)
+        );
+        // A native surface without premultiplied alpha keeps its first mode.
+        assert_eq!(
+            surface_choice(&[F::Rgba8Unorm], &[A::PostMultiplied, A::Opaque], false).unwrap(),
+            (F::Rgba8Unorm, A::PostMultiplied)
+        );
+        assert_eq!(
+            surface_choice(&[F::Rgba8Unorm], &[], false).unwrap().1,
+            A::Auto
+        );
+        assert!(matches!(
+            surface_choice(&[F::Bgra8UnormSrgb], &[A::Opaque], true),
+            Err(RenderError::Device(_))
+        ));
+    }
+
+    // Value: protects=the renderer's clones (a Session and a Presenter hold one each) share the device's lost and stray slots: a stray error is reported once, to the first clone that checks, and a lost device fails every clone, every time; fails_when=a clone copies the slots instead of sharing them, so a Session made before the loss keeps stepping, or a stray error is reported once per clone; why_new=state-machines review (the check-via-clone cells were untested); seam=Renderer::check; no_claim=wasm32's uncaptured-error delivery
+    #[test]
+    fn clones_share_the_lost_and_stray_errors() {
+        if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        let r = Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
+        let clone = r.clone();
+        invalid_buffer(&r);
+        assert!(matches!(clone.check(), Err(RenderError::Device(_))));
+        r.check()
+            .expect("the stray error was reported to the clone");
+        // Scoped work on a native device keeps its own result.
+        invalid_buffer(&r);
+        assert_eq!(r.scoped(|| Ok(1)), Ok(1));
+        assert!(
+            r.check().is_err(),
+            "the stray error waits for the next check"
+        );
+
+        r.destroy_device();
+        let _ = r.device.poll(wgpu::PollType::wait_indefinitely());
+        for renderer in [&r, &clone, &r] {
+            assert!(
+                matches!(renderer.check(), Err(RenderError::Device(m)) if m.contains("device lost")),
+                "{:?}",
+                renderer.check()
+            );
+        }
+    }
 
     /// A buffer wgpu rejects: MAP_READ only combines with COPY_DST.
     fn invalid_buffer(r: &Renderer) {

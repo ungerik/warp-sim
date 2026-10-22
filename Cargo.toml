@@ -41,6 +41,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 # f16 decoding only; std adds nothing the render crate uses.
 half = { version = "2.7", default-features = false }
+# The version web-sys 0.3.106 resolves; the live canvas names its scene errors.
+js-sys = "0.3.106"
 libc = "0.2"
 libm = "0.2"
 naga = { version = "30", features = ["wgsl-in"] }

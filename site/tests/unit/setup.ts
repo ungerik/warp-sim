@@ -1,7 +1,9 @@
 // jsdom has no IntersectionObserver: a controllable stand-in. Tests call
-// `intersect(element, true)` to scroll a figure into view.
+// `intersect(element, true)` to scroll a figure into view, and pass the share
+// in view to scroll it partly in.
 
-type Callback = (entries: { target: Element; isIntersecting: boolean }[]) => void;
+type Entry = { target: Element; isIntersecting: boolean; intersectionRatio: number };
+type Callback = (entries: Entry[]) => void;
 
 const observers = new Set<{ callback: Callback; targets: Set<Element> }>();
 
@@ -29,8 +31,12 @@ globalThis.IntersectionObserver =
   FakeIntersectionObserver as unknown as typeof IntersectionObserver;
 
 /** Reports `element` entering or leaving the viewport to its observers. */
-export function intersect(element: Element, isIntersecting: boolean): void {
+export function intersect(
+  element: Element,
+  isIntersecting: boolean,
+  intersectionRatio = isIntersecting ? 1 : 0,
+): void {
   for (const { callback, targets } of observers) {
-    if (targets.has(element)) callback([{ target: element, isIntersecting }]);
+    if (targets.has(element)) callback([{ target: element, isIntersecting, intersectionRatio }]);
   }
 }

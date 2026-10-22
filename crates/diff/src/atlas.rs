@@ -25,15 +25,17 @@ use crate::acceptance::{
     self, ACCEPTANCE_LINE_PX, EPSILON_CRIT, Outcome, PixelOutcome, Stability, quantile,
 };
 use crate::chart::{Chart, Legend, Reference, Series, Style, Vertical};
-use crate::evidence::{LINK, SceneEvidence, comparison_tables, decade, sci, worst};
+use crate::evidence::{
+    LINK, SceneEvidence, comparison_tables, decade, image_row, law_failure, sci, worst,
+};
 use crate::tolerance::{self, Choice, ERROR_FLOOR, ERROR_PER_TOLERANCE, MAX_TOLERANCE, edge_error};
 
 /// The tolerances every size of the size row is rendered at (the chosen
 /// one is added when it is not among them).
-pub const SWEEP_TOLERANCES: [f64; 6] = [1e-6, 5e-7, 3e-7, 2e-7, 1.5e-7, MIN_TOLERANCE];
+pub const SWEEP_TOLERANCES: [f64; 6] = [MAX_TOLERANCE, 5e-7, 3e-7, 2e-7, 1.5e-7, MIN_TOLERANCE];
 
 /// The tolerances the photon-ring chart shows.
-pub const RING_TOLERANCES: [f64; 3] = [1e-6, 3e-7, MIN_TOLERANCE];
+pub const RING_TOLERANCES: [f64; 3] = [MAX_TOLERANCE, 3e-7, MIN_TOLERANCE];
 
 /// Closest-approach bins per decade of d = r_min − 3M.
 pub const BINS_PER_DECADE: u32 = 4;
@@ -48,6 +50,9 @@ pub const WEAK_FIELD_RADIUS: f64 = 10.0;
 
 /// The sky-radius row's gate (decision D16).
 pub const SKY_RADIUS_GATE: f64 = 1e-7;
+
+/// The sky radii (in M) the sky-radius row measures (decision D16).
+pub const SKY_RADII: [f64; 3] = [1e3, 1e4, 1e5];
 
 /// The bin edges in d = r_min − 3M, in units of M.
 pub fn bin_edges() -> Vec<f64> {
@@ -187,6 +192,10 @@ pub struct SweepPoint {
     pub displacement_p99_px: f64,
     /// The largest judged angular error (radians).
     pub angle_max_rad: f64,
+    /// Judged class flips and rays failed in both columns: they fail
+    /// wherever they are, the f32 floor excuses none of them.
+    pub judged_flips: usize,
+    pub failed: usize,
     pub accepted: bool,
     pub gpu_mean_rhs: f64,
 }
@@ -198,6 +207,8 @@ impl SweepPoint {
             displacement_max_px: c.judged.displacement_max_px,
             displacement_p99_px: c.judged.displacement_p99_px,
             angle_max_rad: c.judged.angle_max_rad,
+            judged_flips: c.flips.judged,
+            failed: c.failed,
             accepted: c.accepted(),
             gpu_mean_rhs: c.gpu_mean_rhs,
         }
@@ -274,16 +285,6 @@ pub struct Atlas {
     pub weak_field: Vec<WeakFieldRow>,
     pub stability: StabilityRow,
     pub sky_radius: Vec<SkyRadiusRow>,
-}
-
-fn image_row(s: &SceneEvidence) -> String {
-    let img = |kind: &str, alt: &str| format!("![{alt}]({})", s.image(kind));
-    format!(
-        "| f64 oracle (CPU) | f32 GPU column | Displacement heatmap |\n|:---:|:---:|:---:|\n| {} | {} | {} |\n\n",
-        img("oracle", "oracle still"),
-        img("gpu", "GPU still"),
-        img("heatmap", "displacement heatmap")
-    )
 }
 
 fn size_label(g: &acceptance::Geometry) -> String {
@@ -474,13 +475,15 @@ impl Atlas {
             sci(choice.predicted_px)
         );
         b += &image_row(z);
+        b += "\n";
         b += &comparison_tables(z, cpu_threads);
         b
     }
 
     fn sizes_block(&self) -> String {
-        let mut b = String::from(
-            "| Image | Smallest pixel angle | Tolerance chosen | Predicted at the corners | Largest judged displacement: at 10⁻⁶ / chosen | 99th percentile, chosen | Accepted | Scene file |\n|---|---:|---:|---:|---:|---:|:---:|---|\n",
+        let mut b = format!(
+            "| Image | Smallest pixel angle | Tolerance chosen | Predicted at the corners | Largest judged displacement: at {} / chosen | 99th percentile, chosen | Accepted | Scene file |\n|---|---:|---:|---:|---:|---:|:---:|---|\n",
+            sci(MAX_TOLERANCE)
         );
         for r in &self.sizes {
             let chosen = r.chosen();
@@ -546,6 +549,7 @@ impl Atlas {
                 last.distance, last.scene.geometry.vertical_fov_deg
             );
             b += &image_row(&last.scene);
+            b += "\n";
         }
         b
     }
@@ -757,12 +761,8 @@ impl Atlas {
     pub fn law_violations(&self) -> Vec<(String, f64, f64)> {
         let mut points: Vec<(String, f64, f64)> = Vec::new();
         let mut scene = |s: &SceneEvidence| {
-            if s.geometry.mass > 0.0 {
-                points.push((
-                    s.name.clone(),
-                    s.gpu_tolerance,
-                    s.comparison.judged.angle_max_rad,
-                ));
+            if let Some((tolerance, angle)) = s.law_point() {
+                points.push((s.name.clone(), tolerance, angle));
             }
         };
         scene(&self.photon_ring.zoom);
@@ -788,15 +788,20 @@ impl Atlas {
         let mut failed: Vec<String> = self
             .law_violations()
             .into_iter()
-            .map(|(what, tol, angle)| {
-                format!(
-                    "{what}: judged angular error {angle:e} rad exceeds the law's {:e} at tolerance {tol:e}",
-                    edge_error(tol)
-                )
-            })
+            .map(|(what, tol, angle)| law_failure(&what, tol, angle))
             .collect();
-        // Where the prediction stays under the line, the line must hold.
-        let promised = |what: &str, choice: &Choice, accepted: bool, failed: &mut Vec<String>| {
+        // Class flips and failed rays fail everywhere (D17); the f32 floor
+        // excuses only displacement, so where the prediction stays under the
+        // line, the line must hold too.
+        let promised = |what: &str,
+                        choice: &Choice,
+                        (flips, failures, accepted): (usize, usize, bool),
+                        failed: &mut Vec<String>| {
+            if flips > 0 || failures > 0 {
+                failed.push(format!(
+                    "{what}: {flips} judged class flips, {failures} rays failed in both columns"
+                ));
+            }
             if !choice.floor_limited() && !accepted {
                 failed.push(format!(
                     "{what}: predicted {} px, under the line, but not accepted",
@@ -805,25 +810,29 @@ impl Atlas {
             }
         };
         for r in &self.sizes {
-            promised(
-                &r.name,
-                &r.choice,
-                r.chosen().is_some_and(|p| p.accepted),
-                &mut failed,
-            );
+            match r.chosen() {
+                Some(p) => promised(
+                    &r.name,
+                    &r.choice,
+                    (p.judged_flips, p.failed, p.accepted),
+                    &mut failed,
+                ),
+                None => failed.push(format!("{}: the chosen tolerance was not rendered", r.name)),
+            }
         }
         let mut scenes: Vec<&SceneEvidence> = vec![&self.photon_ring.zoom];
         scenes.extend(self.weak_field.iter().map(|w| &w.scene));
         scenes.extend(&self.stability.frames);
         for s in scenes {
             let choice = tolerance::choose(&s.geometry);
-            if s.gpu_tolerance != choice.tolerance {
-                failed.push(format!(
-                    "{}: rendered at tolerance {:e}, the pixel size calls for {:e}",
-                    s.name, s.gpu_tolerance, choice.tolerance
-                ));
-            }
-            promised(&s.name, &choice, s.comparison.accepted(), &mut failed);
+            failed.extend(s.tolerance_failure());
+            let c = &s.comparison;
+            promised(
+                &s.name,
+                &choice,
+                (c.flips.judged, c.failed, c.accepted()),
+                &mut failed,
+            );
         }
         for w in &self.weak_field {
             if !(w.weak.displacement_max_px < ACCEPTANCE_LINE_PX) || w.weak.rays == 0 {
@@ -854,8 +863,11 @@ impl Atlas {
                 failed.push(format!("sky radius {}: {r:?}", r.r_sky));
             }
         }
-        if self.sky_radius.len() != 3 {
-            failed.push(format!("{} sky radii, 3 expected", self.sky_radius.len()));
+        let radii: Vec<f64> = self.sky_radius.iter().map(|r| r.r_sky).collect();
+        if radii != SKY_RADII {
+            failed.push(format!(
+                "sky radii {radii:?} measured, {SKY_RADII:?} expected (D16)"
+            ));
         }
         failed
     }

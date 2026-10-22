@@ -32,7 +32,7 @@ impl Presenter {
     /// sRGB format: the image already holds sRGB-encoded values.
     pub fn new(renderer: &Renderer, format: wgpu::TextureFormat) -> Result<Self, RenderError> {
         if format.is_srgb() {
-            return Err(RenderError::Limit(format!(
+            return Err(RenderError::Device(format!(
                 "the present target {format:?} is an sRGB format; the image holds sRGB values already"
             )));
         }
@@ -249,7 +249,7 @@ mod tests {
         let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
         assert!(matches!(
             Presenter::new(&r, wgpu::TextureFormat::Rgba8UnormSrgb),
-            Err(RenderError::Limit(_))
+            Err(RenderError::Device(_))
         ));
         let job = crate::job::tests::job();
         let mut session = r
@@ -283,5 +283,31 @@ mod tests {
         assert_eq!(session.traced_fraction(), 1.0);
         let frame = session.read_frame().expect("frame");
         assert_eq!(presented(&r, &presenter, &session), frame.rgba);
+    }
+
+    // Value: protects=after an edit the progress readout counts only rays traced on the latest revision: a batch still finishing on the old revision (EditPolicy::Finish) counts nothing, then the readout climbs again to 1; fails_when=traced_fraction counts the in-flight batch whatever its revision, so the live canvas's label jumps ahead after an edit; why_new=state-machines review (the in-flight-older cell was untested); seam=Session::publish; no_claim=what the presenter shows meanwhile
+    #[test]
+    fn progress_restarts_at_an_edit_while_a_batch_finishes_on_the_old_revision() {
+        let Some(r) = renderer() else { return };
+        let job = crate::job::tests::job();
+        let mut session = r
+            .session(
+                &job,
+                SessionOptions {
+                    batch_size: Some(200),
+                    read_diagnostics: false,
+                    ..Default::default()
+                },
+            )
+            .expect("session");
+        while session.traced_fraction() == 0.0 {
+            assert!(!session.step().expect("step").done);
+        }
+        session
+            .publish(&job, crate::EditPolicy::Finish)
+            .expect("publish");
+        assert_eq!(session.traced_fraction(), 0.0);
+        while !session.step().expect("step").done {}
+        assert_eq!(session.traced_fraction(), 1.0);
     }
 }

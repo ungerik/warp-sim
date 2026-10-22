@@ -3,9 +3,12 @@
 }
 
 /* The canvas lies over the poster: pixels the GPU has not traced yet are
-   transparent, so the poster shows through them. */
+   transparent, so the poster shows through them. The frame keeps its shape
+   before the poster loads: the scene's own (the width and height props),
+   else 16:9. */
 .warp-frame {
   position: relative;
+  aspect-ratio: 16 / 9;
   line-height: 0;
 }
 
@@ -29,24 +32,33 @@
 }
 
 .warp-source {
-  position: absolute;
-  right: 0.4rem;
-  bottom: 0.4rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 0.25rem;
-  background: rgb(0 0 0 / 0.65);
-  color: #fff;
+  margin: 0.25rem 0 0;
+  color: #555;
   font: 0.75rem/1.4 system-ui, sans-serif;
+  text-align: right;
+  /* The progress digits keep their width while the line counts up. */
+  font-variant-numeric: tabular-nums;
 }
 
+/* A browser without WebGPU is the normal case for some readers: a neutral
+   note. A failure is tinted red. */
 .warp-label {
   margin: 0.5rem 0 0;
   padding: 0.4rem 0.6rem;
-  border-left: 3px solid #d62728;
+  border: 1px solid #d0d7de;
+  border-radius: 0.25rem;
+  background: #f6f8fa;
+  font-size: 1rem;
+}
+
+.warp-label[role='alert'] {
+  border-color: #efb8b8;
   background: #fdf2f2;
-  font-size: 0.9rem;
 }
 
 .warp-label button {
+  min-height: 2.75rem;
   margin-left: 0.25rem;
+  padding: 0 0.75rem;
+  font: inherit;
 }

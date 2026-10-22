@@ -32,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use diff::acceptance::{self, Column, Geometry, PixelOutcome};
 use diff::atlas::{
-    self, Atlas, PhotonRing, RING_TOLERANCES, SWEEP_TOLERANCES, SizeRow, SkyRadiusRow,
+    self, Atlas, PhotonRing, RING_TOLERANCES, SKY_RADII, SWEEP_TOLERANCES, SizeRow, SkyRadiusRow,
     StabilityRow, SweepPoint, WEAK_FIELD_RADIUS, WeakFieldRow,
 };
 use diff::columns::{self, JobInputs};
@@ -283,7 +283,8 @@ fn settings(tolerance: f64) -> GpuSettings {
 }
 
 /// The GPU column's still and records (every ray read back and converted
-/// with `diff::columns::gpu_record`).
+/// with `diff::columns::gpu_record` as its batch arrives; no diagnostics
+/// texture, which the page does not show).
 fn render_gpu(
     r: &Renderer,
     inputs: &JobInputs,
@@ -291,24 +292,26 @@ fn render_gpu(
     tolerance: f64,
 ) -> (Vec<PixelRecord>, Vec<u8>) {
     let gj = columns::gpu_job_for(job, settings(tolerance));
-    let mut rays = vec![None; gj.pixel_count() as usize];
+    let mut records: Vec<Option<PixelRecord>> = vec![None; gj.pixel_count() as usize];
     let frame = r
         .render(
             &gj,
             SessionOptions {
                 read_back_rays: true,
+                read_diagnostics: false,
                 ..Default::default()
             },
             |batch| {
                 for (i, ray) in batch.rays.into_iter().enumerate() {
-                    rays[batch.offset as usize + i] = Some(ray);
+                    records[batch.offset as usize + i] =
+                        Some(columns::gpu_record(&ray, inputs).expect("known class"));
                 }
             },
         )
         .expect("GPU render");
-    let records = rays
+    let records = records
         .into_iter()
-        .map(|ray| columns::gpu_record(&ray.expect("read back"), inputs).expect("known class"))
+        .map(|record| record.expect("read back"))
         .collect();
     (records, frame.rgba)
 }
@@ -539,10 +542,10 @@ fn darwin_rows() -> Vec<DarwinRow> {
 }
 
 /// The error atlas's sky-radius row (D16): the Darwin residual with the
-/// tails beyond r_sky, on position angles and exit directions, at 10³, 10⁴
-/// and 10⁵ M (as `referees.rs` gates it).
+/// tails beyond r_sky, on position angles and exit directions, at
+/// `SKY_RADII` (as `referees.rs` gates it).
 fn sky_radius_rows() -> Vec<SkyRadiusRow> {
-    [1e3, 1e4, 1e5]
+    SKY_RADII
         .into_iter()
         .map(|r_sky| {
             let (mut position, mut direction, mut rays) = (0.0, 0.0, 0);
@@ -1020,10 +1023,15 @@ fn validation_page() {
     for (name, svg) in evidence.charts() {
         files.add(&format!("images/{name}"), svg.into_bytes());
     }
-    files.add(
-        "data.json",
-        (serde_json::to_string_pretty(&evidence).expect("data") + "\n").into_bytes(),
+    let data = serde_json::to_string_pretty(&evidence).expect("data");
+    // JSON has no ∞ or NaN (serde_json writes null, which reads back as no
+    // number at all): the data must read back as it was measured.
+    let read_back: Evidence = serde_json::from_str(&data).expect("data.json reads back");
+    assert!(
+        read_back == evidence,
+        "data.json does not read back as measured"
     );
+    files.add("data.json", (data + "\n").into_bytes());
     files
         .0
         .push((repo().join(PAGE_HTML), html::page(&text).into_bytes()));

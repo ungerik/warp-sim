@@ -1,7 +1,8 @@
 // The site on a real GPU (local only, WARP_GPU_TESTS=1, decision D7 B): the
 // black-hole figure renders live to done and its pixels are the oracle
-// poster's; one live canvas at a time; the device-lost drill falls back to
-// the labelled poster and Retry renders it again.
+// poster's, on a canvas with premultiplied alpha; one live canvas at a time,
+// the device of the figure that gave up the slot destroyed; the device-lost
+// drill falls back to the labelled poster and Retry renders it again.
 
 import { writeFileSync } from 'node:fs';
 
@@ -64,6 +65,11 @@ test('the black hole renders live, pixel for pixel the oracle still', async ({ p
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first.locator('canvas')).toBeVisible();
   await expect(first.locator('.warp-source')).toHaveText('f32 GPU, live');
+  // Untraced pixels are transparent, so the poster shows through them.
+  const alphaMode = await first
+    .locator('canvas')
+    .evaluate((c: HTMLCanvasElement) => c.getContext('webgpu')?.getConfiguration()?.alphaMode);
+  expect(alphaMode).toBe('premultiplied');
   const share = await differingShare(page, first);
   console.log(`live canvas vs oracle poster: ${(100 * share).toFixed(3)} % of pixels differ`);
   // The GPU column matches the oracle's colours on every pixel of this
@@ -73,13 +79,26 @@ test('the black hole renders live, pixel for pixel the oracle still', async ({ p
 });
 
 test('one live canvas at a time', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Counts destroyed devices: a figure without the slot holds none.
+    const destroy = GPUDevice.prototype.destroy;
+    const w = window as unknown as { destroyed: number };
+    w.destroyed = 0;
+    GPUDevice.prototype.destroy = function () {
+      w.destroyed += 1;
+      return destroy.call(this);
+    };
+  });
   await page.goto('/');
   const [first, second] = await figures(page).all();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const destroyed = () => page.evaluate(() => (window as unknown as { destroyed: number }).destroyed);
+  expect(await destroyed()).toBe(0);
   await second.scrollIntoViewIfNeeded();
   await expect(second).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first).toHaveAttribute('data-state', 'poster');
   await expect(first.locator('canvas')).toBeHidden();
+  expect(await destroyed()).toBe(1);
 });
 
 test('a lost device falls back to the poster, and Retry renders again', async ({ page }) => {
@@ -98,8 +117,9 @@ test('a lost device falls back to the poster, and Retry renders again', async ({
 
 // Qualifies the live canvas's batch size and dispatch budget on this
 // browser (TODOS.md): while the GPU traces a full-HD and a 4K frame, the
-// page keeps painting, its longest frame far from a browser's GPU watchdog
-// (seconds) and short enough to stay responsive.
+// page keeps painting, no frame longer than 50 ms (three frames at 60 Hz;
+// the M5 Pro's longest is about 17 ms), far from a browser's GPU watchdog
+// (seconds).
 for (const size of ['1920x1080', '3840x2160']) {
   test(`the page stays responsive while a ${size} frame renders`, async ({ page }) => {
     await page.addInitScript(() => {
@@ -125,17 +145,21 @@ for (const size of ['1920x1080', '3840x2160']) {
       () => (window as unknown as { record: Recorded }).record,
     );
     const [live, done] = [states.live, states.done];
-    // Frame-to-frame gaps from going live to done (and the frame after).
-    const span: number[] = frames.filter((t) => t >= live);
-    const rendering = span.filter((t) => t <= done).length;
-    const gaps: number[] = span
-      .slice(1)
-      .map((t, i) => t - span[i])
-      .slice(0, rendering + 1);
+    expect(live, 'the figure went live').toBeDefined();
+    expect(done, 'the figure finished').toBeDefined();
+    // Frame-to-frame gaps from the last frame before going live (the
+    // start's own work on the main thread counts) to the first frame after
+    // done.
+    const first = frames.findIndex((t) => t >= live);
+    const after = frames.findIndex((t) => t > done);
+    expect(after, 'a frame painted after done').toBeGreaterThan(0);
+    const span = frames.slice(Math.max(0, first - 1), after + 1);
+    const gaps: number[] = span.slice(1).map((t, i) => t - span[i]);
+    expect(gaps.length, 'frames painted while tracing').toBeGreaterThanOrEqual(2);
     const longest = Math.max(...gaps);
     console.log(
-      `${size}: live ${live.toFixed(0)} ms after navigation, traced in ${(done - live).toFixed(0)} ms over ${gaps.length} frames; longest frame ${longest.toFixed(1)} ms`,
+      `${size}: live ${live.toFixed(0)} ms after navigation, traced in ${(done - live).toFixed(0)} ms; ${gaps.length} frames from the last before live to the first after done, longest ${longest.toFixed(1)} ms`,
     );
-    expect(longest).toBeLessThan(250);
+    expect(longest).toBeLessThan(50);
   });
 }

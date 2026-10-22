@@ -12,6 +12,7 @@ import './page.css';
 function Page() {
   return (
     <main>
+      <p className="product">warp-sim</p>
       <h1>A black hole, rendered live</h1>
       <p>
         Every pixel below is a light ray traced backwards from the camera through the curved
@@ -28,6 +29,8 @@ function Page() {
       <Renderer
         scene="scenes/black-hole.json"
         poster="images/black-hole-oracle.png"
+        width={320}
+        height={180}
         alt="A black disc, the shadow of the black hole, surrounded by the sky's grid cells pulled into rings around it."
         caption="A Schwarzschild black hole seen from 30 M with a 60° field of view: the shadow, the Einstein ring and, just outside the shadow, the thin photon rings."
       />
@@ -35,9 +38,12 @@ function Page() {
         Only one figure on a page renders live at a time; the others show the oracle's still until
         you scroll to them.
       </p>
+      <h2>On the photon sphere</h2>
       <Renderer
         scene="scenes/photon-sphere.json"
         poster="images/photon-sphere-oracle.png"
+        width={320}
+        height={180}
         alt="The left half of the image is black, the right half holds the whole sky, smeared into stripes near the dividing line."
         caption="The camera on the photon sphere, r = 3M, looking along the orbit light could circle: the shadow fills half the sky."
       />
@@ -48,7 +54,9 @@ function Page() {
 /**
  * `?scene=sizes/black-hole-1920x1080.json` shows that scene alone, for
  * qualifying the live canvas on a browser (tests/e2e/webgpu.spec.ts); its
- * poster is `?poster=` when given.
+ * poster is `?poster=` when given. Only the site's own files qualify: a
+ * scene under scenes/ and a still under images/, so a link cannot put
+ * another site's image under the label "f64 oracle still".
  */
 function Single({ scene, poster }: { scene: string; poster: string }) {
   return (
@@ -58,14 +66,18 @@ function Single({ scene, poster }: { scene: string; poster: string }) {
   );
 }
 
+const SCENE_PATH = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.json$/;
+const POSTER_PATH = /^images\/[a-z0-9-]+\.png$/;
+
 const query = new URLSearchParams(location.search);
 const scene = query.get('scene');
+const poster = query.get('poster') ?? '';
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 createRoot(root).render(
   <StrictMode>
-    {scene ? (
-      <Single scene={`scenes/${scene}`} poster={query.get('poster') ?? ''} />
+    {scene && SCENE_PATH.test(scene) ? (
+      <Single scene={`scenes/${scene}`} poster={POSTER_PATH.test(poster) ? poster : ''} />
     ) : (
       <Page />
     )}

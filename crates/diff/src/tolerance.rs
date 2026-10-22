@@ -119,8 +119,24 @@ pub fn edge_error(tolerance: f64) -> f64 {
     edge_error_per_tolerance() * tolerance + edge_error_floor()
 }
 
+/// Whether `recorded`, a tolerance read from the evidence, is the one
+/// [`choose`] gives for `geometry` here: equal up to the last bits, which
+/// another platform's `tan` may round differently (the evidence is
+/// generated on one machine and checked on CI's).
+pub fn is_chosen(recorded: f64, geometry: &Geometry) -> bool {
+    let chosen = choose(geometry).tolerance;
+    (recorded - chosen).abs() <= 1e-12 * chosen
+}
+
 /// The tolerance for the frame `geometry` describes. Flat space has no
 /// photon sphere: the loosest tolerance keeps its error far below the line.
+///
+/// The frame's smallest pixel, in its corners, sets the tolerance, although
+/// the error the law bounds sits on the ring just outside the mask: where
+/// that ring falls in the frame depends on the camera and the metric, and
+/// the corner holds for all of them, at the price of some steps (about 16 %
+/// more per ray at full HD for the black-hole scene, where the ring's pixels
+/// are 2.3 times the corner's).
 pub fn choose(geometry: &Geometry) -> Choice {
     let pixel_angle = geometry.smallest_pixel_angle();
     if geometry.mass == 0.0 {
@@ -148,7 +164,32 @@ pub fn choose(geometry: &Geometry) -> Choice {
 
 #[cfg(test)]
 mod tests {
+    use render::GpuSettings;
+
     use super::*;
+
+    // Value: protects=a tolerance recorded on one platform still counts as the chosen one on another whose tan rounds a last bit differently, while a tolerance off by more fails; fails_when=the claims compare tolerances exactly again (CI on Linux recomputes what macOS recorded) or the slack grows past rounding; why_new=red-team review (the near-horizon scene's tolerance is interior, not clamped); seam=none; no_claim=which platform rounds which way
+    #[test]
+    fn a_recorded_tolerance_is_chosen_up_to_its_last_bits() {
+        let g = Geometry {
+            mass: 1.0,
+            ..frame(1920, 1080, 60.0)
+        };
+        let t = choose(&g).tolerance;
+        assert!(t > MIN_TOLERANCE && t < MAX_TOLERANCE, "interior: {t}");
+        assert!(is_chosen(t, &g));
+        assert!(is_chosen(f64::from_bits(t.to_bits() + 1), &g));
+        assert!(is_chosen(f64::from_bits(t.to_bits() - 2), &g));
+        assert!(!is_chosen(t * (1.0 + 1e-9), &g));
+        assert!(!is_chosen(t / 2.0, &g));
+    }
+
+    // Value: protects=MAX_TOLERANCE is the GPU column's default tolerance, as its doc says, so 'the loosest tolerance' means the same in the CLI, the evidence page and the live canvas; fails_when=GpuSettings::default changes alone; why_new=maintainability review (two separate 1e-6 literals); seam=none; no_claim=that 1e-6 is the right default
+    #[test]
+    fn the_loosest_tolerance_is_the_gpu_default() {
+        let d = GpuSettings::default();
+        assert_eq!((d.rtol, d.atol), (MAX_TOLERANCE, MAX_TOLERANCE));
+    }
 
     fn frame(width: u32, height: u32, vertical_fov_deg: f64) -> Geometry {
         Geometry {

@@ -507,7 +507,10 @@ fn gpu_image_agrees_with_the_oracle() {
         let b = (0.5 * f64::from(height) - py - 0.5) * delta;
         delta / (1.0 + a * a + b * b)
     };
-    let critical = 3.0 * 1.0 * (1.0 + 0.1);
+    // diff::acceptance::EPSILON_CRIT (D17, amended to 0.1): render cannot
+    // depend on diff, so the value is repeated here; change both together.
+    const EPSILON_CRIT: f64 = 0.1;
+    let critical = 3.0 * 1.0 * (1.0 + EPSILON_CRIT);
     let references: Vec<PixelRecord> = (0..height)
         .flat_map(|py| (0..width).map(move |px| (px, py)))
         .map(|(px, py)| oracle::trace_pixel(&oracle, px, py))

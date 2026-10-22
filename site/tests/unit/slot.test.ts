@@ -6,6 +6,9 @@ describe('LiveSlot', () => {
   it('hands the slot to the newest figure and tells the previous one', () => {
     const slot = new LiveSlot();
     const released: string[] = [];
+    // Releasing an empty slot is a no-op.
+    slot.release('a');
+    expect(slot.holderId).toBeUndefined();
     slot.acquire('a', () => released.push('a'));
     expect(slot.holderId).toBe('a');
     slot.acquire('a', () => released.push('a again'));

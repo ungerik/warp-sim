@@ -16,11 +16,13 @@ export default defineConfig({
   timeout: 60_000,
   fullyParallel: false,
   workers: 1,
+  forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'github' : 'list',
   webServer: {
     command: `npx vite preview --port ${port} --strictPort`,
     port,
-    reuseExistingServer: !process.env.CI,
+    // Never another workspace's server on the same port: always this build.
+    reuseExistingServer: false,
   },
   use: { baseURL: `http://localhost:${port}/` },
   projects: [

@@ -65,7 +65,46 @@ pub struct SceneEvidence {
     pub oracle_seconds: f64,
 }
 
+/// The failure of the error atlas's law at one measurement: `what`'s
+/// largest judged angular error `angle` exceeds K · tol + F at `tolerance`.
+pub fn law_failure(what: &str, tolerance: f64, angle: f64) -> String {
+    format!(
+        "{what}: judged angular error {angle:e} rad exceeds the law's {:e} at tolerance {tolerance:e}",
+        tolerance::edge_error(tolerance)
+    )
+}
+
 impl SceneEvidence {
+    /// (tolerance, largest judged angular error) where the error atlas's
+    /// law applies: in curved space (flat space has no photon sphere).
+    pub fn law_point(&self) -> Option<(f64, f64)> {
+        (self.geometry.mass > 0.0)
+            .then_some((self.gpu_tolerance, self.comparison.judged.angle_max_rad))
+    }
+
+    /// The tolerance claim every rendered scene makes: rendered at the
+    /// tolerance its pixel size calls for; its failure, described.
+    pub fn tolerance_failure(&self) -> Option<String> {
+        (!tolerance::is_chosen(self.gpu_tolerance, &self.geometry)).then(|| {
+            format!(
+                "{}: rendered at tolerance {:e}, the pixel size calls for {:e}",
+                self.name,
+                self.gpu_tolerance,
+                tolerance::choose(&self.geometry).tolerance
+            )
+        })
+    }
+
+    /// The claims every rendered scene makes, checked: the tolerance claim,
+    /// and the law where it applies.
+    pub fn failed_claims(&self) -> Vec<String> {
+        let law = self
+            .law_point()
+            .filter(|&(tol, angle)| !(angle <= tolerance::edge_error(tol)))
+            .map(|(tol, angle)| law_failure(&self.name, tol, angle));
+        self.tolerance_failure().into_iter().chain(law).collect()
+    }
+
     /// The page link of one of the scene's images.
     pub fn image(&self, kind: &str) -> String {
         format!("{LINK}/images/{}-{kind}.png", self.name)
@@ -362,16 +401,21 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
 }
 
 /// A gallery scene's block: the stills, the heatmaps and the tables.
-pub fn scene_block(s: &SceneEvidence, cpu_threads: usize) -> String {
+/// The table row of a scene's oracle still, GPU still and displacement
+/// heatmap, with its header.
+pub fn image_row(s: &SceneEvidence) -> String {
     let img = |kind: &str, alt: &str| format!("![{alt}]({})", s.image(kind));
-    let mut b = String::new();
-    b += "| f64 oracle (CPU) | f32 GPU column | Displacement heatmap |\n|:---:|:---:|:---:|\n";
-    b += &format!(
-        "| {} | {} | {} |\n",
+    format!(
+        "| f64 oracle (CPU) | f32 GPU column | Displacement heatmap |\n|:---:|:---:|:---:|\n| {} | {} | {} |\n",
         img("oracle", "oracle still"),
         img("gpu", "GPU still"),
         img("heatmap", "displacement heatmap")
-    );
+    )
+}
+
+pub fn scene_block(s: &SceneEvidence, cpu_threads: usize) -> String {
+    let img = |kind: &str, alt: &str| format!("![{alt}]({})", s.image(kind));
+    let mut b = image_row(s);
     b += &format!(
         "| **Travel-time difference** | **Frequency-ratio difference** | |\n| {} | {} | |\n\n",
         img("travel-time", "travel-time difference heatmap"),
@@ -381,24 +425,42 @@ pub fn scene_block(s: &SceneEvidence, cpu_threads: usize) -> String {
     b
 }
 
+/// The referees' test gates: the page states them and
+/// [`Evidence::failed_claims`] checks them, from these constants only.
+pub const DARWIN_GATE: f64 = 1e-6;
+pub const CRITICAL_IMPACT_PARAMETER_GATE: f64 = 1e-3;
+pub const SYNGE_GATE: f64 = 1e-8;
+pub const GYOTO_GATE: f64 = 1e-6;
+pub const BRUNETON_REFERENCE_GATE: f64 = 1e-6;
+/// Radians: the stored table holds float32 values.
+pub const BRUNETON_STORED_GATE: f64 = 3e-5;
+/// The metric probe's gate on g, g⁻¹ and the acceleration (f32 against f64).
+pub const METRIC_PROBE_GATE: f64 = 1e-5;
+/// The regression guard the oracle's referee tests keep below the gates.
+const REFEREE_GUARD: f64 = 1e-8;
+
 fn referees_block(r: &Referees) -> String {
     let mut t = String::from(
         "| Referee | What agrees | Measured | Test gate | Test |\n|---|---|---|---|---|\n",
     );
     t += &format!(
-        "| Darwin's exact deflection | deflection α on {} rays, b from b_c(1 + 10⁻³) to 1000 M | {} (largest relative difference) | 10⁻⁶ (guard 10⁻⁸) | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
+        "| Darwin's exact deflection | deflection α on {} rays, b from b_c(1 + 10⁻³) to 1000 M | {} (largest relative difference) | {} (guard {}) | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
         r.darwin.len(),
-        sci(r.darwin_worst())
+        sci(r.darwin_worst()),
+        decade(DARWIN_GATE),
+        decade(REFEREE_GUARD)
     );
     let bc = &r.critical_impact_parameter;
     t += &format!(
-        "| Critical impact parameter b_c = 3√3 M | capture/escape boundary by bisection: {:.10} M vs {:.10} M | {} | 10⁻³ (guard 10⁻⁸) | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
+        "| Critical impact parameter b_c = 3√3 M | capture/escape boundary by bisection: {:.10} M vs {:.10} M | {} | {} (guard {}) | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
         bc.bisection,
         bc.exact,
-        sci(bc.rel)
+        sci(bc.rel),
+        decade(CRITICAL_IMPACT_PARAMETER_GATE),
+        decade(REFEREE_GUARD)
     );
     t += &format!(
-        "| Synge's shadow edge | shadow radius seen by a static camera at r = {}: {} | {} | 10⁻⁸ | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
+        "| Synge's shadow edge | shadow radius seen by a static camera at r = {}: {} | {} | {} | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
         r.synge
             .iter()
             .map(|s| s.radius.to_string())
@@ -410,19 +472,24 @@ fn referees_block(r: &Referees) -> String {
             .map(|s| format!("{:.4}° at {} M", s.measured_rad.to_degrees(), s.radius))
             .collect::<Vec<_>>()
             .join(", "),
-        sci(r.synge_worst())
+        sci(r.synge_worst()),
+        decade(SYNGE_GATE)
     );
     t += &format!(
-        "| Gyoto probe rays | {} escaped rays (swept azimuth, travel time, periapsis, exit momentum) and {} captured rays (class) | {} (worst over the five observables) | 10⁻⁶ (guard 10⁻⁸) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
+        "| Gyoto probe rays | {} escaped rays (swept azimuth, travel time, periapsis, exit momentum) and {} captured rays (class) | {} (worst over the five observables) | {} (guard {}) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
         r.gyoto.escaped,
         r.gyoto.captured,
-        sci(r.gyoto_worst())
+        sci(r.gyoto_worst()),
+        decade(GYOTO_GATE),
+        decade(REFEREE_GUARD)
     );
     t += &format!(
-        "| Bruneton's deflection table | Δ(e, u) at {} table nodes | {} relative to the mpmath value of each node; {} rad from the stored float32 values | 10⁻⁶; 3×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
+        "| Bruneton's deflection table | Δ(e, u) at {} table nodes | {} relative to the mpmath value of each node; {} rad from the stored float32 values | {}; {} rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |\n",
         r.bruneton.samples,
         sci(r.bruneton.worst_rel_reference),
-        sci(r.bruneton.worst_abs_stored_rad)
+        sci(r.bruneton.worst_abs_stored_rad),
+        decade(BRUNETON_REFERENCE_GATE),
+        decade(BRUNETON_STORED_GATE)
     );
     t += "| Dop853 (Hairer's 8th-order integrator) | the same geodesic equation integrated independently through periapsis and through the horizon | gate only, not re-measured here | 10⁻¹⁰ | [`dop853_referee.rs`](../crates/geodesic/tests/dop853_referee.rs) |\n";
     t += "| SymPy and the Catalogue of Spacetimes | metric, inverse, all 40 Christoffel symbols and the acceleration at sample points | gate only, not re-measured here | 10⁻¹⁰ | [`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs), [`referee/`](../referee/README.md) |\n";
@@ -463,6 +530,112 @@ fn performance_block(p: &Performance, cpu_threads: usize) -> String {
         sci(p.gpu_tolerance)
     );
     b
+}
+
+/// A GPU's score in a cross-vendor GPU compute benchmark (Geekbench 6
+/// OpenCL), with its source, for scaling the measured times to other GPUs.
+pub struct BenchmarkScore {
+    /// What the adapter's name contains for this GPU.
+    pub gpu: &'static str,
+    pub score: f64,
+    /// The source, as a Markdown link.
+    pub source: &'static str,
+}
+
+/// The GPU this page's times are measured on.
+pub const MEASURED_GPU_SCORE: BenchmarkScore = BenchmarkScore {
+    gpu: "M5 Pro",
+    score: 87_000.0,
+    source: "[Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)",
+};
+
+/// Two typical laptop GPUs: AMD's Radeon 780M and Intel's Iris Xe G7.
+pub const LAPTOP_GPU_SCORES: [BenchmarkScore; 2] = [
+    BenchmarkScore {
+        gpu: "AMD's Radeon 780M",
+        score: 32_000.0,
+        source: "[NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)",
+    },
+    BenchmarkScore {
+        gpu: "Intel's Iris Xe G7",
+        score: 17_000.0,
+        source: "[NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)",
+    },
+];
+
+/// The frame rate the page calls real time.
+pub const REAL_TIME_FPS: f64 = 24.0;
+
+/// Two significant digits: an estimate's precision (85, 160, 4.2).
+fn roughly(x: f64) -> String {
+    let exponent = x.abs().log10().floor() as i32 - 1;
+    if exponent >= 0 {
+        let step = 10f64.powi(exponent);
+        format!("{}", ((x / step).round() * step) as i64)
+    } else {
+        format!("{:.*}", (-exponent) as usize, x)
+    }
+}
+
+/// The measured full-HD time scaled to typical laptop GPUs by the ratio of
+/// their benchmark scores (milestone 1's interactive-rates criterion, as
+/// the user amended it on 2026-10-21). Only times measured on the GPU the
+/// reference score belongs to are scaled.
+fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
+    let reference = &MEASURED_GPU_SCORE;
+    let full_hd = p.rows.iter().find(|t| (t.width, t.height) == (1920, 1080));
+    let (Some(full_hd), true) = (full_hd, adapter.name.contains(reference.gpu)) else {
+        return format!(
+            "**On an average laptop.** These times were measured on {}, which this page has no benchmark score for, so it estimates no other GPU.\n",
+            adapter.name
+        );
+    };
+    let [fast, slow] = &LAPTOP_GPU_SCORES;
+    let ms = |score: f64, rays_share: f64| {
+        1e3 * full_hd.gpu_seconds * rays_share * reference.score / score
+    };
+    let range = |rays_share: f64| {
+        let (lo, hi) = (ms(fast.score, rays_share), ms(slow.score, rays_share));
+        (
+            format!("roughly {} to {} ms", roughly(lo), roughly(hi)),
+            format!("{:.0} to {:.0} frames per second", 1e3 / hi, 1e3 / lo),
+            1e3 / hi,
+        )
+    };
+    let (hd_ms, hd_fps, _) = range(1.0);
+    let (half_ms, half_fps, half_slowest) = range(0.25);
+    let verdict = if half_slowest >= REAL_TIME_FPS {
+        format!(
+            "the live canvas updates in real time ({REAL_TIME_FPS:.0} frames per second or more) on such hardware at about half of full-HD resolution"
+        )
+    } else {
+        format!(
+            "on such hardware even half of full-HD resolution stays below real time ({REAL_TIME_FPS:.0} frames per second)"
+        )
+    };
+    format!(
+        "**On an average laptop.** These times were measured on the {} ({}). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about {} ({}), {} about {} and {} about {} ({}): typical laptop GPUs are {:.1} to {:.1} times slower. Scaled by those ratios, a full-HD frame of this scene would take {hd_ms} there ({hd_fps}), and a 960×540 frame, a quarter of the rays, {half_ms} ({half_fps}): {verdict}.\n",
+        adapter.name,
+        adapter.backend,
+        thousands(reference.score),
+        reference.source,
+        fast.gpu,
+        thousands(fast.score),
+        slow.gpu,
+        thousands(slow.score),
+        fast.source,
+        reference.score / fast.score,
+        reference.score / slow.score,
+    )
+}
+
+/// A benchmark score with a space between thousands: 87 000.
+fn thousands(score: f64) -> String {
+    let n = score.round() as u64;
+    if n < 10_000 {
+        return n.to_string();
+    }
+    format!("{} {:03}", n / 1000, n % 1000)
 }
 
 fn provenance_block(p: &Provenance) -> String {
@@ -580,6 +753,10 @@ impl Evidence {
             "performance".into(),
             performance_block(&self.performance, threads),
         ));
+        blocks.push((
+            "laptop-estimate".into(),
+            laptop_estimate_block(&self.performance, &self.provenance.adapter),
+        ));
         blocks.push(("provenance".into(), provenance_block(&self.provenance)));
         blocks
     }
@@ -643,15 +820,35 @@ impl Evidence {
         }
         let r = &self.referees;
         let checks = [
-            ("Darwin", r.darwin_worst(), 1e-6),
-            ("b_c", r.critical_impact_parameter.rel, 1e-3),
-            ("Synge", r.synge_worst(), 1e-8),
-            ("Gyoto", r.gyoto_worst(), 1e-6),
-            ("Bruneton reference", r.bruneton.worst_rel_reference, 1e-6),
-            ("Bruneton stored", r.bruneton.worst_abs_stored_rad, 3e-5),
-            ("metric probe g", self.metric_probe.g, 1e-5),
-            ("metric probe g_inv", self.metric_probe.g_inv, 1e-5),
-            ("metric probe accel", self.metric_probe.accel, 1e-5),
+            ("Darwin", r.darwin_worst(), DARWIN_GATE),
+            (
+                "b_c",
+                r.critical_impact_parameter.rel,
+                CRITICAL_IMPACT_PARAMETER_GATE,
+            ),
+            ("Synge", r.synge_worst(), SYNGE_GATE),
+            ("Gyoto", r.gyoto_worst(), GYOTO_GATE),
+            (
+                "Bruneton reference",
+                r.bruneton.worst_rel_reference,
+                BRUNETON_REFERENCE_GATE,
+            ),
+            (
+                "Bruneton stored",
+                r.bruneton.worst_abs_stored_rad,
+                BRUNETON_STORED_GATE,
+            ),
+            ("metric probe g", self.metric_probe.g, METRIC_PROBE_GATE),
+            (
+                "metric probe g_inv",
+                self.metric_probe.g_inv,
+                METRIC_PROBE_GATE,
+            ),
+            (
+                "metric probe accel",
+                self.metric_probe.accel,
+                METRIC_PROBE_GATE,
+            ),
         ];
         for (what, value, gate) in checks {
             if !(value < gate) {
@@ -659,23 +856,7 @@ impl Evidence {
             }
         }
         for s in &self.scenes {
-            let chosen = tolerance::choose(&s.geometry).tolerance;
-            if s.gpu_tolerance != chosen {
-                failed.push(format!(
-                    "{}: rendered at tolerance {:e}, the pixel size calls for {chosen:e}",
-                    s.name, s.gpu_tolerance
-                ));
-            }
-            let (angle, bound) = (
-                s.comparison.judged.angle_max_rad,
-                tolerance::edge_error(s.gpu_tolerance),
-            );
-            if s.geometry.mass > 0.0 && !(angle <= bound) {
-                failed.push(format!(
-                    "{}: judged angular error {angle:e} rad exceeds the law's {bound:e}",
-                    s.name
-                ));
-            }
+            failed.extend(s.failed_claims());
         }
         failed.extend(self.atlas.failed_claims());
         failed
@@ -685,6 +866,50 @@ impl Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), claims real time only when the slowest laptop GPU reaches REAL_TIME_FPS at half of full HD, and scales nothing measured on a GPU without a reference score; fails_when=the estimate is hand-copied again, the verdict stops depending on the numbers, or another machine's times are scaled by the M5 Pro's score; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
+    #[test]
+    fn the_laptop_estimate_follows_the_measured_time() {
+        let performance = |hd_seconds: f64| Performance {
+            rows: vec![Timing {
+                width: 1920,
+                height: 1080,
+                gpu_tolerance: 1.7e-7,
+                gpu_seconds: hd_seconds,
+            }],
+            oracle_seconds: 0.3,
+            oracle_tolerance: 1e-12,
+            oracle_mean_steps: 348.0,
+            gpu_mean_steps: 34.0,
+            gpu_tolerance: 1e-6,
+        };
+        let adapter = |name: &str| AdapterSummary {
+            name: name.into(),
+            backend: "Metal".into(),
+            device_type: "IntegratedGpu".into(),
+        };
+        let m5 = adapter("Apple M5 Pro");
+        let page = laptop_estimate_block(&performance(0.0312), &m5);
+        for part in [
+            "measured on the Apple M5 Pro (Metal)",
+            "scores it about 87 000",
+            "2.7 to 5.1 times slower",
+            "roughly 85 to 160 ms there (6 to 12 frames per second)",
+            "roughly 21 to 40 ms (25 to 47 frames per second): the live canvas updates in real time",
+        ] {
+            assert!(page.contains(part), "{part:?} in {page}");
+        }
+        let slow = laptop_estimate_block(&performance(0.05), &m5);
+        assert!(slow.contains("stays below real time"), "{slow}");
+        let other =
+            laptop_estimate_block(&performance(0.0312), &adapter("NVIDIA GeForce RTX 4080"));
+        assert!(other.contains("no benchmark score"), "{other}");
+        assert!(!other.contains(" ms"), "{other}");
+        assert_eq!(
+            [roughly(84.8), roughly(159.7), roughly(4.234), roughly(21.2)],
+            ["85", "160", "4.2", "21"]
+        );
+    }
 
     // Value: protects=the numbers the evidence page prints: settings that are exact powers of ten read 10⁻¹², measurements keep one decimal, mid-range values print plainly, a mantissa that rounds up carries into the exponent, and a broken measurement prints as such; fails_when=sci() changes format; why_new=moved from the GPU-gated page test with the formatters; seam=none; no_claim=the page's other formatting
     #[test]

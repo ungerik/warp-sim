@@ -43,9 +43,10 @@ pub fn load<S>(
 }
 
 /// Hash of everything besides the scene that decides a tile's pixels: the
-/// oracle inputs as built by this mapping, and the build of this program
-/// (the oracle code). Checkpointed tiles are reused only under the same
-/// hash, so a rebuilt binary never mixes its pixels with an older one's.
+/// oracle inputs as `diff::columns::inputs` builds them, and the build of
+/// this program (the oracle code). Checkpointed tiles are reused only under
+/// the same hash, so a rebuilt binary never mixes its pixels with an older
+/// one's.
 pub fn settings_hash(inputs: &JobInputs, build_identity: &[u8; 32]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"warp-sim tile settings v1\0");

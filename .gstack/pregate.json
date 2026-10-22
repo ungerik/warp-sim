@@ -1,5 +1,6 @@
 {
   "$schema": "https://github.com/garrytan/gstack/docs/pregate.md#pregate-v1",
+  "runner": "node site/scripts/test-files.mjs {files}",
   "strays": {
     "allow": [
       "LICENSE-APACHE",
@@ -94,9 +95,13 @@
         "crates/web/**",
         "crates/render/**",
         "crates/diff/**",
+        "crates/oracle/**",
+        "crates/geodesic/**",
         "crates/scene/**",
         "crates/metric/**",
+        "Cargo.toml",
         "Cargo.lock",
+        "rust-toolchain.toml",
         "docs/validation/**"
       ],
       "command": "cd site && npm ci && npm run wasm && npm run typecheck && npm test && npm run build && npx playwright test",

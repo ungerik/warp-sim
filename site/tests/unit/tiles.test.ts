@@ -30,4 +30,20 @@ describe('TileScheduler', () => {
     expect(s.complete).toBe(true);
     expect(s.remaining).toBe(0);
   });
+
+  // Value: protects=a result for a tile no worker was given (still queued) counts nothing and leaves the tile queued, and a finished tile is never handed out again; fails_when=done() counts any tile it recognises by key, or a finished tile goes back to the queue; why_new=state-machines review (queued × done and finished × next were untested); seam=none; no_claim=worker messaging
+  it('ignores results for queued tiles and never reissues a finished one', () => {
+    const tiles = [0, 1].map((i) => ({ id: `t${i}` }));
+    const s = new TileScheduler(tiles, (t) => t.id);
+    expect(s.done('a', tiles[0])).toBe(false);
+    expect(s.remaining).toBe(2);
+    const first = s.next('a');
+    expect(first?.id).toBe('t0');
+    expect(s.done('a', first!)).toBe(true);
+    expect(s.next('a')?.id).toBe('t1');
+    expect(s.done('a', tiles[1])).toBe(true);
+    expect(s.next('a')).toBeUndefined();
+    expect(s.next('b')).toBeUndefined();
+    expect(s.complete).toBe(true);
+  });
 });

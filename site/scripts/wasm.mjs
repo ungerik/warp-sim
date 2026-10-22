@@ -1,7 +1,9 @@
 // Builds the `web` crate for wasm32 and runs wasm-bindgen on it, writing the
 // ES-module bindings to src/wasm/ (generated, not committed). The installed
 // wasm-bindgen-cli must match the crate's pinned wasm-bindgen version
-// (docs/dev-setup.md).
+// (docs/dev-setup.md). The release build drops the module's name and
+// producers sections (a third of its bytes; panics then show no Rust
+// function names).
 //
 //   node scripts/wasm.mjs           release build (what the site ships)
 //   node scripts/wasm.mjs --dev     unoptimised, faster to build
@@ -41,4 +43,13 @@ const wasm = join(
 );
 const out = join(site, 'src', 'wasm');
 mkdirSync(out, { recursive: true });
-run('wasm-bindgen', ['--target', 'web', '--out-dir', out, '--out-name', 'warp_sim', wasm]);
+run('wasm-bindgen', [
+  '--target',
+  'web',
+  '--out-dir',
+  out,
+  '--out-name',
+  'warp_sim',
+  ...(dev ? [] : ['--remove-name-section', '--remove-producers-section']),
+  wasm,
+]);
