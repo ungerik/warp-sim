@@ -1,0 +1,257 @@
+// What a figure needs from the renderer, as an interface so the figure's
+// lifecycle is tested without a GPU (tests/unit/controller.test.ts). The
+// default engine is the `web` crate's LiveView, compiled to WASM.
+
+/** A scene rendering onto a canvas (the wasm `LiveView`). */
+export interface LiveHandle {
+  /**
+   * Advances and draws one frame; the share of the image traced so far.
+   * Throws when the GPU fails, or when the canvas gave no texture for about
+   * a second of frames.
+   */
+  frame(): number;
+  /** Whether every ray has been traced and the final image presented. */
+  readonly done: boolean;
+  /** Throws when the device was lost or reported an error. */
+  check(): void;
+  /** The adapter's name, backend and device type. */
+  readonly adapter: string;
+  /** Destroys the device (the device-lost drill). */
+  loseDevice(): void;
+  /** Releases the device and its resources. */
+  free(): void;
+}
+
+export interface Engine {
+  /** Whether the browser offers WebGPU at all. */
+  available(): boolean;
+  /** Loads the renderer ahead of `start`, while the scene file loads. */
+  prepare?(): Promise<unknown>;
+  /**
+   * Starts rendering `sceneJson` onto `canvas`; a scene it cannot render
+   * rejects with a `SceneError`. Aborting `signal` gives the start up: it
+   * no longer counts as in flight, and a view it makes later is freed.
+   */
+  start(canvas: HTMLCanvasElement, sceneJson: string, signal?: AbortSignal): Promise<LiveHandle>;
+  /** The renderer crashed: every later start rejects with a `RendererCrash`. */
+  markCrashed?(): void;
+  /** Whether the renderer crashed on this page, by any figure's call. */
+  crashed?(): boolean;
+}
+
+/**
+ * A scene that cannot be rendered: the file is missing, is not a scene
+ * file, or the validator rejected it. `LiveView.start` throws the same name.
+ */
+export class SceneError extends Error {
+  override name = 'SceneError';
+}
+
+/** Whether `err` is a scene's fault rather than the GPU's. */
+export function isSceneError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'SceneError';
+}
+
+/**
+ * The renderer's WASM instance trapped earlier on this page (a Rust panic):
+ * its state is lost, and the browser keeps the module cached, so only a
+ * reload brings the live render back.
+ */
+export class RendererCrash extends Error {
+  override name = 'RendererCrash';
+}
+
+/** Whether `err` is a trapped WASM instance, now or earlier on the page. */
+export function isCrash(err: unknown): boolean {
+  return (
+    err instanceof WebAssembly.RuntimeError ||
+    (err instanceof Error && err.name === 'RendererCrash')
+  );
+}
+
+/** The renderer (the WASM module) could not be downloaded or instantiated. */
+export class RendererLoadError extends Error {
+  override name = 'RendererLoadError';
+}
+
+/** Whether `err` is a failed download of the renderer. */
+export function isLoadError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'RendererLoadError';
+}
+
+/** Whether a trap's stack names this site's WASM module (`warp_sim_bg…wasm`). */
+export function ourTrap(err: WebAssembly.RuntimeError): boolean {
+  return String(err.stack).includes('warp_sim');
+}
+
+/** Whether a trap's stack names a WASM module other than this site's. */
+export function othersTrap(err: WebAssembly.RuntimeError): boolean {
+  const modules = String(err.stack).match(/[^\s()@]+\.wasm\b/g) ?? [];
+  return modules.some((url) => !url.includes('warp_sim'));
+}
+
+/**
+ * The starts some figure still waits for, each with the rejection that ends
+ * it: a trap ends them all; a figure that gives its start up (it stopped,
+ * or timed out) takes it off, so a start that hangs for good does not
+ * count as in flight for good.
+ */
+export class StartsInFlight {
+  private readonly ends = new Set<(err: unknown) => void>();
+
+  get size(): number {
+    return this.ends.size;
+  }
+
+  /** Tracks a start until the returned function or `signal` takes it off. */
+  add(end: (err: unknown) => void, signal?: AbortSignal): () => void {
+    this.ends.add(end);
+    const off = () => {
+      this.ends.delete(end);
+      signal?.removeEventListener('abort', abandon);
+    };
+    const abandon = () => {
+      off();
+      end(signal?.reason ?? new Error('the start was given up'));
+    };
+    signal?.addEventListener('abort', abandon, { once: true });
+    if (signal?.aborted) abandon();
+    return off;
+  }
+
+  /** Ends every start with `err`. */
+  endAll(err: unknown): void {
+    const ends = [...this.ends];
+    this.ends.clear();
+    for (const end of ends) end(err);
+  }
+}
+
+/**
+ * Calls `onTrap` for every WASM trap (a Rust panic) that `target`, the
+ * window, reports. A trap inside an async call such as `LiveView.start`
+ * surfaces as an uncaught `RuntimeError` there, never as the call's
+ * rejection, so without this the call would just never settle. Whose trap
+ * it is, the caller decides. Returns the function that stops watching.
+ */
+export function watchTraps(
+  target: EventTarget,
+  onTrap: (err: WebAssembly.RuntimeError) => void,
+): () => void {
+  const listener = (event: Event) => {
+    const err = (event as ErrorEvent).error ?? (event as PromiseRejectionEvent).reason;
+    if (err instanceof WebAssembly.RuntimeError) onTrap(err);
+  };
+  target.addEventListener('error', listener);
+  target.addEventListener('unhandledrejection', listener);
+  return () => {
+    target.removeEventListener('error', listener);
+    target.removeEventListener('unhandledrejection', listener);
+  };
+}
+
+/** Whether `navigator.gpu` exists: WebGPU is exposed (an adapter may still be refused). */
+export function webgpuExposed(): boolean {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator && navigator.gpu != null;
+}
+
+let wasm: Promise<typeof import('../wasm/warp_sim.js')> | undefined;
+
+/**
+ * The WASM module, loaded and instantiated once; a failed load rejects with
+ * a `RendererLoadError` and is tried again next time.
+ */
+function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
+  if (!wasm) {
+    wasm = import('../wasm/warp_sim.js')
+      .then(async (module) => {
+        await module.default();
+        return module;
+      })
+      .catch((err: unknown) => {
+        wasm = undefined;
+        if (err instanceof WebAssembly.RuntimeError) throw err;
+        throw new RendererLoadError(err instanceof Error ? err.message : String(err));
+      });
+  }
+  return wasm;
+}
+
+let crashed = false;
+const pending = new StartsInFlight();
+
+/** The renderer crashed: every pending start rejects, every later one too. */
+function crash(err: unknown): void {
+  crashed = true;
+  pending.endAll(err);
+}
+
+/**
+ * Whether a trap the window reports is the renderer's: a trap whose stack
+ * names its module, or, while one of its starts is in flight (the only call
+ * of it that can hang on a trap), one whose stack names no other module (a
+ * host serving the WASM with the wrong type gets anonymous frames). Another
+ * WASM module's trap on the host page is not.
+ */
+export function renderersTrap(err: WebAssembly.RuntimeError, startsInFlight: number): boolean {
+  return ourTrap(err) || (startsInFlight > 0 && !othersTrap(err));
+}
+
+if (typeof window !== 'undefined') {
+  watchTraps(window, (err) => {
+    if (renderersTrap(err, pending.size)) crash(err);
+  });
+}
+
+/** The `web` crate's LiveView. */
+export const wasmEngine: Engine = {
+  available: webgpuExposed,
+  prepare: loadWasm,
+  markCrashed() {
+    crash(new RendererCrash('the live renderer crashed'));
+  },
+  crashed: () => crashed,
+  async start(canvas, sceneJson, signal) {
+    const refuse = () => new RendererCrash('the live renderer crashed earlier on this page');
+    if (crashed) throw refuse();
+    const { LiveView } = await loadWasm();
+    // A trap may have come while the module loaded.
+    if (crashed) throw refuse();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const off = pending.add((err) => {
+        settled = true;
+        reject(err);
+      }, signal);
+      if (settled) return;
+      let started: Promise<LiveHandle>;
+      try {
+        started = LiveView.start(canvas, sceneJson);
+      } catch (err) {
+        off();
+        reject(err);
+        return;
+      }
+      started.then(
+        (view) => {
+          off();
+          if (!settled) {
+            resolve(view);
+            return;
+          }
+          // A start a crash ended, or its figure gave up, frees the view it
+          // made after all, if the trapped instance still can.
+          try {
+            view.free();
+          } catch {
+            // Gone with the page.
+          }
+        },
+        (err: unknown) => {
+          off();
+          reject(err);
+        },
+      );
+    });
+  },
+};

@@ -1,5 +1,6 @@
 {
   "$schema": "https://github.com/garrytan/gstack/docs/pregate.md#pregate-v1",
+  "runner": "node site/scripts/test-files.mjs {files}",
   "strays": {
     "allow": [
       "LICENSE-APACHE",
@@ -11,7 +12,8 @@
       "referee",
       ".cargo",
       ".github",
-      ".gstack"
+      ".gstack",
+      "site"
     ]
   },
   "dependencies": {
@@ -28,7 +30,8 @@
     "LICENSE-*": [],
     ".gitattributes": [],
     "docs/validation/**": [],
-    "docs/validation.html": []
+    "docs/validation.html": [],
+    "site/**": []
   },
   "guards": [
     {
@@ -58,7 +61,7 @@
         "Cargo.lock",
         "rust-toolchain.toml"
       ],
-      "command": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "command": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy --target wasm32-unknown-unknown -p web -p render --locked -- -D warnings",
       "fix": "run cargo fmt --all and fix the clippy findings",
       "timeout_s": 1800
     },
@@ -84,6 +87,26 @@
       "command": "referee/.venv/bin/python referee/catalogue/check_catalogue.py && referee/.venv/bin/python referee/sympy_referee.py --check",
       "fix": "set up referee/.venv (docs/dev-setup.md), run referee/sympy_referee.py and commit the regenerated fixture",
       "timeout_s": 600
+    },
+    {
+      "id": "site",
+      "when": [
+        "site/**",
+        "crates/web/**",
+        "crates/render/**",
+        "crates/diff/**",
+        "crates/oracle/**",
+        "crates/geodesic/**",
+        "crates/scene/**",
+        "crates/metric/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "docs/validation/**"
+      ],
+      "command": "cd site && npm ci && npm run wasm && npm run typecheck && npm test && npm run build && npx playwright test",
+      "fix": "install the site's dependencies (docs/dev-setup.md, Site) and fix the failing vitest or Playwright case",
+      "timeout_s": 1800
     }
   ]
 }

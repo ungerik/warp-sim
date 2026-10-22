@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="142" viewBox="0 0 640 142" font-family="sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="white"/>
+<text x="20" y="20">Class changes between consecutive frames</text>
+<rect x="20" y="32" width="14" height="14" fill="#ff00ff" stroke="black" stroke-width="0.5"/><text x="40" y="43">GPU changed, oracle did not (judged)</text>
+<rect x="20" y="54" width="14" height="14" fill="#00beff" stroke="black" stroke-width="0.5"/><text x="40" y="65">oracle changed, GPU did not</text>
+<rect x="20" y="76" width="14" height="14" fill="#ffffff" stroke="black" stroke-width="0.5"/><text x="40" y="87">both changed: the class edge moved</text>
+<rect x="20" y="98" width="14" height="14" fill="#34343c" stroke="black" stroke-width="0.5"/><text x="40" y="109">steady sky</text>
+<rect x="20" y="120" width="14" height="14" fill="#000000" stroke="black" stroke-width="0.5"/><text x="40" y="131">steady, captured</text>
+</svg>

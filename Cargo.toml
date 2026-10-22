@@ -41,6 +41,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 # f16 decoding only; std adds nothing the render crate uses.
 half = { version = "2.7", default-features = false }
+# The version web-sys 0.3.106 resolves; the live canvas names its scene errors.
+js-sys = "0.3.106"
 libc = "0.2"
 libm = "0.2"
 naga = { version = "30", features = ["wgsl-in"] }
@@ -58,6 +60,9 @@ sha2 = "0.11"
 thiserror = "2"
 # wasm-bindgen-cli must match this version exactly (docs/dev-setup.md).
 wasm-bindgen = "=0.2.129"
+# The versions wgpu's WebGPU backend resolves with wasm-bindgen 0.2.129.
+wasm-bindgen-futures = "0.4.79"
+web-sys = "0.3.106"
 # Pins wasm-bindgen =0.2.129; bump together with it.
 wasm-bindgen-test = "=0.3.79"
 wgpu = "30"

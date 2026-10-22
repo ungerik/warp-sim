@@ -1,0 +1,78 @@
+.warp-figure {
+  margin: 1.5rem 0;
+}
+
+/* Retry moves focus to the figure; a keyboard reader sees where it went. */
+.warp-figure:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 0.5rem;
+}
+
+/* The canvas lies over the poster: pixels the GPU has not traced yet are
+   transparent, so the poster shows through them. The frame keeps its shape
+   before the poster loads: the scene's own (the width and height props),
+   else 16:9. */
+.warp-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  line-height: 0;
+}
+
+.warp-poster {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.warp-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* A frame of another shape (16:9 without the scene's size) never
+     stretches the live pixels. */
+  object-fit: contain;
+  visibility: hidden;
+}
+
+.warp-figure[data-state='live'] .warp-canvas,
+.warp-figure[data-state='done'] .warp-canvas {
+  visibility: visible;
+}
+
+.warp-source {
+  margin: 0.25rem 0 0;
+  color: #555;
+  font: 0.75rem/1.4 system-ui, sans-serif;
+  text-align: right;
+  /* The progress digits keep their width while the line counts up. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* A browser without WebGPU is the normal case for some readers: a neutral
+   note. A failure is tinted red. */
+.warp-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #d0d7de;
+  border-radius: 0.25rem;
+  /* Its own text colour on its own background, whatever the host page's. */
+  color: #1a1a1a;
+  background: #f6f8fa;
+  font-size: 1rem;
+}
+
+.warp-label[role='alert'] {
+  border-color: #efb8b8;
+  background: #fdf2f2;
+}
+
+.warp-label button {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  font: inherit;
+}

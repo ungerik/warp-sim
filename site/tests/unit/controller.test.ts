@@ -1,0 +1,464 @@
+// The figure's lifecycle (src/live/controller.ts), every path without a GPU:
+// poster first, lazy activation, the live loop to done, the fallbacks
+// (WebGPU absent, start failed or timed out, device lost while live or after
+// done, a trapped WASM instance), retry, one live canvas at a time, and every
+// input a state ignores.
+
+import { describe, expect, it } from 'vitest';
+
+import { FigureController, type FigureState, type Snapshot } from '../../src/live/controller';
+import { RendererLoadError, SceneError } from '../../src/live/engine';
+import { LiveSlot } from '../../src/live/slot';
+import { FakeEngine, ManualScheduler, settle } from './fakes';
+
+function figure(
+  id: string,
+  engine: FakeEngine,
+  slot = new LiveSlot(),
+  loadScene = async () => '{"scene": true}',
+) {
+  const scheduler = new ManualScheduler();
+  const states: Snapshot['state'][] = [];
+  const frame = document.createElement('div');
+  const controller = new FigureController({
+    id,
+    engine,
+    slot,
+    scheduler,
+    loadScene,
+    frame: () => frame,
+    onChange: (s) => {
+      if (states.at(-1) !== s.state) states.push(s.state);
+    },
+  });
+  return { controller, scheduler, states, slot, frame };
+}
+
+describe('FigureController', () => {
+  it('shows the poster until the figure is visible, then renders live to done', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, states, slot } = figure('a', engine);
+    expect(controller.current.state).toBe('poster');
+    expect(engine.starts).toBe(0);
+
+    controller.setVisible(true);
+    expect(controller.current.state).toBe('starting');
+    expect(slot.holderId).toBe('a');
+    await settle();
+    expect(controller.current.state).toBe('live');
+    expect(controller.current.adapter).toContain('Fake GPU');
+
+    scheduler.tick();
+    expect(controller.current.progress).toBeCloseTo(1 / 3);
+    scheduler.tick();
+    scheduler.tick();
+    expect(controller.current.state).toBe('done');
+    expect(controller.current.progress).toBe(1);
+    expect(scheduler.pendingFrames).toBe(0);
+    expect(scheduler.pendingIntervals).toBe(1);
+    expect(states).toEqual(['starting', 'live', 'done']);
+  });
+
+  it('keeps the labelled poster when the browser has no WebGPU', async () => {
+    const engine = new FakeEngine(false);
+    const { controller } = figure('a', engine);
+    expect(controller.current.state).toBe('unsupported');
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current.state).toBe('unsupported');
+    expect(engine.starts).toBe(0);
+  });
+
+  it('falls back to the poster when the GPU cannot start, and retries', async () => {
+    const engine = new FakeEngine();
+    engine.failNext = new Error('no GPU adapter');
+    const { controller, slot } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', error: 'no GPU adapter' });
+    expect(slot.holderId).toBeUndefined();
+
+    controller.retry();
+    await settle();
+    expect(controller.current.state).toBe('live');
+    expect(engine.starts).toBe(2);
+  });
+
+  it('falls back when the device is lost while live, or after done', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    scheduler.tick();
+    controller.loseDevice();
+    scheduler.tick();
+    expect(controller.current.state).toBe('failed');
+    expect(controller.current.error).toContain('device lost');
+    expect(engine.handles[0].freed).toBe(true);
+    expect(scheduler.pendingFrames).toBe(0);
+
+    controller.retry();
+    await settle();
+    scheduler.tick();
+    scheduler.tick();
+    scheduler.tick();
+    expect(controller.current.state).toBe('done');
+    controller.loseDevice();
+    scheduler.elapse();
+    expect(controller.current.state).toBe('failed');
+    expect(engine.handles[1].freed).toBe(true);
+    expect(scheduler.pendingIntervals).toBe(0);
+  });
+
+  it('releases the device when the figure leaves the viewport', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, slot } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    scheduler.tick();
+    controller.setVisible(false);
+    expect(controller.current.state).toBe('poster');
+    expect(engine.handles[0].freed).toBe(true);
+    expect(slot.holderId).toBeUndefined();
+    scheduler.tick();
+    expect(engine.handles[0].frames).toBe(1);
+
+    // Back in view: live again, with a new device.
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current.state).toBe('live');
+    expect(engine.handles).toHaveLength(2);
+  });
+
+  it('frees a device that arrives after the figure left the viewport', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { controller } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    controller.setVisible(false);
+    engine.resolve();
+    await settle();
+    expect(controller.current.state).toBe('poster');
+    expect(engine.handles[0].freed).toBe(true);
+  });
+
+  // Value: protects=a figure that loses the slot or leaves the viewport while its scene file is still loading never creates a GPU device (the design's one live canvas at a time: no device without the slot); fails_when=start() stops checking for a stop between loading the scene and engine.start, so the stale start opens a second device beside the figure now live and frees it only afterwards; why_new=the existing late-device test holds engine.start, so the stop always lands after the device was requested; seam=none (loadScene is the controller's own option); no_claim=a fetch the browser cancels
+  it('starts no GPU device for a figure stopped while its scene loads', async () => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const arrivals: ((text: string) => void)[] = [];
+    const slow = () => new Promise<string>((resolve) => arrivals.push(resolve));
+    const a = figure('a', engine, slot, slow);
+    const b = figure('b', engine, slot);
+
+    // a starts loading; b takes the slot before a's scene arrives.
+    a.controller.setVisible(true);
+    expect(a.controller.current.state).toBe('starting');
+    b.controller.setVisible(true);
+    expect(a.controller.current.state).toBe('poster');
+    arrivals[0]('{"scene": true}');
+    await settle();
+    expect(engine.starts).toBe(1);
+    expect(b.controller.current.state).toBe('live');
+    expect(slot.holderId).toBe('b');
+
+    // a back in view takes the slot again, and leaves before its scene arrives.
+    a.controller.setVisible(true);
+    expect(b.controller.current.state).toBe('poster');
+    a.controller.setVisible(false);
+    arrivals[1]('{"scene": true}');
+    await settle();
+    expect(engine.starts).toBe(1);
+    expect(a.controller.current.state).toBe('poster');
+    expect(slot.holderId).toBeUndefined();
+  });
+
+  it('keeps one live canvas on the page: the next figure takes the slot', async () => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const a = figure('a', engine, slot);
+    const b = figure('b', engine, slot);
+    a.controller.setVisible(true);
+    await settle();
+    expect(a.controller.current.state).toBe('live');
+
+    b.controller.setVisible(true);
+    expect(a.controller.current.state).toBe('poster');
+    expect(engine.handles[0].freed).toBe(true);
+    await settle();
+    expect(b.controller.current.state).toBe('live');
+    expect(slot.holderId).toBe('b');
+    // a's loop stopped with its device.
+    a.scheduler.tick();
+    expect(engine.handles[0].frames).toBe(0);
+  });
+
+  // Value: protects=a start that never settles (a WASM trap inside LiveView.start, an adapter request the browser never answers) fails the figure after START_TIMEOUT_MS instead of leaving it 'starting' with the slot held, the engine is told to give it up (its abort signal), Retry then starts again without waiting for the hung start, and a device that arrives after that is freed; fails_when=the timeout is dropped, not cancelled once live, a new start waits for the old one (Retry then only times out again), or the late device is kept; why_new=core review, and the adversarial reviews of the first fix; seam=Scheduler.after; no_claim=the 30 s figure itself
+  it('fails a start that never settles, and frees the device that comes late', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { controller, scheduler, slot } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current.state).toBe('starting');
+    // The downloads' clock gave way to the GPU's own.
+    expect(scheduler.pendingTimeouts).toBe(1);
+    scheduler.expire();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
+    expect(controller.current.error).toMatch(/the GPU did not start within 60 s/);
+    expect(slot.holderId).toBeUndefined();
+
+    // The engine was told to give the hung start up.
+    expect(engine.signals[0]?.aborted).toBe(true);
+    // Retry starts again at once, although the hung start never settled.
+    engine.hold = false;
+    controller.retry();
+    await settle();
+    expect(engine.starts).toBe(2);
+    expect(controller.current.state).toBe('live');
+    expect(scheduler.pendingTimeouts).toBe(0);
+
+    // The hung start arriving at last is freed, and the live figure stays.
+    engine.resolve();
+    await settle();
+    expect(engine.handles.find((h) => h.freed)).toBeDefined();
+    expect(controller.current.state).toBe('live');
+  });
+
+  // Value: protects=a download that never settles (the scene file or the renderer on a stalled connection) fails the figure after START_TIMEOUT_MS as a load failure with a Retry, instead of leaving it 'starting' with the slot held and no way out; fails_when=the timeout is armed only around engine.start again, or a stalled download is labelled as the GPU's; why_new=Codex adversarial review of the fixes; seam=loadScene, Scheduler.after; no_claim=the 60 s figure
+  it('fails a download that never settles as a load failure', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, slot } = figure('a', engine, new LiveSlot(), () => new Promise(() => {}));
+    controller.setVisible(true);
+    await settle();
+    scheduler.expire();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'load' });
+    expect(controller.current.error).toMatch(/did not load within 60 s/);
+    expect(slot.holderId).toBeUndefined();
+    expect(engine.starts).toBe(0);
+  });
+
+  // Value: protects=once the renderer crashed for any figure, a figure already live or done fails as a crash at its next frame or check, instead of calling on into the trapped instance under the label 'f32 GPU, live'; fails_when=the frame loop or the check interval stops asking the engine; why_new=Claude adversarial review of the fixes; seam=FakeEngine.markCrashed; no_claim=what a trapped instance does
+  it('fails live and finished figures once the renderer crashed', async () => {
+    for (const target of ['live', 'done'] as const) {
+      const engine = new FakeEngine();
+      const { controller, scheduler } = figure('a', engine);
+      controller.setVisible(true);
+      await settle();
+      if (target === 'done') [1, 2, 3].forEach(() => scheduler.tick());
+      expect(controller.current.state).toBe(target);
+      engine.markCrashed();
+      if (target === 'live') scheduler.tick();
+      else scheduler.elapse();
+      expect(controller.current, target).toMatchObject({ state: 'failed', failure: 'crash' });
+    }
+  });
+
+  // Value: protects=a WASM trap while live fails the figure as a crash, releases the slot and drops the handle even though freeing the trapped instance throws, offers no Retry (the cached module is lost until a reload), and every later start on the page is refused; leaving the viewport afterwards does not throw; fails_when=end() frees before it releases, a crash is retried into the broken instance, or the engine is not told; why_new=red-team and adversarial review; seam=FakeHandle.trapped, FakeEngine.markCrashed; no_claim=re-instantiating the module
+  it('fails a trapped WASM instance as a crash, for good', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, slot } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    engine.handles[0].trapped = true;
+    scheduler.tick();
+    expect(controller.current).toMatchObject({ state: 'failed', error: 'unreachable', failure: 'crash' });
+    expect(slot.holderId).toBeUndefined();
+    expect(scheduler.pendingFrames).toBe(0);
+    expect(engine.crashed()).toBe(true);
+    controller.retry();
+    await settle();
+    expect(engine.starts).toBe(1);
+    expect(() => controller.setVisible(false)).not.toThrow();
+    expect(() => controller.dispose()).not.toThrow();
+
+    // Another figure on the page fails as a crash too, without starting.
+    const other = figure('b', engine);
+    other.controller.setVisible(true);
+    await settle();
+    expect(other.controller.current).toMatchObject({ state: 'failed', failure: 'crash' });
+  });
+
+  // Value: protects=a scene the renderer rejects (SceneError, from the fetch or LiveView.start) and a renderer that failed to download (RendererLoadError) are told apart from a GPU failure, so the label blames the right thing, and Retry clears the kind; fails_when=fail() stops classifying, classifies by message text, or retry() leaves the old kind; why_new=api-contract and design review, and QA (a missing scene read 'GPU unavailable'); seam=FakeEngine.failNext; no_claim=the label's wording (renderer.test.tsx)
+  it('tells a scene failure from a GPU failure', async () => {
+    const engine = new FakeEngine();
+    engine.failNext = new SceneError('entities[0] (bh).mass: must be finite and > 0');
+    const { controller } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'scene' });
+    engine.failNext = new Error('no GPU adapter');
+    controller.retry();
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
+    engine.failNext = new RendererLoadError('Failed to fetch');
+    controller.retry();
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'load' });
+    controller.retry();
+    expect(controller.current.failure).toBeUndefined();
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'live', failure: undefined });
+  });
+
+  // Value: protects=the renderer starts loading together with the scene file instead of after it (one round trip less before the canvas goes live); fails_when=start() awaits the scene before prepare(); why_new=performance review (scene, glue and wasm were three sequential fetches); seam=Engine.prepare; no_claim=the browser's network order
+  it('loads the renderer while the scene file loads', async () => {
+    const engine = new FakeEngine();
+    const arrivals: ((text: string) => void)[] = [];
+    const { controller } = figure('a', engine, new LiveSlot(), () => new Promise((r) => arrivals.push(r)));
+    controller.setVisible(true);
+    expect(engine.prepared).toBe(1);
+    arrivals[0]('{"scene": true}');
+    await settle();
+    expect(controller.current.state).toBe('live');
+  });
+
+  // Value: protects=every start draws on a canvas of its own in the figure's frame, and a superseded start's canvas leaves the page, so a start that resolves late can only configure a detached canvas (never the current run's, nor another controller's); a stale start's rejection never overwrites the current state; fails_when=starts share one canvas again, or end() leaves the old canvas in the frame; why_new=adversarial review (a shared canvas let a late start reconfigure it); seam=FakeEngine.canvases; no_claim=the browser's canvas context
+  it('gives every start a canvas of its own', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { controller, frame } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    controller.setVisible(false);
+    controller.setVisible(true);
+    await settle();
+    expect(engine.starts).toBe(2);
+    // Stopping gave the first start up; the second is still wanted.
+    expect(engine.signals.map((signal) => signal?.aborted)).toEqual([true, false]);
+    const [stale, current] = engine.canvases;
+    expect(stale).not.toBe(current);
+    expect(stale.isConnected || stale.parentElement === frame).toBe(false);
+    expect(current.parentElement).toBe(frame);
+    expect(frame.querySelectorAll('canvas')).toHaveLength(1);
+
+    engine.failNext = new Error('the stale start failed');
+    engine.hold = false;
+    engine.resolve();
+    await settle();
+    expect(controller.current.error).toBeUndefined();
+    controller.setVisible(false);
+    expect(frame.querySelectorAll('canvas')).toHaveLength(0);
+  });
+
+  // Value: protects=dispose (the component unmounted) frees the device and the slot in every live state, and leaves the snapshot at the poster, so the same controller remounted (React Fast Refresh, an Activity shown again) goes live again; fails_when=dispose keeps 'live'/'done' and the remounted figure ignores setVisible(true), or dispose stops calling end(); why_new=state-machines and testing review (no test disposed a live figure); seam=none; no_claim=React's effect order
+  it('disposes a live or finished figure, which can start again when remounted', async () => {
+    for (const target of ['starting', 'live', 'done'] as const) {
+      const engine = new FakeEngine();
+      engine.hold = target === 'starting';
+      const { controller, scheduler, slot } = figure('a', engine);
+      controller.setVisible(true);
+      await settle();
+      if (target === 'done') [1, 2, 3].forEach(() => scheduler.tick());
+      expect(controller.current.state).toBe(target);
+      controller.dispose();
+      expect(controller.current.state, target).toBe('poster');
+      expect(slot.holderId, target).toBeUndefined();
+      expect(scheduler.pendingFrames + scheduler.pendingIntervals, target).toBe(0);
+      engine.hold = false;
+      engine.resolve();
+      await settle();
+      expect(engine.handles[0].freed, target).toBe(true);
+      controller.setVisible(true);
+      await settle();
+      expect(controller.current.state, target).toBe('live');
+    }
+  });
+
+  /** A state of the table: a FigureState, or a failure of one kind. */
+  type Row = FigureState | 'failed-scene' | 'failed-crash';
+
+  /** A fresh figure brought to `row`, with its engine and scheduler. */
+  async function reach(row: Row) {
+    const state: FigureState = row.startsWith('failed') ? 'failed' : (row as FigureState);
+    const engine = new FakeEngine(state !== 'unsupported');
+    engine.hold = state === 'starting';
+    if (row === 'failed') engine.failNext = new Error('no GPU adapter');
+    if (row === 'failed-scene') engine.failNext = new SceneError('mass: must be finite and > 0');
+    const f = figure('a', engine);
+    if (state !== 'poster' && state !== 'unsupported') {
+      f.controller.setVisible(true);
+      await settle();
+    }
+    if (state === 'done') [1, 2, 3].forEach(() => f.scheduler.tick());
+    if (row === 'failed-crash') {
+      engine.handles[0].trapped = true;
+      f.scheduler.tick();
+    }
+    expect(f.controller.current.state).toBe(state);
+    return { ...f, engine };
+  }
+
+  // Value: protects=every input a state has no transition for leaves it as it is, starts nothing and frees nothing (the state matrix's ignored cells: retry outside failed, loseDevice without a device, setVisible repeated, leaving the viewport while not live); fails_when=a guard in setVisible, retry or loseDevice is widened, so a repeated visibility report starts a second device, a stray Retry restarts a live figure, or a hidden failed figure clears its label; why_new=state-machines review (45 FigureController cells untested); seam=none; no_claim=the transitions themselves (the tests above)
+  it('ignores every input a state has no transition for', async () => {
+    const ignored: [Row, string, (c: FigureController) => void][] = [];
+    const rows: Row[] = [
+      'poster',
+      'unsupported',
+      'starting',
+      'live',
+      'done',
+      'failed',
+      'failed-scene',
+      'failed-crash',
+    ];
+    for (const row of rows) {
+      const failed = row.startsWith('failed');
+      if (!failed || row === 'failed-crash') ignored.push([row, 'retry', (c) => c.retry()]);
+      if (row !== 'poster') ignored.push([row, 'setVisible(true)', (c) => c.setVisible(true)]);
+      if (row === 'poster' || row === 'unsupported' || failed) {
+        ignored.push([row, 'setVisible(false)', (c) => c.setVisible(false)]);
+      }
+      if (row !== 'live' && row !== 'done') {
+        ignored.push([row, 'loseDevice', (c) => c.loseDevice()]);
+      }
+    }
+    for (const [state, input, apply] of ignored) {
+      const { controller, engine, scheduler, slot } = await reach(state);
+      const freed = () => engine.handles.filter((h) => h.freed).length;
+      const freedBefore = freed();
+      const before = { ...controller.current, starts: engine.starts, holder: slot.holderId };
+      apply(controller);
+      await settle();
+      scheduler.elapse();
+      const after = { ...controller.current, starts: engine.starts, holder: slot.holderId };
+      expect(after, `${state} × ${input}`).toEqual(before);
+      expect(freed(), `${state} × ${input}`).toBe(freedBefore);
+    }
+  });
+
+  // Value: protects=a start superseded by a stop arrives late in every later state and changes nothing: a late device is freed, a late rejection neither fails the figure nor overwrites its error; fails_when=the run counter stops guarding the start's continuation, so a stale handle goes live over a done figure or a stale error relabels a failure; why_new=focused state-machines review (the start-resolves and start-rejects cells of live, done and each failure); seam=FakeEngine.holdNext; no_claim=the browser's promise scheduling
+  it('ignores a superseded start arriving late in every state', async () => {
+    const targets: Row[] = ['poster', 'live', 'done', 'failed', 'failed-scene', 'failed-crash'];
+    for (const target of targets) {
+      for (const outcome of ['resolves', 'rejects'] as const) {
+        const engine = new FakeEngine();
+        engine.holdNext = 1;
+        const f = figure('a', engine);
+        f.controller.setVisible(true);
+        await settle();
+        f.controller.setVisible(false);
+        // The held start is superseded; now bring the figure to `target`.
+        if (target === 'failed') engine.failNext = new Error('no GPU adapter');
+        if (target === 'failed-scene') engine.failNext = new SceneError('scene rejected');
+        if (target !== 'poster') {
+          f.controller.setVisible(true);
+          await settle();
+        }
+        if (target === 'done') [1, 2, 3].forEach(() => f.scheduler.tick());
+        if (target === 'failed-crash') {
+          engine.handles[0].trapped = true;
+          f.scheduler.tick();
+        }
+        const before = { ...f.controller.current };
+        if (outcome === 'rejects') engine.failNext = new Error('the stale start failed');
+        engine.resolve();
+        await settle();
+        const what = `${target} × stale start ${outcome}`;
+        expect(f.controller.current, what).toEqual(before);
+        if (outcome === 'resolves') expect(engine.handles.at(-1)!.freed, what).toBe(true);
+      }
+    }
+  });
+});

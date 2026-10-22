@@ -1,0 +1,309 @@
+// The lifecycle of one figure, kept apart from React so every path is unit
+// tested (tests/unit/controller.test.ts):
+//
+//   unsupported ◄── WebGPU absent: the poster stays, labelled, for good
+//
+//   poster ──visible──► starting ──LiveView.start──► live ──done──► done
+//     ▲                   │                            │              │
+//     ├◄── stop: not visible, or another figure took the slot ◄───────┤
+//     │                   │                            │              │
+//     │                   │ start failed               │ frame failed │ check failed
+//     │                   │ or timed out               │              │
+//     │ retry             ▼                            ▼              ▼
+//     └────────────────── failed (poster, label, Retry) ◄─────────────┘
+//
+// A figure holds the page's live slot (one live canvas at a time) from
+// `starting` until it leaves the viewport, the slot is taken by another
+// figure, or it fails; while it holds none it has no GPU device (freeing a
+// LiveView destroys its device). A done figure keeps its device to keep its
+// canvas, and checks it once a second, so a device lost after the render
+// still falls back to the poster. Each start draws on a canvas of its own,
+// so a start that resolves after its figure moved on can only reach a
+// canvas no longer on the page. A failure is the scene's (the file is
+// missing or invalid), a crash (the WASM instance trapped: no Retry, the
+// page must be reloaded), the renderer's download's, or the GPU's
+// (everything else).
+
+import {
+  type Engine,
+  isCrash,
+  isLoadError,
+  isSceneError,
+  type LiveHandle,
+  RendererCrash,
+  RendererLoadError,
+} from './engine';
+import type { LiveSlot } from './slot';
+
+export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
+
+/**
+ * Whose fault a failure is: the scene file's, a crashed renderer's, the
+ * renderer's download's, or the GPU's.
+ */
+export type Failure = 'scene' | 'crash' | 'load' | 'gpu';
+
+export interface Snapshot {
+  state: FigureState;
+  /** Share of the image traced (0 to 1). */
+  progress: number;
+  /** Why the figure failed. */
+  error?: string;
+  failure?: Failure;
+  /** The adapter of the live render. */
+  adapter?: string;
+}
+
+/** Frame and timer scheduling, injectable for tests. */
+export interface Scheduler {
+  /** Runs `callback` before the next repaint; returns a cancel function. */
+  frame(callback: () => void): () => void;
+  /** Runs `callback` every `ms` milliseconds; returns a cancel function. */
+  every(ms: number, callback: () => void): () => void;
+  /** Runs `callback` once, after `ms` milliseconds; returns a cancel function. */
+  after(ms: number, callback: () => void): () => void;
+}
+
+export const browserScheduler: Scheduler = {
+  frame(callback) {
+    const id = requestAnimationFrame(callback);
+    return () => cancelAnimationFrame(id);
+  },
+  every(ms, callback) {
+    const id = setInterval(callback, ms);
+    return () => clearInterval(id);
+  },
+  after(ms, callback) {
+    const id = setTimeout(callback, ms);
+    return () => clearTimeout(id);
+  },
+};
+
+/** How often a finished figure checks its device. */
+export const CHECK_INTERVAL_MS = 1000;
+
+/**
+ * How long each phase of a start may take, the scene file and the renderer
+ * loading, then the GPU starting (adapter, device, pipelines, a slow shader
+ * compiler included), before the figure gives up: a download or an adapter
+ * request that never settles would otherwise leave it starting, with no
+ * Retry.
+ */
+export const START_TIMEOUT_MS = 60_000;
+
+export interface ControllerOptions {
+  id: string;
+  engine: Engine;
+  slot: LiveSlot;
+  /** The scene file's text. */
+  loadScene: () => Promise<string>;
+  /** The element each start puts a fresh live canvas in (mounted before the figure becomes visible). */
+  frame: () => HTMLElement | null;
+  scheduler?: Scheduler;
+  onChange: (snapshot: Snapshot) => void;
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+
+export class FigureController {
+  private snapshot: Snapshot;
+  private visible = false;
+  private handle: LiveHandle | undefined;
+  private cancel: (() => void) | undefined;
+  private cancelTimeout: (() => void) | undefined;
+  /** Gives the current run's start up (the engine stops counting it). */
+  private abandon: (() => void) | undefined;
+  /** The current run's canvas. */
+  private canvas: HTMLCanvasElement | undefined;
+  /** Bumped by every stop, so a start that resolves late knows it is stale. */
+  private run = 0;
+  private readonly scheduler: Scheduler;
+
+  constructor(private readonly options: ControllerOptions) {
+    this.scheduler = options.scheduler ?? browserScheduler;
+    this.snapshot = {
+      state: options.engine.available() ? 'poster' : 'unsupported',
+      progress: 0,
+    };
+  }
+
+  get current(): Snapshot {
+    return this.snapshot;
+  }
+
+  private set(change: Partial<Snapshot>): void {
+    this.snapshot = { ...this.snapshot, ...change };
+    this.options.onChange(this.snapshot);
+  }
+
+  /** The figure entered or left the viewport. */
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    const { state } = this.snapshot;
+    if (visible && state === 'poster') {
+      void this.start();
+    } else if (!visible && (state === 'starting' || state === 'live' || state === 'done')) {
+      this.stop();
+    }
+  }
+
+  /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
+  retry(): void {
+    if (this.snapshot.state !== 'failed' || this.snapshot.failure === 'crash') return;
+    this.set({ state: 'poster', error: undefined, failure: undefined, progress: 0 });
+    if (this.visible) void this.start();
+  }
+
+  /** Destroys the live render's device (the device-lost drill). */
+  loseDevice(): void {
+    this.handle?.loseDevice();
+  }
+
+  /**
+   * The figure is gone. Its snapshot goes back to the poster without a
+   * change notification, so a remounted figure can go live again.
+   */
+  dispose(): void {
+    this.visible = false;
+    this.end();
+    const { state } = this.snapshot;
+    if (state === 'starting' || state === 'live' || state === 'done') {
+      this.snapshot = { ...this.snapshot, state: 'poster', progress: 0 };
+    }
+  }
+
+  private async start(): Promise<void> {
+    const run = ++this.run;
+    const { slot, id, engine } = this.options;
+    slot.acquire(id, () => {
+      // Another figure took the slot.
+      if (this.run === run) this.stop();
+    });
+    this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
+    // Each phase has the whole START_TIMEOUT_MS: the downloads, then the GPU.
+    const arm = (timedOut: () => Error) => {
+      this.cancelTimeout?.();
+      this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
+        if (this.run === run) this.fail(timedOut());
+      });
+    };
+    const s = START_TIMEOUT_MS / 1000;
+    arm(() => new RendererLoadError(`the scene and the renderer did not load within ${s} s`));
+    let handle: LiveHandle;
+    try {
+      // The renderer loads while the scene file does.
+      const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
+      const frame = this.options.frame();
+      if (!frame) throw new Error('the figure has no frame for its canvas');
+      if (this.run !== run) return;
+      const canvas = document.createElement('canvas');
+      canvas.className = 'warp-canvas';
+      canvas.setAttribute('aria-hidden', 'true');
+      frame.append(canvas);
+      this.canvas = canvas;
+      arm(() => new Error(`the GPU did not start within ${s} s`));
+      const abort = new AbortController();
+      this.abandon = () => abort.abort(new Error('the figure gave its start up'));
+      handle = await engine.start(canvas, scene, abort.signal);
+    } catch (err) {
+      if (this.run === run) this.fail(err);
+      return;
+    }
+    if (this.run !== run) {
+      this.free(handle);
+      return;
+    }
+    // Only now: a stale start must not clear the next run's.
+    this.abandon = undefined;
+    this.cancelTimeout?.();
+    this.cancelTimeout = undefined;
+    this.handle = handle;
+    this.set({ state: 'live', adapter: handle.adapter });
+    this.loop(run);
+  }
+
+  private loop(run: number): void {
+    this.cancel = this.scheduler.frame(() => {
+      if (this.run !== run || !this.handle) return;
+      if (this.options.engine.crashed?.()) {
+        this.fail(new RendererCrash('the live renderer crashed on this page'));
+        return;
+      }
+      try {
+        const progress = this.handle.frame();
+        if (this.handle.done) {
+          this.set({ state: 'done', progress: 1 });
+          this.cancel = this.scheduler.every(CHECK_INTERVAL_MS, () => {
+            if (this.options.engine.crashed?.()) {
+              this.fail(new RendererCrash('the live renderer crashed on this page'));
+              return;
+            }
+            try {
+              this.handle?.check();
+            } catch (err) {
+              this.fail(err);
+            }
+          });
+          return;
+        }
+        this.set({ progress });
+        this.loop(run);
+      } catch (err) {
+        this.fail(err);
+      }
+    });
+  }
+
+  /** Releases the device, the canvas and the slot, even when freeing the device throws. */
+  private end(): void {
+    this.run += 1;
+    this.cancel?.();
+    this.cancel = undefined;
+    this.cancelTimeout?.();
+    this.cancelTimeout = undefined;
+    this.abandon?.();
+    this.abandon = undefined;
+    this.canvas?.remove();
+    this.canvas = undefined;
+    const handle = this.handle;
+    this.handle = undefined;
+    this.options.slot.release(this.options.id);
+    this.free(handle);
+  }
+
+  /**
+   * Frees `handle`. A WASM instance that trapped cannot be freed and is let
+   * go with the page; a trap while freeing marks the renderer crashed.
+   */
+  private free(handle: LiveHandle | undefined): void {
+    try {
+      handle?.free();
+    } catch (err) {
+      if (err instanceof WebAssembly.RuntimeError) this.options.engine.markCrashed?.();
+    }
+  }
+
+  /** Back to the poster, ready to go live again. */
+  private stop(): void {
+    this.end();
+    this.set({ state: 'poster', progress: 0 });
+  }
+
+  private fail(err: unknown): void {
+    this.end();
+    // Once the renderer crashed, whatever fails next is the crash's doing.
+    const failure: Failure =
+      isCrash(err) || this.options.engine.crashed?.()
+        ? 'crash'
+        : isSceneError(err)
+          ? 'scene'
+          : isLoadError(err)
+            ? 'load'
+            : 'gpu';
+    if (failure === 'crash') this.options.engine.markCrashed?.();
+    this.set({ state: 'failed', progress: 0, error: message(err), failure });
+  }
+}

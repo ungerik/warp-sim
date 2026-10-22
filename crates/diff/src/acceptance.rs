@@ -40,16 +40,32 @@
 //! NULL_DRIFT_EXCEEDED, ...) is never an agreement, even when both columns
 //! fail alike, and a flip to or from one is never a moved edge.
 //!
-//! Class stability across frames (the third part of D17) needs a time
-//! sequence; stills have one frame.
+//! Class stability across frames, the third part of D17 ([`stability`]):
+//! over a sequence of frames, a pixel whose GPU class changes between two
+//! frames fails only where the oracle's class changes too. A class edge
+//! that moves with the camera changes both columns alike; a GPU column that
+//! flickers changes alone.
+//!
+//! ```text
+//!  frame f ──► oracle class o_f, GPU class g_f      (every pixel)
+//!  frame f+1 ► oracle class o_f+1, GPU class g_f+1
+//!
+//!  g_f ≠ g_f+1 and o_f = o_f+1 ─► UNMATCHED: the GPU flickers, judged
+//!  g_f ≠ g_f+1 and o_f ≠ o_f+1 ─► both changed: the edge moved, reported
+//!  g_f = g_f+1 and o_f ≠ o_f+1 ─► MISSED: reported (it is a class flip in
+//!                                 one of the two frames' comparisons)
+//! ```
 
 use oracle::PixelRecord;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use geodesic::TerminationClass;
 
-/// ε_crit of the critical mask, fixed for milestone 1.
-pub const EPSILON_CRIT: f64 = 0.05;
+/// ε_crit of the critical mask, fixed for milestone 1: 0.1, widened from
+/// 0.05 after the error atlas showed f32's floor at r_min = 3.15 M kept a
+/// 4K frame and a 3° view of the shadow's edge over the line at any
+/// tolerance (decision D17, amended 2026-10-21).
+pub const EPSILON_CRIT: f64 = 0.1;
 
 /// The provisional acceptance line in pixels (milestone 1).
 pub const ACCEPTANCE_LINE_PX: f64 = 0.5;
@@ -103,7 +119,7 @@ pub fn settled(class: TerminationClass) -> bool {
 }
 
 /// The image the two columns render.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
     pub width: u32,
     pub height: u32,
@@ -114,18 +130,32 @@ pub struct Geometry {
 
 impl Geometry {
     /// The smallest angle pixel (`px`, `py`) subtends in the pinhole camera
-    /// both columns use, in radians. On the image plane at unit distance the
-    /// pixels are squares of side δ = 2 tan(fov/2) / height; at (a, b), off
-    /// the axis by θ with tan θ = √(a² + b²), a step of δ turns the ray by
-    /// δ cos²θ towards the centre and by δ cos θ across, so the smallest
-    /// angle is δ cos²θ = δ / (1 + a² + b²): δ at the centre, less towards
-    /// the edges. Measured in it, no displacement of a whole real pixel in
-    /// any direction stays under the line.
+    /// both columns use, in radians: the smallest turn of its ray to a ray
+    /// one pixel away. On the image plane at unit distance the pixels are
+    /// squares of side δ = 2 tan(fov/2) / height; from the pixel's centre at
+    /// r = √(a² + b²) off the axis, a step of δ turns the ray least outwards,
+    /// away from the image centre: atan(r + δ) − atan(r), which is
+    /// atan(δ / (1 + r² + r δ)) exactly (the form computed, free of
+    /// cancellation); across, the turn is atan(δ / √(1 + r²)), never less.
+    /// For small pixels it is δ / (1 + a² + b²) (decision D9): δ at the
+    /// centre, less towards the edges; for large ones (a few pixels across
+    /// a wide field of view) it stays the turn to the next pixel, so a
+    /// displacement of a whole pixel never reads as less, and opposite
+    /// directions read as more than half a pixel. Measured in it, no
+    /// displacement of a whole real pixel in any direction stays under the
+    /// line.
     pub fn pixel_angle(&self, px: u32, py: u32) -> f64 {
         let delta = 2.0 * (0.5 * self.vertical_fov_deg.to_radians()).tan() / f64::from(self.height);
         let a = (f64::from(px) + 0.5 - 0.5 * f64::from(self.width)) * delta;
         let b = (0.5 * f64::from(self.height) - f64::from(py) - 0.5) * delta;
-        delta / (1.0 + a * a + b * b)
+        let r = a.hypot(b);
+        (delta / (1.0 + r * r + r * delta)).atan()
+    }
+
+    /// The smallest angle any pixel subtends: a corner pixel's, the unit
+    /// the line is judged in where the frame is most demanding.
+    pub fn smallest_pixel_angle(&self) -> f64 {
+        self.pixel_angle(0, 0)
     }
 
     /// Radius below which an oracle ray marks its pixel critical.
@@ -144,7 +174,7 @@ pub struct Column<'a> {
 
 /// Statistics over one region of pixels (outside the critical mask, or
 /// inside it).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stats {
     pub pixels: usize,
     pub class_flips: usize,
@@ -153,6 +183,9 @@ pub struct Stats {
     pub displacement_max_px: f64,
     pub displacement_p99_px: f64,
     pub displacement_median_px: f64,
+    /// The largest angle between the two exit directions, in radians: the
+    /// error itself, before it is divided by a pixel's angle.
+    pub angle_max_rad: f64,
     /// Largest |GPU − oracle| / oracle of the travel time and the frequency
     /// ratio over the sky pixels.
     pub travel_time_max_rel: f64,
@@ -162,7 +195,7 @@ pub struct Stats {
 }
 
 /// Class flips against the oracle's class edges.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Flips {
     /// Pixels with a 4-neighbour the oracle ends in another class.
     pub boundary_pixels: usize,
@@ -177,7 +210,7 @@ pub struct Flips {
 
 /// The summary of a comparison: the acceptance numbers and the context the
 /// error atlas reports beside them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
     pub pixels: usize,
     /// Pixels outside the critical mask: the displacement judgement.
@@ -234,7 +267,8 @@ impl Tally {
     }
 }
 
-fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+/// The angle between two unit directions, accurate for tiny angles.
+pub fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     // atan2 of |a × b| and a·b keeps tiny angles accurate (acos does not).
     let cross = [
         a[1] * b[2] - a[2] * b[1],
@@ -248,7 +282,7 @@ fn angle_between(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 
 /// |a − b| / |b| (|a| when b = 0); a non-finite result counts as infinite,
 /// so it fails every bound instead of vanishing from a maximum.
-fn relative(a: f64, b: f64) -> f64 {
+pub fn relative(a: f64, b: f64) -> f64 {
     let r = if b == 0.0 {
         a.abs()
     } else {
@@ -258,7 +292,7 @@ fn relative(a: f64, b: f64) -> f64 {
 }
 
 /// The value below which a fraction `q` of the sorted `values` lies.
-fn quantile(sorted: &[f64], q: f64) -> f64 {
+pub fn quantile(sorted: &[f64], q: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
@@ -337,10 +371,12 @@ pub fn compare(
         } else if o.class == TerminationClass::Sky {
             let w = geometry.width as usize;
             let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
-            let px = angle_between(&o.exit_direction, &g.exit_direction) / pixel_angle;
+            let angle = angle_between(&o.exit_direction, &g.exit_direction);
             // A NaN (of either sign) would sort below every displacement and
             // drop out of the maximum: count it as infinitely displaced.
-            let px = if px.is_nan() { f64::INFINITY } else { px };
+            let angle = if angle.is_nan() { f64::INFINITY } else { angle };
+            t.stats.angle_max_rad = t.stats.angle_max_rad.max(angle);
+            let px = angle / pixel_angle;
             t.displacements.push(px);
             t.stats.sky += 1;
             t.stats.travel_time_max_rel = t
@@ -373,6 +409,111 @@ pub fn compare(
     c.judged = judged.finish();
     c.critical = critical.finish();
     (c, outcomes)
+}
+
+/// The relative difference |GPU − oracle| / |oracle| of `field` for every
+/// pixel both columns end on the sky, NaN for every other pixel (a
+/// non-finite difference is infinite): the values of a relative-difference
+/// heatmap.
+pub fn sky_relative(
+    oracle: &[PixelRecord],
+    gpu: &[PixelRecord],
+    field: fn(&PixelRecord) -> f64,
+) -> Vec<f64> {
+    assert_eq!(oracle.len(), gpu.len(), "one record per pixel in each");
+    oracle
+        .iter()
+        .zip(gpu)
+        .map(|(o, g)| {
+            if o.class == TerminationClass::Sky && g.class == TerminationClass::Sky {
+                relative(field(g), field(o))
+            } else {
+                f64::NAN
+            }
+        })
+        .collect()
+}
+
+/// One frame of a sequence: both columns' records, row-major.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame<'a> {
+    pub oracle: &'a [PixelRecord],
+    pub gpu: &'a [PixelRecord],
+}
+
+/// One pixel's class changes over a sequence, counted in frame pairs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PixelStability {
+    /// Pairs in which the oracle's class changed.
+    pub oracle_changes: u32,
+    /// Pairs in which the GPU's class changed and the oracle's did not.
+    pub unmatched: u32,
+    /// Pairs in which the oracle's class changed and the GPU's did not.
+    pub missed: u32,
+}
+
+/// Class stability over a sequence of frames (D17's third part).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stability {
+    pub frames: usize,
+    pub pixels: usize,
+    /// Pixel class changes between consecutive frames, summed over pairs.
+    pub oracle_changes: usize,
+    pub gpu_changes: usize,
+    /// GPU changes where the oracle's class did not change: judged.
+    pub unmatched: usize,
+    /// Oracle changes the GPU did not make: reported.
+    pub missed: usize,
+}
+
+impl Stability {
+    /// Whether the GPU column's classes are as stable as the oracle's: no
+    /// GPU class change the oracle does not also make.
+    pub fn accepted(&self) -> bool {
+        self.unmatched == 0
+    }
+}
+
+/// Compares every pair of consecutive frames. All frames must have the same
+/// number of pixels in both columns.
+///
+/// The verdict depends on the step between frames: a GPU class edge offset
+/// from the oracle's by more than a step, but less than a pixel, passes
+/// each frame's comparison as a moved edge yet changes each pixel a pair
+/// later than the oracle does (unmatched); a spurious GPU change in the
+/// same pair as an oracle change is matched. The error atlas pans by an
+/// eighth of a pixel, where both columns' edges coincide.
+pub fn stability(frames: &[Frame<'_>]) -> (Stability, Vec<PixelStability>) {
+    let pixels = frames.first().map_or(0, |f| f.oracle.len());
+    for (i, f) in frames.iter().enumerate() {
+        assert_eq!(f.oracle.len(), pixels, "frame {i}: oracle records");
+        assert_eq!(f.gpu.len(), pixels, "frame {i}: GPU records");
+    }
+    let mut s = Stability {
+        frames: frames.len(),
+        pixels,
+        ..Default::default()
+    };
+    let mut per_pixel = vec![PixelStability::default(); pixels];
+    for pair in frames.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        for (i, p) in per_pixel.iter_mut().enumerate() {
+            let oracle_changed = a.oracle[i].class != b.oracle[i].class;
+            let gpu_changed = a.gpu[i].class != b.gpu[i].class;
+            s.oracle_changes += usize::from(oracle_changed);
+            s.gpu_changes += usize::from(gpu_changed);
+            p.oracle_changes += u32::from(oracle_changed);
+            if gpu_changed && !oracle_changed {
+                s.unmatched += 1;
+                p.unmatched += 1;
+            }
+            if oracle_changed && !gpu_changed {
+                s.missed += 1;
+                p.missed += 1;
+            }
+        }
+    }
+    (s, per_pixel)
 }
 
 #[cfg(test)]
@@ -413,7 +554,7 @@ mod tests {
         let a = 0.25 * g.pixel_angle(0, 0); // a quarter of the corner pixel
         let oracle = vec![
             record(sky, [1.0, 0.0, 0.0], 10.0),
-            record(sky, [1.0, 0.0, 0.0], 3.0), // inside 3.15: critical
+            record(sky, [1.0, 0.0, 0.0], 3.0), // inside 3.3 M: critical
             record(sky, [1.0, 0.0, 0.0], 10.0),
             record(TerminationClass::Captured, [0.0; 3], 1.9),
         ];
@@ -444,7 +585,7 @@ mod tests {
         let at = |i: usize| outcomes[i];
         assert!(matches!(at(0).kind, Outcome::Sky(px) if (px - 0.25).abs() < 1e-12));
         assert!(!at(0).critical && at(0).judged());
-        // Inside 3.15 M and away from a class edge: the flip is judged.
+        // Inside 3.3 M and away from a class edge: the flip is judged.
         assert_eq!(
             (at(1).kind, at(1).critical, at(1).boundary),
             (Outcome::ClassFlip, true, false)
@@ -504,7 +645,38 @@ mod tests {
         )
     }
 
-    // Value: protects=D17's split: only displacements outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; fails_when=accepted() counts critical displacements or edge flips, the mask ignores the mass, or `<` becomes `<=`; why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only); seam=none; no_claim=real renders
+    // Value: protects=T5's own check of the measure: identical columns read zero and are accepted, and every pixel's exit direction turned by exactly its own smallest angle reads one pixel everywhere in the frame (centre and corners alike) and misses the line; fails_when=the displacement is divided by another unit than each pixel's smallest angle, or identical directions do not read exactly zero; why_new=the plan's T5 Verify line ("identical → zero; 1 px shift → 1 px") had no direct test, only 0.25 and 0.4 px cases; seam=none; no_claim=real renders
+    #[test]
+    fn identical_columns_read_zero_and_a_one_pixel_turn_reads_one_pixel() {
+        let g = Geometry {
+            width: 16,
+            height: 9,
+            vertical_fov_deg: 60.0,
+            mass: 1.0,
+        };
+        let sky = record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0);
+        let oracle = vec![sky.clone(); 16 * 9];
+        let (same, _) = compare_records(&g, &oracle, &oracle);
+        assert_eq!(same.judged.displacement_max_px, 0.0);
+        assert_eq!(same.judged.angle_max_rad, 0.0);
+        assert!(same.accepted());
+
+        let gpu: Vec<PixelRecord> = (0..oracle.len())
+            .map(|i| turned(&oracle[i], &g, i, 1.0))
+            .collect();
+        let (shifted, outcomes) = compare_records(&g, &oracle, &gpu);
+        for (i, o) in outcomes.iter().enumerate() {
+            assert!(
+                matches!(o.kind, Outcome::Sky(px) if (px - 1.0).abs() < 1e-9),
+                "pixel {i}: {o:?}"
+            );
+        }
+        assert!((shifted.judged.displacement_max_px - 1.0).abs() < 1e-9);
+        assert!((shifted.judged.displacement_median_px - 1.0).abs() < 1e-9);
+        assert!(!shifted.accepted(), "a whole pixel misses the 0.5 px line");
+    }
+
+    // Value: protects=D17's split: only displacements outside the critical mask decide acceptance, the mask scales with the mass (none in flat space), and the line is strict; each region's largest angular error is the angle in radians of its own sky pixels, the number the error atlas's law is fitted to and judged by; fails_when=accepted() counts critical displacements or edge flips, the mask ignores the mass, `<` becomes `<=`, or angle_max_rad stays 0, records pixels instead of radians, or takes the critical region's angles into the judged one (the law check would then pass vacuously or falsely); why_new=the existing test fails acceptance through a judged flip, so no CI test reaches an accepted comparison (validation_page checks the real scenes on a local GPU only), and nothing read angle_max_rad from compare() except the GPU-gated page test; seam=none; no_claim=real renders
     #[test]
     fn critical_pixels_are_measured_not_judged() {
         let g = Geometry {
@@ -515,7 +687,7 @@ mod tests {
         };
         let sky = TerminationClass::Sky;
         let far = record(sky, [1.0, 0.0, 0.0], 10.0);
-        let near = record(sky, [1.0, 0.0, 0.0], 3.0); // inside 3.15 M
+        let near = record(sky, [1.0, 0.0, 0.0], 3.0); // inside 3.3 M
         // A hull pixel (settled, and outside the mask).
         let hull = record(TerminationClass::Hull, [0.0; 3], 10.0);
         let oracle = [far.clone(), near.clone(), near.clone(), hull.clone()];
@@ -541,6 +713,19 @@ mod tests {
         );
         assert!((c.judged.displacement_max_px - 0.4).abs() < 1e-9);
         assert!((c.critical.displacement_max_px - 5.0).abs() < 1e-9);
+        // The same errors as angles, before the division by each pixel's
+        // angle: 0.4 of pixel 0's outside the mask, 5 of pixel 1's inside.
+        let angle = |px: u32, of: f64| of * g.pixel_angle(px, 0);
+        assert!(
+            (c.judged.angle_max_rad - angle(0, 0.4)).abs() < 1e-12,
+            "{:?}",
+            c.judged
+        );
+        assert!(
+            (c.critical.angle_max_rad - angle(1, 5.0)).abs() < 1e-12,
+            "{:?}",
+            c.critical
+        );
         assert_eq!(c.critical_fraction(), 0.5);
         assert!(
             c.accepted(),
@@ -689,7 +874,7 @@ mod tests {
         );
     }
 
-    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3): the smallest angle the pixel subtends, δ/(1 + a² + b²), equal to δ = 2 tan(fov/2)/height at the centre and to the radial step between neighbouring pixel rays everywhere; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
+    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3, exact since the second /ship review): the smallest turn to a ray one pixel away, the outward radial step, ≈ δ/(1 + a² + b²) and atan(δ) at the centre; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
     #[test]
     fn pixel_angles_are_the_smallest_step_between_neighbouring_rays() {
         let g = Geometry {
@@ -703,40 +888,78 @@ mod tests {
             let n = (1.0 + a * a + b * b).sqrt();
             [a / n, b / n, 1.0 / n]
         };
-        // Independently: the angle between the rays half a pixel either side
-        // of the centre, along the line to the image centre (the smallest)
-        // and across it.
+        // Independently: the angle between the pixel's ray and the rays one
+        // pixel away, outwards along the line from the image centre (the
+        // smallest), inwards and across it.
         for (px, py) in [(0, 0), (319, 179), (40, 150), (300, 20)] {
             let a = (f64::from(px) + 0.5 - 160.0) * delta;
             let b = (90.0 - f64::from(py) - 0.5) * delta;
             let r = (a * a + b * b).sqrt();
             let (ua, ub) = (a / r, b / r);
-            let radial = angle_between(
-                &ray(a - 0.5 * delta * ua, b - 0.5 * delta * ub),
-                &ray(a + 0.5 * delta * ua, b + 0.5 * delta * ub),
-            );
-            let across = angle_between(
-                &ray(a + 0.5 * delta * ub, b - 0.5 * delta * ua),
-                &ray(a - 0.5 * delta * ub, b + 0.5 * delta * ua),
-            );
+            let here = ray(a, b);
+            let outwards = angle_between(&here, &ray(a + delta * ua, b + delta * ub));
+            let inwards = angle_between(&here, &ray(a - delta * ua, b - delta * ub));
+            let across = angle_between(&here, &ray(a - delta * ub, b + delta * ua));
             let angle = g.pixel_angle(px, py);
             assert!(
-                (angle - radial).abs() < 1e-4 * angle,
-                "({px}, {py}): {angle} vs {radial}"
+                (angle - outwards).abs() < 1e-9 * angle,
+                "({px}, {py}): {angle} vs {outwards}"
             );
-            assert!(across > radial, "({px}, {py})");
+            assert!(inwards > outwards && across > outwards, "({px}, {py})");
+            // D9's small-pixel form, to r δ / (1 + r²): 0.3 % at the corners
+            // of these 320×180 pixels, less for smaller ones.
+            assert!((angle - delta / (1.0 + r * r)).abs() < 1e-2 * angle);
         }
-        // The centre of an odd-sized image is exactly δ; a corner pixel of a
-        // 60° 16:9 frame about 0.42 of it.
+        // The centre of an odd-sized image is atan(δ), δ to 10⁻⁵; a corner
+        // pixel of a 60° 16:9 frame about 0.42 of it.
         let odd = Geometry {
             width: 321,
             height: 181,
             ..g
         };
         let centre = 2.0 * 30f64.to_radians().tan() / 181.0;
-        assert!((odd.pixel_angle(160, 90) - centre).abs() < 1e-15);
+        assert!((odd.pixel_angle(160, 90) - centre.atan()).abs() < 1e-15);
         let ratio = g.pixel_angle(0, 0) / g.pixel_angle(160, 90);
         assert!((0.40..0.44).contains(&ratio), "{ratio}");
+    }
+
+    // Value: protects=frames whose pixels are not small (a wide field of view over few pixels) still measure displacement in real pixels: every pixel angle stays below π, so opposite sky directions read as more than half a pixel and fail, and the turn to the next pixel outwards reads a whole pixel; fails_when=the pixel angle goes back to the small-pixel form δ/(1 + a² + b²), which reached 12.7 rad at the centre of a 179.9° 321×181 frame and let any direction pass, or to the centred segment, under which the next pixel read 0.378 px there; why_new=Codex adversarial review; seam=none; no_claim=that such frames are useful pictures
+    #[test]
+    fn large_pixels_keep_opposite_directions_over_the_line() {
+        for g in [
+            Geometry {
+                width: 321,
+                height: 181,
+                vertical_fov_deg: 179.9,
+                mass: 0.0,
+            },
+            Geometry {
+                width: 2,
+                height: 2,
+                vertical_fov_deg: 120.0,
+                mass: 0.0,
+            },
+        ] {
+            // (160, 89) of the 179.9° frame: its next pixel read 0.378 px
+            // under the centred segment.
+            for (px, py) in [
+                (0, 0),
+                (g.width / 2, g.height / 2),
+                (g.width / 2, g.height / 2 - 1),
+                (g.width - 1, 0),
+            ] {
+                let angle = g.pixel_angle(px, py);
+                assert!(
+                    angle > 0.0 && angle < std::f64::consts::PI,
+                    "{g:?} ({px}, {py}): {angle}"
+                );
+                assert!(
+                    std::f64::consts::PI / angle > ACCEPTANCE_LINE_PX,
+                    "{g:?} ({px}, {py}): opposite directions read {} px",
+                    std::f64::consts::PI / angle
+                );
+            }
+        }
     }
 
     // Value: protects=failure classes are never agreement (two columns failing alike fail acceptance) and never a moved edge, and an edge counts as moved only where a neighbour keeps the GPU's class in both columns; fails_when=a shared MAX_STEPS reads as Agree, a flip to a failure class or a swap across an edge is excused; why_new=cycle-3 red team (an image failing everywhere in both columns was accepted; a two-pixel swap passed); seam=none; no_claim=real renders
@@ -837,7 +1060,107 @@ mod tests {
             );
             assert_eq!(c.judged.displacement_max_px, f64::INFINITY);
             assert_eq!(c.judged.travel_time_max_rel, f64::INFINITY);
+            // The error atlas's law reads the angle: NaN must not slip past it.
+            assert_eq!(c.judged.angle_max_rad, f64::INFINITY);
             assert_eq!(outcomes[1].kind, Outcome::Sky(f64::INFINITY));
         }
+    }
+
+    // Value: protects=D17's class-stability rule: a GPU class change between frames fails only where the oracle's class does not change too, and a change the GPU misses is reported, not judged here; fails_when=unmatched counts every GPU change, ignores the oracle, or compares non-consecutive frames; why_new=the third part of D17 had no implementation (stills have one frame); seam=none; no_claim=real renders (the atlas test runs a camera pan on the GPU)
+    #[test]
+    fn stability_judges_only_gpu_changes_the_oracle_does_not_make() {
+        let (sky, cap) = (TerminationClass::Sky, TerminationClass::Captured);
+        let r = |c| record(c, [1.0, 0.0, 0.0], 10.0);
+        // Pixel 0: the edge moves across it in both columns between frames
+        // 0 and 1. Pixel 1: the GPU flickers in frame 1 only (two unmatched
+        // changes). Pixel 2: the oracle changes, the GPU does not (missed).
+        // Pixel 3: steady.
+        let o0 = [r(sky), r(sky), r(sky), r(cap)];
+        let g0 = [r(sky), r(sky), r(sky), r(cap)];
+        let o1 = [r(cap), r(sky), r(cap), r(cap)];
+        let g1 = [r(cap), r(cap), r(sky), r(cap)];
+        let o2 = [r(cap), r(sky), r(cap), r(cap)];
+        let g2 = [r(cap), r(sky), r(sky), r(cap)];
+        let columns = [(o0, g0), (o1, g1), (o2, g2)];
+        let frames: Vec<Frame> = columns
+            .iter()
+            .map(|(oracle, gpu)| Frame { oracle, gpu })
+            .collect();
+        let (s, per_pixel) = stability(&frames);
+        assert_eq!(
+            s,
+            Stability {
+                frames: 3,
+                pixels: 4,
+                oracle_changes: 2,
+                gpu_changes: 3,
+                unmatched: 2,
+                missed: 1,
+            }
+        );
+        assert!(!s.accepted());
+        assert_eq!(
+            per_pixel,
+            [
+                PixelStability {
+                    oracle_changes: 1,
+                    unmatched: 0,
+                    missed: 0
+                },
+                PixelStability {
+                    oracle_changes: 0,
+                    unmatched: 2,
+                    missed: 0
+                },
+                PixelStability {
+                    oracle_changes: 1,
+                    unmatched: 0,
+                    missed: 1
+                },
+                PixelStability::default(),
+            ]
+        );
+        // The same edge move without the flicker is stable.
+        let (s, _) = stability(&[frames[0], frames[2]]);
+        assert_eq!((s.unmatched, s.missed, s.gpu_changes), (0, 1, 1));
+        assert!(s.accepted());
+        // One frame has no pairs.
+        assert_eq!(stability(&frames[..1]).0.oracle_changes, 0);
+        // Both columns change, to different classes: the GPU's change is
+        // matched (D17 asks only that the oracle changes too); which class
+        // each ends in is the frame comparison's class judgement.
+        let max_steps = TerminationClass::MaxSteps;
+        let (o3, g3) = ([r(sky)], [r(sky)]);
+        let (o4, g4) = ([r(cap)], [r(max_steps)]);
+        let (s, _) = stability(&[
+            Frame {
+                oracle: &o3,
+                gpu: &g3,
+            },
+            Frame {
+                oracle: &o4,
+                gpu: &g4,
+            },
+        ]);
+        assert_eq!(
+            (s.oracle_changes, s.gpu_changes, s.unmatched, s.missed),
+            (1, 1, 0, 0)
+        );
+    }
+
+    // Value: protects=the relative-difference heatmaps read only pixels both columns end on the sky, with the same relative() as the statistics (a NaN GPU value counts as infinite); fails_when=a class flip or a captured pixel gets a value, or the difference is taken against the GPU; why_new=new heatmap input; seam=none; no_claim=colours (heatmap tests)
+    #[test]
+    fn sky_relative_reads_sky_pixels_only() {
+        let sky = |t| PixelRecord {
+            travel_time: t,
+            ..record(TerminationClass::Sky, [1.0, 0.0, 0.0], 10.0)
+        };
+        let captured = record(TerminationClass::Captured, [0.0; 3], 1.9);
+        let oracle = [sky(100.0), sky(100.0), captured.clone(), sky(100.0)];
+        let gpu = [sky(100.5), captured.clone(), captured, sky(f64::NAN)];
+        let v = sky_relative(&oracle, &gpu, |r| r.travel_time);
+        assert!((v[0] - 5e-3).abs() < 1e-15);
+        assert!(v[1].is_nan() && v[2].is_nan());
+        assert_eq!(v[3], f64::INFINITY);
     }
 }

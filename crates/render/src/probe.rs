@@ -24,7 +24,8 @@ pub struct MetricSample {
 
 impl Renderer {
     /// Evaluates `metric_at`, `geodesic_accel` and the three flags of the
-    /// WGSL metric module under `params` at every (x, k) in `points`.
+    /// WGSL metric module under `params` at every (x, k) in `points`. Waits
+    /// for the readback, so not in a browser ([`RenderError::Unsupported`]).
     pub fn probe_metric(
         &self,
         params: &SceneParams,

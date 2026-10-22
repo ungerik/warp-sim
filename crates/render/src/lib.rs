@@ -13,6 +13,13 @@
 //! is what the `diff` ladder measures. Scene parameters are pinned per
 //! revision: rays finish on the revision they started on or end CANCELLED.
 //!
+//! The same session drives the CLI's stills and the browser's live canvas:
+//! natively a [`Renderer`] blocks until its device exists ([`Renderer::new`])
+//! and a still is read back with [`Session::finish`]; in a browser it is
+//! awaited ([`Renderer::create`] on a canvas's surface), nothing ever waits
+//! (map callbacks fire between frames), and a [`Presenter`] draws the image
+//! as traced so far onto the canvas each frame.
+//!
 //! GPU tests run locally only (decision D7 B): `WARP_GPU_TESTS=1 cargo test
 //! -p render`. Without a GPU, `tests/shader.rs` still validates the assembled
 //! shaders and their buffer layouts with naga.
@@ -21,23 +28,25 @@ mod device;
 mod dispatch;
 mod job;
 pub mod layout;
+mod present;
 mod probe;
 pub mod schedule;
 pub mod shader;
 mod staging;
 
-pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer};
+pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice};
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_ROUNDS_PER_SUBMIT, Progress,
     Session, SessionOptions, TRIAL_COST,
 };
 pub use job::{CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE};
 pub use layout::GpuRay;
+pub use present::{PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};
 
 /// What the CLI and the diff harness record about the GPU they ran on.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AdapterSummary {
     /// Adapter name as reported by the driver.
     pub name: String,

@@ -463,11 +463,12 @@ fn pixels(path: &Path) -> Vec<u8> {
 /// With a GPU (local only, `WARP_GPU_TESTS=1`, decision D7 B): the GPU
 /// column is written next to the PNG, and its probe dump agrees with the
 /// oracle's: the same probes, the same classes outside the critical region
-/// (oracle ray reaching r < 3M(1 + 0.05)) and exit directions within half a
-/// pixel there. The probes are too sparse to tell a moved class edge from a
-/// failed ray, so the shadow is checked on the stills: every captured
-/// (black) oracle pixel whose 4-neighbours are captured too is captured in
-/// the GPU still, inside the critical mask as everywhere (amended D17).
+/// (oracle ray reaching r < 3M(1 + ε_crit) = 3.3 M) and exit directions
+/// within half a pixel there. The probes are too sparse to tell a moved
+/// class edge from a failed ray, so the shadow is checked on the stills:
+/// every captured (black) oracle pixel whose 4-neighbours are captured too
+/// is captured in the GPU still, inside the critical mask as everywhere
+/// (amended D17).
 #[test]
 fn gpu_column_agrees_with_the_oracle_probes() {
     if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {

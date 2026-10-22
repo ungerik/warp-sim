@@ -19,7 +19,12 @@ oracle) that is the precision authority. Design: `docs/designs/warp-sim.md`.
 | `metric-compiler` | symbolic metrics to Rust and WGSL (milestone 2) |
 | `cli` | `warp-sim` native renderer and development harness |
 | `server` | optional render server (later) |
-| `web` | WASM bindings and the embeddable component |
+| `web` | WASM bindings: the live WebGPU canvas, the scene revision id |
+
+`site/` holds the embeddable renderer component and the explainer pages
+(Vite, React, TypeScript): a figure shows the f64 oracle's still at once and,
+in a browser with WebGPU, the scene rendered live by the f32 GPU column once
+it scrolls into view.
 
 How we know the pictures are right, with the test images, the referees
 and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)

@@ -1,0 +1,168 @@
+// The site without a usable GPU (runs in CI): the oracle's poster is shown
+// first, a browser without WebGPU gets the labelled poster and no canvas, a
+// browser whose WebGPU offers no adapter gets the failure label with a
+// Retry (which also recovers from a renderer that failed to load), a figure
+// below the fold is not activated until scrolled to, an invalid or missing
+// scene file is reported as the scene's fault before any GPU is requested,
+// and the single-figure route takes only the site's own files.
+
+import { expect, type Page, test } from '@playwright/test';
+
+const figures = (page: Page) => page.locator('figure.warp-figure');
+
+/**
+ * A WebGPU that exists but offers no adapter, as on a machine with no usable
+ * GPU; it counts the requests (`adapterRequests`).
+ */
+async function adapterlessWebGpu(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const gpu = {
+      requests: 0,
+      requestAdapter() {
+        this.requests += 1;
+        return Promise.resolve(null);
+      },
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+      wgslLanguageFeatures: new Set(),
+    };
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => gpu });
+  });
+}
+
+const adapterRequests = (page: Page) =>
+  page.evaluate(() => (navigator.gpu as unknown as { requests: number }).requests);
+
+test('the poster is there before anything else', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Hide WebGPU so nothing replaces the poster.
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.goto('/');
+  const first = figures(page).first();
+  const poster = first.locator('img.warp-poster');
+  await expect(poster).toBeVisible();
+  await expect(poster).toHaveAttribute('src', 'images/black-hole-oracle.png');
+  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
+  await expect(first.locator('.warp-source')).toHaveText('f64 oracle still');
+});
+
+test('without WebGPU the poster stays, labelled, and no canvas is shown', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.goto('/');
+  for (const figure of await figures(page).all()) {
+    await expect(figure).toHaveAttribute('data-state', 'unsupported');
+    await expect(figure.getByRole('status')).toContainText('WebGPU is not available');
+    await expect(figure.locator('canvas')).toBeHidden();
+  }
+});
+
+test('WebGPU without an adapter: failure label, Retry, and lazy activation', async ({ page }) => {
+  await adapterlessWebGpu(page);
+  await page.goto('/');
+  const [first, second] = await figures(page).all();
+  await expect(first).toHaveAttribute('data-state', 'failed');
+  await expect(first.getByRole('alert')).toContainText('GPU unavailable (no GPU adapter)');
+  await expect(first.locator('img.warp-poster')).toBeVisible();
+  const requests = () => adapterRequests(page);
+  expect(await requests()).toBe(1);
+
+  // The second figure is below the fold: not activated yet.
+  await expect(second).toHaveAttribute('data-state', 'poster');
+
+  await first.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(requests).toBe(2);
+  await expect(first).toHaveAttribute('data-state', 'failed');
+
+  await second.scrollIntoViewIfNeeded();
+  await expect(second).toHaveAttribute('data-state', 'failed');
+  expect(await requests()).toBe(3);
+});
+
+// Value: protects=a scene file the validator rejects keeps the figure's poster with the validator's own message (path and reason, from the real WASM LiveView.start) and requests no GPU adapter for it; fails_when=LiveView.start opens the device before validating the scene, panics (a WASM trap) instead of throwing the scene's issues, or the controller drops the message; why_new=LiveView.start's scene-error path runs nowhere else (the WebGPU spec renders valid scenes only, and the unit tests use a fake engine); seam=none (the scene file is served modified via page.route); no_claim=scenes the validator accepts and the oracle rejects
+test('an invalid scene file keeps the poster, with the reason, before any GPU request', async ({
+  page,
+}) => {
+  await adapterlessWebGpu(page);
+  await page.route('**/scenes/black-hole.json', async (route) => {
+    const response = await route.fetch();
+    const scene = await response.json();
+    scene.entities[0].mass = -1;
+    await route.fulfill({ response, json: scene });
+  });
+  await page.goto('/');
+  const first = figures(page).first();
+  await expect(first).toHaveAttribute('data-state', 'failed');
+  await expect(first.getByRole('alert')).toContainText(
+    'The scene scenes/black-hole.json cannot be rendered live (entities[0] (bh).mass: must be finite and > 0',
+  );
+  await expect(first.locator('img.warp-poster')).toBeVisible();
+  expect(await adapterRequests(page)).toBe(0);
+});
+
+// Value: protects=a renderer (the WASM module) that fails to load once is labelled as a failed download (not 'GPU unavailable') and fetched again on Retry instead of failing every later attempt with the cached error; fails_when=loadWasm keeps its rejected promise or its failure is classed as the GPU's; why_new=red-team review; seam=page.route aborts the first .wasm request; no_claim=a module that fails to compile
+test('Retry loads the renderer again after a failed load', async ({ page }) => {
+  await adapterlessWebGpu(page);
+  let wasmRequests = 0;
+  await page.route('**/*.wasm', (route) => (wasmRequests++ === 0 ? route.abort() : route.continue()));
+  await page.goto('/');
+  const first = figures(page).first();
+  await expect(first).toHaveAttribute('data-state', 'failed');
+  await expect(first.getByRole('alert')).toContainText('The live renderer could not be loaded');
+  expect(await adapterRequests(page)).toBe(0);
+  await first.getByRole('button', { name: 'Retry' }).click();
+  await expect(first.getByRole('alert')).toContainText('GPU unavailable (no GPU adapter)');
+  expect(await adapterRequests(page)).toBe(1);
+});
+
+// Value: protects=the single-figure route with a scene the server does not have (it answers with the page itself) blames the scene, keeps a 16:9 frame without a poster, shows no image a link names (?poster= is gone) and claims no oracle still; fails_when=the scene fetch accepts HTML, the frame collapses without a poster, or a link can put an image under the label 'f64 oracle still'; why_new=exploratory QA (checkpoint 005), security review and Codex; seam=none (vite preview's own fallback); no_claim=hosts that answer 404
+test('the single-figure route: a missing scene, no poster, no foreign images', async ({ page }) => {
+  await adapterlessWebGpu(page);
+  await page.goto('/?scene=missing.json&poster=https://example.com/still.png');
+  const figure = figures(page).first();
+  await expect(figure).toHaveAttribute('data-state', 'failed');
+  await expect(figure.getByRole('alert')).toContainText(
+    'The scene scenes/missing.json cannot be rendered live (the server sent a web page, not a scene file)',
+  );
+  await expect(figure.getByRole('alert')).not.toContainText("oracle's still");
+  await expect(figure.locator('img')).toHaveCount(0);
+  await expect(figure.locator('.warp-source')).toHaveText('no oracle still for this scene');
+  const box = await figure.locator('.warp-frame').boundingBox();
+  expect(box && box.height / box.width).toBeCloseTo(9 / 16, 2);
+  expect(await adapterRequests(page)).toBe(0);
+});
+
+// Value: protects=the single-figure route takes only a lowercase scene path under scenes/: a traversal path, an absolute URL or another name renders the normal page; fails_when=SCENE_PATH is loosened or dropped; why_new=focused testing review (the route's test used an accepted path only); seam=none; no_claim=the server's own path handling
+test('the single-figure route refuses paths outside scenes/', async ({ page }) => {
+  await adapterlessWebGpu(page);
+  for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
+    await page.goto(`/?scene=${encodeURIComponent(scene)}`);
+    await expect(figures(page), scene).toHaveCount(2);
+  }
+});
+
+// Value: protects=a scene larger than the live canvas renders (3840×2160 in either orientation, each side checked) is refused as the scene's fault by the real LiveView.start, before any GPU adapter is requested; fails_when=the cap is dropped, checks only the area again (8000×500 would pass), is checked after the device exists, or thrown as a plain Error (labelled 'GPU unavailable'); why_new=focused testing review (the WebGPU spec renders exactly 3840×2160); seam=page.route widens the size scene by one pixel; no_claim=GPU memory use
+test("a scene larger than 4K is refused as the scene's, before any GPU request", async ({ page }) => {
+  await adapterlessWebGpu(page);
+  // One pixel too wide, and long and thin under 4K's area: each side counts.
+  for (const [width, height] of [
+    [3841, 2160],
+    [8000, 500],
+  ]) {
+    await page.unrouteAll();
+    await page.route('**/scenes/sizes/black-hole-3840x2160.json', async (route) => {
+      const response = await route.fetch();
+      const scene = await response.json();
+      scene.camera.width = width;
+      scene.camera.height = height;
+      await route.fulfill({ response, json: scene });
+    });
+    await page.goto('/?scene=sizes/black-hole-3840x2160.json');
+    const figure = figures(page).first();
+    await expect(figure.getByRole('alert')).toContainText(
+      `cannot be rendered live (${width}×${height} is larger than the live canvas renders`,
+    );
+    expect(await adapterRequests(page)).toBe(0);
+  }
+});

@@ -1,0 +1,253 @@
+// The component in a DOM: the poster comes first with its alt text, the
+// canvas is hidden until live, the fallbacks show labels that blame the GPU
+// or the scene, and unmounting frees the device.
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Renderer } from '../../src/components/Renderer';
+import { LiveSlot } from '../../src/live/slot';
+import { FakeEngine, ManualScheduler, settle } from './fakes';
+import { intersect } from './setup';
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('{"scene": true}', { status: 200 })),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function mount(
+  engine: FakeEngine,
+  scheduler = new ManualScheduler(),
+  scene = 'scenes/black-hole.json',
+  slot = new LiveSlot(),
+) {
+  const view = render(
+    <Renderer
+      scene={scene}
+      poster="images/black-hole-oracle.png"
+      width={320}
+      height={180}
+      alt="the black hole"
+      caption="A caption."
+      engine={engine}
+      slot={slot}
+      scheduler={scheduler}
+    />,
+  );
+  const figure = view.container.querySelector('figure')!;
+  return { figure, scheduler, view, slot };
+}
+
+describe('Renderer', () => {
+  it('shows the poster first and goes live when scrolled into view', async () => {
+    const engine = new FakeEngine();
+    const { figure, scheduler } = mount(engine);
+    const poster = screen.getByAltText('the black hole');
+    expect(poster.getAttribute('src')).toBe('images/black-hole-oracle.png');
+    expect(figure.dataset.state).toBe('poster');
+    // The source line sits below the image, covering none of its pixels.
+    const source = screen.getByText('f64 oracle still');
+    expect(source.closest('.warp-frame')).toBeNull();
+    expect(engine.starts).toBe(0);
+
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    await act(async () => scheduler.tick());
+    expect(screen.getByText(/f32 GPU, live · 33 % traced/)).toBeTruthy();
+    await act(async () => {
+      scheduler.tick();
+      scheduler.tick();
+    });
+    expect(figure.dataset.state).toBe('done');
+    expect(screen.getByText('f32 GPU, live')).toBeTruthy();
+  });
+
+  it('labels the poster when WebGPU is absent', () => {
+    const { figure } = mount(new FakeEngine(false));
+    expect(figure.dataset.state).toBe('unsupported');
+    expect(screen.getByRole('status').textContent).toMatch(/WebGPU is not available/);
+    expect(screen.getByAltText('the black hole')).toBeTruthy();
+  });
+
+  it('labels a GPU failure and retries', async () => {
+    const engine = new FakeEngine();
+    engine.failNext = new Error('no GPU adapter');
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(screen.getByRole('alert').textContent).toMatch(/GPU unavailable \(no GPU adapter\)/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=a scene file that cannot be fetched leaves the poster with the reason (URL and HTTP status) and a Retry, without starting the GPU, and Retry fetches the file again; fails_when=fetchScene stops checking r.ok (the 404 page reaches the renderer as a scene), or keeps a failed fetch in its cache so every Retry replays the old error; why_new=every other test stubs fetch with a 200, so the fetch-failure path of the component is unexercised; seam=none (the global fetch); no_claim=the label's wording, or a fetch that never settles
+  it('labels a scene that cannot be fetched and fetches it again on Retry', async () => {
+    const fetch = vi.fn(async () => new Response('Not Found', { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const engine = new FakeEngine();
+    // A URL of its own: the component caches scene files per URL.
+    const { figure } = mount(engine, new ManualScheduler(), 'scenes/missing.json');
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(screen.getByRole('alert').textContent).toContain(
+      'The scene scenes/missing.json cannot be rendered live (HTTP 404)',
+    );
+    expect(screen.getByAltText('the black hole')).toBeTruthy();
+    expect(engine.starts).toBe(0);
+
+    fetch.mockImplementation(async () => new Response('{"scene": true}', { status: 200 }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await settle();
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(figure.dataset.state).toBe('live');
+    expect(engine.starts).toBe(1);
+  });
+
+  // Value: protects=a server that answers a missing scene with its web page (a single-page app's fallback, as vite preview does) gets the scene label, not 'GPU unavailable' with a JSON parser message, and no GPU start; fails_when=fetchScene checks only r.ok again; why_new=exploratory QA (checkpoint 005: '?scene=missing.json' read 'GPU unavailable ((root): expected value at line 1 column 1)'); seam=the global fetch; no_claim=other content types
+  it('labels a web page sent for a scene as a scene failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } })),
+    );
+    const engine = new FakeEngine();
+    const { figure } = mount(engine, new ManualScheduler(), 'scenes/html.json');
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /^The scene scenes\/html\.json cannot be rendered live \(the server sent a web page, not a scene file\)/,
+    );
+    expect(engine.starts).toBe(0);
+  });
+
+  // Value: protects=Retry keeps keyboard focus inside the figure while its label unmounts and comes back, so a keyboard or screen-reader user is not thrown to the top of the document, and without scrolling the page; fails_when=the handler stops focusing the figure, focuses it with scrolling (exploratory QA: 0 to 164 px), or the figure loses tabIndex=-1; why_new=design review, confirmed by exploratory QA (checkpoint 007: focus on BODY after Retry); seam=none; no_claim=the browser's focus ring
+  it('keeps focus in the figure after Retry', async () => {
+    const engine = new FakeEngine();
+    engine.failNext = new Error('no GPU adapter');
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    engine.failNext = new Error('no GPU adapter');
+    const focus = vi.spyOn(figure, 'focus');
+    await act(async () => {
+      const retry = screen.getByRole('button', { name: 'Retry' });
+      retry.focus();
+      fireEvent.click(retry);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(document.activeElement).toBe(figure);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  // Value: protects=unmounting a live figure frees its device and releases the page's live slot; fails_when=the effect cleanup stops calling controller.dispose(), so a route change or hot reload leaks a GPU device and a stale slot holder; why_new=testing review (no test unmounted a figure); seam=none; no_claim=React's StrictMode double mount
+  it('frees the device and the slot when a live figure unmounts', async () => {
+    const engine = new FakeEngine();
+    const { figure, view, slot } = mount(engine);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(slot.holderId).toBeDefined();
+    view.unmount();
+    expect(engine.handles[0].freed).toBe(true);
+    expect(slot.holderId).toBeUndefined();
+  });
+
+  // Value: protects=a figure goes live only once a quarter of it is in view, and returns to its poster only once it is out of view, so a sliver at the viewport's edge neither creates a device nor takes the slot, and small scrolls near the line never rebuild it; fails_when=the observer reads isIntersecting alone again (true for one visible pixel), or stops the figure below the quarter again; why_new=red-team review, then the focused performance review; seam=the IntersectionObserver stand-in's ratio; no_claim=the browser's threshold delivery
+  it('goes live from a quarter in view and stops only out of view', async () => {
+    const engine = new FakeEngine();
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(figure, true, 0.1);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('poster');
+    expect(engine.starts).toBe(0);
+    await act(async () => {
+      intersect(figure, true, 0.25);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    await act(async () => intersect(figure, true, 0.2));
+    expect(figure.dataset.state).toBe('live');
+    await act(async () => intersect(figure, false));
+    expect(figure.dataset.state).toBe('poster');
+    expect(engine.starts).toBe(1);
+  });
+
+  // Value: protects=the figure keeps the scene's shape before its poster loads (no layout shift, and the canvas is never squashed): the poster carries the scene's size and the frame its aspect ratio; fails_when=the width/height props stop reaching the img or the frame; why_new=performance and design review, and exploratory QA (checkpoint 005: a 16 px frame); seam=none; no_claim=layout in a real browser (jsdom computes none)
+  it("reserves the scene's shape before the poster loads", () => {
+    const { figure } = mount(new FakeEngine());
+    const poster = screen.getByAltText('the black hole');
+    expect([poster.getAttribute('width'), poster.getAttribute('height')]).toEqual(['320', '180']);
+    expect(figure.querySelector<HTMLElement>('.warp-frame')!.style.aspectRatio).toBe('320 / 180');
+  });
+
+  // Value: protects=a crashed renderer is labelled as a crash with the advice to reload and offers no Retry, and a figure without a poster never claims an oracle still, in its source line nor in its labels; fails_when=the crash label falls back to 'GPU unavailable' with a Retry into the broken instance, or a line or label says 'oracle's still' over an empty frame; why_new=adversarial review (Q10) and Codex (a crafted ?poster= could pair any still with any scene); seam=FakeHandle.trapped; no_claim=the label's styling
+  it('labels a crash without Retry, and claims no still without a poster', async () => {
+    const engine = new FakeEngine();
+    const scheduler = new ManualScheduler();
+    const { figure } = mount(engine, scheduler);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    engine.handles[0].trapped = true;
+    await act(async () => scheduler.tick());
+    expect(screen.getByRole('alert').textContent).toBe(
+      "The live renderer crashed (unreachable), so this is the f64 oracle's still; reload the page to try again.",
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    cleanup();
+
+    render(<Renderer scene="scenes/x.json" poster="" alt="x" engine={new FakeEngine(false)} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('no oracle still for this scene')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).not.toMatch(/oracle's still/);
+    cleanup();
+
+    const failing = new FakeEngine();
+    failing.failNext = new Error('no GPU adapter');
+    const view = render(
+      <Renderer
+        scene="scenes/x.json"
+        poster=""
+        alt="x"
+        engine={failing}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    await act(async () => {
+      intersect(view.container.querySelector('figure')!, true);
+      await settle();
+    });
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /^GPU unavailable \(no GPU adapter\), and there is no oracle still for this scene\./,
+    );
+  });
+});

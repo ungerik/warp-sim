@@ -483,8 +483,8 @@ fn edit_mid_flight_cancels_the_old_revision() {
 /// The f32 image of the default scene (320×180) against the f64 oracle:
 /// the termination class agrees on every pixel, inside the critical mask
 /// too, except where the class edge moved by less than a pixel; outside the
-/// critical region (oracle ray reaching r < 3M(1 + 0.05), the milestone-1
-/// mask) the sky exit directions agree within 0.5 px (the provisional
+/// critical region (oracle ray reaching r < 3M(1 + ε_crit) = 3.3 M, the
+/// milestone-1 mask) the sky exit directions agree within 0.5 px (the provisional
 /// milestone-1 acceptance line) and the sky colours almost everywhere. The
 /// numbers are printed for the error atlas; the diff harness (task T5) owns
 /// the full report.
@@ -498,16 +498,16 @@ fn gpu_image_agrees_with_the_oracle() {
     let (frame, rays) = render(r, &job, SessionOptions::default());
     let gpu_time = start.elapsed();
 
-    // The smallest angle each pixel subtends in the pinhole camera, as
-    // diff::acceptance measures it: δ / (1 + a² + b²), δ = 2 tan(fov/2) / height.
-    let delta = 2.0 * 30f64.to_radians().tan() / f64::from(height);
-    let pixel_angle = |i: usize| {
-        let (px, py) = ((i % width as usize) as f64, (i / width as usize) as f64);
-        let a = (px + 0.5 - 0.5 * f64::from(width)) * delta;
-        let b = (0.5 * f64::from(height) - py - 0.5) * delta;
-        delta / (1.0 + a * a + b * b)
+    // Judged as diff::acceptance judges: each pixel's smallest angle, and the
+    // critical mask r < 3M(1 + ε_crit).
+    let geometry = diff::acceptance::Geometry {
+        width,
+        height,
+        vertical_fov_deg: 60.0,
+        mass: 1.0,
     };
-    let critical = 3.0 * 1.0 * (1.0 + 0.05);
+    let pixel_angle = |i: usize| geometry.pixel_angle(i as u32 % width, i as u32 / width);
+    let critical = geometry.critical_radius();
     let references: Vec<PixelRecord> = (0..height)
         .flat_map(|py| (0..width).map(move |px| (px, py)))
         .map(|(px, py)| oracle::trace_pixel(&oracle, px, py))

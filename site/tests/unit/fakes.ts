@@ -1,0 +1,132 @@
+// A fake engine and a manual scheduler for the figure's lifecycle tests.
+
+import type { Scheduler } from '../../src/live/controller';
+import { type Engine, type LiveHandle, RendererCrash } from '../../src/live/engine';
+
+export class FakeHandle implements LiveHandle {
+  frames = 0;
+  freed = false;
+  lost = false;
+  /** frame() and free() throw, as calls into a WASM instance that trapped do. */
+  trapped = false;
+  constructor(
+    /** Frames until done. */
+    private readonly length = 3,
+  ) {}
+  frame(): number {
+    if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
+    if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
+    this.frames += 1;
+    return Math.min(1, this.frames / this.length);
+  }
+  get done(): boolean {
+    return this.frames >= this.length;
+  }
+  check(): void {
+    if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
+  }
+  readonly adapter = 'Fake GPU (WebGPU, IntegratedGpu)';
+  loseDevice(): void {
+    this.lost = true;
+  }
+  free(): void {
+    if (this.trapped) throw new Error('recursive use of an object detected');
+    this.freed = true;
+  }
+}
+
+export class FakeEngine implements Engine {
+  handles: FakeHandle[] = [];
+  starts = 0;
+  /** The canvas and the abort signal each start was given. */
+  canvases: HTMLCanvasElement[] = [];
+  signals: (AbortSignal | undefined)[] = [];
+  isCrashed = false;
+  /** The next start's outcome: a handle, or an error to throw. */
+  failNext: Error | undefined;
+  /** Calls of prepare(), the renderer's load ahead of start. */
+  prepared = 0;
+  /** Holds starts until `resolve()`: all of them, or the next `holdNext`. */
+  private pending: (() => void)[] = [];
+  hold = false;
+  holdNext = 0;
+  constructor(private readonly gpu = true) {}
+  available(): boolean {
+    return this.gpu;
+  }
+  async prepare(): Promise<void> {
+    this.prepared += 1;
+  }
+  markCrashed(): void {
+    this.isCrashed = true;
+  }
+  crashed(): boolean {
+    return this.isCrashed;
+  }
+  async start(canvas: HTMLCanvasElement, _scene?: string, signal?: AbortSignal): Promise<LiveHandle> {
+    this.starts += 1;
+    this.canvases.push(canvas);
+    this.signals.push(signal);
+    if (this.isCrashed) throw new RendererCrash('the live renderer crashed earlier on this page');
+    if (this.hold || this.holdNext > 0) {
+      this.holdNext = Math.max(0, this.holdNext - 1);
+      await new Promise<void>((resolve) => this.pending.push(resolve));
+    }
+    const err = this.failNext;
+    this.failNext = undefined;
+    if (err) throw err;
+    const handle = new FakeHandle();
+    this.handles.push(handle);
+    return handle;
+  }
+  resolve(): void {
+    this.pending.splice(0).forEach((r) => r());
+  }
+}
+
+/** Runs frames and intervals only when the test says so. */
+export class ManualScheduler implements Scheduler {
+  private frames: (() => void)[] = [];
+  private intervals = new Set<() => void>();
+  private timeouts = new Set<() => void>();
+  frame(callback: () => void): () => void {
+    this.frames.push(callback);
+    return () => {
+      this.frames = this.frames.filter((c) => c !== callback);
+    };
+  }
+  every(_ms: number, callback: () => void): () => void {
+    this.intervals.add(callback);
+    return () => this.intervals.delete(callback);
+  }
+  after(_ms: number, callback: () => void): () => void {
+    this.timeouts.add(callback);
+    return () => this.timeouts.delete(callback);
+  }
+  /** Runs the frames queued now (not those they queue). */
+  tick(): void {
+    this.frames.splice(0).forEach((c) => c());
+  }
+  /** Runs every interval once. */
+  elapse(): void {
+    [...this.intervals].forEach((c) => c());
+  }
+  /** Runs every pending timeout, as if their time had come. */
+  expire(): void {
+    const due = [...this.timeouts];
+    this.timeouts.clear();
+    due.forEach((c) => c());
+  }
+  get pendingFrames(): number {
+    return this.frames.length;
+  }
+  get pendingIntervals(): number {
+    return this.intervals.size;
+  }
+  get pendingTimeouts(): number {
+    return this.timeouts.size;
+  }
+}
+
+/** Lets pending promise callbacks run. */
+export const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

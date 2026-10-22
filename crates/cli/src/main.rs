@@ -8,10 +8,12 @@
 //! ```
 //!
 //! With a GPU adapter (and without `--oracle-only`), `render` first renders
-//! the GPU column, the f32 renderer, and writes it after the oracle outputs
-//! as `<stem>.gpu.png` and `<stem>.gpu.probes.json`; a missing or failing GPU
-//! is reported, the oracle renders alone, and a GPU column an earlier run
-//! left beside the PNG is removed. Up to 64 Mpx; software adapters only with
+//! the GPU column, the f32 renderer at the step tolerance the pixel size
+//! calls for (`diff::tolerance`, recorded in the GPU probe dump), and writes
+//! it after the oracle outputs as `<stem>.gpu.png` and
+//! `<stem>.gpu.probes.json`; a missing or failing GPU is reported, the
+//! oracle renders alone, and a GPU column an earlier run left beside the
+//! PNG is removed. Up to 64 Mpx; software adapters only with
 //! `WARP_SIM_SOFTWARE_GPU=1`.
 //!
 //! Exit codes: 0 success; 1 runtime or I/O failure; 2 invalid scene (every
@@ -99,7 +101,7 @@ fn main() -> ExitCode {
 /// `render` runs before tracing: the scene validator and the oracle's job
 /// construction, so `validate` never accepts a scene `render` rejects.
 fn validate(path: &Path) -> Result<(), CliError> {
-    let id = job::load(path, job::build)?.revision;
+    let id = job::load(path, job::oracle_job)?.revision;
     // A closed stdout (`warp-sim validate s.json | true`) is a runtime
     // error, not a panic.
     writeln!(std::io::stdout().lock(), "{id}")

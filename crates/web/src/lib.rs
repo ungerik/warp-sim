@@ -1,8 +1,15 @@
-//! WASM bindings for warp-sim: the real-time WebGPU path, the oracle in web
-//! workers (milestone 2) and the scene revision id shared with the editor.
+//! WASM bindings for warp-sim: the live WebGPU canvas ([`LiveView`], in a
+//! browser only), the oracle in web workers (milestone 2) and the scene
+//! revision id shared with the editor.
 //!
-//! The embeddable component and the explainer pages live in `site/` (task T8).
+//! The embeddable component and the explainer pages live in `site/` (task
+//! T8); `site/scripts/wasm.mjs` builds this crate with wasm-bindgen for them.
 
+#[cfg(target_arch = "wasm32")]
+mod live;
+
+#[cfg(target_arch = "wasm32")]
+pub use live::{LiveView, MAX_LIVE_PIXELS, STEPS_PER_FRAME};
 use wasm_bindgen::prelude::*;
 
 /// The revision id of a scene file, as 64 lowercase hex digits.

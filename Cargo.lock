@@ -1365,6 +1365,7 @@ name = "render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "diff",
  "geodesic",
  "half",
  "metric",
@@ -1790,10 +1791,16 @@ dependencies = [
 name = "web"
 version = "0.1.0"
 dependencies = [
+ "diff",
+ "js-sys",
+ "render",
  "scene",
  "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "web-sys",
+ "wgpu",
 ]
 
 [[package]]
