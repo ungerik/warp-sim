@@ -291,6 +291,8 @@ fn outputs_never_overwrite_the_scene_or_each_other() {
     let original = fs::read(&scene).unwrap();
     fs::create_dir(dir.path().join("sub")).unwrap();
     let at = |rel: &str| std::ffi::OsString::from(dir.path().join(rel));
+    // Only the Unix cases below need `mut`.
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut cases: Vec<(&str, Vec<std::ffi::OsString>)> = vec![
         ("-o scene", vec!["-o".into(), scene.clone().into()]),
         ("-o ./scene", vec!["-o".into(), at("./scene.json")]),
