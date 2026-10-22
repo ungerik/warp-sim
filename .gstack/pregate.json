@@ -79,6 +79,19 @@
       "timeout_s": 1200
     },
     {
+      "id": "licences",
+      "when": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/*/Cargo.toml",
+        "crates/cli/about.toml",
+        "crates/cli/about.hbs"
+      ],
+      "command": "cargo about generate --locked --fail -m crates/cli/Cargo.toml -c crates/cli/about.toml crates/cli/about.hbs -o /dev/null",
+      "fix": "install cargo-about 0.9.2 (docs/dev-setup.md, Releases); accept the dependency's licence in crates/cli/about.toml only if it is permissive, otherwise replace the dependency",
+      "timeout_s": 600
+    },
+    {
       "id": "sympy-referee",
       "when": [
         "referee/**",

@@ -4,6 +4,29 @@ A curved-spacetime renderer and inverse-engineering lab: a real-time WebGPU
 ray tracer for curved spacetime plus an offline f64 reference renderer (the
 oracle) that is the precision authority. Design: `docs/designs/warp-sim.md`.
 
+## Install
+
+The `warp-sim` command-line renderer is published for macOS (Apple silicon),
+Linux (x86-64, glibc 2.35 or newer) and Windows (x86-64) on the
+[releases page](https://github.com/ungerik/warp-sim/releases). Each archive
+holds the binary, this README, both licences and the third-party notices.
+
+The binaries are not code-signed. On macOS, Gatekeeper refuses to run a
+binary downloaded with a browser: remove the download's quarantine flag with
+`xattr -d com.apple.quarantine warp-sim`, or run it once and then allow it
+under System Settings → Privacy & Security → Open Anyway. On Windows,
+SmartScreen may warn about an unrecognised app: More info → Run anyway.
+
+From source, with the Rust toolchain installed (`docs/dev-setup.md`):
+`cargo install --locked --path crates/cli`.
+
+```sh
+warp-sim validate scene.json            # check a scene, print its revision id
+warp-sim render scene.json -o out.png   # the oracle's still, and the GPU column with a GPU
+```
+
+Scene files to start from: `fixtures/scenes/`.
+
 ## Layout
 
 | Crate | Role |

@@ -1,0 +1,21 @@
+Third-party software in warp-sim
+================================
+
+warp-sim is licensed under either of the Apache License, Version 2.0
+(LICENSE-APACHE) or the MIT license (LICENSE-MIT), at your option. This
+binary also contains the following Rust crates, each under the licence
+listed with it. Crates per licence:
+
+{{#each overview}}
+- {{{name}}} ({{{id}}}): {{count}}
+{{/each}}
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}} ({{{id}}}), used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

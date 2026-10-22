@@ -33,6 +33,7 @@ Run before committing (CI runs the same; GPU tests are local-only per decision D
 - `WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff` — GPU tests and the validation page's checks (local only, decision D7 B; run before merging changes to `crates/render`, `crates/metric/shaders` or the camera)
 - `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy --target wasm32-unknown-unknown -p web -p render --locked -- -D warnings`
 - `cargo test --target wasm32-unknown-unknown -p web --locked` — Rust/WASM revision-id parity (needs wasm-bindgen-cli 0.2.129)
+- `cargo about generate --locked --fail -m crates/cli/Cargo.toml -c crates/cli/about.toml crates/cli/about.hbs -o /dev/null` — licences of the release binary's dependencies (needs cargo-about 0.9.2; setup: `docs/dev-setup.md`, Releases)
 - `referee/.venv/bin/python referee/catalogue/check_catalogue.py && referee/.venv/bin/python referee/sympy_referee.py --check` — SymPy referee (setup: `docs/dev-setup.md`)
 - `cd site && npm run wasm && npm run typecheck && npm test && npm run build && npx playwright test` — the site: vitest and the browser tests without a GPU (setup: `docs/dev-setup.md`, Site)
 - `cd site && npm run wasm && npm run build && WARP_GPU_TESTS=1 npx playwright test` — the live WebGPU canvas in Google Chrome (local only; run before merging changes to `crates/render`, `crates/web` or `site/`)

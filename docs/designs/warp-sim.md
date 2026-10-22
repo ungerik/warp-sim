@@ -1102,7 +1102,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Section 1 A15; Section 2 C6; D13; D5
   - Files: crates/web/src/*, site/src/components/Renderer.tsx, site/tests/
   - Verify: Playwright WebGPU-absent cases in CI; WebGPU cases local
-- [ ] **T9 (P2, human: ~3 days / CC: ~20 min)** — CI + release — SymPy job, referee tests, fingerprint freshness check, release workflow for macOS/Linux/Windows with the "unsigned" release-notes line, wasm32 target and wasm-bindgen-cli pinned
+- [x] **T9 (P2, human: ~3 days / CC: ~20 min)** — CI + release — SymPy job, referee tests, fingerprint freshness check, release workflow for macOS/Linux/Windows with the "unsigned" release-notes line, wasm32 target and wasm-bindgen-cli pinned
   - Surfaced by: D14/D18; Section 1 distribution architecture; Scope S7
   - Files: .github/workflows/{ci,release}.yml, rust-toolchain.toml, referee/requirements.txt
   - Verify: stale poster fixture turns CI red; tag build produces three binaries

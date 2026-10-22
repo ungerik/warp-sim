@@ -2,18 +2,6 @@
 
 ## Infrastructure
 
-### Release workflow for the warp-sim binary (task T9)
-
-**What:** `.github/workflows/release.yml` that builds the `warp-sim` CLI for macOS, Linux and Windows on a version tag and attaches the binaries to a GitHub Release.
-
-**Why:** The oracle/scene/cli PR ships a distributable CLI with CI but no release pipeline; users can only build from source (deferred at /ship, decision D1 B, 2026-10-18).
-
-**Context:** Distribution Plan in docs/designs/warp-sim.md (GitHub Releases); task T9 in the eng-review task list. The release profile already uses fat LTO. Pairs with the unsigned-macOS note below.
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** None.
-
 ### Move the GPU column of the validation ladder into CI on Mesa lavapipe
 
 **What:** A Linux CI job with mesa-vulkan-drivers that runs the wgpu tests and the diff ladder's GPU column at reduced resolution, recording a "software adapter" row in the error atlas.
@@ -26,17 +14,17 @@
 **Priority:** P2
 **Depends on:** The milestone-1 diff harness and atlas rows existing.
 
-### Document unsigned macOS release binaries, then notarise
+### Sign and notarise the macOS release binary
 
-**What:** First a release-notes line ("unsigned: right-click, Open") in the tag workflow; later Apple signing and notarisation in the release job.
+**What:** Developer ID signing (hardened runtime, secure timestamp) and notarisation of the `aarch64-apple-darwin` binary in the release job, so Gatekeeper runs a browser download without a workaround.
 
-**Why:** Gatekeeper blocks unsigned CLI binaries; a podcast host should not need a support call to run a render.
+**Why:** Gatekeeper blocks a quarantined, unsigned CLI binary; a podcast host should not need a support call to run a render. The release notes and README explain the workaround (`xattr -d com.apple.quarantine`, or System Settings → Privacy & Security → Open Anyway; since macOS 15, right-click → Open no longer bypasses Gatekeeper).
 
-**Context:** Distribution Plan in docs/designs/warp-sim.md names GitHub Releases for macOS, Linux and Windows. The release workflow (task T9) adds the note; notarisation needs a paid developer account and a signing identity in CI secrets.
+**Context:** `.github/workflows/release.yml`, build job on `macos-15`. Needs a paid Apple Developer account, a Developer ID Application certificate and notarytool credentials in CI secrets; `codesign --options runtime --timestamp`, then `xcrun notarytool submit --wait`. A bare Mach-O binary cannot carry a stapled ticket, so Gatekeeper checks it online at first run unless it ships in a signed `.pkg`. Windows Authenticode signing (SmartScreen) is the same kind of work.
 
-**Effort:** S (note) / M (notarisation)
+**Effort:** M
 **Priority:** P3
-**Depends on:** First tagged release.
+**Depends on:** A paid Apple Developer account.
 
 ## Oracle
 
@@ -227,6 +215,10 @@
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Release workflow for the warp-sim binary (task T9)
+
+**Completed:** branch `ungerik/release-workflow` (2026-10-22). A `v*` tag runs `.github/workflows/release.yml`: it builds the CLI for macOS (Apple silicon), Linux (x86-64, glibc 2.35) and Windows (x86-64, static C runtime), checks that the binary reports the tag's version, validates and renders a fixture scene on each platform, and publishes the archives (binary, README, licences, cargo-about third-party notices) with `SHA256SUMS` and the "unsigned" release-notes line. CI checks the dependencies' licences. Signing and notarisation remain, as "Sign and notarise the macOS release binary".
 
 ### A GPU tolerance that follows the pixel size
 
