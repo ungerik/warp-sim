@@ -114,6 +114,8 @@ export class FigureController {
   private handle: LiveHandle | undefined;
   private cancel: (() => void) | undefined;
   private cancelTimeout: (() => void) | undefined;
+  /** Gives the current run's start up (the engine stops counting it). */
+  private abandon: (() => void) | undefined;
   /** The current run's canvas. */
   private canvas: HTMLCanvasElement | undefined;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
@@ -203,7 +205,9 @@ export class FigureController {
       frame.append(canvas);
       this.canvas = canvas;
       arm(() => new Error(`the GPU did not start within ${s} s`));
-      handle = await engine.start(canvas, scene);
+      const abort = new AbortController();
+      this.abandon = () => abort.abort(new Error('the figure gave its start up'));
+      handle = await engine.start(canvas, scene, abort.signal);
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
@@ -212,6 +216,8 @@ export class FigureController {
       this.free(handle);
       return;
     }
+    // Only now: a stale start must not clear the next run's.
+    this.abandon = undefined;
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
     this.handle = handle;
@@ -258,6 +264,8 @@ export class FigureController {
     this.cancel = undefined;
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
+    this.abandon?.();
+    this.abandon = undefined;
     this.canvas?.remove();
     this.canvas = undefined;
     const handle = this.handle;

@@ -194,7 +194,7 @@ describe('FigureController', () => {
     expect(engine.handles[0].frames).toBe(0);
   });
 
-  // Value: protects=a start that never settles (a WASM trap inside LiveView.start, an adapter request the browser never answers) fails the figure after START_TIMEOUT_MS instead of leaving it 'starting' with the slot held, Retry then starts again without waiting for the hung start, and a device that arrives after that is freed; fails_when=the timeout is dropped, not cancelled once live, a new start waits for the old one (Retry then only times out again), or the late device is kept; why_new=core review, and the adversarial reviews of the first fix; seam=Scheduler.after; no_claim=the 30 s figure itself
+  // Value: protects=a start that never settles (a WASM trap inside LiveView.start, an adapter request the browser never answers) fails the figure after START_TIMEOUT_MS instead of leaving it 'starting' with the slot held, the engine is told to give it up (its abort signal), Retry then starts again without waiting for the hung start, and a device that arrives after that is freed; fails_when=the timeout is dropped, not cancelled once live, a new start waits for the old one (Retry then only times out again), or the late device is kept; why_new=core review, and the adversarial reviews of the first fix; seam=Scheduler.after; no_claim=the 30 s figure itself
   it('fails a start that never settles, and frees the device that comes late', async () => {
     const engine = new FakeEngine();
     engine.hold = true;
@@ -209,6 +209,8 @@ describe('FigureController', () => {
     expect(controller.current.error).toMatch(/the GPU did not start within 60 s/);
     expect(slot.holderId).toBeUndefined();
 
+    // The engine was told to give the hung start up.
+    expect(engine.signals[0]?.aborted).toBe(true);
     // Retry starts again at once, although the hung start never settled.
     engine.hold = false;
     controller.retry();
@@ -323,6 +325,8 @@ describe('FigureController', () => {
     controller.setVisible(true);
     await settle();
     expect(engine.starts).toBe(2);
+    // Stopping gave the first start up; the second is still wanted.
+    expect(engine.signals.map((signal) => signal?.aborted)).toEqual([true, false]);
     const [stale, current] = engine.canvases;
     expect(stale).not.toBe(current);
     expect(stale.isConnected || stale.parentElement === frame).toBe(false);

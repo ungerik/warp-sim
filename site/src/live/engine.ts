@@ -27,8 +27,12 @@ export interface Engine {
   available(): boolean;
   /** Loads the renderer ahead of `start`, while the scene file loads. */
   prepare?(): Promise<unknown>;
-  /** Starts rendering `sceneJson` onto `canvas`; a scene it cannot render rejects with a `SceneError`. */
-  start(canvas: HTMLCanvasElement, sceneJson: string): Promise<LiveHandle>;
+  /**
+   * Starts rendering `sceneJson` onto `canvas`; a scene it cannot render
+   * rejects with a `SceneError`. Aborting `signal` gives the start up: it
+   * no longer counts as in flight, and a view it makes later is freed.
+   */
+  start(canvas: HTMLCanvasElement, sceneJson: string, signal?: AbortSignal): Promise<LiveHandle>;
   /** The renderer crashed: every later start rejects with a `RendererCrash`. */
   markCrashed?(): void;
   /** Whether the renderer crashed on this page, by any figure's call. */
@@ -78,6 +82,49 @@ export function isLoadError(err: unknown): boolean {
 /** Whether a trap's stack names this site's WASM module (`warp_sim_bg…wasm`). */
 export function ourTrap(err: WebAssembly.RuntimeError): boolean {
   return String(err.stack).includes('warp_sim');
+}
+
+/** Whether a trap's stack names a WASM module other than this site's. */
+export function othersTrap(err: WebAssembly.RuntimeError): boolean {
+  const modules = String(err.stack).match(/[^\s()@]+\.wasm\b/g) ?? [];
+  return modules.some((url) => !url.includes('warp_sim'));
+}
+
+/**
+ * The starts some figure still waits for, each with the rejection that ends
+ * it: a trap ends them all; a figure that gives its start up (it stopped,
+ * or timed out) takes it off, so a start that hangs for good does not
+ * count as in flight for good.
+ */
+export class StartsInFlight {
+  private readonly ends = new Set<(err: unknown) => void>();
+
+  get size(): number {
+    return this.ends.size;
+  }
+
+  /** Tracks a start until the returned function or `signal` takes it off. */
+  add(end: (err: unknown) => void, signal?: AbortSignal): () => void {
+    this.ends.add(end);
+    const off = () => {
+      this.ends.delete(end);
+      signal?.removeEventListener('abort', abandon);
+    };
+    const abandon = () => {
+      off();
+      end(signal?.reason ?? new Error('the start was given up'));
+    };
+    signal?.addEventListener('abort', abandon, { once: true });
+    if (signal?.aborted) abandon();
+    return off;
+  }
+
+  /** Ends every start with `err`. */
+  endAll(err: unknown): void {
+    const ends = [...this.ends];
+    this.ends.clear();
+    for (const end of ends) end(err);
+  }
 }
 
 /**
@@ -131,25 +178,23 @@ function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
 }
 
 let crashed = false;
-/** The rejections of the starts still pending, for a trap to end them. */
-const pending = new Set<(err: unknown) => void>();
+const pending = new StartsInFlight();
 
 /** The renderer crashed: every pending start rejects, every later one too. */
 function crash(err: unknown): void {
   crashed = true;
-  for (const reject of pending) reject(err);
-  pending.clear();
+  pending.endAll(err);
 }
 
 /**
- * Whether a trap the window reports is the renderer's: any trap while one
- * of its starts is in flight (the only call of it that can hang on a trap;
- * a stack need not name the module, a host serving the WASM with the wrong
- * type gets anonymous frames), else a trap whose stack names its module.
- * Another WASM module's trap on the host page is not.
+ * Whether a trap the window reports is the renderer's: a trap whose stack
+ * names its module, or, while one of its starts is in flight (the only call
+ * of it that can hang on a trap), one whose stack names no other module (a
+ * host serving the WASM with the wrong type gets anonymous frames). Another
+ * WASM module's trap on the host page is not.
  */
 export function renderersTrap(err: WebAssembly.RuntimeError, startsInFlight: number): boolean {
-  return startsInFlight > 0 || ourTrap(err);
+  return ourTrap(err) || (startsInFlight > 0 && !othersTrap(err));
 }
 
 if (typeof window !== 'undefined') {
@@ -166,7 +211,7 @@ export const wasmEngine: Engine = {
     crash(new RendererCrash('the live renderer crashed'));
   },
   crashed: () => crashed,
-  async start(canvas, sceneJson) {
+  async start(canvas, sceneJson, signal) {
     const refuse = () => new RendererCrash('the live renderer crashed earlier on this page');
     if (crashed) throw refuse();
     const { LiveView } = await loadWasm();
@@ -174,28 +219,28 @@ export const wasmEngine: Engine = {
     if (crashed) throw refuse();
     return new Promise((resolve, reject) => {
       let settled = false;
-      const end = (err: unknown) => {
+      const off = pending.add((err) => {
         settled = true;
         reject(err);
-      };
-      pending.add(end);
+      }, signal);
+      if (settled) return;
       let started: Promise<LiveHandle>;
       try {
         started = LiveView.start(canvas, sceneJson);
       } catch (err) {
-        pending.delete(end);
+        off();
         reject(err);
         return;
       }
       started.then(
         (view) => {
-          pending.delete(end);
+          off();
           if (!settled) {
             resolve(view);
             return;
           }
-          // A start a crash already ended frees the view it made after all,
-          // if the trapped instance still can.
+          // A start a crash ended, or its figure gave up, frees the view it
+          // made after all, if the trapped instance still can.
           try {
             view.free();
           } catch {
@@ -203,7 +248,7 @@ export const wasmEngine: Engine = {
           }
         },
         (err: unknown) => {
-          pending.delete(end);
+          off();
           reject(err);
         },
       );

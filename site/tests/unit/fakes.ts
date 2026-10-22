@@ -38,8 +38,9 @@ export class FakeHandle implements LiveHandle {
 export class FakeEngine implements Engine {
   handles: FakeHandle[] = [];
   starts = 0;
-  /** The canvas each start was given. */
+  /** The canvas and the abort signal each start was given. */
   canvases: HTMLCanvasElement[] = [];
+  signals: (AbortSignal | undefined)[] = [];
   isCrashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
@@ -62,9 +63,10 @@ export class FakeEngine implements Engine {
   crashed(): boolean {
     return this.isCrashed;
   }
-  async start(canvas: HTMLCanvasElement): Promise<LiveHandle> {
+  async start(canvas: HTMLCanvasElement, _scene?: string, signal?: AbortSignal): Promise<LiveHandle> {
     this.starts += 1;
     this.canvases.push(canvas);
+    this.signals.push(signal);
     if (this.isCrashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     if (this.hold || this.holdNext > 0) {
       this.holdNext = Math.max(0, this.holdNext - 1);
