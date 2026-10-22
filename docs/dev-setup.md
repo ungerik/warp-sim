@@ -30,9 +30,10 @@ revision-id parity test in Node through `wasm-bindgen-test-runner`
 (`.cargo/config.toml`).
 
 When bumping `wasm-bindgen` (root `Cargo.toml`, together with
-`wasm-bindgen-test`), bump the CLI version in the same commit everywhere it
-is named: this file, `.github/workflows/ci.yml`, `.cargo/config.toml`,
-`AGENTS.md` and `.gstack/pregate.json`.
+`wasm-bindgen-test`, and `wasm-bindgen-futures`, `web-sys` and `js-sys`,
+which require it exactly), bump the CLI version in the same commit
+everywhere it is named: this file, `.github/workflows/ci.yml`,
+`.cargo/config.toml`, `AGENTS.md` and `.gstack/pregate.json`.
 
 ## SymPy referee
 
