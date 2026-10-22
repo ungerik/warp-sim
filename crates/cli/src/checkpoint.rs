@@ -431,6 +431,8 @@ fn remove_dir_if_empty(dir: &Path) -> io::Result<()> {
 /// Creates `dir` readable and writable by the current user only; an existing
 /// entry is left as it is.
 fn create_private_dir(dir: &Path) -> io::Result<()> {
+    // Only the Unix mode needs `mut`.
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

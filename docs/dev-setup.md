@@ -120,6 +120,44 @@ still pixel for pixel, that one canvas is live at a time, the device-lost
 fallback and its Retry, and that the page keeps painting while a full-HD and
 a 4K frame render (the batch size and dispatch budget on the browser).
 
+## Releases
+
+A version tag publishes the `warp-sim` CLI as a GitHub Release
+(`.github/workflows/release.yml`):
+
+1. Set `version` in the root `Cargo.toml` (`[workspace.package]`) and run
+   `cargo check --workspace`, which updates `Cargo.lock`. `Cargo.lock` is
+   part of the evidence fingerprint (D18), so after committing the bump,
+   regenerate the evidence page (GPU tests above) and commit it too.
+2. Once that is on `main`, tag the commit and push the tag:
+
+   ```sh
+   git tag -a v0.1.0 -m "warp-sim 0.1.0"
+   git push origin v0.1.0
+   ```
+
+The workflow builds the binary for macOS (Apple silicon), Linux (x86-64, on
+the oldest hosted Ubuntu for glibc 2.35) and Windows (x86-64, static C
+runtime). On each platform it checks that the binary reports the tag's
+version, validates and renders `fixtures/scenes/schwarzschild-tiny.json`, and
+packs the binary with the README, both licences and the third-party notices.
+It then publishes the archives with `SHA256SUMS` and release notes saying the
+binaries are unsigned (macOS notarisation is a TODO). A tag with a suffix
+(`v0.2.0-rc.1`) is published as a pre-release. A pull request that changes
+the workflow, or a manual run (Actions → Release → Run workflow), builds and
+tests the archives without publishing them.
+
+The third-party notices come from cargo-about, configured in
+`crates/cli/about.toml` (accepted licences) and `crates/cli/about.hbs` (the
+text file). CI runs the same check, which fails on a dependency under a
+licence the list does not accept:
+
+```sh
+cargo install cargo-about --version 0.9.2 --features cli --locked
+cargo about generate --locked --fail -m crates/cli/Cargo.toml \
+  -c crates/cli/about.toml crates/cli/about.hbs -o /dev/null
+```
+
 ## Gyoto (one-time, for the probe-ray fixture)
 
 Gyoto is GPL and never linked; it is built once, outside the repository, to

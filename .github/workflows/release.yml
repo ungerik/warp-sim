@@ -1,0 +1,146 @@
+name: Release
+
+# A version tag (v0.1.0, or v0.2.0-rc.1 for a pre-release) builds the
+# warp-sim CLI for macOS, Linux and Windows, smoke-tests each binary on its
+# own platform and publishes the archives as a GitHub Release. A pull request
+# that changes this file, and a manual run, build and test the same archives
+# without publishing them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+          # The oldest hosted image, so the binary runs with glibc 2.35 or
+          # newer (Ubuntu 22.04, Debian 12).
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          # A static C runtime: no Visual C++ redistributable needed.
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            exe: .exe
+            rustflags: -C target-feature=+crt-static
+    env:
+      TARGET: ${{ matrix.target }}
+      EXE: ${{ matrix.exe }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Every action is pinned to a commit SHA (tag in the comment): the
+      # publish job holds a token that can write releases.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # No build cache: a release is built from the tagged sources alone, never
+      # from a cache another workflow run wrote.
+      - name: Build
+        run: cargo build --release --locked -p cli --bin warp-sim --target "$TARGET"
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/warp-sim$EXE"
+          version=$("$bin" --version)
+          echo "$version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$version" != "warp-sim ${GITHUB_REF_NAME#v}" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match '$version': set version in Cargo.toml's [workspace.package]"
+            exit 1
+          fi
+          # The scene's revision id (BLAKE3 of the canonical JSON) is the same
+          # on every platform.
+          want=$(sed -n 's/.*"schwarzschild-tiny.json": "\([0-9a-f]*\)".*/\1/p' fixtures/scenes/revision-ids.json)
+          got=$("$bin" validate fixtures/scenes/schwarzschild-tiny.json)
+          [[ -n "$want" && "$got" == "$want" ]] || { echo "::error::revision id $got, expected $want"; exit 1; }
+          # The oracle's still, plus the GPU column if the runner offers a
+          # hardware adapter (a missing one is reported, not an error).
+          "$bin" render fixtures/scenes/schwarzschild-tiny.json -o smoke/tiny.png
+          [[ -s smoke/tiny.png && -s smoke/tiny.probes.json ]]
+      - name: Install cargo-about
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-about@0.9.2
+      - name: Package
+        run: |
+          set -euo pipefail
+          name="warp-sim-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/warp-sim$EXE" README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cargo about generate --locked --fail -m crates/cli/Cargo.toml \
+            -c crates/cli/about.toml crates/cli/about.hbs --target "$TARGET" \
+            -o "dist/$name/THIRD-PARTY-LICENSES.txt"
+          cd dist
+          if [[ -n "$EXE" ]]; then
+            7z a -tzip "$name.zip" "$name"
+          else
+            # COPYFILE_DISABLE keeps macOS tar from adding ._ metadata files.
+            COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: warp-sim-${{ matrix.target }}
+          path: dist/warp-sim-${{ matrix.target }}.*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish the GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: warp-sim-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum warp-sim-* | tee SHA256SUMS
+      - name: Release notes
+        run: |
+          cat > notes.md <<'EOF'
+          The `warp-sim` command-line renderer for macOS (Apple silicon), Linux (x86-64, glibc 2.35 or newer) and Windows (x86-64). Each archive holds the binary, the README, both licences and the third-party notices; `SHA256SUMS` lists the archives' checksums (`shasum -a 256 -c SHA256SUMS --ignore-missing`).
+
+          **The binaries are not code-signed.**
+          - macOS: Gatekeeper refuses to run a binary downloaded with a browser. Remove the download's quarantine flag with `xattr -d com.apple.quarantine warp-sim`, or run it once and then allow it under System Settings → Privacy & Security → Open Anyway. A download with `curl` is not quarantined.
+          - Windows: SmartScreen may warn about an unrecognised app; choose More info → Run anyway.
+          EOF
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # A tag with a suffix (v0.2.0-rc.1) is a pre-release.
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "warp-sim $TAG" --notes-file notes.md --generate-notes \
+            "${prerelease[@]}" dist/*

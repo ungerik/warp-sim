@@ -41,6 +41,16 @@ jobs:
           tool: wasm-bindgen-cli@0.2.129
       - name: Rust/WASM revision-id parity (Node)
         run: cargo test --target wasm32-unknown-unknown -p web --locked
+      - name: Install cargo-about
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-about@0.9.2
+      # The release archives' third-party notices; fails on a dependency
+      # under a licence crates/cli/about.toml does not accept.
+      - name: Licences of the release binary's dependencies
+        run: >-
+          cargo about generate --locked --fail -m crates/cli/Cargo.toml
+          -c crates/cli/about.toml crates/cli/about.hbs -o /dev/null
 
   site:
     name: Site (vitest, Playwright without a GPU)
