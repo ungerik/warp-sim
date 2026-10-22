@@ -71,7 +71,8 @@ impl LiveView {
     /// Starts rendering `scene_json` onto `canvas`, whose drawing buffer
     /// takes the scene's image size (CSS scales it). Throws a `SceneError`
     /// when the scene is invalid (every issue as `path: message`) or larger
-    /// than [`MAX_LIVE_PIXELS`], before any adapter is requested, and an
+    /// than [`MAX_LIVE_WIDTH`]×[`MAX_LIVE_HEIGHT`] in either orientation,
+    /// before any adapter is requested, and an
     /// `Error` when there is no WebGPU adapter or the device cannot be set
     /// up.
     pub async fn start(canvas: HtmlCanvasElement, scene_json: String) -> Result<LiveView, JsValue> {
@@ -87,7 +88,7 @@ impl LiveView {
         // Either orientation; each side is checked, not just the area.
         if width.max(height) > MAX_LIVE_WIDTH || width.min(height) > MAX_LIVE_HEIGHT {
             return Err(scene_error(&format!(
-                "{width}×{height} is larger than the live canvas renders ({MAX_LIVE_PIXELS} pixels, {MAX_LIVE_WIDTH}×{MAX_LIVE_HEIGHT})"
+                "{width}×{height} is larger than the live canvas renders (at most {MAX_LIVE_WIDTH}×{MAX_LIVE_HEIGHT}, either way round)"
             )));
         }
         canvas.set_width(width);

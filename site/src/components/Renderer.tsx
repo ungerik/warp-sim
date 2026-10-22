@@ -87,7 +87,9 @@ async function fetchScene(url: string): Promise<string> {
   if (r.headers.get('content-type')?.includes('text/html')) {
     throw new SceneError('the server sent a web page, not a scene file');
   }
-  return r.text();
+  return r.text().catch((err: unknown) => {
+    throw new SceneError(err instanceof Error ? err.message : String(err));
+  });
 }
 
 interface LiveFigureElement extends HTMLElement {

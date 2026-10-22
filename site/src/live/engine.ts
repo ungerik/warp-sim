@@ -75,18 +75,17 @@ export function isLoadError(err: unknown): boolean {
   return err instanceof Error && err.name === 'RendererLoadError';
 }
 
-/** Whether a trap's stack runs through this site's WASM module (`warp_sim_bg…wasm`). */
+/** Whether a trap's stack names this site's WASM module (`warp_sim_bg…wasm`). */
 export function ourTrap(err: WebAssembly.RuntimeError): boolean {
   return String(err.stack).includes('warp_sim');
 }
 
 /**
- * Calls `onTrap` for every WASM trap of this site's module (a Rust panic)
- * that `target`, the window, reports. A trap inside an async call such as
- * `LiveView.start` surfaces as an uncaught `RuntimeError` there, never as
- * the call's rejection, so without this the call would just never settle.
- * A trap of another WASM module on the host page is not ours. Returns the
- * function that stops watching.
+ * Calls `onTrap` for every WASM trap (a Rust panic) that `target`, the
+ * window, reports. A trap inside an async call such as `LiveView.start`
+ * surfaces as an uncaught `RuntimeError` there, never as the call's
+ * rejection, so without this the call would just never settle. Whose trap
+ * it is, the caller decides. Returns the function that stops watching.
  */
 export function watchTraps(
   target: EventTarget,
@@ -94,7 +93,7 @@ export function watchTraps(
 ): () => void {
   const listener = (event: Event) => {
     const err = (event as ErrorEvent).error ?? (event as PromiseRejectionEvent).reason;
-    if (err instanceof WebAssembly.RuntimeError && ourTrap(err)) onTrap(err);
+    if (err instanceof WebAssembly.RuntimeError) onTrap(err);
   };
   target.addEventListener('error', listener);
   target.addEventListener('unhandledrejection', listener);
@@ -142,7 +141,22 @@ function crash(err: unknown): void {
   pending.clear();
 }
 
-if (typeof window !== 'undefined') watchTraps(window, crash);
+/**
+ * Whether a trap the window reports is the renderer's: any trap while one
+ * of its starts is in flight (the only call of it that can hang on a trap;
+ * a stack need not name the module, a host serving the WASM with the wrong
+ * type gets anonymous frames), else a trap whose stack names its module.
+ * Another WASM module's trap on the host page is not.
+ */
+export function renderersTrap(err: WebAssembly.RuntimeError, startsInFlight: number): boolean {
+  return startsInFlight > 0 || ourTrap(err);
+}
+
+if (typeof window !== 'undefined') {
+  watchTraps(window, (err) => {
+    if (renderersTrap(err, pending.size)) crash(err);
+  });
+}
 
 /** The `web` crate's LiveView. */
 export const wasmEngine: Engine = {
@@ -176,9 +190,17 @@ export const wasmEngine: Engine = {
       started.then(
         (view) => {
           pending.delete(end);
-          // A start a crash already ended frees the view it made after all.
-          if (settled) view.free();
-          else resolve(view);
+          if (!settled) {
+            resolve(view);
+            return;
+          }
+          // A start a crash already ended frees the view it made after all,
+          // if the trapped instance still can.
+          try {
+            view.free();
+          } catch {
+            // Gone with the page.
+          }
         },
         (err: unknown) => {
           pending.delete(end);

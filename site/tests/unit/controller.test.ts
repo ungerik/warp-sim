@@ -202,6 +202,8 @@ describe('FigureController', () => {
     controller.setVisible(true);
     await settle();
     expect(controller.current.state).toBe('starting');
+    // The downloads' clock gave way to the GPU's own.
+    expect(scheduler.pendingTimeouts).toBe(1);
     scheduler.expire();
     expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
     expect(controller.current.error).toMatch(/the GPU did not start within 60 s/);

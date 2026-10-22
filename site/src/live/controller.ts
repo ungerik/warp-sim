@@ -83,10 +83,11 @@ export const browserScheduler: Scheduler = {
 export const CHECK_INTERVAL_MS = 1000;
 
 /**
- * How long a start may take, the scene file and the renderer loading and
- * then the GPU starting (adapter, device, pipelines, a slow shader compiler
- * included), before the figure gives up: a download or an adapter request
- * that never settles would otherwise leave it starting, with no Retry.
+ * How long each phase of a start may take, the scene file and the renderer
+ * loading, then the GPU starting (adapter, device, pipelines, a slow shader
+ * compiler included), before the figure gives up: a download or an adapter
+ * request that never settles would otherwise leave it starting, with no
+ * Retry.
  */
 export const START_TIMEOUT_MS = 60_000;
 
@@ -180,21 +181,19 @@ export class FigureController {
       if (this.run === run) this.stop();
     });
     this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
-    let loading = true;
-    this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
-      if (this.run !== run) return;
-      const s = START_TIMEOUT_MS / 1000;
-      this.fail(
-        loading
-          ? new RendererLoadError(`the scene and the renderer did not load within ${s} s`)
-          : new Error(`the GPU did not start within ${s} s`),
-      );
-    });
+    // Each phase has the whole START_TIMEOUT_MS: the downloads, then the GPU.
+    const arm = (timedOut: () => Error) => {
+      this.cancelTimeout?.();
+      this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
+        if (this.run === run) this.fail(timedOut());
+      });
+    };
+    const s = START_TIMEOUT_MS / 1000;
+    arm(() => new RendererLoadError(`the scene and the renderer did not load within ${s} s`));
     let handle: LiveHandle;
     try {
       // The renderer loads while the scene file does.
       const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
-      loading = false;
       const frame = this.options.frame();
       if (!frame) throw new Error('the figure has no frame for its canvas');
       if (this.run !== run) return;
@@ -203,6 +202,7 @@ export class FigureController {
       canvas.setAttribute('aria-hidden', 'true');
       frame.append(canvas);
       this.canvas = canvas;
+      arm(() => new Error(`the GPU did not start within ${s} s`));
       handle = await engine.start(canvas, scene);
     } catch (err) {
       if (this.run === run) this.fail(err);

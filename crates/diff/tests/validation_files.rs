@@ -184,7 +184,7 @@ fn failed_claims_catch_each_broken_measurement() {
     }
     type Break = fn(&mut Evidence);
     // (what breaks, a fragment of the failure that names it, the break)
-    let breaks: [(&str, &str, Break); 50] = [
+    let breaks: [(&str, &str, Break); 51] = [
         (
             "gallery displacement",
             "black-hole: the GPU column misses the acceptance line",
@@ -258,7 +258,11 @@ fn failed_claims_catch_each_broken_measurement() {
         (
             "a timing's tolerance",
             "the 1920×1080 timing: timed at tolerance",
-            |e| e.performance.rows[1].gpu_tolerance *= 2.0,
+            |e| {
+                let hd = e.performance.rows.iter_mut();
+                hd.filter(|t| (t.width, t.height) == (1920, 1080))
+                    .for_each(|t| t.gpu_tolerance *= 2.0)
+            },
         ),
         ("no Darwin rays", "Darwin rays: none measured", |e| {
             e.referees.darwin.clear()
@@ -323,18 +327,27 @@ fn failed_claims_catch_each_broken_measurement() {
             "Gyoto captured rays: none measured",
             |e| e.referees.gyoto.captured = 0,
         ),
+        (
+            "no 960×540 timing",
+            "the 960×540 timing: none measured",
+            |e| e.performance.rows.retain(|t| t.width != 960),
+        ),
         ("no timings", "timings: none measured", |e| {
             e.performance.rows.clear()
         }),
         (
             "a gallery scene with pixels missing",
             "black-hole: 57599 pixels compared of the frame's 57600",
-            |e| e.scenes[1].comparison.pixels -= 1,
+            |e| e.scenes[1].comparison.judged.pixels -= 1,
         ),
         (
             "an atlas scene with pixels missing",
             "far-1000: 0 pixels compared",
-            |e| e.atlas.weak_field[0].scene.comparison.pixels = 0,
+            |e| {
+                let c = &mut e.atlas.weak_field[0].scene.comparison;
+                c.judged.pixels = 0;
+                c.critical.pixels = 0;
+            },
         ),
         (
             "a photon-ring chart measured at other tolerances",

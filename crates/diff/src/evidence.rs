@@ -96,9 +96,11 @@ impl SceneEvidence {
     /// The claims every rendered scene makes, checked: every pixel compared,
     /// the tolerance claim, and the law where it applies.
     pub fn failed_claims(&self) -> Vec<String> {
+        // Every pixel is judged or critical, and the frame has them all.
+        let c = &self.comparison;
         let pixels = self.geometry.width as usize * self.geometry.height as usize;
-        let compared = self.comparison.pixels;
-        let coverage = (compared != pixels).then(|| {
+        let compared = c.judged.pixels + c.critical.pixels;
+        let coverage = (compared != pixels || c.pixels != pixels).then(|| {
             format!(
                 "{}: {compared} pixels compared of the frame's {pixels}",
                 self.name
@@ -897,6 +899,17 @@ impl Evidence {
             ("gallery scenes", self.scenes.len()),
             ("timings", self.performance.rows.len()),
         ];
+        // The laptop estimate reads these two timings.
+        for size in [(960, 540), (1920, 1080)] {
+            if !self
+                .performance
+                .rows
+                .iter()
+                .any(|t| (t.width, t.height) == size)
+            {
+                failed.push(format!("the {}×{} timing: none measured", size.0, size.1));
+            }
+        }
         for (what, count) in measured {
             if count == 0 {
                 failed.push(format!("{what}: none measured"));
@@ -937,14 +950,15 @@ mod tests {
     // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), uses the timed 960×540 row (not a quarter of full HD: a frame has a fixed cost), claims real time only with REAL_TIME_MARGIN to spare on the slower laptop GPU, says "about real time" within that margin and "below" under it, scales nothing measured on a GPU without a reference score, says so when the full-HD or the 960×540 time is missing, and prints a zero time without panicking; fails_when=the estimate is hand-copied again, the verdict flips on a timing's noise, another machine's times are scaled by the M5 Pro's score, or the two reasons for no estimate are mixed up; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
     #[test]
     fn the_laptop_estimate_follows_the_measured_time() {
-        // Full HD at `hd_seconds`, 960×540 at a quarter of it.
+        // Full HD at `hd_seconds`, 960×540 at a quarter of it plus 1 ms (a
+        // frame's fixed cost): the estimate must read the 960×540 row.
         let performance = |hd_seconds: f64| Performance {
             rows: vec![
                 Timing {
                     width: 960,
                     height: 540,
                     gpu_tolerance: 5e-7,
-                    gpu_seconds: hd_seconds / 4.0,
+                    gpu_seconds: hd_seconds / 4.0 + 1e-3,
                 },
                 Timing {
                     width: 1920,
@@ -971,7 +985,7 @@ mod tests {
             "scores it about 87 000",
             "2.7 to 5.1 times slower",
             "roughly 85 to 160 ms there (6 to 12 frames per second)",
-            "and a 960×540 frame roughly 21 to 40 ms (25 to 47 frames per second): frames of about half of full-HD resolution reach about real time",
+            "and a 960×540 frame roughly 24 to 45 ms (22 to 42 frames per second): frames of about half of full-HD resolution reach about real time",
         ] {
             assert!(page.contains(part), "{part:?} in {page}");
         }
@@ -987,6 +1001,10 @@ mod tests {
             ..performance(0.0312)
         };
         let none = laptop_estimate_block(&no_hd, &m5);
+        assert!(none.contains("were not both measured"), "{none}");
+        let mut no_half = performance(0.0312);
+        no_half.rows.retain(|t| t.width != 960);
+        let none = laptop_estimate_block(&no_half, &m5);
         assert!(none.contains("were not both measured"), "{none}");
         let other =
             laptop_estimate_block(&performance(0.0312), &adapter("NVIDIA GeForce RTX 4080"));

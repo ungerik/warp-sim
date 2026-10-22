@@ -940,7 +940,14 @@ mod tests {
                 mass: 0.0,
             },
         ] {
-            for (px, py) in [(0, 0), (g.width / 2, g.height / 2), (g.width - 1, 0)] {
+            // (160, 89) of the 179.9° frame: its next pixel read 0.378 px
+            // under the centred segment.
+            for (px, py) in [
+                (0, 0),
+                (g.width / 2, g.height / 2),
+                (g.width / 2, g.height / 2 - 1),
+                (g.width - 1, 0),
+            ] {
                 let angle = g.pixel_angle(px, py);
                 assert!(
                     angle > 0.0 && angle < std::f64::consts::PI,
