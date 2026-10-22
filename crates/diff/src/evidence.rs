@@ -22,8 +22,11 @@ use crate::{html, tolerance};
 /// Paths in the page are relative to it; the evidence lives here.
 pub const LINK: &str = "validation";
 
-/// GPU timings are the median of this many renders.
-pub const TIMING_RUNS: usize = 3;
+/// GPU timings are the fastest of this many renders: anything else running
+/// on the machine (a browser, the window server sharing the GPU) only ever
+/// adds time, and regenerations on one machine differed by up to 2.3× in
+/// the median.
+pub const TIMING_RUNS: usize = 5;
 
 /// The command that measures the evidence and writes the page.
 pub const REGENERATE: &str = "WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture";
@@ -93,24 +96,28 @@ impl SceneEvidence {
         })
     }
 
-    /// The claims every rendered scene makes, checked: every pixel compared,
-    /// the tolerance claim, and the law where it applies.
-    pub fn failed_claims(&self) -> Vec<String> {
-        // Every pixel is judged or critical, and the frame has them all.
+    /// The coverage claim every rendered scene makes: every pixel of the
+    /// frame compared, judged or critical; its failure, described.
+    pub fn coverage_failure(&self) -> Option<String> {
         let c = &self.comparison;
         let pixels = self.geometry.width as usize * self.geometry.height as usize;
         let compared = c.judged.pixels + c.critical.pixels;
-        let coverage = (compared != pixels || c.pixels != pixels).then(|| {
+        (compared != pixels || c.pixels != pixels).then(|| {
             format!(
                 "{}: {compared} pixels compared of the frame's {pixels}",
                 self.name
             )
-        });
+        })
+    }
+
+    /// The claims every rendered scene makes, checked: every pixel compared,
+    /// the tolerance claim, and the law where it applies.
+    pub fn failed_claims(&self) -> Vec<String> {
         let law = self
             .law_point()
             .filter(|&(tol, angle)| !(angle <= tolerance::edge_error(tol)))
             .map(|(tol, angle)| law_failure(&self.name, tol, angle));
-        coverage
+        self.coverage_failure()
             .into_iter()
             .chain(self.tolerance_failure())
             .chain(law)
@@ -523,7 +530,7 @@ fn metric_probe_block(p: &MetricProbe) -> String {
 
 fn performance_block(p: &Performance, cpu_threads: usize) -> String {
     let mut b = format!(
-        "| Image | Rays | GPU step tolerance | GPU column (median of {TIMING_RUNS}) | GPU rays per second |\n|---|---:|---:|---:|---:|\n",
+        "| Image | Rays | GPU step tolerance | GPU column (fastest of {TIMING_RUNS}) | GPU rays per second |\n|---|---:|---:|---:|---:|\n",
     );
     for t in &p.rows {
         let rays = u64::from(t.width) * u64::from(t.height);

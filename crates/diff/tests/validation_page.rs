@@ -316,9 +316,9 @@ fn render_gpu(
     (records, frame.rgba)
 }
 
-/// Median wall time of `runs` GPU renders of `job` as the CLI renders them
-/// (colours read back; no ray readback, no diagnostics texture), after one
-/// warm-up render.
+/// The fastest wall time of `runs` GPU renders of `job` as the CLI renders
+/// them (colours read back; no ray readback, no diagnostics texture), after
+/// one warm-up render.
 fn time_gpu(r: &Renderer, job: &Job, tolerance: f64, runs: usize) -> Duration {
     let gj = columns::gpu_job_for(job, settings(tolerance));
     let options = SessionOptions {
@@ -331,9 +331,7 @@ fn time_gpu(r: &Renderer, job: &Job, tolerance: f64, runs: usize) -> Duration {
         start.elapsed()
     };
     once();
-    let mut times: Vec<Duration> = (0..runs).map(|_| once()).collect();
-    times.sort();
-    times[runs / 2]
+    (0..runs).map(|_| once()).min().expect("at least one run")
 }
 
 fn png(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {

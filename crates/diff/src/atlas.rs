@@ -891,6 +891,7 @@ impl Atlas {
         scenes.extend(&self.stability.frames);
         for s in scenes {
             let choice = tolerance::choose(&s.geometry);
+            failed.extend(s.coverage_failure());
             failed.extend(s.tolerance_failure());
             let c = &s.comparison;
             promised(
