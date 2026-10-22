@@ -93,14 +93,26 @@ impl SceneEvidence {
         })
     }
 
-    /// The claims every rendered scene makes, checked: the tolerance claim,
-    /// and the law where it applies.
+    /// The claims every rendered scene makes, checked: every pixel compared,
+    /// the tolerance claim, and the law where it applies.
     pub fn failed_claims(&self) -> Vec<String> {
+        let pixels = self.geometry.width as usize * self.geometry.height as usize;
+        let compared = self.comparison.pixels;
+        let coverage = (compared != pixels).then(|| {
+            format!(
+                "{}: {compared} pixels compared of the frame's {pixels}",
+                self.name
+            )
+        });
         let law = self
             .law_point()
             .filter(|&(tol, angle)| !(angle <= tolerance::edge_error(tol)))
             .map(|(tol, angle)| law_failure(&self.name, tol, angle));
-        self.tolerance_failure().into_iter().chain(law).collect()
+        coverage
+            .into_iter()
+            .chain(self.tolerance_failure())
+            .chain(law)
+            .collect()
     }
 
     /// The page link of one of the scene's images.
@@ -589,8 +601,8 @@ fn roughly(x: f64) -> String {
     }
 }
 
-/// The measured full-HD time scaled to typical laptop GPUs by the ratio of
-/// their benchmark scores (milestone 1's interactive-rates criterion, as
+/// The measured full-HD and 960×540 times scaled to typical laptop GPUs by
+/// the ratio of their benchmark scores (milestone 1's interactive-rates criterion, as
 /// the user amended it on 2026-10-21): how fast such a GPU traces, before
 /// the browser's frame pacing (the page states that separately). Only times
 /// measured on the GPU the reference score belongs to are scaled.
@@ -602,24 +614,23 @@ fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
             adapter.name
         );
     }
-    let Some(full_hd) = p.rows.iter().find(|t| (t.width, t.height) == (1920, 1080)) else {
-        return "**On an average laptop.** No full-HD time was measured, so the page estimates no other GPU.\n".into();
+    let timed = |size: (u32, u32)| p.rows.iter().find(|t| (t.width, t.height) == size);
+    let (Some(full_hd), Some(half_hd)) = (timed((1920, 1080)), timed((960, 540))) else {
+        return "**On an average laptop.** The full-HD and 960×540 times were not both measured, so the page estimates no other GPU.\n".into();
     };
     let [a, b] = &LAPTOP_GPU_SCORES;
     let (fast, slow) = if a.score >= b.score { (a, b) } else { (b, a) };
-    let ms = |score: f64, rays_share: f64| {
-        1e3 * full_hd.gpu_seconds * rays_share * reference.score / score
-    };
-    let range = |rays_share: f64| {
-        let (lo, hi) = (ms(fast.score, rays_share), ms(slow.score, rays_share));
+    let range = |t: &Timing| {
+        let ms = |score: f64| 1e3 * t.gpu_seconds * reference.score / score;
+        let (lo, hi) = (ms(fast.score), ms(slow.score));
         (
             format!("roughly {} to {} ms", roughly(lo), roughly(hi)),
             format!("{:.0} to {:.0} frames per second", 1e3 / hi, 1e3 / lo),
             1e3 / hi,
         )
     };
-    let (hd_ms, hd_fps, _) = range(1.0);
-    let (half_ms, half_fps, half_slowest) = range(0.25);
+    let (hd_ms, hd_fps, _) = range(full_hd);
+    let (half_ms, half_fps, half_slowest) = range(half_hd);
     let verdict = if half_slowest >= REAL_TIME_FPS * (1.0 + REAL_TIME_MARGIN) {
         format!(
             "both trace frames of about half of full-HD resolution in real time ({REAL_TIME_FPS:.0} frames per second or more)"
@@ -634,7 +645,7 @@ fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
         )
     };
     format!(
-        "**On an average laptop.** These times were measured on the {} ({}). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about {} ({}), {} about {} and {} about {} ({}): typical laptop GPUs are {:.1} to {:.1} times slower. Scaled by those ratios, a full-HD frame of this scene would take {hd_ms} there ({hd_fps}), and a 960×540 frame, a quarter of the rays, {half_ms} ({half_fps}): {verdict}.\n",
+        "**On an average laptop.** These times were measured on the {} ({}). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about {} ({}), {} about {} and {} about {} ({}): typical laptop GPUs are {:.1} to {:.1} times slower. Scaled by those ratios, a full-HD frame of this scene would take {hd_ms} there ({hd_fps}), and a 960×540 frame {half_ms} ({half_fps}): {verdict}.\n",
         adapter.name,
         adapter.backend,
         thousands(reference.score),
@@ -880,9 +891,11 @@ impl Evidence {
             ("Darwin rays", r.darwin.len()),
             ("Synge radii", r.synge.len()),
             ("Gyoto escaped rays", r.gyoto.escaped),
+            ("Gyoto captured rays", r.gyoto.captured),
             ("Bruneton table nodes", r.bruneton.samples),
             ("metric probe points", self.metric_probe.points),
             ("gallery scenes", self.scenes.len()),
+            ("timings", self.performance.rows.len()),
         ];
         for (what, count) in measured {
             if count == 0 {
@@ -921,16 +934,25 @@ impl Evidence {
 mod tests {
     use super::*;
 
-    // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), claims real time only with REAL_TIME_MARGIN to spare on the slower laptop GPU, says "about real time" within that margin and "below" under it, scales nothing measured on a GPU without a reference score, says so when no full-HD time exists, and prints a zero time without panicking; fails_when=the estimate is hand-copied again, the verdict flips on a timing's noise, another machine's times are scaled by the M5 Pro's score, or the two reasons for no estimate are mixed up; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
+    // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), uses the timed 960×540 row (not a quarter of full HD: a frame has a fixed cost), claims real time only with REAL_TIME_MARGIN to spare on the slower laptop GPU, says "about real time" within that margin and "below" under it, scales nothing measured on a GPU without a reference score, says so when the full-HD or the 960×540 time is missing, and prints a zero time without panicking; fails_when=the estimate is hand-copied again, the verdict flips on a timing's noise, another machine's times are scaled by the M5 Pro's score, or the two reasons for no estimate are mixed up; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
     #[test]
     fn the_laptop_estimate_follows_the_measured_time() {
+        // Full HD at `hd_seconds`, 960×540 at a quarter of it.
         let performance = |hd_seconds: f64| Performance {
-            rows: vec![Timing {
-                width: 1920,
-                height: 1080,
-                gpu_tolerance: 1.7e-7,
-                gpu_seconds: hd_seconds,
-            }],
+            rows: vec![
+                Timing {
+                    width: 960,
+                    height: 540,
+                    gpu_tolerance: 5e-7,
+                    gpu_seconds: hd_seconds / 4.0,
+                },
+                Timing {
+                    width: 1920,
+                    height: 1080,
+                    gpu_tolerance: 1.7e-7,
+                    gpu_seconds: hd_seconds,
+                },
+            ],
             oracle_seconds: 0.3,
             oracle_tolerance: 1e-12,
             oracle_mean_steps: 348.0,
@@ -949,7 +971,7 @@ mod tests {
             "scores it about 87 000",
             "2.7 to 5.1 times slower",
             "roughly 85 to 160 ms there (6 to 12 frames per second)",
-            "roughly 21 to 40 ms (25 to 47 frames per second): frames of about half of full-HD resolution reach about real time",
+            "and a 960×540 frame roughly 21 to 40 ms (25 to 47 frames per second): frames of about half of full-HD resolution reach about real time",
         ] {
             assert!(page.contains(part), "{part:?} in {page}");
         }
@@ -965,7 +987,7 @@ mod tests {
             ..performance(0.0312)
         };
         let none = laptop_estimate_block(&no_hd, &m5);
-        assert!(none.contains("No full-HD time was measured"), "{none}");
+        assert!(none.contains("were not both measured"), "{none}");
         let other =
             laptop_estimate_block(&performance(0.0312), &adapter("NVIDIA GeForce RTX 4080"));
         assert!(other.contains("no benchmark score"), "{other}");

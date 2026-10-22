@@ -170,7 +170,7 @@ fn committed_data_meets_its_claims() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-// Value: protects=each claim failed_claims checks fails, with its own message, when its measurement breaks: the gallery's acceptance, every referee and metric-probe gate, the tolerance the pixel size calls for (gallery and atlas scenes), the error atlas's law (gallery, size row, zoom, weak-field and pan scenes), the tolerance promise (size row and atlas scenes), the size rows' choice derived again from their geometry, the timings' tolerance, the photon-ring bands under the bound, class flips and failed rays in every atlas measurement (floor-limited ones included), measurements that are not empty, the weak-field line and its ray count, frame stability with every frame accepted and at least two frames, and the sky-radius gate on both residuals at D16's three radii; fails_when=one of the checks is dropped, inverted or stops naming what failed (committed_data_meets_its_claims alone passes then, and a break that also trips a neighbouring check would hide it); why_new=the claims are new and are otherwise checked only on passing data, and the first version of this table broke 9 of them and asserted only that something failed; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
+// Value: protects=each claim failed_claims checks fails, with its own message, when its measurement breaks: the gallery's acceptance, every referee and metric-probe gate, the tolerance the pixel size calls for (gallery and atlas scenes), the error atlas's law (gallery, size row, zoom, weak-field and pan scenes), the tolerance promise (size row and atlas scenes), the size rows' choice derived again from their geometry, the timings' tolerance, the photon-ring bands under the bound, class flips and failed rays in every atlas measurement (floor-limited ones included), measurements that are not empty and scenes compared on every pixel, the photon-ring chart's vectors matching its tolerances, the weak-field line and its ray count, frame stability with every frame accepted and at least two frames, and the sky-radius gate on both residuals at D16's three radii; fails_when=one of the checks is dropped, inverted or stops naming what failed (committed_data_meets_its_claims alone passes then, and a break that also trips a neighbouring check would hide it); why_new=the claims are new and are otherwise checked only on passing data, and the first version of this table broke 9 of them and asserted only that something failed; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
 #[test]
 fn failed_claims_catch_each_broken_measurement() {
     let good = evidence();
@@ -184,7 +184,7 @@ fn failed_claims_catch_each_broken_measurement() {
     }
     type Break = fn(&mut Evidence);
     // (what breaks, a fragment of the failure that names it, the break)
-    let breaks: [(&str, &str, Break); 45] = [
+    let breaks: [(&str, &str, Break); 50] = [
         (
             "gallery displacement",
             "black-hole: the GPU column misses the acceptance line",
@@ -317,6 +317,36 @@ fn failed_claims_catch_each_broken_measurement() {
             "no photon-ring bands",
             "photon-ring bands: none measured",
             |e| e.atlas.photon_ring.bins.clear(),
+        ),
+        (
+            "no Gyoto captured rays",
+            "Gyoto captured rays: none measured",
+            |e| e.referees.gyoto.captured = 0,
+        ),
+        ("no timings", "timings: none measured", |e| {
+            e.performance.rows.clear()
+        }),
+        (
+            "a gallery scene with pixels missing",
+            "black-hole: 57599 pixels compared of the frame's 57600",
+            |e| e.scenes[1].comparison.pixels -= 1,
+        ),
+        (
+            "an atlas scene with pixels missing",
+            "far-1000: 0 pixels compared",
+            |e| e.atlas.weak_field[0].scene.comparison.pixels = 0,
+        ),
+        (
+            "a photon-ring chart measured at other tolerances",
+            "photon ring: measured at",
+            |e| {
+                e.atlas
+                    .photon_ring
+                    .edge_angle_rad
+                    .pop()
+                    .map(drop)
+                    .unwrap_or(())
+            },
         ),
         (
             "a timing without a size row",

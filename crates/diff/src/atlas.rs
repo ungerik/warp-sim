@@ -856,6 +856,21 @@ impl Atlas {
                 None => failed.push(format!("{}: the chosen tolerance was not rendered", r.name)),
             }
         }
+        // The photon-ring chart is the one its legend names: every vector
+        // holds one value per tolerance shown.
+        let ring = &self.photon_ring;
+        let n = ring.tolerances.len();
+        if ring.tolerances != RING_TOLERANCES
+            || ring.edge_angle_rad.len() != n
+            || ring.bins.iter().any(|b| b.max_angle_rad.len() != n)
+        {
+            failed.push(format!(
+                "photon ring: measured at {:?} with {} edge errors, the chart shows {:?}",
+                ring.tolerances,
+                ring.edge_angle_rad.len(),
+                RING_TOLERANCES
+            ));
+        }
         let rows = [
             ("size rows", self.sizes.len()),
             ("weak-field rows", self.weak_field.len()),

@@ -72,13 +72,17 @@ function failureLabel(s: Snapshot, scene: string, poster: boolean): string {
 export const VISIBLE_RATIO = 0.25;
 
 /**
- * The scene file's text, fetched on every start (the browser's cache keeps
- * repeats cheap), so a Retry reads a file fixed on the server since. A
+ * The scene file's text, fetched on every start (revalidated against the
+ * browser's cache), so a Retry reads a file fixed on the server since; a
+ * network failure is the scene's, not the GPU's. A
  * server that answers a missing file with its web page (a single-page
  * app's fallback) sends HTML, which is no scene either.
  */
 async function fetchScene(url: string): Promise<string> {
-  const r = await fetch(url);
+  // Revalidated, so a Retry never reads a cached answer from before a fix.
+  const r = await fetch(url, { cache: 'no-cache' }).catch((err: unknown) => {
+    throw new SceneError(err instanceof Error ? err.message : String(err));
+  });
   if (!r.ok) throw new SceneError(`HTTP ${r.status}`);
   if (r.headers.get('content-type')?.includes('text/html')) {
     throw new SceneError('the server sent a web page, not a scene file');

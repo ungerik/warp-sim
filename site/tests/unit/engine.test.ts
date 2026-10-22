@@ -8,14 +8,18 @@ import { describe, expect, it } from 'vitest';
 import { isCrash, wasmEngine, watchTraps } from '../../src/live/engine';
 
 describe('wasmEngine', () => {
-  // Value: protects=a WASM trap inside an async call, which reaches the page only as an uncaught RuntimeError, is seen, and only a RuntimeError counts; fails_when=the watcher reads the wrong event field or treats any error as a trap; why_new=state-machines review (a trap in LiveView.start left the start pending until the 30 s timeout, as a GPU failure with a Retry into the trapped instance); seam=a plain EventTarget; no_claim=which events a browser fires
+  // Value: protects=a WASM trap inside an async call of this site's module, which reaches the page only as an uncaught RuntimeError, is seen, and nothing else counts: not another error, not a trap of another WASM module on the host page; fails_when=the watcher reads the wrong event field, treats any error as a trap, or attributes a host page's trap to warp-sim (it would refuse every live render for good); why_new=state-machines review (a trap in LiveView.start left the start pending until the 30 s timeout, as a GPU failure with a Retry into the trapped instance); seam=a plain EventTarget; no_claim=which events a browser fires
   it('sees a WASM trap the window reports, and nothing else', () => {
     const target = new EventTarget();
     const traps: unknown[] = [];
     const stop = watchTraps(target, (err) => traps.push(err));
     const trap = new WebAssembly.RuntimeError('unreachable');
+    trap.stack = 'RuntimeError: unreachable\n    at http://localhost/assets/warp_sim_bg-1234.wasm:wasm-function[42]:0x1f00';
+    const foreign = new WebAssembly.RuntimeError('unreachable');
+    foreign.stack = 'RuntimeError: unreachable\n    at http://localhost/other_bg.wasm:wasm-function[7]:0x10';
     target.dispatchEvent(Object.assign(new Event('error'), { error: trap }));
     target.dispatchEvent(Object.assign(new Event('error'), { error: new Error('a page error') }));
+    target.dispatchEvent(Object.assign(new Event('error'), { error: foreign }));
     target.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: trap }));
     expect(traps).toEqual([trap, trap]);
     stop();

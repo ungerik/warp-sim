@@ -204,7 +204,7 @@ describe('FigureController', () => {
     expect(controller.current.state).toBe('starting');
     scheduler.expire();
     expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
-    expect(controller.current.error).toMatch(/did not start within 30 s/);
+    expect(controller.current.error).toMatch(/the GPU did not start within 60 s/);
     expect(slot.holderId).toBeUndefined();
 
     // Retry starts again at once, although the hung start never settled.
@@ -222,6 +222,35 @@ describe('FigureController', () => {
     expect(controller.current.state).toBe('live');
   });
 
+  // Value: protects=a download that never settles (the scene file or the renderer on a stalled connection) fails the figure after START_TIMEOUT_MS as a load failure with a Retry, instead of leaving it 'starting' with the slot held and no way out; fails_when=the timeout is armed only around engine.start again, or a stalled download is labelled as the GPU's; why_new=Codex adversarial review of the fixes; seam=loadScene, Scheduler.after; no_claim=the 60 s figure
+  it('fails a download that never settles as a load failure', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, slot } = figure('a', engine, new LiveSlot(), () => new Promise(() => {}));
+    controller.setVisible(true);
+    await settle();
+    scheduler.expire();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'load' });
+    expect(controller.current.error).toMatch(/did not load within 60 s/);
+    expect(slot.holderId).toBeUndefined();
+    expect(engine.starts).toBe(0);
+  });
+
+  // Value: protects=once the renderer crashed for any figure, a figure already live or done fails as a crash at its next frame or check, instead of calling on into the trapped instance under the label 'f32 GPU, live'; fails_when=the frame loop or the check interval stops asking the engine; why_new=Claude adversarial review of the fixes; seam=FakeEngine.markCrashed; no_claim=what a trapped instance does
+  it('fails live and finished figures once the renderer crashed', async () => {
+    for (const target of ['live', 'done'] as const) {
+      const engine = new FakeEngine();
+      const { controller, scheduler } = figure('a', engine);
+      controller.setVisible(true);
+      await settle();
+      if (target === 'done') [1, 2, 3].forEach(() => scheduler.tick());
+      expect(controller.current.state).toBe(target);
+      engine.markCrashed();
+      if (target === 'live') scheduler.tick();
+      else scheduler.elapse();
+      expect(controller.current, target).toMatchObject({ state: 'failed', failure: 'crash' });
+    }
+  });
+
   // Value: protects=a WASM trap while live fails the figure as a crash, releases the slot and drops the handle even though freeing the trapped instance throws, offers no Retry (the cached module is lost until a reload), and every later start on the page is refused; leaving the viewport afterwards does not throw; fails_when=end() frees before it releases, a crash is retried into the broken instance, or the engine is not told; why_new=red-team and adversarial review; seam=FakeHandle.trapped, FakeEngine.markCrashed; no_claim=re-instantiating the module
   it('fails a trapped WASM instance as a crash, for good', async () => {
     const engine = new FakeEngine();
@@ -233,7 +262,7 @@ describe('FigureController', () => {
     expect(controller.current).toMatchObject({ state: 'failed', error: 'unreachable', failure: 'crash' });
     expect(slot.holderId).toBeUndefined();
     expect(scheduler.pendingFrames).toBe(0);
-    expect(engine.crashed).toBe(true);
+    expect(engine.crashed()).toBe(true);
     controller.retry();
     await settle();
     expect(engine.starts).toBe(1);

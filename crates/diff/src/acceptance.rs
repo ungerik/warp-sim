@@ -130,15 +130,17 @@ pub struct Geometry {
 
 impl Geometry {
     /// The smallest angle pixel (`px`, `py`) subtends in the pinhole camera
-    /// both columns use, in radians. On the image plane at unit distance the
-    /// pixels are squares of side δ = 2 tan(fov/2) / height; a segment of
-    /// length δ through the pixel's centre (a, b), at r = √(a² + b²) from
-    /// the axis, turns the ray by atan(r + δ/2) − atan(r − δ/2) along the
-    /// line to the image centre and by 2 atan(δ/2 / √(1 + r²)) across it,
-    /// and the smaller of the two is the pixel angle. For small pixels it is
-    /// δ cos²θ = δ / (1 + a² + b²) with tan θ = r (decision D9): δ at the
-    /// centre, less towards the edges; for large ones (a few pixels across a
-    /// wide field of view) the exact form keeps it below π, so even opposite
+    /// both columns use, in radians: the smallest turn of its ray to a ray
+    /// one pixel away. On the image plane at unit distance the pixels are
+    /// squares of side δ = 2 tan(fov/2) / height; from the pixel's centre at
+    /// r = √(a² + b²) off the axis, a step of δ turns the ray least outwards,
+    /// away from the image centre: atan(r + δ) − atan(r), which is
+    /// atan(δ / (1 + r² + r δ)) exactly (the form computed, free of
+    /// cancellation); across, the turn is atan(δ / √(1 + r²)), never less.
+    /// For small pixels it is δ / (1 + a² + b²) (decision D9): δ at the
+    /// centre, less towards the edges; for large ones (a few pixels across
+    /// a wide field of view) it stays the turn to the next pixel, so a
+    /// displacement of a whole pixel never reads as less, and opposite
     /// directions read as more than half a pixel. Measured in it, no
     /// displacement of a whole real pixel in any direction stays under the
     /// line.
@@ -147,9 +149,7 @@ impl Geometry {
         let a = (f64::from(px) + 0.5 - 0.5 * f64::from(self.width)) * delta;
         let b = (0.5 * f64::from(self.height) - f64::from(py) - 0.5) * delta;
         let r = a.hypot(b);
-        let towards_centre = (r + 0.5 * delta).atan() - (r - 0.5 * delta).atan();
-        let across = 2.0 * (0.5 * delta / (1.0 + r * r).sqrt()).atan();
-        towards_centre.min(across)
+        (delta / (1.0 + r * r + r * delta)).atan()
     }
 
     /// The smallest angle any pixel subtends: a corner pixel's, the unit
@@ -874,7 +874,7 @@ mod tests {
         );
     }
 
-    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3, exact since the second /ship review): the smallest angle the pixel subtends, ≈ δ/(1 + a² + b²), 2 atan(δ/2) at the centre and the radial step between neighbouring pixel rays everywhere; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
+    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3, exact since the second /ship review): the smallest turn to a ray one pixel away, the outward radial step, ≈ δ/(1 + a² + b²) and atan(δ) at the centre; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
     #[test]
     fn pixel_angles_are_the_smallest_step_between_neighbouring_rays() {
         let g = Geometry {
@@ -888,45 +888,42 @@ mod tests {
             let n = (1.0 + a * a + b * b).sqrt();
             [a / n, b / n, 1.0 / n]
         };
-        // Independently: the angle between the rays half a pixel either side
-        // of the centre, along the line to the image centre (the smallest)
-        // and across it.
+        // Independently: the angle between the pixel's ray and the rays one
+        // pixel away, outwards along the line from the image centre (the
+        // smallest), inwards and across it.
         for (px, py) in [(0, 0), (319, 179), (40, 150), (300, 20)] {
             let a = (f64::from(px) + 0.5 - 160.0) * delta;
             let b = (90.0 - f64::from(py) - 0.5) * delta;
             let r = (a * a + b * b).sqrt();
             let (ua, ub) = (a / r, b / r);
-            let radial = angle_between(
-                &ray(a - 0.5 * delta * ua, b - 0.5 * delta * ub),
-                &ray(a + 0.5 * delta * ua, b + 0.5 * delta * ub),
-            );
-            let across = angle_between(
-                &ray(a + 0.5 * delta * ub, b - 0.5 * delta * ua),
-                &ray(a - 0.5 * delta * ub, b + 0.5 * delta * ua),
-            );
+            let here = ray(a, b);
+            let outwards = angle_between(&here, &ray(a + delta * ua, b + delta * ub));
+            let inwards = angle_between(&here, &ray(a - delta * ua, b - delta * ub));
+            let across = angle_between(&here, &ray(a - delta * ub, b + delta * ua));
             let angle = g.pixel_angle(px, py);
             assert!(
-                (angle - radial).abs() < 1e-12 * angle,
-                "({px}, {py}): {angle} vs {radial}"
+                (angle - outwards).abs() < 1e-9 * angle,
+                "({px}, {py}): {angle} vs {outwards}"
             );
-            // D9's small-pixel form.
-            assert!((angle - delta / (1.0 + r * r)).abs() < 1e-4 * angle);
-            assert!(across > radial, "({px}, {py})");
+            assert!(inwards > outwards && across > outwards, "({px}, {py})");
+            // D9's small-pixel form, to r δ / (1 + r²): 0.3 % at the corners
+            // of these 320×180 pixels, less for smaller ones.
+            assert!((angle - delta / (1.0 + r * r)).abs() < 1e-2 * angle);
         }
-        // The centre of an odd-sized image is 2 atan(δ/2), δ to 4×10⁻⁶; a
-        // corner pixel of a 60° 16:9 frame about 0.42 of it.
+        // The centre of an odd-sized image is atan(δ), δ to 10⁻⁵; a corner
+        // pixel of a 60° 16:9 frame about 0.42 of it.
         let odd = Geometry {
             width: 321,
             height: 181,
             ..g
         };
         let centre = 2.0 * 30f64.to_radians().tan() / 181.0;
-        assert!((odd.pixel_angle(160, 90) - 2.0 * (0.5 * centre).atan()).abs() < 1e-15);
+        assert!((odd.pixel_angle(160, 90) - centre.atan()).abs() < 1e-15);
         let ratio = g.pixel_angle(0, 0) / g.pixel_angle(160, 90);
         assert!((0.40..0.44).contains(&ratio), "{ratio}");
     }
 
-    // Value: protects=frames whose pixels are not small (a wide field of view over few pixels) still measure displacement in real pixels: every pixel angle stays below π, so opposite sky directions read as more than half a pixel and fail; fails_when=the pixel angle goes back to the small-pixel form δ/(1 + a² + b²), which reached 12.7 rad at the centre of a 179.9° 321×181 frame and let any direction pass; why_new=Codex adversarial review; seam=none; no_claim=that such frames are useful pictures
+    // Value: protects=frames whose pixels are not small (a wide field of view over few pixels) still measure displacement in real pixels: every pixel angle stays below π, so opposite sky directions read as more than half a pixel and fail, and the turn to the next pixel outwards reads a whole pixel; fails_when=the pixel angle goes back to the small-pixel form δ/(1 + a² + b²), which reached 12.7 rad at the centre of a 179.9° 321×181 frame and let any direction pass, or to the centred segment, under which the next pixel read 0.378 px there; why_new=Codex adversarial review; seam=none; no_claim=that such frames are useful pictures
     #[test]
     fn large_pixels_keep_opposite_directions_over_the_line() {
         for g in [

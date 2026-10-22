@@ -221,7 +221,7 @@ fn pan_specs() -> Vec<Spec> {
 
 /// The sizes of the size row and of the speed table.
 const SIZES: [(u32, u32); 4] = [(320, 180), (960, 540), (1920, 1080), (3840, 2160)];
-const TIMED_SIZES: [(u32, u32); 3] = [(320, 180), (1920, 1080), (3840, 2160)];
+const TIMED_SIZES: [(u32, u32); 4] = [(320, 180), (960, 540), (1920, 1080), (3840, 2160)];
 
 fn size_spec(width: u32, height: u32) -> Spec {
     let base = &gallery()[1];
@@ -959,7 +959,8 @@ fn validation_page() {
         sky_radius: sky_radius_rows(),
     };
 
-    // Speed: the black-hole scene at three sizes.
+    // Speed: the black-hole scene at four sizes (960×540 for the laptop
+    // estimate's half of full HD, timed rather than scaled).
     let mut rows = Vec::new();
     for (w, h) in TIMED_SIZES {
         let spec = size_spec(w, h);

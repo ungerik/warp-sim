@@ -24,7 +24,15 @@
 // page must be reloaded), the renderer's download's, or the GPU's
 // (everything else).
 
-import { type Engine, isCrash, isLoadError, isSceneError, type LiveHandle } from './engine';
+import {
+  type Engine,
+  isCrash,
+  isLoadError,
+  isSceneError,
+  type LiveHandle,
+  RendererCrash,
+  RendererLoadError,
+} from './engine';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
@@ -75,12 +83,12 @@ export const browserScheduler: Scheduler = {
 export const CHECK_INTERVAL_MS = 1000;
 
 /**
- * How long the GPU's start (adapter, device, pipelines) may take before the
- * figure gives up: an adapter request that never settles would otherwise
- * leave it starting. The scene file and the renderer load before the clock
- * starts, on the network's time.
+ * How long a start may take, the scene file and the renderer loading and
+ * then the GPU starting (adapter, device, pipelines, a slow shader compiler
+ * included), before the figure gives up: a download or an adapter request
+ * that never settles would otherwise leave it starting, with no Retry.
  */
-export const START_TIMEOUT_MS = 30_000;
+export const START_TIMEOUT_MS = 60_000;
 
 export interface ControllerOptions {
   id: string;
@@ -172,10 +180,21 @@ export class FigureController {
       if (this.run === run) this.stop();
     });
     this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
+    let loading = true;
+    this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
+      if (this.run !== run) return;
+      const s = START_TIMEOUT_MS / 1000;
+      this.fail(
+        loading
+          ? new RendererLoadError(`the scene and the renderer did not load within ${s} s`)
+          : new Error(`the GPU did not start within ${s} s`),
+      );
+    });
     let handle: LiveHandle;
     try {
       // The renderer loads while the scene file does.
       const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
+      loading = false;
       const frame = this.options.frame();
       if (!frame) throw new Error('the figure has no frame for its canvas');
       if (this.run !== run) return;
@@ -184,11 +203,6 @@ export class FigureController {
       canvas.setAttribute('aria-hidden', 'true');
       frame.append(canvas);
       this.canvas = canvas;
-      this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
-        if (this.run === run) {
-          this.fail(new Error(`the GPU did not start within ${START_TIMEOUT_MS / 1000} s`));
-        }
-      });
       handle = await engine.start(canvas, scene);
     } catch (err) {
       if (this.run === run) this.fail(err);
@@ -208,11 +222,19 @@ export class FigureController {
   private loop(run: number): void {
     this.cancel = this.scheduler.frame(() => {
       if (this.run !== run || !this.handle) return;
+      if (this.options.engine.crashed?.()) {
+        this.fail(new RendererCrash('the live renderer crashed on this page'));
+        return;
+      }
       try {
         const progress = this.handle.frame();
         if (this.handle.done) {
           this.set({ state: 'done', progress: 1 });
           this.cancel = this.scheduler.every(CHECK_INTERVAL_MS, () => {
+            if (this.options.engine.crashed?.()) {
+              this.fail(new RendererCrash('the live renderer crashed on this page'));
+              return;
+            }
             try {
               this.handle?.check();
             } catch (err) {
@@ -264,13 +286,15 @@ export class FigureController {
 
   private fail(err: unknown): void {
     this.end();
-    const failure: Failure = isCrash(err)
-      ? 'crash'
-      : isSceneError(err)
-        ? 'scene'
-        : isLoadError(err)
-          ? 'load'
-          : 'gpu';
+    // Once the renderer crashed, whatever fails next is the crash's doing.
+    const failure: Failure =
+      isCrash(err) || this.options.engine.crashed?.()
+        ? 'crash'
+        : isSceneError(err)
+          ? 'scene'
+          : isLoadError(err)
+            ? 'load'
+            : 'gpu';
     if (failure === 'crash') this.options.engine.markCrashed?.();
     this.set({ state: 'failed', progress: 0, error: message(err), failure });
   }

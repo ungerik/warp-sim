@@ -31,6 +31,8 @@ export interface Engine {
   start(canvas: HTMLCanvasElement, sceneJson: string): Promise<LiveHandle>;
   /** The renderer crashed: every later start rejects with a `RendererCrash`. */
   markCrashed?(): void;
+  /** Whether the renderer crashed on this page, by any figure's call. */
+  crashed?(): boolean;
 }
 
 /**
@@ -73,11 +75,17 @@ export function isLoadError(err: unknown): boolean {
   return err instanceof Error && err.name === 'RendererLoadError';
 }
 
+/** Whether a trap's stack runs through this site's WASM module (`warp_sim_bg…wasm`). */
+export function ourTrap(err: WebAssembly.RuntimeError): boolean {
+  return String(err.stack).includes('warp_sim');
+}
+
 /**
- * Calls `onTrap` for every WASM trap (a Rust panic) that `target`, the
- * window, reports. A trap inside an async call such as `LiveView.start`
- * surfaces as an uncaught `RuntimeError` there, never as the call's
- * rejection, so without this the call would just never settle. Returns the
+ * Calls `onTrap` for every WASM trap of this site's module (a Rust panic)
+ * that `target`, the window, reports. A trap inside an async call such as
+ * `LiveView.start` surfaces as an uncaught `RuntimeError` there, never as
+ * the call's rejection, so without this the call would just never settle.
+ * A trap of another WASM module on the host page is not ours. Returns the
  * function that stops watching.
  */
 export function watchTraps(
@@ -86,7 +94,7 @@ export function watchTraps(
 ): () => void {
   const listener = (event: Event) => {
     const err = (event as ErrorEvent).error ?? (event as PromiseRejectionEvent).reason;
-    if (err instanceof WebAssembly.RuntimeError) onTrap(err);
+    if (err instanceof WebAssembly.RuntimeError && ourTrap(err)) onTrap(err);
   };
   target.addEventListener('error', listener);
   target.addEventListener('unhandledrejection', listener);
@@ -143,14 +151,40 @@ export const wasmEngine: Engine = {
   markCrashed() {
     crash(new RendererCrash('the live renderer crashed'));
   },
+  crashed: () => crashed,
   async start(canvas, sceneJson) {
-    if (crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
+    const refuse = () => new RendererCrash('the live renderer crashed earlier on this page');
+    if (crashed) throw refuse();
     const { LiveView } = await loadWasm();
+    // A trap may have come while the module loaded.
+    if (crashed) throw refuse();
     return new Promise((resolve, reject) => {
-      pending.add(reject);
-      LiveView.start(canvas, sceneJson)
-        .then(resolve, reject)
-        .finally(() => pending.delete(reject));
+      let settled = false;
+      const end = (err: unknown) => {
+        settled = true;
+        reject(err);
+      };
+      pending.add(end);
+      let started: Promise<LiveHandle>;
+      try {
+        started = LiveView.start(canvas, sceneJson);
+      } catch (err) {
+        pending.delete(end);
+        reject(err);
+        return;
+      }
+      started.then(
+        (view) => {
+          pending.delete(end);
+          // A start a crash already ended frees the view it made after all.
+          if (settled) view.free();
+          else resolve(view);
+        },
+        (err: unknown) => {
+          pending.delete(end);
+          reject(err);
+        },
+      );
     });
   },
 };

@@ -32,9 +32,10 @@ pub const STEPS_PER_FRAME: u32 = 8;
 /// about a second at 60 Hz.
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 
-/// The largest image the live canvas renders, 4K: the scene format allows
-/// sides up to 16384, whose image texture alone would take gigabytes of a
-/// reader's GPU memory.
+/// The largest image the live canvas renders, 4K in either orientation:
+/// the scene format allows sides up to 16384, whose image texture alone
+/// would take gigabytes of a reader's GPU memory, or exceed the adapter's
+/// largest texture.
 pub const MAX_LIVE_WIDTH: u32 = 3840;
 pub const MAX_LIVE_HEIGHT: u32 = 2160;
 pub const MAX_LIVE_PIXELS: u64 = MAX_LIVE_WIDTH as u64 * MAX_LIVE_HEIGHT as u64;
@@ -83,7 +84,8 @@ impl LiveView {
             scene_error(&lines.join("\n"))
         })?;
         let (width, height) = (job.camera.width, job.camera.height);
-        if u64::from(width) * u64::from(height) > MAX_LIVE_PIXELS {
+        // Either orientation; each side is checked, not just the area.
+        if width.max(height) > MAX_LIVE_WIDTH || width.min(height) > MAX_LIVE_HEIGHT {
             return Err(scene_error(&format!(
                 "{width}×{height} is larger than the live canvas renders ({MAX_LIVE_PIXELS} pixels, {MAX_LIVE_WIDTH}×{MAX_LIVE_HEIGHT})"
             )));

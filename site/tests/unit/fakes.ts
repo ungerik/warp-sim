@@ -40,7 +40,7 @@ export class FakeEngine implements Engine {
   starts = 0;
   /** The canvas each start was given. */
   canvases: HTMLCanvasElement[] = [];
-  crashed = false;
+  isCrashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
   /** Calls of prepare(), the renderer's load ahead of start. */
@@ -57,12 +57,15 @@ export class FakeEngine implements Engine {
     this.prepared += 1;
   }
   markCrashed(): void {
-    this.crashed = true;
+    this.isCrashed = true;
+  }
+  crashed(): boolean {
+    return this.isCrashed;
   }
   async start(canvas: HTMLCanvasElement): Promise<LiveHandle> {
     this.starts += 1;
     this.canvases.push(canvas);
-    if (this.crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
+    if (this.isCrashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     if (this.hold || this.holdNext > 0) {
       this.holdNext = Math.max(0, this.holdNext - 1);
       await new Promise<void>((resolve) => this.pending.push(resolve));

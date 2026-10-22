@@ -142,19 +142,27 @@ test('the single-figure route refuses paths outside scenes/', async ({ page }) =
   }
 });
 
-// Value: protects=a scene larger than the live canvas renders (MAX_LIVE_PIXELS, 3840×2160) is refused as the scene's fault by the real LiveView.start, before any GPU adapter is requested; fails_when=the cap is dropped, checked after the device exists, or thrown as a plain Error (labelled 'GPU unavailable'); why_new=focused testing review (the WebGPU spec renders exactly 3840×2160); seam=page.route widens the size scene by one pixel; no_claim=GPU memory use
+// Value: protects=a scene larger than the live canvas renders (3840×2160 in either orientation, each side checked) is refused as the scene's fault by the real LiveView.start, before any GPU adapter is requested; fails_when=the cap is dropped, checks only the area again (8000×500 would pass), is checked after the device exists, or thrown as a plain Error (labelled 'GPU unavailable'); why_new=focused testing review (the WebGPU spec renders exactly 3840×2160); seam=page.route widens the size scene by one pixel; no_claim=GPU memory use
 test("a scene larger than 4K is refused as the scene's, before any GPU request", async ({ page }) => {
   await adapterlessWebGpu(page);
-  await page.route('**/scenes/sizes/black-hole-3840x2160.json', async (route) => {
-    const response = await route.fetch();
-    const scene = await response.json();
-    scene.camera.width = 3841;
-    await route.fulfill({ response, json: scene });
-  });
-  await page.goto('/?scene=sizes/black-hole-3840x2160.json');
-  const figure = figures(page).first();
-  await expect(figure.getByRole('alert')).toContainText(
-    'cannot be rendered live (3841×2160 is larger than the live canvas renders',
-  );
-  expect(await adapterRequests(page)).toBe(0);
+  // One pixel too wide, and long and thin under 4K's area: each side counts.
+  for (const [width, height] of [
+    [3841, 2160],
+    [8000, 500],
+  ]) {
+    await page.unrouteAll();
+    await page.route('**/scenes/sizes/black-hole-3840x2160.json', async (route) => {
+      const response = await route.fetch();
+      const scene = await response.json();
+      scene.camera.width = width;
+      scene.camera.height = height;
+      await route.fulfill({ response, json: scene });
+    });
+    await page.goto('/?scene=sizes/black-hole-3840x2160.json');
+    const figure = figures(page).first();
+    await expect(figure.getByRole('alert')).toContainText(
+      `cannot be rendered live (${width}×${height} is larger than the live canvas renders`,
+    );
+    expect(await adapterRequests(page)).toBe(0);
+  }
 });
