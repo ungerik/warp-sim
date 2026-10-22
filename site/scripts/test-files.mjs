@@ -13,7 +13,7 @@
 //
 //   node site/scripts/test-files.mjs site/tests/unit/slot.test.ts site/tests/e2e/fallback.spec.ts
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,13 +39,32 @@ let ran = 0;
 let failed = 0;
 let exit = 0;
 
-/** Runs `cmd args` in site/, echoing its output; returns the output. */
+/**
+ * Runs `cmd args` in site/, echoing its output as it comes (pregate takes a
+ * silent log for a stalled run); resolves to the whole output.
+ */
 function run(cmd, args) {
-  const r = spawnSync(cmd, args, { cwd: site, encoding: 'utf8', env: process.env });
-  process.stdout.write(r.stdout ?? '');
-  process.stderr.write(r.stderr ?? '');
-  if (r.status !== 0) exit = r.status ?? 1;
-  return stripVTControlCharacters(`${r.stdout ?? ''}\n${r.stderr ?? ''}`);
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: site, env: process.env });
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      process.stdout.write(chunk);
+      out += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      process.stderr.write(chunk);
+      out += chunk;
+    });
+    child.on('error', (err) => {
+      console.error(`${cmd}: ${err.message}`);
+      exit = 1;
+      resolve(out);
+    });
+    child.on('close', (status) => {
+      if (status !== 0) exit = status ?? 1;
+      resolve(stripVTControlCharacters(out));
+    });
+  });
 }
 
 /** The site's own copy of a tool, never one npx would download. */
@@ -53,10 +72,10 @@ const tool = (name, args) => run('npx', ['--no-install', name, ...args]);
 
 const count = (text, pattern) => Number(pattern.exec(text)?.[1] ?? 0);
 
-if (unit.length || runnable.length) run('node', ['scripts/wasm.mjs']);
+if (unit.length || runnable.length) await run('node', ['scripts/wasm.mjs']);
 
 if (unit.length) {
-  const out = tool('vitest', ['run', ...unit]);
+  const out = await tool('vitest', ['run', ...unit]);
   const passed = count(out, /Tests\s+(?:\d+\s+failed\s*\|\s*)?(\d+)\s+passed/);
   const bad = count(out, /Tests\s+(\d+)\s+failed/);
   ran += passed + bad;
@@ -64,8 +83,8 @@ if (unit.length) {
 }
 
 if (runnable.length) {
-  tool('vite', ['build']);
-  const out = tool('playwright', ['test', '--reporter=list', ...runnable]);
+  await tool('vite', ['build']);
+  const out = await tool('playwright', ['test', '--reporter=list', ...runnable]);
   const passed = count(out, /(\d+)\s+passed/);
   const bad = count(out, /(\d+)\s+failed/);
   ran += passed + bad;

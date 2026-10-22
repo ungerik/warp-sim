@@ -400,8 +400,8 @@ leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
 θ ∝ 1/(b − b_c), with its two constants fitted once, on the atlas's first
-run, to the rays just outside the mask
-([`tolerance.rs`](../crates/diff/src/tolerance.rs)).
+run, to the rays just outside that run's mask, r_min = 3.15 M
+(ε_crit = 0.05; [`tolerance.rs`](../crates/diff/src/tolerance.rs)).
 
 ![Angular error against closest approach](validation/images/atlas-photon-ring.svg)
 
@@ -597,9 +597,9 @@ This is an estimate of how fast such a GPU traces, not a measurement: the
 benchmark is not this shader, and the scaling assumes the integrator is
 bound by arithmetic the way the benchmark is. The live canvas adds the
 browser's frame pacing on top: in Chrome on the same machine a full-HD
-frame takes about 60 ms, twice the native time above, while the page keeps
-painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests), so
-on a laptop GPU the canvas can take up to twice these estimates.
+frame takes about 60 ms while the page keeps painting at 60 Hz, no frame
+longer than 17 ms (the site's WebGPU tests, measured on 2026-10-21), so the
+canvas on a laptop GPU takes longer than these estimates of its tracing.
 
 
 ## Regenerating this page

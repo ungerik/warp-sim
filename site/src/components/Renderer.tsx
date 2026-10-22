@@ -4,8 +4,9 @@
 // image is drawn over the poster as its rays finish, so the reader never
 // sees an empty frame, and a source line below the image says which of the
 // two is shown. Without WebGPU, or when the GPU fails, the poster
-// stays with a label saying so (and a Retry for a failure). The figure goes
-// live once a quarter of it is in view.
+// stays with a label saying so, and a Retry unless the renderer crashed. The
+// figure goes live once a quarter of it is in view and returns to its poster
+// once it is out of view. An empty `poster` means the scene has no still.
 //
 //   <Renderer scene="scenes/black-hole.json" poster="images/black-hole-oracle.png"
 //             width={320} height={180} alt="…" />
@@ -20,7 +21,7 @@ import './renderer.css';
 export interface RendererProps {
   /** URL of the scene file. */
   scene: string;
-  /** URL of the oracle's still of the same scene. */
+  /** URL of the oracle's still of the same scene; empty when there is none. */
   poster: string;
   /** The scene's image size, so the figure keeps its shape before the poster loads. */
   width?: number;
@@ -48,43 +49,41 @@ export function sourceLabel(s: Snapshot, poster = true): string {
   }
 }
 
+/** What the reader sees instead of the live render: the still, or nothing. */
+function shown(poster: boolean): string {
+  return poster ? "so this is the f64 oracle's still" : 'and there is no oracle still for this scene';
+}
+
 /** The failure label's sentence for `s`, without its Retry. */
-function failureLabel(s: Snapshot, scene: string): string {
+function failureLabel(s: Snapshot, scene: string, poster: boolean): string {
   switch (s.failure) {
     case 'scene':
-      return `The scene ${scene} cannot be rendered live (${s.error}), so this is the f64 oracle's still.`;
+      return `The scene ${scene} cannot be rendered live (${s.error}), ${shown(poster)}.`;
     case 'crash':
-      return `The live renderer crashed (${s.error}), so this is the f64 oracle's still; reload the page to try again.`;
+      return `The live renderer crashed (${s.error}), ${shown(poster)}; reload the page to try again.`;
+    case 'load':
+      return `The live renderer could not be loaded (${s.error}), ${shown(poster)}.`;
     default:
-      return `GPU unavailable (${s.error}), so this is the f64 oracle's still.`;
+      return `GPU unavailable (${s.error}), ${shown(poster)}.`;
   }
 }
 
 /** The share of a figure in view that makes it go live. */
 export const VISIBLE_RATIO = 0.25;
 
-const scenes = new Map<string, Promise<string>>();
-
 /**
- * The scene file's text, fetched once per URL. A server that answers a
- * missing file with its web page (a single-page app's fallback) sends HTML,
- * which is no scene either.
+ * The scene file's text, fetched on every start (the browser's cache keeps
+ * repeats cheap), so a Retry reads a file fixed on the server since. A
+ * server that answers a missing file with its web page (a single-page
+ * app's fallback) sends HTML, which is no scene either.
  */
-function fetchScene(url: string): Promise<string> {
-  let text = scenes.get(url);
-  if (!text) {
-    text = fetch(url).then((r) => {
-      if (!r.ok) throw new SceneError(`HTTP ${r.status}`);
-      if (r.headers.get('content-type')?.includes('text/html')) {
-        throw new SceneError('the server sent a web page, not a scene file');
-      }
-      return r.text();
-    });
-    // A failed fetch is tried again on the next attempt.
-    text.catch(() => scenes.delete(url));
-    scenes.set(url, text);
+async function fetchScene(url: string): Promise<string> {
+  const r = await fetch(url);
+  if (!r.ok) throw new SceneError(`HTTP ${r.status}`);
+  if (r.headers.get('content-type')?.includes('text/html')) {
+    throw new SceneError('the server sent a web page, not a scene file');
   }
-  return text;
+  return r.text();
 }
 
 interface LiveFigureElement extends HTMLElement {
@@ -128,11 +127,14 @@ export function Renderer({
     element.warpSimLoseDevice = () => controller.loseDevice();
     const observer = new IntersectionObserver(
       (entries) => {
+        // Live from a quarter in view, poster again only once out of view:
+        // small scrolls near the line never rebuild the device.
         for (const entry of entries) {
-          controller.setVisible(entry.isIntersecting && entry.intersectionRatio >= VISIBLE_RATIO);
+          if (!entry.isIntersecting) controller.setVisible(false);
+          else if (entry.intersectionRatio >= VISIBLE_RATIO) controller.setVisible(true);
         }
       },
-      { threshold: VISIBLE_RATIO },
+      { threshold: [0, VISIBLE_RATIO] },
     );
     observer.observe(element);
     return () => {
@@ -168,20 +170,20 @@ export function Renderer({
       </p>
       {state === 'unsupported' && (
         <p className="warp-label" role="status">
-          WebGPU is not available in this browser, so this is the f64 oracle's still, not the live
-          GPU render.
+          WebGPU is not available in this browser, {shown(Boolean(poster))}, not the live GPU
+          render.
         </p>
       )}
       {state === 'failed' && (
         <p className="warp-label" role="alert">
-          {failureLabel(snapshot, scene)}
+          {failureLabel(snapshot, scene, Boolean(poster))}
           {snapshot.failure !== 'crash' && (
             <>
               {' '}
               <button
                 type="button"
                 onClick={() => {
-                  figure.current?.focus();
+                  figure.current?.focus({ preventScroll: true });
                   controller.retry();
                 }}
               >

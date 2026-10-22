@@ -4,9 +4,13 @@
 
 /** A scene rendering onto a canvas (the wasm `LiveView`). */
 export interface LiveHandle {
-  /** Advances and draws one frame; the share of the image traced so far. Throws when the GPU fails. */
+  /**
+   * Advances and draws one frame; the share of the image traced so far.
+   * Throws when the GPU fails, or when the canvas gave no texture for about
+   * a second of frames.
+   */
   frame(): number;
-  /** Whether every ray has been traced. */
+  /** Whether every ray has been traced and the final image presented. */
   readonly done: boolean;
   /** Throws when the device was lost or reported an error. */
   check(): void;
@@ -59,6 +63,39 @@ export function isCrash(err: unknown): boolean {
   );
 }
 
+/** The renderer (the WASM module) could not be downloaded or instantiated. */
+export class RendererLoadError extends Error {
+  override name = 'RendererLoadError';
+}
+
+/** Whether `err` is a failed download of the renderer. */
+export function isLoadError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'RendererLoadError';
+}
+
+/**
+ * Calls `onTrap` for every WASM trap (a Rust panic) that `target`, the
+ * window, reports. A trap inside an async call such as `LiveView.start`
+ * surfaces as an uncaught `RuntimeError` there, never as the call's
+ * rejection, so without this the call would just never settle. Returns the
+ * function that stops watching.
+ */
+export function watchTraps(
+  target: EventTarget,
+  onTrap: (err: WebAssembly.RuntimeError) => void,
+): () => void {
+  const listener = (event: Event) => {
+    const err = (event as ErrorEvent).error ?? (event as PromiseRejectionEvent).reason;
+    if (err instanceof WebAssembly.RuntimeError) onTrap(err);
+  };
+  target.addEventListener('error', listener);
+  target.addEventListener('unhandledrejection', listener);
+  return () => {
+    target.removeEventListener('error', listener);
+    target.removeEventListener('unhandledrejection', listener);
+  };
+}
+
 /** Whether `navigator.gpu` exists: WebGPU is exposed (an adapter may still be refused). */
 export function webgpuExposed(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator && navigator.gpu != null;
@@ -66,32 +103,54 @@ export function webgpuExposed(): boolean {
 
 let wasm: Promise<typeof import('../wasm/warp_sim.js')> | undefined;
 
-/** The WASM module, loaded and instantiated once; a failed load is tried again next time. */
+/**
+ * The WASM module, loaded and instantiated once; a failed load rejects with
+ * a `RendererLoadError` and is tried again next time.
+ */
 function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
   if (!wasm) {
-    wasm = import('../wasm/warp_sim.js').then(async (module) => {
-      await module.default();
-      return module;
-    });
-    wasm.catch(() => {
-      wasm = undefined;
-    });
+    wasm = import('../wasm/warp_sim.js')
+      .then(async (module) => {
+        await module.default();
+        return module;
+      })
+      .catch((err: unknown) => {
+        wasm = undefined;
+        if (err instanceof WebAssembly.RuntimeError) throw err;
+        throw new RendererLoadError(err instanceof Error ? err.message : String(err));
+      });
   }
   return wasm;
 }
 
 let crashed = false;
+/** The rejections of the starts still pending, for a trap to end them. */
+const pending = new Set<(err: unknown) => void>();
+
+/** The renderer crashed: every pending start rejects, every later one too. */
+function crash(err: unknown): void {
+  crashed = true;
+  for (const reject of pending) reject(err);
+  pending.clear();
+}
+
+if (typeof window !== 'undefined') watchTraps(window, crash);
 
 /** The `web` crate's LiveView. */
 export const wasmEngine: Engine = {
   available: webgpuExposed,
   prepare: loadWasm,
   markCrashed() {
-    crashed = true;
+    crash(new RendererCrash('the live renderer crashed'));
   },
   async start(canvas, sceneJson) {
     if (crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     const { LiveView } = await loadWasm();
-    return LiveView.start(canvas, sceneJson);
+    return new Promise((resolve, reject) => {
+      pending.add(reject);
+      LiveView.start(canvas, sceneJson)
+        .then(resolve, reject)
+        .finally(() => pending.delete(reject));
+    });
   },
 };

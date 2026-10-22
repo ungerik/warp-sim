@@ -26,6 +26,10 @@ pub enum RenderError {
     /// The job exceeds what the device supports.
     #[error("GPU limit: {0}")]
     Limit(String),
+    /// The call cannot run here or with these arguments: a call that blocks
+    /// until the GPU finishes, in a browser, or an sRGB present target.
+    #[error("not supported: {0}")]
+    Unsupported(String),
 }
 
 /// The compute pipelines and their bind group layouts.
@@ -482,7 +486,7 @@ impl Renderer {
 /// session instead and presents it.
 pub(crate) fn blocking_allowed() -> Result<(), RenderError> {
     if cfg!(target_arch = "wasm32") {
-        return Err(RenderError::Limit(
+        return Err(RenderError::Unsupported(
             "this call blocks until the GPU finishes, which a browser cannot: step the session and present it instead".into(),
         ));
     }

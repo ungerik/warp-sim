@@ -196,15 +196,13 @@ pub struct SweepPoint {
     /// wherever they are, the f32 floor excuses none of them.
     pub judged_flips: usize,
     pub failed: usize,
-    pub accepted: bool,
     pub gpu_mean_rhs: f64,
 }
 
 impl SweepPoint {
-    /// Whether the point's own numbers meet the acceptance line (no judged
-    /// flip, no failed ray, displacement under the line), whatever its
-    /// recorded `accepted` says.
-    pub fn meets_the_line(&self) -> bool {
+    /// Whether the point meets the acceptance definition: no judged flip,
+    /// no failed ray, every judged displacement under the line.
+    pub fn accepted(&self) -> bool {
         self.judged_flips == 0 && self.failed == 0 && self.displacement_max_px < ACCEPTANCE_LINE_PX
     }
 
@@ -216,7 +214,6 @@ impl SweepPoint {
             angle_max_rad: c.judged.angle_max_rad,
             judged_flips: c.flips.judged,
             failed: c.failed,
-            accepted: c.accepted(),
             gpu_mean_rhs: c.gpu_mean_rhs,
         }
     }
@@ -304,7 +301,7 @@ impl Atlas {
     pub fn line_holds_up_to(&self) -> (Option<&SizeRow>, Option<&SizeRow>) {
         let mut holds = None;
         for row in &self.sizes {
-            if row.chosen().is_some_and(|p| p.accepted) {
+            if row.chosen().is_some_and(SweepPoint::accepted) {
                 holds = Some(row);
             } else {
                 return (holds, Some(row));
@@ -506,7 +503,7 @@ impl Atlas {
                 sci(chosen.map_or(f64::NAN, |p| p.displacement_max_px)),
                 sci(chosen.map_or(f64::NAN, |p| p.displacement_p99_px)),
                 match chosen {
-                    Some(p) if p.accepted => "yes",
+                    Some(p) if p.accepted() => "yes",
                     _ => "no",
                 },
                 r.name,
@@ -778,7 +775,8 @@ impl Atlas {
         // The photon-ring chart's markers outside the mask, and its edge
         // errors: judged rays, under the same bound.
         let ring = &self.photon_ring;
-        let outside = EPSILON_CRIT * 3.0 * ring.mass;
+        // The bands are in units of M (d = (r_min − 3M)/M), like the cutoff.
+        let outside = EPSILON_CRIT * 3.0;
         for (i, &tol) in ring.tolerances.iter().enumerate() {
             if let Some(&angle) = ring.edge_angle_rad.get(i) {
                 points.push((format!("{} edge at {tol:e}", ring.scene), tol, angle));
@@ -839,30 +837,20 @@ impl Atlas {
                 ));
             }
         };
-        // The size rows' choice and verdicts are derived again from their
-        // geometry and numbers, not read from the record.
+        // The size rows' choice is derived again from their geometry, and
+        // their verdicts from their numbers.
         for r in &self.sizes {
-            let choice = tolerance::choose(&r.geometry);
-            if !tolerance::is_chosen(r.choice.tolerance, &r.geometry) {
+            if let Some(chosen) = tolerance::mismatch(r.choice.tolerance, &r.geometry) {
                 failed.push(format!(
-                    "{}: chose tolerance {:e}, the pixel size calls for {:e}",
-                    r.name, r.choice.tolerance, choice.tolerance
+                    "{}: chose tolerance {:e}, the pixel size calls for {chosen:e}",
+                    r.name, r.choice.tolerance
                 ));
-            }
-            for p in &r.sweep {
-                let accepted = p.meets_the_line();
-                if p.accepted != accepted {
-                    failed.push(format!(
-                        "{} at {:e}: recorded accepted = {}, its numbers say {accepted}",
-                        r.name, p.tolerance, p.accepted
-                    ));
-                }
             }
             match r.chosen() {
                 Some(p) => promised(
                     &r.name,
-                    &choice,
-                    (p.judged_flips, p.failed, p.meets_the_line()),
+                    &tolerance::choose(&r.geometry),
+                    (p.judged_flips, p.failed, p.accepted()),
                     &mut failed,
                 ),
                 None => failed.push(format!("{}: the chosen tolerance was not rendered", r.name)),

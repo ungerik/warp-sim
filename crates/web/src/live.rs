@@ -35,7 +35,9 @@ pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 /// The largest image the live canvas renders, 4K: the scene format allows
 /// sides up to 16384, whose image texture alone would take gigabytes of a
 /// reader's GPU memory.
-pub const MAX_LIVE_PIXELS: u64 = 3840 * 2160;
+pub const MAX_LIVE_WIDTH: u32 = 3840;
+pub const MAX_LIVE_HEIGHT: u32 = 2160;
+pub const MAX_LIVE_PIXELS: u64 = MAX_LIVE_WIDTH as u64 * MAX_LIVE_HEIGHT as u64;
 
 fn js(err: impl std::fmt::Display) -> JsError {
     JsError::new(&err.to_string())
@@ -83,7 +85,7 @@ impl LiveView {
         let (width, height) = (job.camera.width, job.camera.height);
         if u64::from(width) * u64::from(height) > MAX_LIVE_PIXELS {
             return Err(scene_error(&format!(
-                "{width}×{height} is larger than the live canvas renders ({MAX_LIVE_PIXELS} pixels, 3840×2160)"
+                "{width}×{height} is larger than the live canvas renders ({MAX_LIVE_PIXELS} pixels, {MAX_LIVE_WIDTH}×{MAX_LIVE_HEIGHT})"
             )));
         }
         canvas.set_width(width);

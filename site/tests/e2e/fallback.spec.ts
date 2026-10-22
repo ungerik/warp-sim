@@ -101,7 +101,7 @@ test('an invalid scene file keeps the poster, with the reason, before any GPU re
   expect(await adapterRequests(page)).toBe(0);
 });
 
-// Value: protects=a renderer (the WASM module) that fails to load once is fetched again on Retry instead of failing every later attempt with the cached error; fails_when=loadWasm keeps its rejected promise; why_new=red-team review; seam=page.route aborts the first .wasm request; no_claim=a module that fails to compile
+// Value: protects=a renderer (the WASM module) that fails to load once is labelled as a failed download (not 'GPU unavailable') and fetched again on Retry instead of failing every later attempt with the cached error; fails_when=loadWasm keeps its rejected promise or its failure is classed as the GPU's; why_new=red-team review; seam=page.route aborts the first .wasm request; no_claim=a module that fails to compile
 test('Retry loads the renderer again after a failed load', async ({ page }) => {
   await adapterlessWebGpu(page);
   let wasmRequests = 0;
@@ -109,6 +109,7 @@ test('Retry loads the renderer again after a failed load', async ({ page }) => {
   await page.goto('/');
   const first = figures(page).first();
   await expect(first).toHaveAttribute('data-state', 'failed');
+  await expect(first.getByRole('alert')).toContainText('The live renderer could not be loaded');
   expect(await adapterRequests(page)).toBe(0);
   await first.getByRole('button', { name: 'Retry' }).click();
   await expect(first.getByRole('alert')).toContainText('GPU unavailable (no GPU adapter)');
@@ -124,9 +125,36 @@ test('the single-figure route: a missing scene, no poster, no foreign images', a
   await expect(figure.getByRole('alert')).toContainText(
     'The scene scenes/missing.json cannot be rendered live (the server sent a web page, not a scene file)',
   );
+  await expect(figure.getByRole('alert')).not.toContainText("oracle's still");
   await expect(figure.locator('img')).toHaveCount(0);
   await expect(figure.locator('.warp-source')).toHaveText('no oracle still for this scene');
   const box = await figure.locator('.warp-frame').boundingBox();
   expect(box && box.height / box.width).toBeCloseTo(9 / 16, 2);
+  expect(await adapterRequests(page)).toBe(0);
+});
+
+// Value: protects=the single-figure route takes only a lowercase scene path under scenes/: a traversal path, an absolute URL or another name renders the normal page; fails_when=SCENE_PATH is loosened or dropped; why_new=focused testing review (the route's test used an accepted path only); seam=none; no_claim=the server's own path handling
+test('the single-figure route refuses paths outside scenes/', async ({ page }) => {
+  await adapterlessWebGpu(page);
+  for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
+    await page.goto(`/?scene=${encodeURIComponent(scene)}`);
+    await expect(figures(page), scene).toHaveCount(2);
+  }
+});
+
+// Value: protects=a scene larger than the live canvas renders (MAX_LIVE_PIXELS, 3840×2160) is refused as the scene's fault by the real LiveView.start, before any GPU adapter is requested; fails_when=the cap is dropped, checked after the device exists, or thrown as a plain Error (labelled 'GPU unavailable'); why_new=focused testing review (the WebGPU spec renders exactly 3840×2160); seam=page.route widens the size scene by one pixel; no_claim=GPU memory use
+test("a scene larger than 4K is refused as the scene's, before any GPU request", async ({ page }) => {
+  await adapterlessWebGpu(page);
+  await page.route('**/scenes/sizes/black-hole-3840x2160.json', async (route) => {
+    const response = await route.fetch();
+    const scene = await response.json();
+    scene.camera.width = 3841;
+    await route.fulfill({ response, json: scene });
+  });
+  await page.goto('/?scene=sizes/black-hole-3840x2160.json');
+  const figure = figures(page).first();
+  await expect(figure.getByRole('alert')).toContainText(
+    'cannot be rendered live (3841×2160 is larger than the live canvas renders',
+  );
   expect(await adapterRequests(page)).toBe(0);
 });

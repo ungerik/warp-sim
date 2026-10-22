@@ -45,9 +45,10 @@ export class FakeEngine implements Engine {
   failNext: Error | undefined;
   /** Calls of prepare(), the renderer's load ahead of start. */
   prepared = 0;
-  /** Holds starts until `resolve()`. */
+  /** Holds starts until `resolve()`: all of them, or the next `holdNext`. */
   private pending: (() => void)[] = [];
   hold = false;
+  holdNext = 0;
   constructor(private readonly gpu = true) {}
   available(): boolean {
     return this.gpu;
@@ -62,7 +63,10 @@ export class FakeEngine implements Engine {
     this.starts += 1;
     this.canvases.push(canvas);
     if (this.crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
-    if (this.hold) await new Promise<void>((resolve) => this.pending.push(resolve));
+    if (this.hold || this.holdNext > 0) {
+      this.holdNext = Math.max(0, this.holdNext - 1);
+      await new Promise<void>((resolve) => this.pending.push(resolve));
+    }
     const err = this.failNext;
     this.failNext = undefined;
     if (err) throw err;

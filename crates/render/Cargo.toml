@@ -22,5 +22,8 @@ thiserror.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+# The GPU test judges with the acceptance definition itself (diff depends
+# on render; a dev-dependency may close the loop).
+diff.workspace = true
 naga.workspace = true
 oracle.workspace = true

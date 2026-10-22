@@ -32,7 +32,7 @@ impl Presenter {
     /// sRGB format: the image already holds sRGB-encoded values.
     pub fn new(renderer: &Renderer, format: wgpu::TextureFormat) -> Result<Self, RenderError> {
         if format.is_srgb() {
-            return Err(RenderError::Device(format!(
+            return Err(RenderError::Unsupported(format!(
                 "the present target {format:?} is an sRGB format; the image holds sRGB values already"
             )));
         }
@@ -249,7 +249,7 @@ mod tests {
         let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
         assert!(matches!(
             Presenter::new(&r, wgpu::TextureFormat::Rgba8UnormSrgb),
-            Err(RenderError::Device(_))
+            Err(RenderError::Unsupported(_))
         ));
         let job = crate::job::tests::job();
         let mut session = r

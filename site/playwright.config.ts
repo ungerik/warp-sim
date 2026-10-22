@@ -9,7 +9,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const gpu = process.env.WARP_GPU_TESTS === '1';
-const port = 4173;
+// A port of this checkout's own (WARP_SITE_PORT overrides it), so tests in
+// parallel worktrees never meet on one port, nor test each other's build.
+const port =
+  Number(process.env.WARP_SITE_PORT) ||
+  4173 + ([...process.cwd()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 500);
 
 export default defineConfig({
   testDir: 'tests/e2e',

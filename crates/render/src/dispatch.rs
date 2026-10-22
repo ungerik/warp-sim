@@ -74,7 +74,9 @@ pub struct SessionOptions {
     /// dispatches a finished batch no longer needs (measured on a 4K still:
     /// 84 ms at 2, 88 ms at 4). 1 to [`MAX_ROUNDS_PER_SUBMIT`].
     pub rounds_per_submit: u32,
-    /// Read every finished batch's rays back ([`Progress::batches`]).
+    /// Read every finished batch's rays back ([`Progress::batches`]). It
+    /// waits for the staging ring, so a browser session refuses it
+    /// ([`RenderError::Unsupported`]).
     pub read_back_rays: bool,
     /// Keep the diagnostics texture (16 bytes per pixel) and read it back
     /// in [`Frame::diagnostics`]. Without it the shader writes into a 1×1
@@ -221,7 +223,8 @@ fn byte_of_half() -> &'static [u8; 1 << 16] {
 
 impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
-    /// not pack or exceeds the device's limits.
+    /// not pack or exceeds the device's limits, or, in a browser, when it
+    /// asks to read rays back.
     pub fn session(&self, job: &GpuJob, options: SessionOptions) -> Result<Session, RenderError> {
         // Reading rays back waits for the staging ring to drain.
         if options.read_back_rays {
@@ -232,7 +235,8 @@ impl Renderer {
     }
 
     /// Renders `job` to completion, handing each finished batch's rays to
-    /// `visit` when `options.read_back_rays` is set.
+    /// `visit` when `options.read_back_rays` is set. Blocks, so not in a
+    /// browser ([`RenderError::Unsupported`]).
     pub fn render(
         &self,
         job: &GpuJob,
@@ -797,7 +801,8 @@ impl Session {
     }
 
     /// Reads the image, the diagnostics and the probe rays back, waiting for
-    /// all submitted work.
+    /// all submitted work. Blocks, so not in a browser
+    /// ([`RenderError::Unsupported`]).
     pub fn read_frame(&self) -> Result<Frame, RenderError> {
         self.renderer.scoped(|| self.read_frame_scoped())
     }
@@ -832,8 +837,8 @@ impl Session {
 
     /// The probe rays as of the last finished batch (zeroed, so ACTIVE, for
     /// probes not traced yet). Blocks until submitted work has finished: the
-    /// CLI and the diff harness read them once, in the frame; a live view
-    /// takes rays from [`Progress::batches`] instead.
+    /// CLI and the diff harness read them once, in the frame; a live view in
+    /// a browser reads none.
     fn read_probes(&self) -> Result<Vec<GpuRay>, RenderError> {
         if self.probe_count == 0 {
             return Ok(Vec::new());

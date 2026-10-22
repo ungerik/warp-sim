@@ -134,7 +134,7 @@
 
 **Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in about 4 ms and 3840×2160 in about 85 ms on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
+**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in a few milliseconds and 3840×2160 in about a tenth of a second on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
 
 **Effort:** M
 **Priority:** P3
@@ -168,7 +168,7 @@
 
 **What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting. Compile the WGSL with each browser's shader compiler too, in CI where one runs headless (Chrome's SwiftShader WebGPU at least): CI checks the shaders with naga only, and Chrome's Tint rejected aliased pointer arguments naga accepted; the integrator also passes pointers to struct fields, which Safari's support for is unverified.
 
-**Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in about 60 ms (4 animation frames) and a 4K frame in about 175 ms (11), the longest frame 16.8 ms from the frame before the figure goes live to the frame after it is done, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today. Average laptop GPUs are estimated, not measured, at three to five times slower (docs/validation.md, Speed: real time at about 960×540), which the plan accepts (2026-10-21).
+**Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in about 60 ms (4 animation frames) and a 4K frame in about 175 ms (11), the longest frame 16.8 ms from the frame before the figure goes live to the frame after it is done, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today. Average laptop GPUs are estimated, not measured, at three to five times slower (docs/validation.md, Speed: their GPUs trace 960×540 at about real time, and the browser's frame pacing comes on top: interactive rates, not real time, in the canvas), which the plan accepts (2026-10-21).
 
 **Context:** `crates/render/src/dispatch.rs` `SessionOptions`, `DEFAULT_RHS_BUDGET`, `DEFAULT_MAX_BATCH`; `crates/web/src/live.rs` `STEPS_PER_FRAME`; the site's Playwright config (`channel: 'chrome'`).
 

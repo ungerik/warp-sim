@@ -119,13 +119,20 @@ pub fn edge_error(tolerance: f64) -> f64 {
     edge_error_per_tolerance() * tolerance + edge_error_floor()
 }
 
-/// Whether `recorded`, a tolerance read from the evidence, is the one
-/// [`choose`] gives for `geometry` here: equal up to the last bits, which
-/// another platform's `tan` may round differently (the evidence is
-/// generated on one machine and checked on CI's).
-pub fn is_chosen(recorded: f64, geometry: &Geometry) -> bool {
+/// The tolerance [`choose`] gives for `geometry` here, when `recorded` (a
+/// tolerance read from the evidence) is not it; `None` when it is. Equal
+/// means equal up to the last bits, which another platform's `tan` may
+/// round differently (the evidence is generated on one machine and checked
+/// on CI's).
+pub fn mismatch(recorded: f64, geometry: &Geometry) -> Option<f64> {
     let chosen = choose(geometry).tolerance;
-    (recorded - chosen).abs() <= 1e-12 * chosen
+    ((recorded - chosen).abs() > 1e-12 * chosen).then_some(chosen)
+}
+
+/// Whether `recorded` is the tolerance [`choose`] gives for `geometry`
+/// (see [`mismatch`]).
+pub fn is_chosen(recorded: f64, geometry: &Geometry) -> bool {
+    mismatch(recorded, geometry).is_none()
 }
 
 /// The tolerance for the frame `geometry` describes. Flat space has no

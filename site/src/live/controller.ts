@@ -21,15 +21,19 @@
 // so a start that resolves after its figure moved on can only reach a
 // canvas no longer on the page. A failure is the scene's (the file is
 // missing or invalid), a crash (the WASM instance trapped: no Retry, the
-// page must be reloaded) or the GPU's (everything else).
+// page must be reloaded), the renderer's download's, or the GPU's
+// (everything else).
 
-import { type Engine, isCrash, isSceneError, type LiveHandle } from './engine';
+import { type Engine, isCrash, isLoadError, isSceneError, type LiveHandle } from './engine';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
 
-/** Whose fault a failure is: the scene file's, a crashed renderer's, or the GPU's. */
-export type Failure = 'scene' | 'crash' | 'gpu';
+/**
+ * Whose fault a failure is: the scene file's, a crashed renderer's, the
+ * renderer's download's, or the GPU's.
+ */
+export type Failure = 'scene' | 'crash' | 'load' | 'gpu';
 
 export interface Snapshot {
   state: FigureState;
@@ -71,8 +75,10 @@ export const browserScheduler: Scheduler = {
 export const CHECK_INTERVAL_MS = 1000;
 
 /**
- * How long a start may take before the figure gives up: a WASM trap or an
- * adapter request that never settles would otherwise leave it starting.
+ * How long the GPU's start (adapter, device, pipelines) may take before the
+ * figure gives up: an adapter request that never settles would otherwise
+ * leave it starting. The scene file and the renderer load before the clock
+ * starts, on the network's time.
  */
 export const START_TIMEOUT_MS = 30_000;
 
@@ -92,14 +98,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Frees `handle`; a WASM instance that trapped cannot, and is let go. */
-function free(handle: LiveHandle | undefined): void {
-  try {
-    handle?.free();
-  } catch {
-    // The trapped instance's memory goes with the page.
-  }
-}
 
 export class FigureController {
   private snapshot: Snapshot;
@@ -144,7 +142,7 @@ export class FigureController {
   /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
   retry(): void {
     if (this.snapshot.state !== 'failed' || this.snapshot.failure === 'crash') return;
-    this.set({ state: 'poster', error: undefined, progress: 0 });
+    this.set({ state: 'poster', error: undefined, failure: undefined, progress: 0 });
     if (this.visible) void this.start();
   }
 
@@ -174,11 +172,6 @@ export class FigureController {
       if (this.run === run) this.stop();
     });
     this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
-    this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
-      if (this.run === run) {
-        this.fail(new Error(`the GPU did not start within ${START_TIMEOUT_MS / 1000} s`));
-      }
-    });
     let handle: LiveHandle;
     try {
       // The renderer loads while the scene file does.
@@ -191,13 +184,18 @@ export class FigureController {
       canvas.setAttribute('aria-hidden', 'true');
       frame.append(canvas);
       this.canvas = canvas;
+      this.cancelTimeout = this.scheduler.after(START_TIMEOUT_MS, () => {
+        if (this.run === run) {
+          this.fail(new Error(`the GPU did not start within ${START_TIMEOUT_MS / 1000} s`));
+        }
+      });
       handle = await engine.start(canvas, scene);
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
     }
     if (this.run !== run) {
-      free(handle);
+      this.free(handle);
       return;
     }
     this.cancelTimeout?.();
@@ -243,7 +241,19 @@ export class FigureController {
     const handle = this.handle;
     this.handle = undefined;
     this.options.slot.release(this.options.id);
-    free(handle);
+    this.free(handle);
+  }
+
+  /**
+   * Frees `handle`. A WASM instance that trapped cannot be freed and is let
+   * go with the page; a trap while freeing marks the renderer crashed.
+   */
+  private free(handle: LiveHandle | undefined): void {
+    try {
+      handle?.free();
+    } catch (err) {
+      if (err instanceof WebAssembly.RuntimeError) this.options.engine.markCrashed?.();
+    }
   }
 
   /** Back to the poster, ready to go live again. */
@@ -254,7 +264,13 @@ export class FigureController {
 
   private fail(err: unknown): void {
     this.end();
-    const failure: Failure = isCrash(err) ? 'crash' : isSceneError(err) ? 'scene' : 'gpu';
+    const failure: Failure = isCrash(err)
+      ? 'crash'
+      : isSceneError(err)
+        ? 'scene'
+        : isLoadError(err)
+          ? 'load'
+          : 'gpu';
     if (failure === 'crash') this.options.engine.markCrashed?.();
     this.set({ state: 'failed', progress: 0, error: message(err), failure });
   }

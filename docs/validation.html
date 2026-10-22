@@ -396,8 +396,8 @@ leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
 θ ∝ 1/(b − b_c), with its two constants fitted once, on the atlas's first
-run, to the rays just outside the mask
-(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/tolerance.rs"><code>tolerance.rs</code></a>).</p>
+run, to the rays just outside that run's mask, r_min = 3.15 M
+(ε_crit = 0.05; <a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/tolerance.rs"><code>tolerance.rs</code></a>).</p>
 <p><img src="validation/images/atlas-photon-ring.svg" alt="Angular error against closest approach" /></p>
 <p>The error grows by four decades between r_min = 4 M and the rays nearest
 the photon sphere and follows the law's shape throughout, inside the mask
@@ -555,9 +555,9 @@ browser to kill it, whatever the scene.</p>
 benchmark is not this shader, and the scaling assumes the integrator is
 bound by arithmetic the way the benchmark is. The live canvas adds the
 browser's frame pacing on top: in Chrome on the same machine a full-HD
-frame takes about 60 ms, twice the native time above, while the page keeps
-painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests), so
-on a laptop GPU the canvas can take up to twice these estimates.</p>
+frame takes about 60 ms while the page keeps painting at 60 Hz, no frame
+longer than 17 ms (the site's WebGPU tests, measured on 2026-10-21), so the
+canvas on a laptop GPU takes longer than these estimates of its tracing.</p>
 <h2 id="regenerating-this-page">Regenerating this page</h2>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture

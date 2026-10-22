@@ -141,7 +141,7 @@ describe('Renderer', () => {
     expect(engine.starts).toBe(0);
   });
 
-  // Value: protects=Retry keeps keyboard focus inside the figure while its label unmounts and comes back, so a keyboard or screen-reader user is not thrown to the top of the document; fails_when=the handler stops focusing the figure, or the figure loses tabIndex=-1; why_new=design review, confirmed by exploratory QA (checkpoint 007: focus on BODY after Retry); seam=none; no_claim=the browser's focus ring
+  // Value: protects=Retry keeps keyboard focus inside the figure while its label unmounts and comes back, so a keyboard or screen-reader user is not thrown to the top of the document, and without scrolling the page; fails_when=the handler stops focusing the figure, focuses it with scrolling (exploratory QA: 0 to 164 px), or the figure loses tabIndex=-1; why_new=design review, confirmed by exploratory QA (checkpoint 007: focus on BODY after Retry); seam=none; no_claim=the browser's focus ring
   it('keeps focus in the figure after Retry', async () => {
     const engine = new FakeEngine();
     engine.failNext = new Error('no GPU adapter');
@@ -151,6 +151,7 @@ describe('Renderer', () => {
       await settle();
     });
     engine.failNext = new Error('no GPU adapter');
+    const focus = vi.spyOn(figure, 'focus');
     await act(async () => {
       const retry = screen.getByRole('button', { name: 'Retry' });
       retry.focus();
@@ -159,6 +160,7 @@ describe('Renderer', () => {
     });
     expect(figure.dataset.state).toBe('failed');
     expect(document.activeElement).toBe(figure);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
   // Value: protects=unmounting a live figure frees its device and releases the page's live slot; fails_when=the effect cleanup stops calling controller.dispose(), so a route change or hot reload leaks a GPU device and a stale slot holder; why_new=testing review (no test unmounted a figure); seam=none; no_claim=React's StrictMode double mount
@@ -175,8 +177,8 @@ describe('Renderer', () => {
     expect(slot.holderId).toBeUndefined();
   });
 
-  // Value: protects=a figure goes live only once a quarter of it is in view, and stops below that, so a sliver at the viewport's edge neither creates a device nor takes the slot from the figure being read; fails_when=the observer reads isIntersecting alone again (true for one visible pixel); why_new=red-team review; seam=the IntersectionObserver stand-in's ratio; no_claim=the browser's threshold delivery
-  it('goes live only when a quarter of the figure is in view', async () => {
+  // Value: protects=a figure goes live only once a quarter of it is in view, and returns to its poster only once it is out of view, so a sliver at the viewport's edge neither creates a device nor takes the slot, and small scrolls near the line never rebuild it; fails_when=the observer reads isIntersecting alone again (true for one visible pixel), or stops the figure below the quarter again; why_new=red-team review, then the focused performance review; seam=the IntersectionObserver stand-in's ratio; no_claim=the browser's threshold delivery
+  it('goes live from a quarter in view and stops only out of view', async () => {
     const engine = new FakeEngine();
     const { figure } = mount(engine);
     await act(async () => {
@@ -191,7 +193,10 @@ describe('Renderer', () => {
     });
     expect(figure.dataset.state).toBe('live');
     await act(async () => intersect(figure, true, 0.2));
+    expect(figure.dataset.state).toBe('live');
+    await act(async () => intersect(figure, false));
     expect(figure.dataset.state).toBe('poster');
+    expect(engine.starts).toBe(1);
   });
 
   // Value: protects=the figure keeps the scene's shape before its poster loads (no layout shift, and the canvas is never squashed): the poster carries the scene's size and the frame its aspect ratio; fails_when=the width/height props stop reaching the img or the frame; why_new=performance and design review, and exploratory QA (checkpoint 005: a 16 px frame); seam=none; no_claim=layout in a real browser (jsdom computes none)
@@ -202,7 +207,7 @@ describe('Renderer', () => {
     expect(figure.querySelector<HTMLElement>('.warp-frame')!.style.aspectRatio).toBe('320 / 180');
   });
 
-  // Value: protects=a crashed renderer is labelled as a crash with the advice to reload and offers no Retry, and a figure without a poster never claims an oracle still; fails_when=the crash label falls back to 'GPU unavailable' with a Retry into the broken instance, or the source line says 'f64 oracle still' over an empty frame; why_new=adversarial review (Q10) and Codex (a crafted ?poster= could pair any still with any scene); seam=FakeHandle.trapped; no_claim=the label's styling
+  // Value: protects=a crashed renderer is labelled as a crash with the advice to reload and offers no Retry, and a figure without a poster never claims an oracle still, in its source line nor in its labels; fails_when=the crash label falls back to 'GPU unavailable' with a Retry into the broken instance, or a line or label says 'oracle's still' over an empty frame; why_new=adversarial review (Q10) and Codex (a crafted ?poster= could pair any still with any scene); seam=FakeHandle.trapped; no_claim=the label's styling
   it('labels a crash without Retry, and claims no still without a poster', async () => {
     const engine = new FakeEngine();
     const scheduler = new ManualScheduler();
@@ -222,5 +227,27 @@ describe('Renderer', () => {
     render(<Renderer scene="scenes/x.json" poster="" alt="x" engine={new FakeEngine(false)} />);
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getByText('no oracle still for this scene')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).not.toMatch(/oracle's still/);
+    cleanup();
+
+    const failing = new FakeEngine();
+    failing.failNext = new Error('no GPU adapter');
+    const view = render(
+      <Renderer
+        scene="scenes/x.json"
+        poster=""
+        alt="x"
+        engine={failing}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    await act(async () => {
+      intersect(view.container.querySelector('figure')!, true);
+      await settle();
+    });
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /^GPU unavailable \(no GPU adapter\), and there is no oracle still for this scene\./,
+    );
   });
 });

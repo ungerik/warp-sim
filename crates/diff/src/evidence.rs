@@ -85,12 +85,10 @@ impl SceneEvidence {
     /// The tolerance claim every rendered scene makes: rendered at the
     /// tolerance its pixel size calls for; its failure, described.
     pub fn tolerance_failure(&self) -> Option<String> {
-        (!tolerance::is_chosen(self.gpu_tolerance, &self.geometry)).then(|| {
+        tolerance::mismatch(self.gpu_tolerance, &self.geometry).map(|chosen| {
             format!(
-                "{}: rendered at tolerance {:e}, the pixel size calls for {:e}",
-                self.name,
-                self.gpu_tolerance,
-                tolerance::choose(&self.geometry).tolerance
+                "{}: rendered at tolerance {:e}, the pixel size calls for {chosen:e}",
+                self.name, self.gpu_tolerance
             )
         })
     }
@@ -400,7 +398,6 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
     b
 }
 
-/// A gallery scene's block: the stills, the heatmaps and the tables.
 /// The table row of a scene's oracle still, GPU still and displacement
 /// heatmap, with its header.
 pub fn image_row(s: &SceneEvidence) -> String {
@@ -413,6 +410,7 @@ pub fn image_row(s: &SceneEvidence) -> String {
     )
 }
 
+/// A gallery scene's block: the stills, the heatmaps and the tables.
 pub fn scene_block(s: &SceneEvidence, cpu_threads: usize) -> String {
     let img = |kind: &str, alt: &str| format!("![{alt}]({})", s.image(kind));
     let mut b = image_row(s);
@@ -426,7 +424,10 @@ pub fn scene_block(s: &SceneEvidence, cpu_threads: usize) -> String {
 }
 
 /// The referees' test gates: the page states them and
-/// [`Evidence::failed_claims`] checks them, from these constants only.
+/// [`Evidence::failed_claims`] checks them, from these constants. The
+/// referee tests that enforce them (crates/oracle/tests/referees.rs and
+/// external_fixtures.rs, crates/render/tests/gpu.rs for the metric probe)
+/// hold the same values; change both together.
 pub const DARWIN_GATE: f64 = 1e-6;
 pub const CRITICAL_IMPACT_PARAMETER_GATE: f64 = 1e-3;
 pub const SYNGE_GATE: f64 = 1e-8;
@@ -535,29 +536,32 @@ fn performance_block(p: &Performance, cpu_threads: usize) -> String {
 /// A GPU's score in a cross-vendor GPU compute benchmark (Geekbench 6
 /// OpenCL), with its source, for scaling the measured times to other GPUs.
 pub struct BenchmarkScore {
-    /// What the adapter's name contains for this GPU.
-    pub gpu: &'static str,
+    /// The GPU's name as the page prints it.
+    pub name: &'static str,
     pub score: f64,
     /// The source, as a Markdown link.
     pub source: &'static str,
 }
 
-/// The GPU this page's times are measured on.
+/// The GPU this page's times are measured on, and what its adapter's name
+/// contains: only its times are scaled.
 pub const MEASURED_GPU_SCORE: BenchmarkScore = BenchmarkScore {
-    gpu: "M5 Pro",
+    name: "Apple M5 Pro",
     score: 87_000.0,
     source: "[Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)",
 };
+pub const MEASURED_GPU_ADAPTER: &str = "M5 Pro";
 
-/// Two typical laptop GPUs: AMD's Radeon 780M and Intel's Iris Xe G7.
+/// Two typical laptop GPUs, in any order (the page takes the faster and
+/// the slower by score).
 pub const LAPTOP_GPU_SCORES: [BenchmarkScore; 2] = [
     BenchmarkScore {
-        gpu: "AMD's Radeon 780M",
+        name: "AMD's Radeon 780M",
         score: 32_000.0,
         source: "[NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)",
     },
     BenchmarkScore {
-        gpu: "Intel's Iris Xe G7",
+        name: "Intel's Iris Xe G7",
         score: 17_000.0,
         source: "[NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)",
     },
@@ -566,9 +570,17 @@ pub const LAPTOP_GPU_SCORES: [BenchmarkScore; 2] = [
 /// The frame rate the page calls real time.
 pub const REAL_TIME_FPS: f64 = 24.0;
 
+/// The share of the timing the verdict leaves to noise: within it of
+/// [`REAL_TIME_FPS`] the page says "about real time" (regenerations on one
+/// machine differ by several percent).
+pub const REAL_TIME_MARGIN: f64 = 0.1;
+
 /// Two significant digits: an estimate's precision (85, 160, 4.2).
 fn roughly(x: f64) -> String {
-    let exponent = x.abs().log10().floor() as i32 - 1;
+    if !(x > 0.0 && x.is_finite()) {
+        return sci(x);
+    }
+    let exponent = x.log10().floor() as i32 - 1;
     if exponent >= 0 {
         let step = 10f64.powi(exponent);
         format!("{}", ((x / step).round() * step) as i64)
@@ -584,14 +596,17 @@ fn roughly(x: f64) -> String {
 /// measured on the GPU the reference score belongs to are scaled.
 fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
     let reference = &MEASURED_GPU_SCORE;
-    let full_hd = p.rows.iter().find(|t| (t.width, t.height) == (1920, 1080));
-    let (Some(full_hd), true) = (full_hd, adapter.name.contains(reference.gpu)) else {
+    if !adapter.name.contains(MEASURED_GPU_ADAPTER) {
         return format!(
             "**On an average laptop.** These times were measured on {}, which this page has no benchmark score for, so it estimates no other GPU.\n",
             adapter.name
         );
+    }
+    let Some(full_hd) = p.rows.iter().find(|t| (t.width, t.height) == (1920, 1080)) else {
+        return "**On an average laptop.** No full-HD time was measured, so the page estimates no other GPU.\n".into();
     };
-    let [fast, slow] = &LAPTOP_GPU_SCORES;
+    let [a, b] = &LAPTOP_GPU_SCORES;
+    let (fast, slow) = if a.score >= b.score { (a, b) } else { (b, a) };
     let ms = |score: f64, rays_share: f64| {
         1e3 * full_hd.gpu_seconds * rays_share * reference.score / score
     };
@@ -605,13 +620,17 @@ fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
     };
     let (hd_ms, hd_fps, _) = range(1.0);
     let (half_ms, half_fps, half_slowest) = range(0.25);
-    let verdict = if half_slowest >= REAL_TIME_FPS {
+    let verdict = if half_slowest >= REAL_TIME_FPS * (1.0 + REAL_TIME_MARGIN) {
         format!(
-            "such a GPU traces frames of about half of full-HD resolution in real time ({REAL_TIME_FPS:.0} frames per second or more)"
+            "both trace frames of about half of full-HD resolution in real time ({REAL_TIME_FPS:.0} frames per second or more)"
+        )
+    } else if half_slowest >= REAL_TIME_FPS * (1.0 - REAL_TIME_MARGIN) {
+        format!(
+            "frames of about half of full-HD resolution reach about real time ({REAL_TIME_FPS:.0} frames per second, within the timing's noise) on the slower and more on the faster"
         )
     } else {
         format!(
-            "such a GPU traces even half of full-HD resolution below real time ({REAL_TIME_FPS:.0} frames per second)"
+            "on the slower of them even half of full-HD resolution stays below real time ({REAL_TIME_FPS:.0} frames per second)"
         )
     };
     format!(
@@ -620,9 +639,9 @@ fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
         adapter.backend,
         thousands(reference.score),
         reference.source,
-        fast.gpu,
+        fast.name,
         thousands(fast.score),
-        slow.gpu,
+        slow.name,
         thousands(slow.score),
         fast.source,
         reference.score / fast.score,
@@ -720,14 +739,14 @@ pub fn darwin_residual_chart(r: &Referees) -> Chart {
         }],
         references: vec![
             Reference {
-                label: "test gate 10⁻⁶".into(),
+                label: format!("test gate {}", decade(DARWIN_GATE)),
                 colour: "#d62728",
-                y: 1e-6,
+                y: DARWIN_GATE,
             },
             Reference {
-                label: "regression guard 10⁻⁸".into(),
+                label: format!("regression guard {}", decade(REFEREE_GUARD)),
                 colour: "#ff7f0e",
-                y: 1e-8,
+                y: REFEREE_GUARD,
             },
         ],
         verticals: vec![],
@@ -881,17 +900,12 @@ impl Evidence {
                 .sizes
                 .iter()
                 .find(|r| (r.geometry.width, r.geometry.height) == (t.width, t.height));
-            match row {
-                Some(r) if !tolerance::is_chosen(t.gpu_tolerance, &r.geometry) => {
-                    failed.push(format!(
-                        "the {}×{} timing: timed at tolerance {:e}, the pixel size calls for {:e}",
-                        t.width,
-                        t.height,
-                        t.gpu_tolerance,
-                        tolerance::choose(&r.geometry).tolerance
-                    ))
-                }
-                Some(_) => {}
+            match row.map(|r| tolerance::mismatch(t.gpu_tolerance, &r.geometry)) {
+                Some(Some(chosen)) => failed.push(format!(
+                    "the {}×{} timing: timed at tolerance {:e}, the pixel size calls for {chosen:e}",
+                    t.width, t.height, t.gpu_tolerance
+                )),
+                Some(None) => {}
                 None => failed.push(format!(
                     "the {}×{} timing: no size row of that image",
                     t.width, t.height
@@ -907,7 +921,7 @@ impl Evidence {
 mod tests {
     use super::*;
 
-    // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), claims real time only when the slowest laptop GPU reaches REAL_TIME_FPS at half of full HD, and scales nothing measured on a GPU without a reference score; fails_when=the estimate is hand-copied again, the verdict stops depending on the numbers, or another machine's times are scaled by the M5 Pro's score; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
+    // Value: protects=the laptop estimate on the evidence page follows the measured full-HD time (scaled by the cited benchmark ratios, a quarter of it for 960×540), claims real time only with REAL_TIME_MARGIN to spare on the slower laptop GPU, says "about real time" within that margin and "below" under it, scales nothing measured on a GPU without a reference score, says so when no full-HD time exists, and prints a zero time without panicking; fails_when=the estimate is hand-copied again, the verdict flips on a timing's noise, another machine's times are scaled by the M5 Pro's score, or the two reasons for no estimate are mixed up; why_new=testing and maintainability review (the prose's numbers went stale at every regeneration); seam=none; no_claim=that the benchmark predicts this shader
     #[test]
     fn the_laptop_estimate_follows_the_measured_time() {
         let performance = |hd_seconds: f64| Performance {
@@ -935,19 +949,36 @@ mod tests {
             "scores it about 87 000",
             "2.7 to 5.1 times slower",
             "roughly 85 to 160 ms there (6 to 12 frames per second)",
-            "roughly 21 to 40 ms (25 to 47 frames per second): such a GPU traces frames of about half of full-HD resolution in real time",
+            "roughly 21 to 40 ms (25 to 47 frames per second): frames of about half of full-HD resolution reach about real time",
         ] {
             assert!(page.contains(part), "{part:?} in {page}");
         }
+        let fast = laptop_estimate_block(&performance(0.025), &m5);
+        assert!(
+            fast.contains("both trace frames of about half of full-HD resolution in real time"),
+            "{fast}"
+        );
         let slow = laptop_estimate_block(&performance(0.05), &m5);
-        assert!(slow.contains("below real time"), "{slow}");
+        assert!(slow.contains("stays below real time"), "{slow}");
+        let no_hd = Performance {
+            rows: vec![],
+            ..performance(0.0312)
+        };
+        let none = laptop_estimate_block(&no_hd, &m5);
+        assert!(none.contains("No full-HD time was measured"), "{none}");
         let other =
             laptop_estimate_block(&performance(0.0312), &adapter("NVIDIA GeForce RTX 4080"));
         assert!(other.contains("no benchmark score"), "{other}");
         assert!(!other.contains(" ms"), "{other}");
         assert_eq!(
-            [roughly(84.8), roughly(159.7), roughly(4.234), roughly(21.2)],
-            ["85", "160", "4.2", "21"]
+            [
+                roughly(84.8),
+                roughly(159.7),
+                roughly(4.234),
+                roughly(21.2),
+                roughly(0.0)
+            ],
+            ["85", "160", "4.2", "21", "0"]
         );
     }
 

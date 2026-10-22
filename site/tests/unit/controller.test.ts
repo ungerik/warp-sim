@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { FigureController, type FigureState, type Snapshot } from '../../src/live/controller';
-import { SceneError } from '../../src/live/engine';
+import { RendererLoadError, SceneError } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
 import { FakeEngine, ManualScheduler, settle } from './fakes';
 
@@ -247,7 +247,7 @@ describe('FigureController', () => {
     expect(other.controller.current).toMatchObject({ state: 'failed', failure: 'crash' });
   });
 
-  // Value: protects=a scene the renderer rejects (SceneError, from the fetch or LiveView.start) is told apart from a GPU failure, so the label blames the right thing; fails_when=fail() stops classifying, or classifies by message text; why_new=api-contract and design review, and QA (a missing scene read 'GPU unavailable'); seam=FakeEngine.failNext; no_claim=the label's wording (renderer.test.tsx)
+  // Value: protects=a scene the renderer rejects (SceneError, from the fetch or LiveView.start) and a renderer that failed to download (RendererLoadError) are told apart from a GPU failure, so the label blames the right thing, and Retry clears the kind; fails_when=fail() stops classifying, classifies by message text, or retry() leaves the old kind; why_new=api-contract and design review, and QA (a missing scene read 'GPU unavailable'); seam=FakeEngine.failNext; no_claim=the label's wording (renderer.test.tsx)
   it('tells a scene failure from a GPU failure', async () => {
     const engine = new FakeEngine();
     engine.failNext = new SceneError('entities[0] (bh).mass: must be finite and > 0');
@@ -259,7 +259,12 @@ describe('FigureController', () => {
     controller.retry();
     await settle();
     expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
+    engine.failNext = new RendererLoadError('Failed to fetch');
     controller.retry();
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'load' });
+    controller.retry();
+    expect(controller.current.failure).toBeUndefined();
     await settle();
     expect(controller.current).toMatchObject({ state: 'live', failure: undefined });
   });
@@ -326,44 +331,99 @@ describe('FigureController', () => {
     }
   });
 
-  /** A fresh figure brought to `state`, with its engine and scheduler. */
-  async function reach(state: FigureState) {
+  /** A state of the table: a FigureState, or a failure of one kind. */
+  type Row = FigureState | 'failed-scene' | 'failed-crash';
+
+  /** A fresh figure brought to `row`, with its engine and scheduler. */
+  async function reach(row: Row) {
+    const state: FigureState = row.startsWith('failed') ? 'failed' : (row as FigureState);
     const engine = new FakeEngine(state !== 'unsupported');
     engine.hold = state === 'starting';
-    if (state === 'failed') engine.failNext = new Error('no GPU adapter');
+    if (row === 'failed') engine.failNext = new Error('no GPU adapter');
+    if (row === 'failed-scene') engine.failNext = new SceneError('mass: must be finite and > 0');
     const f = figure('a', engine);
     if (state !== 'poster' && state !== 'unsupported') {
       f.controller.setVisible(true);
       await settle();
     }
     if (state === 'done') [1, 2, 3].forEach(() => f.scheduler.tick());
+    if (row === 'failed-crash') {
+      engine.handles[0].trapped = true;
+      f.scheduler.tick();
+    }
     expect(f.controller.current.state).toBe(state);
     return { ...f, engine };
   }
 
   // Value: protects=every input a state has no transition for leaves it as it is, starts nothing and frees nothing (the state matrix's ignored cells: retry outside failed, loseDevice without a device, setVisible repeated, leaving the viewport while not live); fails_when=a guard in setVisible, retry or loseDevice is widened, so a repeated visibility report starts a second device, a stray Retry restarts a live figure, or a hidden failed figure clears its label; why_new=state-machines review (45 FigureController cells untested); seam=none; no_claim=the transitions themselves (the tests above)
   it('ignores every input a state has no transition for', async () => {
-    const ignored: [FigureState, string, (c: FigureController) => void][] = [];
-    const states: FigureState[] = ['poster', 'unsupported', 'starting', 'live', 'done', 'failed'];
-    for (const state of states) {
-      if (state !== 'failed') ignored.push([state, 'retry', (c) => c.retry()]);
-      if (state !== 'poster') ignored.push([state, 'setVisible(true)', (c) => c.setVisible(true)]);
-      if (state === 'poster' || state === 'unsupported' || state === 'failed') {
-        ignored.push([state, 'setVisible(false)', (c) => c.setVisible(false)]);
+    const ignored: [Row, string, (c: FigureController) => void][] = [];
+    const rows: Row[] = [
+      'poster',
+      'unsupported',
+      'starting',
+      'live',
+      'done',
+      'failed',
+      'failed-scene',
+      'failed-crash',
+    ];
+    for (const row of rows) {
+      const failed = row.startsWith('failed');
+      if (!failed || row === 'failed-crash') ignored.push([row, 'retry', (c) => c.retry()]);
+      if (row !== 'poster') ignored.push([row, 'setVisible(true)', (c) => c.setVisible(true)]);
+      if (row === 'poster' || row === 'unsupported' || failed) {
+        ignored.push([row, 'setVisible(false)', (c) => c.setVisible(false)]);
       }
-      if (state !== 'live' && state !== 'done') {
-        ignored.push([state, 'loseDevice', (c) => c.loseDevice()]);
+      if (row !== 'live' && row !== 'done') {
+        ignored.push([row, 'loseDevice', (c) => c.loseDevice()]);
       }
     }
     for (const [state, input, apply] of ignored) {
       const { controller, engine, scheduler, slot } = await reach(state);
+      const freed = () => engine.handles.filter((h) => h.freed).length;
+      const freedBefore = freed();
       const before = { ...controller.current, starts: engine.starts, holder: slot.holderId };
       apply(controller);
       await settle();
       scheduler.elapse();
       const after = { ...controller.current, starts: engine.starts, holder: slot.holderId };
       expect(after, `${state} × ${input}`).toEqual(before);
-      expect(engine.handles.some((h) => h.freed), `${state} × ${input}`).toBe(false);
+      expect(freed(), `${state} × ${input}`).toBe(freedBefore);
+    }
+  });
+
+  // Value: protects=a start superseded by a stop arrives late in every later state and changes nothing: a late device is freed, a late rejection neither fails the figure nor overwrites its error; fails_when=the run counter stops guarding the start's continuation, so a stale handle goes live over a done figure or a stale error relabels a failure; why_new=focused state-machines review (the start-resolves and start-rejects cells of live, done and each failure); seam=FakeEngine.holdNext; no_claim=the browser's promise scheduling
+  it('ignores a superseded start arriving late in every state', async () => {
+    const targets: Row[] = ['poster', 'live', 'done', 'failed', 'failed-scene', 'failed-crash'];
+    for (const target of targets) {
+      for (const outcome of ['resolves', 'rejects'] as const) {
+        const engine = new FakeEngine();
+        engine.holdNext = 1;
+        const f = figure('a', engine);
+        f.controller.setVisible(true);
+        await settle();
+        f.controller.setVisible(false);
+        // The held start is superseded; now bring the figure to `target`.
+        if (target === 'failed') engine.failNext = new Error('no GPU adapter');
+        if (target === 'failed-scene') engine.failNext = new SceneError('scene rejected');
+        if (target !== 'poster') {
+          f.controller.setVisible(true);
+          await settle();
+        }
+        if (target === 'done') [1, 2, 3].forEach(() => f.scheduler.tick());
+        if (target === 'failed-crash') {
+          engine.handles[0].trapped = true;
+          f.scheduler.tick();
+        }
+        const before = { ...f.controller.current };
+        if (outcome === 'rejects') engine.failNext = new Error('the stale start failed');
+        engine.resolve();
+        await settle();
+        const what = `${target} × stale start ${outcome}`;
+        expect(f.controller.current, what).toEqual(before);
+        if (outcome === 'resolves') expect(engine.handles.at(-1)!.freed, what).toBe(true);
+      }
     }
   });
 });
