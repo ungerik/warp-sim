@@ -362,9 +362,9 @@ fn failed_claims_catch_each_broken_measurement() {
             },
         ),
         (
-            "a timing without a size row",
-            "no size row of that image",
-            |e| e.performance.rows[0].width = 1234,
+            "a timing at a size that calls for another tolerance",
+            "the 320×1234 timing: timed at tolerance",
+            |e| e.performance.rows[0].height = 1234,
         ),
         (
             "the chosen tolerance not swept",

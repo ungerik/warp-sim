@@ -925,25 +925,26 @@ impl Evidence {
         for s in &self.scenes {
             failed.extend(s.failed_claims());
         }
-        // Each timing is the size row's scene at the tolerance its pixel
-        // size calls for.
-        for t in &self.performance.rows {
-            let row = self
-                .atlas
-                .sizes
-                .iter()
-                .find(|r| (r.geometry.width, r.geometry.height) == (t.width, t.height));
-            match row.map(|r| tolerance::mismatch(t.gpu_tolerance, &r.geometry)) {
-                Some(Some(chosen)) => failed.push(format!(
-                    "the {}×{} timing: timed at tolerance {:e}, the pixel size calls for {chosen:e}",
-                    t.width, t.height, t.gpu_tolerance
-                )),
-                Some(None) => {}
-                None => failed.push(format!(
-                    "the {}×{} timing: no size row of that image",
-                    t.width, t.height
-                )),
+        // Each timing is the black-hole gallery scene at its size, at the
+        // tolerance its pixel size calls for (measured without the atlas's
+        // size rows too).
+        match self.scenes.iter().find(|s| s.name == "black-hole") {
+            Some(bh) => {
+                for t in &self.performance.rows {
+                    let geometry = Geometry {
+                        width: t.width,
+                        height: t.height,
+                        ..bh.geometry
+                    };
+                    if let Some(chosen) = tolerance::mismatch(t.gpu_tolerance, &geometry) {
+                        failed.push(format!(
+                            "the {}×{} timing: timed at tolerance {:e}, the pixel size calls for {chosen:e}",
+                            t.width, t.height, t.gpu_tolerance
+                        ));
+                    }
+                }
             }
+            None => failed.push("the timings: no black-hole scene to time".into()),
         }
         failed.extend(self.atlas.failed_claims());
         failed
