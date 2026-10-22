@@ -33,9 +33,9 @@ use crate::acceptance::{ACCEPTANCE_LINE_PX, EPSILON_CRIT, Geometry};
 /// A: the angular error per unit of tolerance, times (b − b_c)/M, in
 /// radians. Fitted where the law is tightest, on the rays just outside
 /// r_min = 3.15 M (the error atlas's first run, with ε_crit = 0.05): it
-/// follows the measurements from there to the photon sphere, and at the
-/// current mask's edge (3.3 M) it bounds every judged measurement with at
-/// least a sixth to spare. The atlas test fails if one exceeds the law.
+/// follows the measurements' shape from there to the photon sphere, and at
+/// the current mask's edge (3.3 M) it bounds every judged measurement (the
+/// page's claims fail if one exceeds it, `Atlas::law_violations`).
 pub const ERROR_PER_TOLERANCE: f64 = 20.6;
 
 /// B: what f32 rounding leaves however small the tolerance, times

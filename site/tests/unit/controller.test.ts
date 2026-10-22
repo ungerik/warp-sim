@@ -19,18 +19,19 @@ function figure(
 ) {
   const scheduler = new ManualScheduler();
   const states: Snapshot['state'][] = [];
+  const frame = document.createElement('div');
   const controller = new FigureController({
     id,
     engine,
     slot,
     scheduler,
     loadScene,
-    canvas: () => document.createElement('canvas'),
+    frame: () => frame,
     onChange: (s) => {
       if (states.at(-1) !== s.state) states.push(s.state);
     },
   });
-  return { controller, scheduler, states, slot };
+  return { controller, scheduler, states, slot, frame };
 }
 
 describe('FigureController', () => {
@@ -193,7 +194,7 @@ describe('FigureController', () => {
     expect(engine.handles[0].frames).toBe(0);
   });
 
-  // Value: protects=a start that never settles (a WASM trap inside LiveView.start, an adapter request the browser never answers) fails the figure after START_TIMEOUT_MS instead of leaving it 'starting' with the slot held, and a device that arrives after that is freed; fails_when=the timeout is dropped, not cancelled once live, or the late device is kept; why_new=core review (a panic in LiveView.start left the figure starting for good); seam=Scheduler.after; no_claim=the 30 s figure itself
+  // Value: protects=a start that never settles (a WASM trap inside LiveView.start, an adapter request the browser never answers) fails the figure after START_TIMEOUT_MS instead of leaving it 'starting' with the slot held, Retry then starts again without waiting for the hung start, and a device that arrives after that is freed; fails_when=the timeout is dropped, not cancelled once live, a new start waits for the old one (Retry then only times out again), or the late device is kept; why_new=core review, and the adversarial reviews of the first fix; seam=Scheduler.after; no_claim=the 30 s figure itself
   it('fails a start that never settles, and frees the device that comes late', async () => {
     const engine = new FakeEngine();
     engine.hold = true;
@@ -205,32 +206,45 @@ describe('FigureController', () => {
     expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
     expect(controller.current.error).toMatch(/did not start within 30 s/);
     expect(slot.holderId).toBeUndefined();
-    engine.resolve();
-    await settle();
-    expect(engine.handles[0].freed).toBe(true);
-    expect(controller.current.state).toBe('failed');
 
-    // A start that does settle cancels its timeout.
+    // Retry starts again at once, although the hung start never settled.
     engine.hold = false;
     controller.retry();
     await settle();
+    expect(engine.starts).toBe(2);
     expect(controller.current.state).toBe('live');
     expect(scheduler.pendingTimeouts).toBe(0);
+
+    // The hung start arriving at last is freed, and the live figure stays.
+    engine.resolve();
+    await settle();
+    expect(engine.handles.find((h) => h.freed)).toBeDefined();
+    expect(controller.current.state).toBe('live');
   });
 
-  // Value: protects=a WASM trap while live fails the figure, releases the slot and drops the handle even though freeing the trapped instance throws, and leaving the viewport afterwards does not throw again; fails_when=end() frees before it releases, so a throwing free() leaves the figure 'live' with the slot held and the error escaping the animation frame; why_new=red-team review; seam=FakeHandle.trapped; no_claim=re-instantiating the module
-  it('survives a trapped WASM instance whose free() throws', async () => {
+  // Value: protects=a WASM trap while live fails the figure as a crash, releases the slot and drops the handle even though freeing the trapped instance throws, offers no Retry (the cached module is lost until a reload), and every later start on the page is refused; leaving the viewport afterwards does not throw; fails_when=end() frees before it releases, a crash is retried into the broken instance, or the engine is not told; why_new=red-team and adversarial review; seam=FakeHandle.trapped, FakeEngine.markCrashed; no_claim=re-instantiating the module
+  it('fails a trapped WASM instance as a crash, for good', async () => {
     const engine = new FakeEngine();
     const { controller, scheduler, slot } = figure('a', engine);
     controller.setVisible(true);
     await settle();
     engine.handles[0].trapped = true;
     scheduler.tick();
-    expect(controller.current).toMatchObject({ state: 'failed', error: 'unreachable' });
+    expect(controller.current).toMatchObject({ state: 'failed', error: 'unreachable', failure: 'crash' });
     expect(slot.holderId).toBeUndefined();
     expect(scheduler.pendingFrames).toBe(0);
+    expect(engine.crashed).toBe(true);
+    controller.retry();
+    await settle();
+    expect(engine.starts).toBe(1);
     expect(() => controller.setVisible(false)).not.toThrow();
     expect(() => controller.dispose()).not.toThrow();
+
+    // Another figure on the page fails as a crash too, without starting.
+    const other = figure('b', engine);
+    other.controller.setVisible(true);
+    await settle();
+    expect(other.controller.current).toMatchObject({ state: 'failed', failure: 'crash' });
   });
 
   // Value: protects=a scene the renderer rejects (SceneError, from the fetch or LiveView.start) is told apart from a GPU failure, so the label blames the right thing; fails_when=fail() stops classifying, or classifies by message text; why_new=api-contract and design review, and QA (a missing scene read 'GPU unavailable'); seam=FakeEngine.failNext; no_claim=the label's wording (renderer.test.tsx)
@@ -262,24 +276,30 @@ describe('FigureController', () => {
     expect(controller.current.state).toBe('live');
   });
 
-  // Value: protects=a start superseded while its device is being created finishes (and frees its device) before the next start calls engine.start, so the stale start never configures the figure's canvas after the current one; and its rejection never overwrites the current state; fails_when=starts run concurrently on one canvas again; why_new=state-machines review (stale starts guarded only the controller's state, not the canvas); seam=FakeEngine.hold; no_claim=the browser's canvas context
-  it('lets a stale start finish before the next one starts', async () => {
+  // Value: protects=every start draws on a canvas of its own in the figure's frame, and a superseded start's canvas leaves the page, so a start that resolves late can only configure a detached canvas (never the current run's, nor another controller's); a stale start's rejection never overwrites the current state; fails_when=starts share one canvas again, or end() leaves the old canvas in the frame; why_new=adversarial review (a shared canvas let a late start reconfigure it); seam=FakeEngine.canvases; no_claim=the browser's canvas context
+  it('gives every start a canvas of its own', async () => {
     const engine = new FakeEngine();
     engine.hold = true;
-    const { controller } = figure('a', engine);
+    const { controller, frame } = figure('a', engine);
     controller.setVisible(true);
     await settle();
     controller.setVisible(false);
     controller.setVisible(true);
     await settle();
-    expect(engine.starts).toBe(1);
+    expect(engine.starts).toBe(2);
+    const [stale, current] = engine.canvases;
+    expect(stale).not.toBe(current);
+    expect(stale.isConnected || stale.parentElement === frame).toBe(false);
+    expect(current.parentElement).toBe(frame);
+    expect(frame.querySelectorAll('canvas')).toHaveLength(1);
+
     engine.failNext = new Error('the stale start failed');
     engine.hold = false;
     engine.resolve();
     await settle();
-    await settle();
-    expect(engine.starts).toBe(2);
-    expect(controller.current).toMatchObject({ state: 'live', error: undefined });
+    expect(controller.current.error).toBeUndefined();
+    controller.setVisible(false);
+    expect(frame.querySelectorAll('canvas')).toHaveLength(0);
   });
 
   // Value: protects=dispose (the component unmounted) frees the device and the slot in every live state, and leaves the snapshot at the poster, so the same controller remounted (React Fast Refresh, an Activity shown again) goes live again; fails_when=dispose keeps 'live'/'done' and the remounted figure ignores setVisible(true), or dispose stops calling end(); why_new=state-machines and testing review (no test disposed a live figure); seam=none; no_claim=React's effect order

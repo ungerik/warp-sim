@@ -33,17 +33,30 @@ export interface RendererProps {
   scheduler?: Scheduler;
 }
 
-/** The source label: which renderer the reader is looking at. */
-export function sourceLabel(s: Snapshot): string {
+/** The source label: which renderer the reader is looking at (no still is claimed without a poster). */
+export function sourceLabel(s: Snapshot, poster = true): string {
+  const still = poster ? 'f64 oracle still' : 'no oracle still for this scene';
   switch (s.state) {
     case 'starting':
-      return 'f64 oracle still · starting the GPU';
+      return `${still} · starting the GPU`;
     case 'live':
       return `f32 GPU, live · ${Math.floor(100 * s.progress)} % traced`;
     case 'done':
       return 'f32 GPU, live';
     default:
-      return 'f64 oracle still';
+      return still;
+  }
+}
+
+/** The failure label's sentence for `s`, without its Retry. */
+function failureLabel(s: Snapshot, scene: string): string {
+  switch (s.failure) {
+    case 'scene':
+      return `The scene ${scene} cannot be rendered live (${s.error}), so this is the f64 oracle's still.`;
+    case 'crash':
+      return `The live renderer crashed (${s.error}), so this is the f64 oracle's still; reload the page to try again.`;
+    default:
+      return `GPU unavailable (${s.error}), so this is the f64 oracle's still.`;
   }
 }
 
@@ -92,7 +105,7 @@ export function Renderer({
 }: RendererProps) {
   const id = useId();
   const figure = useRef<LiveFigureElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const controller = useMemo(
     () =>
       new FigureController({
@@ -101,7 +114,7 @@ export function Renderer({
         slot,
         scheduler,
         loadScene: () => fetchScene(scene),
-        canvas: () => canvas.current,
+        frame: () => frame.current,
         onChange: (s) => setSnapshot(s),
       }),
     [id, engine, slot, scheduler, scene],
@@ -139,18 +152,19 @@ export function Renderer({
       // Retry moves focus here: its label unmounts while the figure starts.
       tabIndex={-1}
     >
+      {/* The controller puts each start's canvas in here, over the poster. */}
       <div
+        ref={frame}
         className="warp-frame"
         style={width && height ? { aspectRatio: `${width} / ${height}` } : undefined}
       >
         {poster && (
           <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />
         )}
-        <canvas className="warp-canvas" ref={canvas} aria-hidden="true" />
       </div>
       {/* Below the image, not over it: every pixel is evidence. */}
       <p className="warp-source" title={snapshot.adapter}>
-        {sourceLabel(snapshot)}
+        {sourceLabel(snapshot, Boolean(poster))}
       </p>
       {state === 'unsupported' && (
         <p className="warp-label" role="status">
@@ -160,18 +174,21 @@ export function Renderer({
       )}
       {state === 'failed' && (
         <p className="warp-label" role="alert">
-          {snapshot.failure === 'scene'
-            ? `The scene ${scene} cannot be rendered live (${snapshot.error}), so this is the f64 oracle's still.`
-            : `GPU unavailable (${snapshot.error}), so this is the f64 oracle's still.`}{' '}
-          <button
-            type="button"
-            onClick={() => {
-              figure.current?.focus();
-              controller.retry();
-            }}
-          >
-            Retry
-          </button>
+          {failureLabel(snapshot, scene)}
+          {snapshot.failure !== 'crash' && (
+            <>
+              {' '}
+              <button
+                type="button"
+                onClick={() => {
+                  figure.current?.focus();
+                  controller.retry();
+                }}
+              >
+                Retry
+              </button>
+            </>
+          )}
         </p>
       )}
       {caption && <figcaption>{caption}</figcaption>}

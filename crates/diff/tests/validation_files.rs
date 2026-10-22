@@ -170,7 +170,7 @@ fn committed_data_meets_its_claims() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-// Value: protects=each claim failed_claims checks fails, with its own message, when its measurement breaks: the gallery's acceptance, every referee and metric-probe gate, the tolerance the pixel size calls for (gallery and atlas scenes), the error atlas's law (gallery, size row, zoom, weak-field and pan scenes), the tolerance promise (size row and atlas scenes), class flips and failed rays in every atlas measurement (floor-limited ones included), the weak-field line and its ray count, frame stability with every frame accepted and at least two frames, and the sky-radius gate on both residuals at D16's three radii; fails_when=one of the checks is dropped, inverted or stops naming what failed (committed_data_meets_its_claims alone passes then, and a break that also trips a neighbouring check would hide it); why_new=the claims are new and are otherwise checked only on passing data, and the first version of this table broke 9 of them and asserted only that something failed; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
+// Value: protects=each claim failed_claims checks fails, with its own message, when its measurement breaks: the gallery's acceptance, every referee and metric-probe gate, the tolerance the pixel size calls for (gallery and atlas scenes), the error atlas's law (gallery, size row, zoom, weak-field and pan scenes), the tolerance promise (size row and atlas scenes), the size rows' choice and verdicts derived again from their numbers, the timings' tolerance, the photon-ring bands under the bound, class flips and failed rays in every atlas measurement (floor-limited ones included), measurements that are not empty, the weak-field line and its ray count, frame stability with every frame accepted and at least two frames, and the sky-radius gate on both residuals at D16's three radii; fails_when=one of the checks is dropped, inverted or stops naming what failed (committed_data_meets_its_claims alone passes then, and a break that also trips a neighbouring check would hide it); why_new=the claims are new and are otherwise checked only on passing data, and the first version of this table broke 9 of them and asserted only that something failed; seam=Evidence::failed_claims; no_claim=that the committed numbers are right (the GPU test measures them)
 #[test]
 fn failed_claims_catch_each_broken_measurement() {
     let good = evidence();
@@ -184,7 +184,7 @@ fn failed_claims_catch_each_broken_measurement() {
     }
     type Break = fn(&mut Evidence);
     // (what breaks, a fragment of the failure that names it, the break)
-    let breaks: [(&str, &str, Break); 32] = [
+    let breaks: [(&str, &str, Break); 38] = [
         (
             "gallery displacement",
             "black-hole: the GPU column misses the acceptance line",
@@ -248,8 +248,43 @@ fn failed_claims_catch_each_broken_measurement() {
             |e| e.atlas.stability.frames[3].comparison.judged.angle_max_rad = 1.0,
         ),
         ("tolerance promise", "black-hole: predicted", |e| {
-            chosen_point(&mut e.atlas.sizes[0]).accepted = false
+            chosen_point(&mut e.atlas.sizes[0]).displacement_max_px = 0.6
         }),
+        (
+            "a recorded verdict its numbers contradict",
+            "black-hole at 1e-6: recorded accepted = false",
+            |e| chosen_point(&mut e.atlas.sizes[0]).accepted = false,
+        ),
+        (
+            "a size row's recorded choice",
+            "sizes/black-hole-960x540: chose tolerance",
+            |e| e.atlas.sizes[1].choice.tolerance *= 2.0,
+        ),
+        (
+            "a timing's tolerance",
+            "the 1920×1080 timing: timed at tolerance",
+            |e| e.performance.rows[1].gpu_tolerance *= 2.0,
+        ),
+        ("no Darwin rays", "Darwin rays: none measured", |e| {
+            e.referees.darwin.clear()
+        }),
+        (
+            "a sky radius without rays",
+            "sky radius 1000: no rays",
+            |e| e.atlas.sky_radius[0].rays = 0,
+        ),
+        (
+            "a photon-ring band over the bound",
+            "photon-ring band",
+            |e| {
+                e.atlas
+                    .photon_ring
+                    .bins
+                    .last_mut()
+                    .expect("bands")
+                    .max_angle_rad[0] = 1.0
+            },
+        ),
         (
             "tolerance of an atlas scene",
             "far-1000: rendered at tolerance",

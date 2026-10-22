@@ -499,13 +499,16 @@ fn gpu_image_agrees_with_the_oracle() {
     let gpu_time = start.elapsed();
 
     // The smallest angle each pixel subtends in the pinhole camera, as
-    // diff::acceptance measures it: δ / (1 + a² + b²), δ = 2 tan(fov/2) / height.
+    // diff::acceptance measures it: a pixel-wide segment through the pixel's
+    // centre, towards the image centre or across it, δ = 2 tan(fov/2) / height.
     let delta = 2.0 * 30f64.to_radians().tan() / f64::from(height);
     let pixel_angle = |i: usize| {
         let (px, py) = ((i % width as usize) as f64, (i / width as usize) as f64);
         let a = (px + 0.5 - 0.5 * f64::from(width)) * delta;
         let b = (0.5 * f64::from(height) - py - 0.5) * delta;
-        delta / (1.0 + a * a + b * b)
+        let r = a.hypot(b);
+        let towards_centre = (r + 0.5 * delta).atan() - (r - 0.5 * delta).atan();
+        towards_centre.min(2.0 * (0.5 * delta / (1.0 + r * r).sqrt()).atan())
     };
     // diff::acceptance::EPSILON_CRIT (D17, amended to 0.1): render cannot
     // depend on diff, so the value is repeated here; change both together.

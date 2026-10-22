@@ -17,16 +17,19 @@
 // figure, or it fails; while it holds none it has no GPU device (freeing a
 // LiveView destroys its device). A done figure keeps its device to keep its
 // canvas, and checks it once a second, so a device lost after the render
-// still falls back to the poster. A failure is the scene's (the file is
-// missing or invalid) or the GPU's (everything else).
+// still falls back to the poster. Each start draws on a canvas of its own,
+// so a start that resolves after its figure moved on can only reach a
+// canvas no longer on the page. A failure is the scene's (the file is
+// missing or invalid), a crash (the WASM instance trapped: no Retry, the
+// page must be reloaded) or the GPU's (everything else).
 
-import { type Engine, isSceneError, type LiveHandle } from './engine';
+import { type Engine, isCrash, isSceneError, type LiveHandle } from './engine';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
 
-/** Whose fault a failure is: the scene file's, or the GPU's. */
-export type Failure = 'scene' | 'gpu';
+/** Whose fault a failure is: the scene file's, a crashed renderer's, or the GPU's. */
+export type Failure = 'scene' | 'crash' | 'gpu';
 
 export interface Snapshot {
   state: FigureState;
@@ -79,8 +82,8 @@ export interface ControllerOptions {
   slot: LiveSlot;
   /** The scene file's text. */
   loadScene: () => Promise<string>;
-  /** The figure's canvas (mounted before the figure becomes visible). */
-  canvas: () => HTMLCanvasElement | null;
+  /** The element each start puts a fresh live canvas in (mounted before the figure becomes visible). */
+  frame: () => HTMLElement | null;
   scheduler?: Scheduler;
   onChange: (snapshot: Snapshot) => void;
 }
@@ -104,13 +107,10 @@ export class FigureController {
   private handle: LiveHandle | undefined;
   private cancel: (() => void) | undefined;
   private cancelTimeout: (() => void) | undefined;
+  /** The current run's canvas. */
+  private canvas: HTMLCanvasElement | undefined;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
-  /**
-   * The latest engine.start, settled or not: the next start waits for it,
-   * so a stale start cannot configure the canvas after the current one.
-   */
-  private starting: Promise<unknown> = Promise.resolve();
   private readonly scheduler: Scheduler;
 
   constructor(private readonly options: ControllerOptions) {
@@ -141,9 +141,9 @@ export class FigureController {
     }
   }
 
-  /** After a failure: back to the poster, and live again if visible. */
+  /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
   retry(): void {
-    if (this.snapshot.state !== 'failed') return;
+    if (this.snapshot.state !== 'failed' || this.snapshot.failure === 'crash') return;
     this.set({ state: 'poster', error: undefined, progress: 0 });
     if (this.visible) void this.start();
   }
@@ -183,13 +183,15 @@ export class FigureController {
     try {
       // The renderer loads while the scene file does.
       const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
-      const canvas = this.options.canvas();
-      if (!canvas) throw new Error('the figure has no canvas');
-      await this.starting;
+      const frame = this.options.frame();
+      if (!frame) throw new Error('the figure has no frame for its canvas');
       if (this.run !== run) return;
-      const started = engine.start(canvas, scene);
-      this.starting = started.catch(() => undefined);
-      handle = await started;
+      const canvas = document.createElement('canvas');
+      canvas.className = 'warp-canvas';
+      canvas.setAttribute('aria-hidden', 'true');
+      frame.append(canvas);
+      this.canvas = canvas;
+      handle = await engine.start(canvas, scene);
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
@@ -229,13 +231,15 @@ export class FigureController {
     });
   }
 
-  /** Releases the device and the slot, even when freeing the device throws. */
+  /** Releases the device, the canvas and the slot, even when freeing the device throws. */
   private end(): void {
     this.run += 1;
     this.cancel?.();
     this.cancel = undefined;
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
+    this.canvas?.remove();
+    this.canvas = undefined;
     const handle = this.handle;
     this.handle = undefined;
     this.options.slot.release(this.options.id);
@@ -250,7 +254,8 @@ export class FigureController {
 
   private fail(err: unknown): void {
     this.end();
-    const failure: Failure = isSceneError(err) ? 'scene' : 'gpu';
+    const failure: Failure = isCrash(err) ? 'crash' : isSceneError(err) ? 'scene' : 'gpu';
+    if (failure === 'crash') this.options.engine.markCrashed?.();
     this.set({ state: 'failed', progress: 0, error: message(err), failure });
   }
 }

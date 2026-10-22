@@ -115,7 +115,7 @@ test('Retry loads the renderer again after a failed load', async ({ page }) => {
   expect(await adapterRequests(page)).toBe(1);
 });
 
-// Value: protects=the single-figure route with a scene the server does not have (it answers with the page itself) blames the scene, keeps a 16:9 frame without a poster, and ignores a poster from another site; fails_when=the scene fetch accepts HTML, the frame collapses without a poster, or ?poster= takes any URL; why_new=exploratory QA (checkpoint 005) and security review; seam=none (vite preview's own fallback); no_claim=hosts that answer 404
+// Value: protects=the single-figure route with a scene the server does not have (it answers with the page itself) blames the scene, keeps a 16:9 frame without a poster, shows no image a link names (?poster= is gone) and claims no oracle still; fails_when=the scene fetch accepts HTML, the frame collapses without a poster, or a link can put an image under the label 'f64 oracle still'; why_new=exploratory QA (checkpoint 005), security review and Codex; seam=none (vite preview's own fallback); no_claim=hosts that answer 404
 test('the single-figure route: a missing scene, no poster, no foreign images', async ({ page }) => {
   await adapterlessWebGpu(page);
   await page.goto('/?scene=missing.json&poster=https://example.com/still.png');
@@ -125,6 +125,7 @@ test('the single-figure route: a missing scene, no poster, no foreign images', a
     'The scene scenes/missing.json cannot be rendered live (the server sent a web page, not a scene file)',
   );
   await expect(figure.locator('img')).toHaveCount(0);
+  await expect(figure.locator('.warp-source')).toHaveText('no oracle still for this scene');
   const box = await figure.locator('.warp-frame').boundingBox();
   expect(box && box.height / box.width).toBeCloseTo(9 / 16, 2);
   expect(await adapterRequests(page)).toBe(0);

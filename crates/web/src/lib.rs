@@ -9,7 +9,7 @@
 mod live;
 
 #[cfg(target_arch = "wasm32")]
-pub use live::{LiveView, STEPS_PER_FRAME};
+pub use live::{LiveView, MAX_LIVE_PIXELS, STEPS_PER_FRAME};
 use wasm_bindgen::prelude::*;
 
 /// The revision id of a scene file, as 64 lowercase hex digits.

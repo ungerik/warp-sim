@@ -166,7 +166,7 @@
 
 ### Qualify batch size and dispatch budget in Safari and Firefox
 
-**What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting.
+**What:** Run the site's responsiveness test (`site/tests/e2e/webgpu.spec.ts`, "the page stays responsive") in Safari and Firefox, and change `SessionOptions::batch_size`, `rhs_budget` or `rounds_per_submit` for the web build if a frame there nears the browser's GPU watchdog or the page stops painting. Compile the WGSL with each browser's shader compiler too, in CI where one runs headless (Chrome's SwiftShader WebGPU at least): CI checks the shaders with naga only, and Chrome's Tint rejected aliased pointer arguments naga accepted; the integrator also passes pointers to struct fields, which Safari's support for is unverified.
 
 **Why:** The design says batch size and budget are "qualified together on the target browser". Task T8 qualified the defaults in Chrome on an M5 Pro (2026-10-21): a full-HD frame of the black-hole scene traces in about 60 ms (4 animation frames) and a 4K frame in about 175 ms (11), the longest frame 16.8 ms from the frame before the figure goes live to the frame after it is done, so the page never drops a 60 Hz frame. Playwright drives WebGPU only in Chrome today. Average laptop GPUs are estimated, not measured, at three to five times slower (docs/validation.md, Speed: real time at about 960×540), which the plan accepts (2026-10-21).
 

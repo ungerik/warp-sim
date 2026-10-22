@@ -579,8 +579,9 @@ fn roughly(x: f64) -> String {
 
 /// The measured full-HD time scaled to typical laptop GPUs by the ratio of
 /// their benchmark scores (milestone 1's interactive-rates criterion, as
-/// the user amended it on 2026-10-21). Only times measured on the GPU the
-/// reference score belongs to are scaled.
+/// the user amended it on 2026-10-21): how fast such a GPU traces, before
+/// the browser's frame pacing (the page states that separately). Only times
+/// measured on the GPU the reference score belongs to are scaled.
 fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
     let reference = &MEASURED_GPU_SCORE;
     let full_hd = p.rows.iter().find(|t| (t.width, t.height) == (1920, 1080));
@@ -606,11 +607,11 @@ fn laptop_estimate_block(p: &Performance, adapter: &AdapterSummary) -> String {
     let (half_ms, half_fps, half_slowest) = range(0.25);
     let verdict = if half_slowest >= REAL_TIME_FPS {
         format!(
-            "the live canvas updates in real time ({REAL_TIME_FPS:.0} frames per second or more) on such hardware at about half of full-HD resolution"
+            "such a GPU traces frames of about half of full-HD resolution in real time ({REAL_TIME_FPS:.0} frames per second or more)"
         )
     } else {
         format!(
-            "on such hardware even half of full-HD resolution stays below real time ({REAL_TIME_FPS:.0} frames per second)"
+            "such a GPU traces even half of full-HD resolution below real time ({REAL_TIME_FPS:.0} frames per second)"
         )
     };
     format!(
@@ -855,8 +856,47 @@ impl Evidence {
                 failed.push(format!("{what}: {value:e} is not below {gate:e}"));
             }
         }
+        // A gate over nothing passes vacuously.
+        let measured = [
+            ("Darwin rays", r.darwin.len()),
+            ("Synge radii", r.synge.len()),
+            ("Gyoto escaped rays", r.gyoto.escaped),
+            ("Bruneton table nodes", r.bruneton.samples),
+            ("metric probe points", self.metric_probe.points),
+            ("gallery scenes", self.scenes.len()),
+        ];
+        for (what, count) in measured {
+            if count == 0 {
+                failed.push(format!("{what}: none measured"));
+            }
+        }
         for s in &self.scenes {
             failed.extend(s.failed_claims());
+        }
+        // Each timing is the size row's scene at the tolerance its pixel
+        // size calls for.
+        for t in &self.performance.rows {
+            let row = self
+                .atlas
+                .sizes
+                .iter()
+                .find(|r| (r.geometry.width, r.geometry.height) == (t.width, t.height));
+            match row {
+                Some(r) if !tolerance::is_chosen(t.gpu_tolerance, &r.geometry) => {
+                    failed.push(format!(
+                        "the {}×{} timing: timed at tolerance {:e}, the pixel size calls for {:e}",
+                        t.width,
+                        t.height,
+                        t.gpu_tolerance,
+                        tolerance::choose(&r.geometry).tolerance
+                    ))
+                }
+                Some(_) => {}
+                None => failed.push(format!(
+                    "the {}×{} timing: no size row of that image",
+                    t.width, t.height
+                )),
+            }
         }
         failed.extend(self.atlas.failed_claims());
         failed
@@ -895,12 +935,12 @@ mod tests {
             "scores it about 87 000",
             "2.7 to 5.1 times slower",
             "roughly 85 to 160 ms there (6 to 12 frames per second)",
-            "roughly 21 to 40 ms (25 to 47 frames per second): the live canvas updates in real time",
+            "roughly 21 to 40 ms (25 to 47 frames per second): such a GPU traces frames of about half of full-HD resolution in real time",
         ] {
             assert!(page.contains(part), "{part:?} in {page}");
         }
         let slow = laptop_estimate_block(&performance(0.05), &m5);
-        assert!(slow.contains("stays below real time"), "{slow}");
+        assert!(slow.contains("below real time"), "{slow}");
         let other =
             laptop_estimate_block(&performance(0.0312), &adapter("NVIDIA GeForce RTX 4080"));
         assert!(other.contains("no benchmark score"), "{other}");

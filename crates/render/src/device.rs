@@ -267,6 +267,8 @@ impl Renderer {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = Pipelines::new(&device, METRIC_WGSL);
         if let Some(err) = scope.pop().await {
+            // A browser frees nothing when the device is dropped.
+            device.destroy();
             return Err(RenderError::Device(format!(
                 "building the pipelines: {err}"
             )));
@@ -451,6 +453,7 @@ impl Renderer {
         settled: impl Fn() -> bool,
     ) -> Result<(), RenderError> {
         const MAX_POLLS: u32 = 1_000_000;
+        blocking_allowed()?;
         self.wait(submission)?;
         for _ in 0..MAX_POLLS {
             if settled() {
@@ -471,6 +474,19 @@ impl Renderer {
             .map_err(|err| RenderError::Device(err.to_string()))?;
         self.check()
     }
+}
+
+/// Fails in a browser: a call that blocks until the GPU finishes would never
+/// return there (the device polls itself between turns of the event loop,
+/// so a waiting loop spins and freezes the tab). Browser code steps a
+/// session instead and presents it.
+pub(crate) fn blocking_allowed() -> Result<(), RenderError> {
+    if cfg!(target_arch = "wasm32") {
+        return Err(RenderError::Limit(
+            "this call blocks until the GPU finishes, which a browser cannot: step the session and present it instead".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// The format and alpha mode a surface is configured with, from the formats

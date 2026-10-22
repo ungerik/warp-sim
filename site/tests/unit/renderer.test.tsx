@@ -201,4 +201,26 @@ describe('Renderer', () => {
     expect([poster.getAttribute('width'), poster.getAttribute('height')]).toEqual(['320', '180']);
     expect(figure.querySelector<HTMLElement>('.warp-frame')!.style.aspectRatio).toBe('320 / 180');
   });
+
+  // Value: protects=a crashed renderer is labelled as a crash with the advice to reload and offers no Retry, and a figure without a poster never claims an oracle still; fails_when=the crash label falls back to 'GPU unavailable' with a Retry into the broken instance, or the source line says 'f64 oracle still' over an empty frame; why_new=adversarial review (Q10) and Codex (a crafted ?poster= could pair any still with any scene); seam=FakeHandle.trapped; no_claim=the label's styling
+  it('labels a crash without Retry, and claims no still without a poster', async () => {
+    const engine = new FakeEngine();
+    const scheduler = new ManualScheduler();
+    const { figure } = mount(engine, scheduler);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    engine.handles[0].trapped = true;
+    await act(async () => scheduler.tick());
+    expect(screen.getByRole('alert').textContent).toBe(
+      "The live renderer crashed (unreachable), so this is the f64 oracle's still; reload the page to try again.",
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    cleanup();
+
+    render(<Renderer scene="scenes/x.json" poster="" alt="x" engine={new FakeEngine(false)} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('no oracle still for this scene')).toBeTruthy();
+  });
 });

@@ -25,6 +25,8 @@ export interface Engine {
   prepare?(): Promise<unknown>;
   /** Starts rendering `sceneJson` onto `canvas`; a scene it cannot render rejects with a `SceneError`. */
   start(canvas: HTMLCanvasElement, sceneJson: string): Promise<LiveHandle>;
+  /** The renderer crashed: every later start rejects with a `RendererCrash`. */
+  markCrashed?(): void;
 }
 
 /**
@@ -38,6 +40,23 @@ export class SceneError extends Error {
 /** Whether `err` is a scene's fault rather than the GPU's. */
 export function isSceneError(err: unknown): boolean {
   return err instanceof Error && err.name === 'SceneError';
+}
+
+/**
+ * The renderer's WASM instance trapped earlier on this page (a Rust panic):
+ * its state is lost, and the browser keeps the module cached, so only a
+ * reload brings the live render back.
+ */
+export class RendererCrash extends Error {
+  override name = 'RendererCrash';
+}
+
+/** Whether `err` is a trapped WASM instance, now or earlier on the page. */
+export function isCrash(err: unknown): boolean {
+  return (
+    err instanceof WebAssembly.RuntimeError ||
+    (err instanceof Error && err.name === 'RendererCrash')
+  );
 }
 
 /** Whether `navigator.gpu` exists: WebGPU is exposed (an adapter may still be refused). */
@@ -61,11 +80,17 @@ function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
   return wasm;
 }
 
+let crashed = false;
+
 /** The `web` crate's LiveView. */
 export const wasmEngine: Engine = {
   available: webgpuExposed,
   prepare: loadWasm,
+  markCrashed() {
+    crashed = true;
+  },
   async start(canvas, sceneJson) {
+    if (crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     const { LiveView } = await loadWasm();
     return LiveView.start(canvas, sceneJson);
   },

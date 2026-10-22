@@ -131,17 +131,25 @@ pub struct Geometry {
 impl Geometry {
     /// The smallest angle pixel (`px`, `py`) subtends in the pinhole camera
     /// both columns use, in radians. On the image plane at unit distance the
-    /// pixels are squares of side δ = 2 tan(fov/2) / height; at (a, b), off
-    /// the axis by θ with tan θ = √(a² + b²), a step of δ turns the ray by
-    /// δ cos²θ towards the centre and by δ cos θ across, so the smallest
-    /// angle is δ cos²θ = δ / (1 + a² + b²): δ at the centre, less towards
-    /// the edges. Measured in it, no displacement of a whole real pixel in
-    /// any direction stays under the line.
+    /// pixels are squares of side δ = 2 tan(fov/2) / height; a segment of
+    /// length δ through the pixel's centre (a, b), at r = √(a² + b²) from
+    /// the axis, turns the ray by atan(r + δ/2) − atan(r − δ/2) along the
+    /// line to the image centre and by 2 atan(δ/2 / √(1 + r²)) across it,
+    /// and the smaller of the two is the pixel angle. For small pixels it is
+    /// δ cos²θ = δ / (1 + a² + b²) with tan θ = r (decision D9): δ at the
+    /// centre, less towards the edges; for large ones (a few pixels across a
+    /// wide field of view) the exact form keeps it below π, so even opposite
+    /// directions read as more than half a pixel. Measured in it, no
+    /// displacement of a whole real pixel in any direction stays under the
+    /// line.
     pub fn pixel_angle(&self, px: u32, py: u32) -> f64 {
         let delta = 2.0 * (0.5 * self.vertical_fov_deg.to_radians()).tan() / f64::from(self.height);
         let a = (f64::from(px) + 0.5 - 0.5 * f64::from(self.width)) * delta;
         let b = (0.5 * f64::from(self.height) - f64::from(py) - 0.5) * delta;
-        delta / (1.0 + a * a + b * b)
+        let r = a.hypot(b);
+        let towards_centre = (r + 0.5 * delta).atan() - (r - 0.5 * delta).atan();
+        let across = 2.0 * (0.5 * delta / (1.0 + r * r).sqrt()).atan();
+        towards_centre.min(across)
     }
 
     /// The smallest angle any pixel subtends: a corner pixel's, the unit
@@ -468,6 +476,13 @@ impl Stability {
 
 /// Compares every pair of consecutive frames. All frames must have the same
 /// number of pixels in both columns.
+///
+/// The verdict depends on the step between frames: a GPU class edge offset
+/// from the oracle's by more than a step, but less than a pixel, passes
+/// each frame's comparison as a moved edge yet changes each pixel a pair
+/// later than the oracle does (unmatched); a spurious GPU change in the
+/// same pair as an oracle change is matched. The error atlas pans by an
+/// eighth of a pixel, where both columns' edges coincide.
 pub fn stability(frames: &[Frame<'_>]) -> (Stability, Vec<PixelStability>) {
     let pixels = frames.first().map_or(0, |f| f.oracle.len());
     for (i, f) in frames.iter().enumerate() {
@@ -859,7 +874,7 @@ mod tests {
         );
     }
 
-    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3): the smallest angle the pixel subtends, δ/(1 + a² + b²), equal to δ = 2 tan(fov/2)/height at the centre and to the radial step between neighbouring pixel rays everywhere; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
+    // Value: protects=the pixel unit of the displacement (ship review D9 B, tightened in cycle 3, exact since the second /ship review): the smallest angle the pixel subtends, ≈ δ/(1 + a² + b²), 2 atan(δ/2) at the centre and the radial step between neighbouring pixel rays everywhere; fails_when=the unit goes back to fov/height or to the solid-angle mean (a radial 0.6 real px passed at a corner), or a or b is off by half a pixel; why_new=cycle-2 and cycle-3 red team; seam=none; no_claim=lensing magnification between the sky and the image
     #[test]
     fn pixel_angles_are_the_smallest_step_between_neighbouring_rays() {
         let g = Geometry {
@@ -891,22 +906,56 @@ mod tests {
             );
             let angle = g.pixel_angle(px, py);
             assert!(
-                (angle - radial).abs() < 1e-4 * angle,
+                (angle - radial).abs() < 1e-12 * angle,
                 "({px}, {py}): {angle} vs {radial}"
             );
+            // D9's small-pixel form.
+            assert!((angle - delta / (1.0 + r * r)).abs() < 1e-4 * angle);
             assert!(across > radial, "({px}, {py})");
         }
-        // The centre of an odd-sized image is exactly δ; a corner pixel of a
-        // 60° 16:9 frame about 0.42 of it.
+        // The centre of an odd-sized image is 2 atan(δ/2), δ to 4×10⁻⁶; a
+        // corner pixel of a 60° 16:9 frame about 0.42 of it.
         let odd = Geometry {
             width: 321,
             height: 181,
             ..g
         };
         let centre = 2.0 * 30f64.to_radians().tan() / 181.0;
-        assert!((odd.pixel_angle(160, 90) - centre).abs() < 1e-15);
+        assert!((odd.pixel_angle(160, 90) - 2.0 * (0.5 * centre).atan()).abs() < 1e-15);
         let ratio = g.pixel_angle(0, 0) / g.pixel_angle(160, 90);
         assert!((0.40..0.44).contains(&ratio), "{ratio}");
+    }
+
+    // Value: protects=frames whose pixels are not small (a wide field of view over few pixels) still measure displacement in real pixels: every pixel angle stays below π, so opposite sky directions read as more than half a pixel and fail; fails_when=the pixel angle goes back to the small-pixel form δ/(1 + a² + b²), which reached 12.7 rad at the centre of a 179.9° 321×181 frame and let any direction pass; why_new=Codex adversarial review; seam=none; no_claim=that such frames are useful pictures
+    #[test]
+    fn large_pixels_keep_opposite_directions_over_the_line() {
+        for g in [
+            Geometry {
+                width: 321,
+                height: 181,
+                vertical_fov_deg: 179.9,
+                mass: 0.0,
+            },
+            Geometry {
+                width: 2,
+                height: 2,
+                vertical_fov_deg: 120.0,
+                mass: 0.0,
+            },
+        ] {
+            for (px, py) in [(0, 0), (g.width / 2, g.height / 2), (g.width - 1, 0)] {
+                let angle = g.pixel_angle(px, py);
+                assert!(
+                    angle > 0.0 && angle < std::f64::consts::PI,
+                    "{g:?} ({px}, {py}): {angle}"
+                );
+                assert!(
+                    std::f64::consts::PI / angle > ACCEPTANCE_LINE_PX,
+                    "{g:?} ({px}, {py}): opposite directions read {} px",
+                    std::f64::consts::PI / angle
+                );
+            }
+        }
     }
 
     // Value: protects=failure classes are never agreement (two columns failing alike fail acceptance) and never a moved edge, and an edge counts as moved only where a neighbour keeps the GPU's class in both columns; fails_when=a shared MAX_STEPS reads as Agree, a flip to a failure class or a swap across an edge is excused; why_new=cycle-3 red team (an image failing everywhere in both columns was accepted; a two-pixel swap passed); seam=none; no_claim=real renders

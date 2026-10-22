@@ -201,6 +201,13 @@ pub struct SweepPoint {
 }
 
 impl SweepPoint {
+    /// Whether the point's own numbers meet the acceptance line (no judged
+    /// flip, no failed ray, displacement under the line), whatever its
+    /// recorded `accepted` says.
+    pub fn meets_the_line(&self) -> bool {
+        self.judged_flips == 0 && self.failed == 0 && self.displacement_max_px < ACCEPTANCE_LINE_PX
+    }
+
     pub fn of(tolerance: f64, c: &acceptance::Comparison) -> Self {
         Self {
             tolerance,
@@ -768,6 +775,29 @@ impl Atlas {
         scene(&self.photon_ring.zoom);
         self.weak_field.iter().for_each(|w| scene(&w.scene));
         self.stability.frames.iter().for_each(&mut scene);
+        // The photon-ring chart's markers outside the mask, and its edge
+        // errors: judged rays, under the same bound.
+        let ring = &self.photon_ring;
+        let outside = EPSILON_CRIT * 3.0 * ring.mass;
+        for (i, &tol) in ring.tolerances.iter().enumerate() {
+            if let Some(&angle) = ring.edge_angle_rad.get(i) {
+                points.push((format!("{} edge at {tol:e}", ring.scene), tol, angle));
+            }
+            for bin in ring.bins.iter().filter(|b| b.d_lo >= outside) {
+                if let Some(&angle) = bin.max_angle_rad.get(i) {
+                    points.push((
+                        format!(
+                            "{} photon-ring band {}–{} M at {tol:e}",
+                            ring.scene,
+                            sci(bin.d_lo),
+                            sci(bin.d_hi)
+                        ),
+                        tol,
+                        angle,
+                    ));
+                }
+            }
+        }
         for r in &self.sizes {
             for p in &r.sweep {
                 points.push((
@@ -809,15 +839,48 @@ impl Atlas {
                 ));
             }
         };
+        // The size rows' choice and verdicts are derived again from their
+        // geometry and numbers, not read from the record.
         for r in &self.sizes {
+            let choice = tolerance::choose(&r.geometry);
+            if !tolerance::is_chosen(r.choice.tolerance, &r.geometry) {
+                failed.push(format!(
+                    "{}: chose tolerance {:e}, the pixel size calls for {:e}",
+                    r.name, r.choice.tolerance, choice.tolerance
+                ));
+            }
+            for p in &r.sweep {
+                let accepted = p.meets_the_line();
+                if p.accepted != accepted {
+                    failed.push(format!(
+                        "{} at {:e}: recorded accepted = {}, its numbers say {accepted}",
+                        r.name, p.tolerance, p.accepted
+                    ));
+                }
+            }
             match r.chosen() {
                 Some(p) => promised(
                     &r.name,
-                    &r.choice,
-                    (p.judged_flips, p.failed, p.accepted),
+                    &choice,
+                    (p.judged_flips, p.failed, p.meets_the_line()),
                     &mut failed,
                 ),
                 None => failed.push(format!("{}: the chosen tolerance was not rendered", r.name)),
+            }
+        }
+        let rows = [
+            ("size rows", self.sizes.len()),
+            ("weak-field rows", self.weak_field.len()),
+            ("photon-ring bands", self.photon_ring.bins.len()),
+        ];
+        for (what, count) in rows {
+            if count == 0 {
+                failed.push(format!("{what}: none measured"));
+            }
+        }
+        for r in &self.sky_radius {
+            if r.rays == 0 {
+                failed.push(format!("sky radius {}: no rays", r.r_sky));
             }
         }
         let mut scenes: Vec<&SceneEvidence> = vec![&self.photon_ring.zoom];

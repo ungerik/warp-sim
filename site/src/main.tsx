@@ -52,34 +52,27 @@ function Page() {
 }
 
 /**
- * `?scene=sizes/black-hole-1920x1080.json` shows that scene alone, for
- * qualifying the live canvas on a browser (tests/e2e/webgpu.spec.ts); its
- * poster is `?poster=` when given. Only the site's own files qualify: a
- * scene under scenes/ and a still under images/, so a link cannot put
- * another site's image under the label "f64 oracle still".
+ * `?scene=sizes/black-hole-1920x1080.json` shows that scene alone, without
+ * a poster, for qualifying the live canvas on a browser
+ * (tests/e2e/webgpu.spec.ts). Only a scene under scenes/ qualifies, and no
+ * still is shown, so a link cannot put another image under the label
+ * "f64 oracle still".
  */
-function Single({ scene, poster }: { scene: string; poster: string }) {
+function Single({ scene }: { scene: string }) {
   return (
     <main>
-      <Renderer scene={scene} poster={poster} alt={`The scene ${scene}`} />
+      <Renderer scene={scene} poster="" alt={`The scene ${scene}`} />
     </main>
   );
 }
 
 const SCENE_PATH = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.json$/;
-const POSTER_PATH = /^images\/[a-z0-9-]+\.png$/;
 
-const query = new URLSearchParams(location.search);
-const scene = query.get('scene');
-const poster = query.get('poster') ?? '';
+const scene = new URLSearchParams(location.search).get('scene');
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 createRoot(root).render(
   <StrictMode>
-    {scene && SCENE_PATH.test(scene) ? (
-      <Single scene={`scenes/${scene}`} poster={POSTER_PATH.test(poster) ? poster : ''} />
-    ) : (
-      <Page />
-    )}
+    {scene && SCENE_PATH.test(scene) ? <Single scene={`scenes/${scene}`} /> : <Page />}
   </StrictMode>,
 );

@@ -400,20 +400,24 @@ leaves. The chart shows that for the black-hole scene at 1920×1080: each
 marker is the largest error among the rays in one band of closest
 approach, at three GPU tolerances; the dashed lines are the law,
 θ ∝ 1/(b − b_c), with its two constants fitted once, on the atlas's first
-run ([`tolerance.rs`](../crates/diff/src/tolerance.rs)), and checked
-against every regeneration since: a measurement above its line fails the
-page's claims.
+run, to the rays just outside the mask
+([`tolerance.rs`](../crates/diff/src/tolerance.rs)).
 
 ![Angular error against closest approach](validation/images/atlas-photon-ring.svg)
 
 The error grows by four decades between r_min = 4 M and the rays nearest
-the photon sphere and follows the law throughout, inside the mask too; far
-from the ring it levels off near 10⁻⁶ rad, the scale of f32 rounding over a
-whole path. The error has two parts: the integration error, proportional
-to the step tolerance, and a floor that f32 rounding leaves however small
-the tolerance, θ ≈ (A · tol + B) · M / (b − b_c). At the mask's edge,
-r_min = 3.3 M, that is θ_edge = K · tol + F. The measured values and the
-law that bounds them:
+the photon sphere and follows the law's shape throughout, inside the mask
+too, though not its exact values: a band can sit up to about twice above
+its line, near the mask's edge at the smallest tolerance and far from the
+ring, where the error levels off near 10⁻⁶ rad, the scale of f32 rounding
+over a whole path. The error has two parts: the integration error,
+proportional to the step tolerance, and a floor that f32 rounding leaves
+however small the tolerance, θ ≈ (A · tol + B) · M / (b − b_c). At the
+mask's edge, r_min = 3.3 M, that is θ_edge = K · tol + F, and that is the
+bound the page checks and the tolerance policy relies on: every judged
+error, in every band outside the mask, in every scene and at every
+tolerance, stays under θ_edge, and one above it fails the page's claims.
+The measured values and the bound:
 
 <!-- generated:begin atlas-photon-ring -->
 | Black-hole scene at 1920×1080 | tolerance 10⁻⁶ | tolerance 3.0×10⁻⁷ | tolerance 1.2×10⁻⁷ |
@@ -541,6 +545,14 @@ The white ring is the shadow's edge sweeping a pixel to the side: those
 pixels changed class in both renderers in the same frame. A magenta pixel
 would be the GPU changing alone.
 
+What the check sees depends on the pan step. A GPU class edge that sits
+off the oracle's by more than a step but less than a pixel is excused in
+each frame as a moved edge, yet it crosses each pixel a frame or more
+after the oracle's and counts as a change the oracle did not make; within
+a step, a GPU change in the same frame pair as the oracle's is matched even
+if it is spurious. Here the two edges coincide in every frame, so neither
+case arises; a finer pan would resolve a smaller offset.
+
 ### Sky radius
 
 The sky sphere sits at 10⁴ M, not at infinity, while the referees' answers
@@ -581,11 +593,13 @@ browser to kill it, whatever the scene.
 **On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 85 to 160 ms there (6 to 12 frames per second), and a 960×540 frame, a quarter of the rays, roughly 21 to 40 ms (25 to 47 frames per second): the live canvas updates in real time (24 frames per second or more) on such hardware at about half of full-HD resolution.
 <!-- generated:end laptop-estimate -->
 
-This is an estimate, not a measurement: the benchmark is not
-this shader, and the scaling assumes the integrator is bound by arithmetic
-the way the benchmark is. In the browser (Chrome, same machine) a full-HD
-frame is traced in about 60 ms, four animation frames, while the page keeps
-painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests).
+This is an estimate of how fast such a GPU traces, not a measurement: the
+benchmark is not this shader, and the scaling assumes the integrator is
+bound by arithmetic the way the benchmark is. The live canvas adds the
+browser's frame pacing on top: in Chrome on the same machine a full-HD
+frame takes about 60 ms, twice the native time above, while the page keeps
+painting at 60 Hz, no frame longer than 17 ms (the site's WebGPU tests), so
+on a laptop GPU the canvas can take up to twice these estimates.
 
 
 ## Regenerating this page

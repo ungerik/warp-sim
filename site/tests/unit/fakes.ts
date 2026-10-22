@@ -1,7 +1,7 @@
 // A fake engine and a manual scheduler for the figure's lifecycle tests.
 
 import type { Scheduler } from '../../src/live/controller';
-import type { Engine, LiveHandle } from '../../src/live/engine';
+import { type Engine, type LiveHandle, RendererCrash } from '../../src/live/engine';
 
 export class FakeHandle implements LiveHandle {
   frames = 0;
@@ -38,6 +38,9 @@ export class FakeHandle implements LiveHandle {
 export class FakeEngine implements Engine {
   handles: FakeHandle[] = [];
   starts = 0;
+  /** The canvas each start was given. */
+  canvases: HTMLCanvasElement[] = [];
+  crashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
   /** Calls of prepare(), the renderer's load ahead of start. */
@@ -52,8 +55,13 @@ export class FakeEngine implements Engine {
   async prepare(): Promise<void> {
     this.prepared += 1;
   }
-  async start(): Promise<LiveHandle> {
+  markCrashed(): void {
+    this.crashed = true;
+  }
+  async start(canvas: HTMLCanvasElement): Promise<LiveHandle> {
     this.starts += 1;
+    this.canvases.push(canvas);
+    if (this.crashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     if (this.hold) await new Promise<void>((resolve) => this.pending.push(resolve));
     const err = this.failNext;
     this.failNext = undefined;

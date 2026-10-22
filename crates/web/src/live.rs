@@ -32,6 +32,11 @@ pub const STEPS_PER_FRAME: u32 = 8;
 /// about a second at 60 Hz.
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 
+/// The largest image the live canvas renders, 4K: the scene format allows
+/// sides up to 16384, whose image texture alone would take gigabytes of a
+/// reader's GPU memory.
+pub const MAX_LIVE_PIXELS: u64 = 3840 * 2160;
+
 fn js(err: impl std::fmt::Display) -> JsError {
     JsError::new(&err.to_string())
 }
@@ -62,9 +67,10 @@ pub struct LiveView {
 impl LiveView {
     /// Starts rendering `scene_json` onto `canvas`, whose drawing buffer
     /// takes the scene's image size (CSS scales it). Throws a `SceneError`
-    /// when the scene is invalid (every issue as `path: message`), before
-    /// any adapter is requested, and an `Error` when there is no WebGPU
-    /// adapter or the device cannot be set up.
+    /// when the scene is invalid (every issue as `path: message`) or larger
+    /// than [`MAX_LIVE_PIXELS`], before any adapter is requested, and an
+    /// `Error` when there is no WebGPU adapter or the device cannot be set
+    /// up.
     pub async fn start(canvas: HtmlCanvasElement, scene_json: String) -> Result<LiveView, JsValue> {
         let (scene, revision) =
             scene::parse_with_revision(&scene_json).map_err(|err| scene_error(&err.to_string()))?;
@@ -75,6 +81,11 @@ impl LiveView {
             scene_error(&lines.join("\n"))
         })?;
         let (width, height) = (job.camera.width, job.camera.height);
+        if u64::from(width) * u64::from(height) > MAX_LIVE_PIXELS {
+            return Err(scene_error(&format!(
+                "{width}×{height} is larger than the live canvas renders ({MAX_LIVE_PIXELS} pixels, 3840×2160)"
+            )));
+        }
         canvas.set_width(width);
         canvas.set_height(height);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {

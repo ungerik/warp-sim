@@ -223,6 +223,10 @@ impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
     /// not pack or exceeds the device's limits.
     pub fn session(&self, job: &GpuJob, options: SessionOptions) -> Result<Session, RenderError> {
+        // Reading rays back waits for the staging ring to drain.
+        if options.read_back_rays {
+            crate::device::blocking_allowed()?;
+        }
         let session = self.scoped(|| Session::new(self, job, options))?;
         Ok(session)
     }
@@ -774,8 +778,9 @@ impl Session {
 
     /// Steps until every batch is traced on the latest revision, handing
     /// each ray readback to `visit`, then reads the image, the diagnostics
-    /// and the probes back.
+    /// and the probes back. Blocks, so not in a browser.
     pub fn finish(mut self, mut visit: impl FnMut(BatchReadback)) -> Result<Frame, RenderError> {
+        crate::device::blocking_allowed()?;
         loop {
             let progress = self.step()?;
             progress.batches.into_iter().for_each(&mut visit);
