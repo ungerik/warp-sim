@@ -3,15 +3,29 @@
 //! texture on the web (`shaders/present.wgsl`).
 //!
 //! ```text
-//!  Session image (rgba16float, sRGB bytes / 255; untraced texels 0,0,0,0)
-//!        │ sampled at each target pixel (nearest)
+//!  Session image (rgba16float, sRGB values; untraced texels 0,0,0,0)
+//!        │ sampled at each target pixel (nearest; a live render's
+//!        │ preview, stretched, smoothly), layer over layer
 //!        ▼
 //!  present pass ──► target view (non-sRGB format), cleared transparent,
-//!                   premultiplied: untraced pixels let the poster show
+//!                   premultiplied: untraced pixels let what lies below
+//!                   show (the preview, or the poster under the canvas)
 //! ```
 
 use crate::dispatch::Session;
+use crate::live::LiveRender;
 use crate::{RenderError, Renderer};
+
+/// How a layer is sampled where the target's pixels do not fall on its
+/// texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// The texel under each target pixel: a target of the image's size
+    /// gets its texels exactly.
+    Nearest,
+    /// Bilinear: a smaller image stretched without blocks.
+    Smooth,
+}
 
 /// The present shader.
 pub const PRESENT_WGSL: &str = include_str!("../shaders/present.wgsl");
@@ -24,7 +38,8 @@ pub struct Presenter {
     format: wgpu::TextureFormat,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
+    nearest: wgpu::Sampler,
+    smooth: wgpu::Sampler,
 }
 
 impl Presenter {
@@ -81,9 +96,11 @@ impl Presenter {
                     module: &module,
                     entry_point: Some(PRESENT_FRAGMENT),
                     compilation_options: Default::default(),
+                    // Each layer over the ones before it; the first over the
+                    // cleared target is itself.
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: None,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -93,18 +110,21 @@ impl Presenter {
                 multiview_mask: None,
                 cache: None,
             });
-            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("warp-sim present"),
-                mag_filter: wgpu::FilterMode::Nearest,
-                min_filter: wgpu::FilterMode::Nearest,
-                ..Default::default()
-            });
+            let sampler = |label, filter| {
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some(label),
+                    mag_filter: filter,
+                    min_filter: filter,
+                    ..Default::default()
+                })
+            };
             Ok(Self {
                 renderer: renderer.clone(),
                 format,
                 layout,
                 pipeline,
-                sampler,
+                nearest: sampler("warp-sim present nearest", wgpu::FilterMode::Nearest),
+                smooth: sampler("warp-sim present smooth", wgpu::FilterMode::Linear),
             })
         })
     }
@@ -128,6 +148,19 @@ impl Presenter {
         Ok(())
     }
 
+    /// Draws `live`'s picture ([`LiveRender::layers`]) onto a surface's
+    /// current texture and presents it.
+    pub fn present_live_surface(
+        &self,
+        live: &LiveRender,
+        texture: wgpu::SurfaceTexture,
+    ) -> Result<(), RenderError> {
+        let view = texture.texture.create_view(&Default::default());
+        self.present_layers(&live.layers(), &view)?;
+        self.renderer.queue.present(texture);
+        Ok(())
+    }
+
     /// Draws `session`'s image, as far as it is traced, over `target` (a
     /// view of this presenter's format), cleared to transparent first.
     pub fn present(
@@ -135,25 +168,44 @@ impl Presenter {
         session: &Session,
         target: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
+        self.present_layers(&[(session.image(), Filter::Nearest)], target)
+    }
+
+    /// Draws `layers` in order, each over the ones before it and stretched
+    /// to the target, onto `target` cleared to transparent: an image
+    /// texture's untraced (transparent) texels let the layers below show.
+    pub fn present_layers(
+        &self,
+        layers: &[(&wgpu::Texture, Filter)],
+        target: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
         self.renderer.scoped(|| {
-            let view = session.image().create_view(&Default::default());
-            let group = self
-                .renderer
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("warp-sim present"),
-                    layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                });
+            let groups: Vec<wgpu::BindGroup> = layers
+                .iter()
+                .map(|(texture, filter)| {
+                    let view = texture.create_view(&Default::default());
+                    let sampler = match filter {
+                        Filter::Nearest => &self.nearest,
+                        Filter::Smooth => &self.smooth,
+                    };
+                    self.renderer
+                        .device
+                        .create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("warp-sim present"),
+                            layout: &self.layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(sampler),
+                                },
+                            ],
+                        })
+                })
+                .collect();
             let mut encoder = self.renderer.encoder();
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -173,8 +225,10 @@ impl Presenter {
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.draw(0..3, 0..1);
+                for group in &groups {
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
             }
             self.renderer.queue.submit([encoder.finish()]);
             Ok(())
@@ -183,11 +237,12 @@ impl Presenter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::SessionOptions;
 
-    fn renderer() -> Option<Renderer> {
+    /// A renderer for the GPU tests (`WARP_GPU_TESTS=1`), `None` without.
+    pub(crate) fn renderer() -> Option<Renderer> {
         if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
             return None;
         }
@@ -197,7 +252,19 @@ mod tests {
     /// Presents `session` into a fresh texture of its size and reads the
     /// texture back as row-major RGBA bytes.
     fn presented(r: &Renderer, presenter: &Presenter, session: &Session) -> Vec<u8> {
-        let (width, height) = session.size();
+        drawn(r, presenter, session.size(), |view| {
+            presenter.present(session, view).expect("present")
+        })
+    }
+
+    /// Lets `draw` draw into a fresh texture of `(width, height)` in the
+    /// presenter's format and reads it back as row-major RGBA bytes.
+    pub(crate) fn drawn(
+        r: &Renderer,
+        presenter: &Presenter,
+        (width, height): (u32, u32),
+        draw: impl FnOnce(&wgpu::TextureView),
+    ) -> Vec<u8> {
         let target = r.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("present test target"),
             size: wgpu::Extent3d {
@@ -212,9 +279,7 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        presenter
-            .present(session, &target.create_view(&Default::default()))
-            .expect("present");
+        draw(&target.create_view(&Default::default()));
         let row = 4 * width;
         let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         r.read_via_staging(

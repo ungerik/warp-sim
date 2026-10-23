@@ -20,6 +20,25 @@ export interface LiveHandle {
   loseDevice(): void;
   /** Releases the device and its resources. */
   free(): void;
+  /**
+   * Renders a new revision of the scene (an interactive view): previewed,
+   * then traced at full resolution once the edits stop. Returns its
+   * revision id; a scene it cannot render throws a `SceneError` and the
+   * revision shown stays.
+   */
+  update?(sceneJson: string): string;
+  /** The revision id of the newest revision. */
+  readonly revision?: string;
+  /** Whether the canvas shows a reduced-resolution preview. */
+  readonly previewing?: boolean;
+}
+
+/** How a live render starts. */
+export interface StartOptions {
+  /** A view the reader steers: edits are previewed at reduced resolution. */
+  interactive?: boolean;
+  /** Preview the scene itself first (its poster shows another camera). */
+  previewFirst?: boolean;
 }
 
 export interface Engine {
@@ -32,7 +51,12 @@ export interface Engine {
    * rejects with a `SceneError`. Aborting `signal` gives the start up: it
    * no longer counts as in flight, and a view it makes later is freed.
    */
-  start(canvas: HTMLCanvasElement, sceneJson: string, signal?: AbortSignal): Promise<LiveHandle>;
+  start(
+    canvas: HTMLCanvasElement,
+    sceneJson: string,
+    signal?: AbortSignal,
+    options?: StartOptions,
+  ): Promise<LiveHandle>;
   /** The renderer crashed: every later start rejects with a `RendererCrash`. */
   markCrashed?(): void;
   /** Whether the renderer crashed on this page, by any figure's call. */
@@ -211,7 +235,7 @@ export const wasmEngine: Engine = {
     crash(new RendererCrash('the live renderer crashed'));
   },
   crashed: () => crashed,
-  async start(canvas, sceneJson, signal) {
+  async start(canvas, sceneJson, signal, options) {
     const refuse = () => new RendererCrash('the live renderer crashed earlier on this page');
     if (crashed) throw refuse();
     const { LiveView } = await loadWasm();
@@ -226,7 +250,9 @@ export const wasmEngine: Engine = {
       if (settled) return;
       let started: Promise<LiveHandle>;
       try {
-        started = LiveView.start(canvas, sceneJson);
+        started = options?.interactive
+          ? LiveView.startInteractive(canvas, sceneJson, options.previewFirst ?? false)
+          : LiveView.start(canvas, sceneJson);
       } catch (err) {
         off();
         reject(err);

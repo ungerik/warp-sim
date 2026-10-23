@@ -15,18 +15,20 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+diff.workspace = true
+metric.workspace = true
+render.workspace = true
 scene.workspace = true
 wasm-bindgen.workspace = true
 
 # The live canvas exists only in a browser.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-diff.workspace = true
 js-sys.workspace = true
-render.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
 wgpu.workspace = true
 
 [dev-dependencies]
+png.workspace = true
 serde_json.workspace = true
 wasm-bindgen-test.workspace = true

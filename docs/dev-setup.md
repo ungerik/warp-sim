@@ -106,7 +106,16 @@ npx playwright test   # the built site without a GPU: poster first, fallbacks, l
 
 `npm run wasm -- --dev` builds faster and unoptimised. The scene files and
 posters the pages show are the evidence page's (`docs/validation/` is the
-site's public directory), so they stay checked against the code (D18).
+site's public directory), so they stay checked against the code (D18). The
+showcase's scenes and their posters are the site's own, in `site/public/demo/`
+(served at `demo/`); a poster there is the GPU column's still of its scene
+file, which `cargo test -p web --test demo_files` checks. After editing a demo
+scene or the star sky's shader, render its poster again:
+
+```sh
+cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
+cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
+```
 
 The WebGPU cases run locally only (decision D7 B), in Google Chrome, which
 Playwright drives with `channel: 'chrome'`:
@@ -117,8 +126,10 @@ WARP_GPU_TESTS=1 npx playwright test
 
 They check that the live canvas renders the black-hole scene to the oracle's
 still pixel for pixel, that one canvas is live at a time, the device-lost
-fallback and its Retry, and that the page keeps painting while a full-HD and
-a 4K frame render (the batch size and dispatch budget on the browser).
+fallback and its Retry, that the page keeps painting while a full-HD and
+a 4K frame render (the batch size and dispatch budget on the browser), and,
+for Demo 1, that every change of the view is a new revision, the same camera
+gives the same frame, and the page keeps painting while the reader drags.
 
 ## Releases
 

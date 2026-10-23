@@ -462,3 +462,98 @@ describe('FigureController', () => {
     }
   });
 });
+
+describe('FigureController updates (an interactive view)', () => {
+  it('takes a new revision while done and goes live again until it is traced', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, states } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect(controller.current).toMatchObject({ state: 'done', revision: 'rev-0' });
+    expect(scheduler.pendingIntervals).toBe(1);
+
+    controller.update('{"camera": "moved"}');
+    expect(engine.handles[0].updates).toEqual(['{"camera": "moved"}']);
+    expect(controller.current).toMatchObject({ state: 'live', revision: 'rev-1', progress: 0 });
+    // Back from the device checks to the frame loop.
+    expect(scheduler.pendingIntervals).toBe(0);
+    expect(scheduler.pendingFrames).toBe(1);
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect(controller.current.state).toBe('done');
+    // While live, an update keeps the one frame loop going.
+    controller.update('{"camera": "again"}');
+    controller.update('{"camera": "and again"}');
+    expect(scheduler.pendingFrames).toBe(1);
+    expect(controller.current.revision).toBe('rev-3');
+    expect(states).toEqual(['starting', 'live', 'done', 'live', 'done', 'live']);
+  });
+
+  it('keeps the revision shown when the renderer refuses an update, and fails on a GPU error', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler, slot } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    handle.updateError = new SceneError('camera.position: outside the live range');
+    controller.update('{"camera": "too far"}');
+    expect(controller.current).toMatchObject({
+      state: 'live',
+      revision: 'rev-0',
+      notice: 'camera.position: outside the live range',
+    });
+    // The next accepted update clears the notice.
+    controller.update('{"camera": "fine"}');
+    expect(controller.current).toMatchObject({ revision: 'rev-1', notice: undefined });
+
+    handle.updateError = new Error('GPU device: device lost');
+    controller.update('{"camera": "lost"}');
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
+    expect(handle.freed).toBe(true);
+    expect(slot.holderId).toBeUndefined();
+    expect(scheduler.pendingFrames).toBe(0);
+  });
+
+  it('applies an update that arrives while starting once the view exists, and ignores one before', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { controller } = figure('a', engine);
+    controller.update('{"camera": "before"}');
+    controller.setVisible(true);
+    // The start now waits for the GPU.
+    await settle();
+    expect(controller.current.state).toBe('starting');
+    controller.update('{"camera": "first"}');
+    controller.update('{"camera": "newest"}');
+    engine.resolve();
+    await settle();
+    expect(engine.handles[0].updates).toEqual(['{"camera": "newest"}']);
+    expect(controller.current).toMatchObject({ state: 'live', revision: 'rev-1' });
+  });
+
+  it('passes the start options of each start', async () => {
+    const engine = new FakeEngine();
+    let previewFirst = false;
+    const frame = document.createElement('div');
+    const controller = new FigureController({
+      id: 'a',
+      engine,
+      slot: new LiveSlot(),
+      scheduler: new ManualScheduler(),
+      loadScene: async () => '{}',
+      frame: () => frame,
+      startOptions: () => ({ interactive: true, previewFirst }),
+      onChange: () => {},
+    });
+    controller.setVisible(true);
+    await settle();
+    controller.setVisible(false);
+    previewFirst = true;
+    controller.setVisible(true);
+    await settle();
+    expect(engine.options).toEqual([
+      { interactive: true, previewFirst: false },
+      { interactive: true, previewFirst: true },
+    ]);
+  });
+});

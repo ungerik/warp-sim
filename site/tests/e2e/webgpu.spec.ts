@@ -2,13 +2,19 @@
 // black-hole figure renders live to done and its pixels are the oracle
 // poster's, on a canvas with premultiplied alpha; one live canvas at a time,
 // the device of the figure that gave up the slot destroyed; the device-lost
-// drill falls back to the labelled poster and Retry renders it again.
+// drill falls back to the labelled poster and Retry renders it again; and
+// Demo 1 (task T14): a camera change is a new revision, the same camera
+// gives the same frame, and the page keeps painting while the reader drags.
 
 import { writeFileSync } from 'node:fs';
 
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
+/** Demo 1, the page's first figure. */
+const demo = (page: Page) => page.locator('figure.warp-orbit');
+/** The figures of oracle stills, below Demo 1. */
+const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
 /**
  * The share of pixels where the canvas, as shown on screen, differs from the
@@ -61,7 +67,8 @@ async function differingShare(page: Page, figure: Locator): Promise<number> {
 
 test('the black hole renders live, pixel for pixel the oracle still', async ({ page }) => {
   await page.goto('/');
-  const first = figures(page).first();
+  const first = stills(page).first();
+  await first.scrollIntoViewIfNeeded();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first.locator('canvas')).toBeVisible();
   await expect(first.locator('.warp-source')).toHaveText('f32 GPU, live');
@@ -163,3 +170,102 @@ for (const size of ['1920x1080', '3840x2160']) {
     expect(longest).toBeLessThan(50);
   });
 }
+
+/** Demo 1's revision once its newest revision is traced and shown. */
+async function settled(page: Page): Promise<string> {
+  const figure = demo(page);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  return (await figure.getAttribute('data-revision')) ?? '';
+}
+
+/** What Demo 1's canvas shows, as the reader sees it. */
+async function shot(page: Page): Promise<Buffer> {
+  return demo(page).locator('canvas').screenshot();
+}
+
+test('Demo 1: a camera change is a new revision, and the same camera gives the same frame', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const figure = demo(page);
+  const start = await settled(page);
+  expect(start).toMatch(/^[0-9a-f]{64}$/);
+  await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
+  const first = await shot(page);
+
+  // Dragging orbits the camera: a new revision, previewed, then traced.
+  const frame = figure.locator('.warp-orbit-frame');
+  const box = (await frame.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const dragged = await settled(page);
+  expect(dragged).toMatch(/^[0-9a-f]{64}$/);
+  expect(dragged).not.toBe(start);
+  expect(await shot(page)).not.toEqual(first);
+  await expect(figure.locator('.warp-readout')).toContainText(`revision ${dragged.slice(0, 8)}`);
+
+  // Each preset and toggle is a revision of its own.
+  const seen = new Set([start, dragged]);
+  for (const control of ['Photon sphere', 'Near the horizon', 'Far', 'Close']) {
+    await figure.getByRole('button', { name: control }).click();
+    const revision = await settled(page);
+    expect(seen.has(revision), control).toBe(false);
+    seen.add(revision);
+  }
+  await figure.getByLabel('Flat space (no black hole)').check();
+  expect(seen.has(await settled(page))).toBe(false);
+  await figure.getByLabel('Flat space (no black hole)').uncheck();
+
+  // Back to the start: the first revision, and its frame byte for byte.
+  await figure.getByRole('button', { name: 'Start' }).click();
+  expect(await settled(page)).toBe(start);
+  expect(await shot(page)).toEqual(first);
+});
+
+// The showcase's interactive-rate criterion on this browser: while the
+// reader drags for about two seconds, each pointer move a new revision, the
+// page keeps painting (no frame longer than 50 ms, as for the stills above)
+// and the canvas shows the preview; once the drag ends, the full image.
+test('Demo 1: the page stays responsive while the reader drags', async ({ page }) => {
+  await page.addInitScript(() => {
+    const frames: number[] = [];
+    (window as unknown as { frames: number[] }).frames = frames;
+    const tick = (now: number) => {
+      frames.push(now);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto('/');
+  const figure = demo(page);
+  const start = await settled(page);
+  const frame = figure.locator('.warp-orbit-frame');
+  const box = (await frame.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const begin = await page.evaluate(() => performance.now());
+  let previewed = false;
+  for (let i = 1; i <= 120; i++) {
+    await page.mouse.move(x + 200 * Math.sin(i / 15), y + 60 * Math.sin(i / 23));
+    if (i % 10 === 0) {
+      previewed ||= (await figure.locator('.warp-source').textContent())?.includes('preview') ?? false;
+    }
+  }
+  const end = await page.evaluate(() => performance.now());
+  await page.mouse.up();
+  expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
+  expect(await settled(page)).not.toBe(start);
+  const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  const during = frames.filter((t) => t >= begin && t <= end);
+  const gaps = during.slice(1).map((t, i) => t - during[i]);
+  const longest = Math.max(...gaps);
+  console.log(
+    `dragging for ${(end - begin).toFixed(0)} ms: ${during.length} frames, longest ${longest.toFixed(1)} ms`,
+  );
+  expect(during.length, 'frames painted while dragging').toBeGreaterThan(30);
+  expect(longest).toBeLessThan(50);
+});
+

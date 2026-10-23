@@ -133,6 +133,10 @@ impl Default for Sky {
 pub enum SkyPattern {
     /// The numbered latitude-longitude grid of the validation figures.
     NumberedGrid,
+    /// A procedural star field with a Milky Way band, for the showcase's
+    /// demo scenes. Only the GPU column paints it; the oracle paints the
+    /// numbered grid, its validation sky, whatever the pattern.
+    Stars,
 }
 
 /// CPU oracle settings. Every field may be omitted; the defaults equal

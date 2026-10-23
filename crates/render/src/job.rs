@@ -53,9 +53,43 @@ impl Default for GpuSettings {
     }
 }
 
+/// The camera distances from a black hole, in units of its mass, between
+/// which the GPU column ends no ray in a failure class, with a margin on
+/// both sides (`tests/gpu.rs`, `the_camera_range_ends_no_ray_in_a_failure_class`).
+/// Closer to the horizon, f32 cannot hold the light cone: a camera at
+/// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
+/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. Farther out, the step floor
+/// grows with the time since the camera event and ends shadow rays
+/// STEP_UNDERFLOW from about 7 × 10⁴ M (TODO "A GPU step floor for distant
+/// cameras").
+pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
+
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
 /// control cannot be satisfied and every ray ends STEP_UNDERFLOW.
 pub const MIN_TOLERANCE: f64 = f32::EPSILON as f64;
+
+/// What a ray that ends SKY shows: the shader paints its exit direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sky {
+    /// The numbered grid of `oracle::sky`, the validation sky, in the
+    /// oracle's colours.
+    #[default]
+    NumberedGrid,
+    /// The showcase's procedural star field and Milky Way
+    /// (`shaders/integrator.wgsl`, `star_sky`), shaded on the GPU only.
+    Stars,
+}
+
+impl Sky {
+    /// `RenderParams.sky`: WGSL `SKY_GRID` or `SKY_STARS`.
+    pub fn code(self) -> u32 {
+        match self {
+            Self::NumberedGrid => 0,
+            Self::Stars => 1,
+        }
+    }
+}
 
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +98,8 @@ pub struct GpuJob {
     pub camera: CameraRays,
     /// Sky sphere radius; rays crossing it outward terminate SKY.
     pub r_sky: f64,
+    /// What the sky sphere shows.
+    pub sky: Sky,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -204,7 +240,7 @@ impl GpuJob {
             width: c.width,
             height: c.height,
             max_steps: self.settings.max_steps,
-            _pad0: 0,
+            sky: self.sky.code(),
             tan_half_fov: c.tan_half_fov as f32,
             aspect: c.aspect as f32,
             rtol: self.settings.rtol as f32,
@@ -257,6 +293,7 @@ pub(crate) mod tests {
                 height: 18,
             },
             r_sky: 1e4,
+            sky: Sky::NumberedGrid,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -298,6 +335,12 @@ pub(crate) mod tests {
             ..job.clone()
         };
         assert_eq!(scaled.render_params().length_unit, 2.5);
+        assert_eq!(p.sky, 0, "the numbered grid");
+        let stars = GpuJob {
+            sky: Sky::Stars,
+            ..job.clone()
+        };
+        assert_eq!(stars.render_params().sky, 1);
     }
 
     /// Every rejection names its field.

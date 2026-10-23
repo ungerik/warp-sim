@@ -1,5 +1,5 @@
-// The embeddable renderer component: a figure that shows the f64 oracle's
-// still (the poster) at once, and the scene rendered live by the f32 GPU
+// The embeddable renderer component: a figure that shows a still of the
+// scene (the poster) at once, and the scene rendered live by the f32 GPU
 // column once it scrolls into view, if the browser offers WebGPU. The live
 // image is drawn over the poster as its rays finish, so the reader never
 // sees an empty frame, and a source line below the image says which of the
@@ -10,19 +10,36 @@
 //
 //   <Renderer scene="scenes/black-hole.json" poster="images/black-hole-oracle.png"
 //             width={320} height={180} alt="…" />
+//
+// The figure's lifecycle (`useLiveFigure`) and its frame and labels
+// (`FigureFrame`, `FigureStatus`) are shared with the interactive figure of
+// the showcase (OrbitView.tsx).
 
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { FigureController, type Scheduler, type Snapshot } from '../live/controller';
-import { type Engine, SceneError, wasmEngine } from '../live/engine';
+import { type Engine, SceneError, type StartOptions, wasmEngine } from '../live/engine';
 import { type LiveSlot, liveSlot } from '../live/slot';
 import './renderer.css';
+
+/** Which renderer drew the poster: the f64 oracle, or the f32 GPU column (`warp-sim render`'s `.gpu.png`, for scenes whose shading only the GPU does). */
+export type PosterSource = 'oracle' | 'gpu';
 
 export interface RendererProps {
   /** URL of the scene file. */
   scene: string;
-  /** URL of the oracle's still of the same scene; empty when there is none. */
+  /** URL of a still of the same scene; empty when there is none. */
   poster: string;
+  /** Who rendered the poster; the oracle by default. */
+  posterSource?: PosterSource;
   /** The scene's image size, so the figure keeps its shape before the poster loads. */
   width?: number;
   height?: number;
@@ -34,14 +51,22 @@ export interface RendererProps {
   scheduler?: Scheduler;
 }
 
+/** The still's name in the source line. */
+function stillName(poster: boolean, source: PosterSource): string {
+  if (!poster) return source === 'oracle' ? 'no oracle still for this scene' : 'no still for this scene';
+  return source === 'oracle' ? 'f64 oracle still' : 'f32 GPU still';
+}
+
 /** The source label: which renderer the reader is looking at (no still is claimed without a poster). */
-export function sourceLabel(s: Snapshot, poster = true): string {
-  const still = poster ? 'f64 oracle still' : 'no oracle still for this scene';
+export function sourceLabel(s: Snapshot, poster = true, source: PosterSource = 'oracle'): string {
+  const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
       return `${still} · starting the GPU`;
     case 'live':
-      return `f32 GPU, live · ${Math.floor(100 * s.progress)} % traced`;
+      return s.previewing
+        ? 'f32 GPU, live · preview while the view changes'
+        : `f32 GPU, live · ${Math.floor(100 * s.progress)} % traced`;
     case 'done':
       return 'f32 GPU, live';
     default:
@@ -50,21 +75,29 @@ export function sourceLabel(s: Snapshot, poster = true): string {
 }
 
 /** What the reader sees instead of the live render: the still, or nothing. */
-function shown(poster: boolean): string {
-  return poster ? "so this is the f64 oracle's still" : 'and there is no oracle still for this scene';
+function shown(poster: boolean, source: PosterSource): string {
+  if (!poster) {
+    return source === 'oracle'
+      ? 'and there is no oracle still for this scene'
+      : 'and there is no still for this scene';
+  }
+  return source === 'oracle'
+    ? "so this is the f64 oracle's still"
+    : 'so this is a still the f32 GPU column rendered';
 }
 
 /** The failure label's sentence for `s`, without its Retry. */
-function failureLabel(s: Snapshot, scene: string, poster: boolean): string {
+function failureLabel(s: Snapshot, scene: string, poster: boolean, source: PosterSource): string {
+  const instead = shown(poster, source);
   switch (s.failure) {
     case 'scene':
-      return `The scene ${scene} cannot be rendered live (${s.error}), ${shown(poster)}.`;
+      return `The scene ${scene} cannot be rendered live (${s.error}), ${instead}.`;
     case 'crash':
-      return `The live renderer crashed (${s.error}), ${shown(poster)}; reload the page to try again.`;
+      return `The live renderer crashed (${s.error}), ${instead}; reload the page to try again.`;
     case 'load':
-      return `The live renderer could not be loaded (${s.error}), ${shown(poster)}.`;
+      return `The live renderer could not be loaded (${s.error}), ${instead}.`;
     default:
-      return `GPU unavailable (${s.error}), ${shown(poster)}.`;
+      return `GPU unavailable (${s.error}), ${instead}.`;
   }
 }
 
@@ -78,7 +111,7 @@ export const VISIBLE_RATIO = 0.25;
  * server that answers a missing file with its web page (a single-page
  * app's fallback) sends HTML, which is no scene either.
  */
-async function fetchScene(url: string): Promise<string> {
+export async function fetchScene(url: string): Promise<string> {
   // Revalidated, so a Retry never reads a cached answer from before a fix.
   const r = await fetch(url, { cache: 'no-cache' }).catch((err: unknown) => {
     throw new SceneError(err instanceof Error ? err.message : String(err));
@@ -92,25 +125,53 @@ async function fetchScene(url: string): Promise<string> {
   });
 }
 
-interface LiveFigureElement extends HTMLElement {
+export interface LiveFigureElement extends HTMLElement {
   /** The device-lost drill of the browser tests. */
   warpSimLoseDevice?: () => void;
 }
 
-export function Renderer({
+export interface LiveFigureOptions {
+  /** URL of the scene file (a new URL is a new figure). */
+  scene: string;
+  /** The scene the next start renders; the file as it is by default. */
+  loadScene?: () => Promise<string>;
+  /** How the next start starts the renderer. */
+  startOptions?: () => StartOptions;
+  engine?: Engine;
+  slot?: LiveSlot;
+  scheduler?: Scheduler;
+}
+
+export interface LiveFigure {
+  controller: FigureController;
+  snapshot: Snapshot;
+  /** The figure element, watched for visibility. */
+  figure: RefObject<LiveFigureElement | null>;
+  /** The element the live canvas is put in, over the poster. */
+  frame: RefObject<HTMLDivElement | null>;
+}
+
+/**
+ * A figure's lifecycle in a component: its controller, the controller's
+ * snapshot, and the refs of the figure (live from a quarter in view, poster
+ * again only once out of view) and of the frame its canvas goes in.
+ */
+export function useLiveFigure({
   scene,
-  poster,
-  width,
-  height,
-  alt,
-  caption,
+  loadScene,
+  startOptions,
   engine = wasmEngine,
   slot = liveSlot,
   scheduler,
-}: RendererProps) {
+}: LiveFigureOptions): LiveFigure {
   const id = useId();
   const figure = useRef<LiveFigureElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  // The newest callbacks, without making a new controller for each render.
+  const load = useRef(loadScene);
+  load.current = loadScene;
+  const options = useRef(startOptions);
+  options.current = startOptions;
   const controller = useMemo(
     () =>
       new FigureController({
@@ -118,7 +179,8 @@ export function Renderer({
         engine,
         slot,
         scheduler,
-        loadScene: () => fetchScene(scene),
+        loadScene: () => (load.current ? load.current() : fetchScene(scene)),
+        startOptions: () => options.current?.() ?? {},
         frame: () => frame.current,
         onChange: (s) => setSnapshot(s),
       }),
@@ -150,39 +212,71 @@ export function Renderer({
     };
   }, [controller]);
 
-  const { state } = snapshot;
+  return { controller, snapshot, figure, frame };
+}
+
+/** The image area: the poster, and over it the live canvas the controller puts in. */
+export function FigureFrame({
+  live,
+  poster,
+  width,
+  height,
+  alt,
+  className,
+  children,
+  ...rest
+}: {
+  live: LiveFigure;
+  poster: string;
+  width?: number;
+  height?: number;
+  alt: string;
+  className?: string;
+  children?: ReactNode;
+} & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <figure
-      ref={figure}
-      className="warp-figure"
-      data-state={state}
-      data-progress={snapshot.progress.toFixed(3)}
-      // Retry moves focus here: its label unmounts while the figure starts.
-      tabIndex={-1}
+    <div
+      ref={live.frame}
+      className={className ? `warp-frame ${className}` : 'warp-frame'}
+      style={width && height ? { aspectRatio: `${width} / ${height}` } : undefined}
+      {...rest}
     >
-      {/* The controller puts each start's canvas in here, over the poster. */}
-      <div
-        ref={frame}
-        className="warp-frame"
-        style={width && height ? { aspectRatio: `${width} / ${height}` } : undefined}
-      >
-        {poster && (
-          <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />
-        )}
-      </div>
+      {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
+      {children}
+    </div>
+  );
+}
+
+/** Below the image: the source line, and the fallback or failure label with its Retry. */
+export function FigureStatus({
+  live,
+  scene,
+  poster,
+  posterSource = 'oracle',
+}: {
+  live: LiveFigure;
+  scene: string;
+  poster: string;
+  posterSource?: PosterSource;
+}) {
+  const { snapshot, controller, figure } = live;
+  const { state } = snapshot;
+  const hasPoster = Boolean(poster);
+  return (
+    <>
       {/* Below the image, not over it: every pixel is evidence. */}
       <p className="warp-source" title={snapshot.adapter}>
-        {sourceLabel(snapshot, Boolean(poster))}
+        {sourceLabel(snapshot, hasPoster, posterSource)}
       </p>
       {state === 'unsupported' && (
         <p className="warp-label" role="status">
-          WebGPU is not available in this browser, {shown(Boolean(poster))}, not the live GPU
-          render.
+          WebGPU is not available in this browser, {shown(hasPoster, posterSource)}, not the live
+          GPU render.
         </p>
       )}
       {state === 'failed' && (
         <p className="warp-label" role="alert">
-          {failureLabel(snapshot, scene, Boolean(poster))}
+          {failureLabel(snapshot, scene, hasPoster, posterSource)}
           {snapshot.failure !== 'crash' && (
             <>
               {' '}
@@ -199,6 +293,36 @@ export function Renderer({
           )}
         </p>
       )}
+    </>
+  );
+}
+
+export function Renderer({
+  scene,
+  poster,
+  posterSource,
+  width,
+  height,
+  alt,
+  caption,
+  engine,
+  slot,
+  scheduler,
+}: RendererProps) {
+  const live = useLiveFigure({ scene, engine, slot, scheduler });
+  const { snapshot } = live;
+  return (
+    <figure
+      ref={live.figure}
+      className="warp-figure"
+      data-state={snapshot.state}
+      data-progress={snapshot.progress.toFixed(3)}
+      // Retry moves focus here: its label unmounts while the figure starts.
+      tabIndex={-1}
+    >
+      {/* The controller puts each start's canvas in here, over the poster. */}
+      <FigureFrame live={live} poster={poster} width={width} height={height} alt={alt} />
+      <FigureStatus live={live} scene={scene} poster={poster} posterSource={posterSource} />
       {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );

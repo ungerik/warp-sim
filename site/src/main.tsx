@@ -1,11 +1,12 @@
-// The one-page shell of the component (task T8): the black-hole scene and,
-// further down, the camera on the photon sphere, each the oracle's still
-// until it scrolls into view and the GPU renders it live. Explainer page 1
-// (task T10) grows from here.
+// The site's one page so far: the showcase's Demo 1, a black hole the
+// reader flies around (task T14), then the figures of task T8, each the
+// oracle's still until it scrolls into view and the GPU renders it live.
+// Explainer page 1 (task T10) and the demo gallery (task T19) grow from here.
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
 import './page.css';
 
@@ -13,11 +14,41 @@ function Page() {
   return (
     <main>
       <p className="product">warp-sim</p>
-      <h1>A black hole, rendered live</h1>
+      <h1>Fly around a black hole</h1>
       <p>
         Every pixel below is a light ray traced backwards from the camera through the curved
-        spacetime of a black hole of mass M, until it reaches the sky (a numbered grid of 10°
-        cells) or falls in. The picture first shown is the <strong>f64 oracle's</strong> still,
+        spacetime of a black hole of mass M, until it reaches the sky or falls in. Your own
+        graphics card traces them as you move: a coarse preview while the view changes, the full
+        picture once it rests. Drag to orbit the hole, Shift-drag to look around, scroll or pinch
+        to move closer; the keyboard works too once the picture has focus.
+      </p>
+      <OrbitView
+        scene="demo/black-hole.json"
+        poster="demo/black-hole.png"
+        width={1280}
+        height={720}
+        alt="A black disc, the shadow of the black hole, inside a ring of stars and a band of the Milky Way bent around it."
+        caption={
+          <>
+            A Schwarzschild black hole in front of a star field. The stars and the Milky Way are
+            made up (a procedural sky, the same in every direction you look, not the real one);
+            the bending of their light is computed. Take the black hole away with{' '}
+            <em>Flat space</em> to see the same sky undistorted, or switch to the numbered grid
+            the validation figures use. The still shown until your GPU takes over is the same
+            view rendered by <code>warp-sim render</code>.
+          </>
+        }
+      />
+      <p className="spacer">
+        The camera hovers at a fixed distance from the hole, which near the horizon takes a
+        rocket: light from the whole sky crowds into a shrinking disc overhead. The closest view
+        allowed, 2.001 M, and the farthest, 5000 M here, are where the GPU's single precision
+        still traces every ray to the sky or into the hole.
+      </p>
+      <h2>How we know the picture is right</h2>
+      <p>
+        The same black hole with the sky replaced by a numbered grid of 10° cells, so every
+        distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
         computed on a CPU in double precision; if your browser offers WebGPU, your own graphics
         card then traces the same scene in single precision and paints it over the still as its
         rays finish. How the two are compared, and how close they come, is on the{' '}

@@ -1,0 +1,188 @@
+//! What the live canvas renders of a scene file: the checks it adds to the
+//! scene validator's and the GPU jobs it traces, at full resolution and, for
+//! a view the reader steers, as a preview. Compiled natively too, so it is
+//! tested without a browser.
+//!
+//! ```text
+//!  scene JSON ──► scene::parse_with_revision ──► the live canvas's checks:
+//!                 (validator, revision id)        image at most 4K either way,
+//!                                                 camera within CAMERA_DISTANCE_RANGE
+//!       ──► diff::columns (the CLI's mapping) ──► full job at the tolerance its
+//!                                                 pixel size calls for
+//!                                             └─► preview job: the same scene at
+//!                                                 preview_size, its own tolerance
+//! ```
+
+use render::{CAMERA_DISTANCE_RANGE, GpuJob};
+use scene::{RevisionId, Scene};
+
+/// The largest image the live canvas renders, 4K in either orientation:
+/// the scene format allows sides up to 16384, whose image texture alone
+/// would take gigabytes of a reader's GPU memory, or exceed the adapter's
+/// largest texture.
+pub const MAX_LIVE_WIDTH: u32 = 3840;
+pub const MAX_LIVE_HEIGHT: u32 = 2160;
+pub const MAX_LIVE_PIXELS: u64 = MAX_LIVE_WIDTH as u64 * MAX_LIVE_HEIGHT as u64;
+
+/// The most pixels a preview holds: on an M5 Pro the GPU column traces
+/// 100 000 pixels of the black-hole scene in about 2 ms, so the preview of
+/// an edit is on the canvas within a few frames whatever the canvas's size.
+pub const PREVIEW_PIXELS: u64 = 100_000;
+
+/// A scene revision as the live canvas traces it.
+#[derive(Clone, Debug)]
+pub struct LiveJobs {
+    pub revision: RevisionId,
+    pub full: GpuJob,
+    /// The same revision at the preview's size, when asked for.
+    pub preview: Option<GpuJob>,
+}
+
+/// Maps `json` onto the live canvas's jobs, with a preview job when
+/// `preview` is set. A scene the canvas cannot render gives every issue as
+/// `path: message`, one per line.
+pub fn live_jobs(json: &str, preview: bool) -> Result<LiveJobs, String> {
+    let (scene, revision) = scene::parse_with_revision(json).map_err(|err| err.to_string())?;
+    live_checks(&scene)?;
+    let inputs = diff::columns::inputs(&scene);
+    let full = job(&inputs, revision)?;
+    let preview = if preview {
+        let (width, height) =
+            render::live::preview_size(inputs.camera.width, inputs.camera.height, PREVIEW_PIXELS);
+        let mut small = inputs.clone();
+        small.camera.width = width;
+        small.camera.height = height;
+        Some(job(&small, revision)?)
+    } else {
+        None
+    };
+    Ok(LiveJobs {
+        revision,
+        full,
+        preview,
+    })
+}
+
+/// The GPU column's job at the step tolerance its pixel size calls for.
+fn job(inputs: &diff::columns::JobInputs, revision: RevisionId) -> Result<GpuJob, String> {
+    let settings = diff::tolerance::choose(&diff::columns::geometry(inputs)).settings();
+    diff::columns::gpu_job(inputs, revision, settings).map_err(|issues| {
+        let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
+        lines.join("\n")
+    })
+}
+
+/// What the live canvas refuses although the scene validator accepts it.
+fn live_checks(scene: &Scene) -> Result<(), String> {
+    let (width, height) = (scene.camera.width, scene.camera.height);
+    // Either orientation; each side is checked, not just the area.
+    if width.max(height) > MAX_LIVE_WIDTH || width.min(height) > MAX_LIVE_HEIGHT {
+        return Err(format!(
+            "{width}×{height} is larger than the live canvas renders (at most {MAX_LIVE_WIDTH}×{MAX_LIVE_HEIGHT}, either way round)"
+        ));
+    }
+    if let Some(bh) = scene.black_hole() {
+        let [x, y, z] = scene.camera.position;
+        let distance = metric::spatial_norm(&[0.0, x, y, z]) / bh.mass;
+        let (near, far) = CAMERA_DISTANCE_RANGE;
+        if !(near..=far).contains(&distance) {
+            return Err(format!(
+                "camera.position: {distance} M from the black hole is outside the live canvas's range, {near} M to {far} M, where the f32 GPU column ends no ray in a failure class"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use render::Sky;
+
+    use super::*;
+
+    fn scene(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/scenes/schwarzschild-default.json"
+        );
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        edit(&mut value);
+        value.to_string()
+    }
+
+    /// The preview is the same revision, camera and sky at the preview's
+    /// size, with the tolerance its larger pixels allow.
+    #[test]
+    fn the_preview_is_the_same_scene_smaller() {
+        let json = scene(|v| {
+            v["camera"]["width"] = 1920.into();
+            v["camera"]["height"] = 1080.into();
+            v["camera"]["vertical_fov_deg"] = 10.into();
+            v["sky"]["pattern"] = "stars".into();
+        });
+        let jobs = live_jobs(&json, true).unwrap();
+        assert_eq!(jobs.revision, scene::revision_id(&json).unwrap());
+        let preview = jobs.preview.expect("a preview job");
+        assert_eq!(
+            (jobs.full.camera.width, jobs.full.camera.height),
+            (1920, 1080)
+        );
+        assert_eq!((preview.camera.width, preview.camera.height), (384, 216));
+        assert_eq!(preview.revision, jobs.full.revision);
+        assert_eq!(preview.camera.position, jobs.full.camera.position);
+        assert_eq!(preview.camera.forward, jobs.full.camera.forward);
+        assert_eq!((preview.sky, jobs.full.sky), (Sky::Stars, Sky::Stars));
+        assert!(preview.settings.rtol > jobs.full.settings.rtol);
+        assert!(live_jobs(&json, false).unwrap().preview.is_none());
+    }
+
+    /// Cameras outside the range the GPU column renders cleanly are the
+    /// scene's fault, at both ends; flat space has no such range.
+    #[test]
+    fn cameras_outside_the_range_are_refused() {
+        let (near, far) = CAMERA_DISTANCE_RANGE;
+        let at = |distance: f64, mass: f64| {
+            scene(|v| {
+                v["entities"][0]["mass"] = mass.into();
+                v["camera"]["position"] = serde_json::json!([0.0, -distance * mass, 0.0]);
+                v["sky"]["r_sky"] = (2.0 * far * mass).into();
+            })
+        };
+        for mass in [1.0, 2.5] {
+            assert!(live_jobs(&at(near * 1.000_001, mass), false).is_ok());
+            assert!(live_jobs(&at(far * 0.999_999, mass), false).is_ok());
+            for distance in [near * 0.9999, far * 1.0001] {
+                let err = live_jobs(&at(distance, mass), false).unwrap_err();
+                assert!(err.starts_with("camera.position: "), "{err}");
+                assert!(err.contains("outside the live canvas's range"), "{err}");
+            }
+        }
+        let flat = scene(|v| {
+            v["entities"] = serde_json::json!([]);
+            v["camera"]["position"] = serde_json::json!([0.0, -1.0, 0.0]);
+        });
+        assert!(live_jobs(&flat, false).is_ok());
+    }
+
+    /// Each side is capped, not only the area; an invalid scene keeps the
+    /// validator's own message.
+    #[test]
+    fn oversized_and_invalid_scenes_are_refused() {
+        for (width, height) in [(3841, 2160), (8000, 500)] {
+            let json = scene(|v| {
+                v["camera"]["width"] = width.into();
+                v["camera"]["height"] = height.into();
+            });
+            let err = live_jobs(&json, false).unwrap_err();
+            assert!(err.contains("larger than the live canvas renders"), "{err}");
+        }
+        assert!(live_jobs(&scene(|v| v["camera"]["width"] = 2160.into()), false).is_ok());
+        let err =
+            live_jobs(&scene(|v| v["entities"][0]["mass"] = (-1.0).into()), false).unwrap_err();
+        assert!(
+            err.contains("entities[0] (bh).mass: must be finite and > 0"),
+            "{err}"
+        );
+    }
+}

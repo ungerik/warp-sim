@@ -1793,6 +1793,8 @@ version = "0.1.0"
 dependencies = [
  "diff",
  "js-sys",
+ "metric",
+ "png",
  "render",
  "scene",
  "serde_json",

@@ -4,13 +4,19 @@
 //   unsupported ◄── WebGPU absent: the poster stays, labelled, for good
 //
 //   poster ──visible──► starting ──LiveView.start──► live ──done──► done
-//     ▲                   │                            │              │
+//     ▲                   │                            │ ◄──update──┤
 //     ├◄── stop: not visible, or another figure took the slot ◄───────┤
 //     │                   │                            │              │
 //     │                   │ start failed               │ frame failed │ check failed
 //     │                   │ or timed out               │              │
 //     │ retry             ▼                            ▼              ▼
 //     └────────────────── failed (poster, label, Retry) ◄─────────────┘
+//
+// An interactive figure takes new revisions of its scene while live or
+// done (`update`: the reader moved the camera), and goes back to live until
+// the new revision is traced; one that arrives while starting is applied
+// as soon as the view exists. A revision the renderer refuses keeps the one
+// shown, with a notice.
 //
 // A figure holds the page's live slot (one live canvas at a time) from
 // `starting` until it leaves the viewport, the slot is taken by another
@@ -32,6 +38,7 @@ import {
   type LiveHandle,
   RendererCrash,
   RendererLoadError,
+  type StartOptions,
 } from './engine';
 import type { LiveSlot } from './slot';
 
@@ -52,6 +59,12 @@ export interface Snapshot {
   failure?: Failure;
   /** The adapter of the live render. */
   adapter?: string;
+  /** The revision id of the newest revision rendered live. */
+  revision?: string;
+  /** Whether the canvas shows a reduced-resolution preview. */
+  previewing?: boolean;
+  /** Why the last update was refused (the revision shown stays). */
+  notice?: string;
 }
 
 /** Frame and timer scheduling, injectable for tests. */
@@ -99,6 +112,8 @@ export interface ControllerOptions {
   loadScene: () => Promise<string>;
   /** The element each start puts a fresh live canvas in (mounted before the figure becomes visible). */
   frame: () => HTMLElement | null;
+  /** How each start starts the renderer (an interactive view). */
+  startOptions?: () => StartOptions;
   scheduler?: Scheduler;
   onChange: (snapshot: Snapshot) => void;
 }
@@ -118,6 +133,8 @@ export class FigureController {
   private abandon: (() => void) | undefined;
   /** The current run's canvas. */
   private canvas: HTMLCanvasElement | undefined;
+  /** The newest update that arrived while starting. */
+  private pending: string | undefined;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -160,6 +177,46 @@ export class FigureController {
   /** Destroys the live render's device (the device-lost drill). */
   loseDevice(): void {
     this.handle?.loseDevice();
+  }
+
+  /**
+   * A new revision of the scene: rendered at once while live or done,
+   * applied once the view exists while starting, and otherwise left to the
+   * next start (whose `loadScene` gives the current scene anyway).
+   */
+  update(sceneJson: string): void {
+    const { state } = this.snapshot;
+    if (state === 'starting') {
+      this.pending = sceneJson;
+    } else if (state === 'live' || state === 'done') {
+      this.apply(sceneJson);
+    }
+  }
+
+  private apply(sceneJson: string): void {
+    const handle = this.handle;
+    if (!handle?.update) return;
+    let revision: string;
+    try {
+      revision = handle.update(sceneJson);
+    } catch (err) {
+      if (isSceneError(err)) this.set({ notice: message(err) });
+      else this.fail(err);
+      return;
+    }
+    const wasDone = this.snapshot.state === 'done';
+    this.set({
+      state: 'live',
+      progress: 0,
+      revision,
+      previewing: handle.previewing,
+      notice: undefined,
+    });
+    if (wasDone) {
+      // From the device checks back to the frame loop.
+      this.cancel?.();
+      this.loop(this.run);
+    }
   }
 
   /**
@@ -207,7 +264,7 @@ export class FigureController {
       arm(() => new Error(`the GPU did not start within ${s} s`));
       const abort = new AbortController();
       this.abandon = () => abort.abort(new Error('the figure gave its start up'));
-      handle = await engine.start(canvas, scene, abort.signal);
+      handle = await engine.start(canvas, scene, abort.signal, this.options.startOptions?.());
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
@@ -221,8 +278,16 @@ export class FigureController {
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
     this.handle = handle;
-    this.set({ state: 'live', adapter: handle.adapter });
+    this.set({
+      state: 'live',
+      adapter: handle.adapter,
+      revision: handle.revision,
+      previewing: handle.previewing,
+    });
     this.loop(run);
+    const pending = this.pending;
+    this.pending = undefined;
+    if (pending !== undefined) this.apply(pending);
   }
 
   private loop(run: number): void {
@@ -235,7 +300,7 @@ export class FigureController {
       try {
         const progress = this.handle.frame();
         if (this.handle.done) {
-          this.set({ state: 'done', progress: 1 });
+          this.set({ state: 'done', progress: 1, previewing: false });
           this.cancel = this.scheduler.every(CHECK_INTERVAL_MS, () => {
             if (this.options.engine.crashed?.()) {
               this.fail(new RendererCrash('the live renderer crashed on this page'));
@@ -249,7 +314,7 @@ export class FigureController {
           });
           return;
         }
-        this.set({ progress });
+        this.set({ progress, previewing: this.handle.previewing });
         this.loop(run);
       } catch (err) {
         this.fail(err);
@@ -266,6 +331,7 @@ export class FigureController {
     this.cancelTimeout = undefined;
     this.abandon?.();
     this.abandon = undefined;
+    this.pending = undefined;
     this.canvas?.remove();
     this.canvas = undefined;
     const handle = this.handle;

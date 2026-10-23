@@ -313,6 +313,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         "scene {}, revision {revision}, {width}x{height} pixels",
         scene::Escaped(&scene_name),
     ));
+    if inputs.sky == render::Sky::Stars {
+        reporter.line(
+            "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
+        );
+    }
     let gpu = adapter::detect(args.oracle_only, env.no_adapter, env.software_gpu, open_gpu);
     reporter.line(gpu.message());
 
@@ -1124,6 +1129,19 @@ mod tests {
             log.contains("scene x\\nwarp-sim: wrote fake.png.json"),
             "{log}"
         );
+    }
+
+    /// A star-sky scene says that only the GPU column paints the stars; a
+    /// numbered-grid scene says nothing about its sky.
+    #[test]
+    fn a_star_sky_is_noted_as_the_gpu_columns() {
+        let dir = TempDir::new("cmd-stars");
+        let note = "sky: stars, painted by the GPU column only";
+        let stars = tiny_scene(dir.path(), |v| v["sky"]["pattern"] = "stars".into());
+        assert!(run(&args(dir.path(), stars), &env()).contains(note));
+        let grid = TempDir::new("cmd-grid");
+        let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
+        assert!(!log.contains("sky:"), "{log}");
     }
 
     #[test]

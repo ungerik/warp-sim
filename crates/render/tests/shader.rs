@@ -107,7 +107,7 @@ fn render_and_batch_params_layouts_match_rust() {
             ("width", offset_of!(RenderParams, width)),
             ("height", offset_of!(RenderParams, height)),
             ("max_steps", offset_of!(RenderParams, max_steps)),
-            ("_pad0", offset_of!(RenderParams, _pad0)),
+            ("sky", offset_of!(RenderParams, sky)),
             ("tan_half_fov", offset_of!(RenderParams, tan_half_fov)),
             ("aspect", offset_of!(RenderParams, aspect)),
             ("rtol", offset_of!(RenderParams, rtol)),

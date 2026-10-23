@@ -29,7 +29,9 @@
 //! ```
 //!
 //! `name`, `sky`, `oracle` (and any field inside `sky` and `oracle`) and an
-//! entity's `id` may be omitted; everything else is required.
+//! entity's `id` may be omitted; everything else is required. The sky
+//! `pattern` is `numbered_grid` (the default, the validation sky) or `stars`
+//! (the showcase's star field, painted by the GPU column only).
 
 mod canonical;
 mod error;

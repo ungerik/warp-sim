@@ -45,9 +45,20 @@ Scene files to start from: `fixtures/scenes/`.
 | `web` | WASM bindings: the live WebGPU canvas, the scene revision id |
 
 `site/` holds the embeddable renderer component and the explainer pages
-(Vite, React, TypeScript): a figure shows the f64 oracle's still at once and,
-in a browser with WebGPU, the scene rendered live by the f32 GPU column once
-it scrolls into view.
+(Vite, React, TypeScript): a figure shows a still at once and, in a browser
+with WebGPU, the scene rendered live by the f32 GPU column once it scrolls
+into view. The site opens with the showcase's first demo, a black hole the
+reader flies around: drag to orbit, scroll or pinch to move closer, preset
+views, flat space for comparison, and the numbered grid as the debug sky.
+Every change of the view is a new scene revision, previewed at reduced
+resolution while it changes and traced in full once it rests. The sky is a
+procedural star field with a Milky Way (`"pattern": "stars"` in a scene
+file), painted by the GPU column only:
+
+![A black hole 20 M away in front of a procedural star field: its shadow, and the Milky Way bent into a ring around it](site/public/demo/black-hole.png)
+
+The still is the GPU column of `site/public/demo/black-hole.json`, rendered
+by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`).
 
 How we know the pictures are right, with the test images, the referees
 and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)

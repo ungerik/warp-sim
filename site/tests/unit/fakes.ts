@@ -1,7 +1,12 @@
 // A fake engine and a manual scheduler for the figure's lifecycle tests.
 
 import type { Scheduler } from '../../src/live/controller';
-import { type Engine, type LiveHandle, RendererCrash } from '../../src/live/engine';
+import {
+  type Engine,
+  type LiveHandle,
+  RendererCrash,
+  type StartOptions,
+} from '../../src/live/engine';
 
 export class FakeHandle implements LiveHandle {
   frames = 0;
@@ -9,10 +14,25 @@ export class FakeHandle implements LiveHandle {
   lost = false;
   /** frame() and free() throw, as calls into a WASM instance that trapped do. */
   trapped = false;
+  /** The scenes update() took, in order. */
+  updates: string[] = [];
+  /** The next update() throws this. */
+  updateError: Error | undefined;
+  previewing = false;
+  revision = 'rev-0';
   constructor(
     /** Frames until done. */
     private readonly length = 3,
   ) {}
+  update(sceneJson: string): string {
+    const err = this.updateError;
+    this.updateError = undefined;
+    if (err) throw err;
+    this.updates.push(sceneJson);
+    this.frames = 0;
+    this.revision = `rev-${this.updates.length}`;
+    return this.revision;
+  }
   frame(): number {
     if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
@@ -38,9 +58,11 @@ export class FakeHandle implements LiveHandle {
 export class FakeEngine implements Engine {
   handles: FakeHandle[] = [];
   starts = 0;
-  /** The canvas and the abort signal each start was given. */
+  /** The canvas, the abort signal, the scene and the options each start was given. */
   canvases: HTMLCanvasElement[] = [];
   signals: (AbortSignal | undefined)[] = [];
+  scenes: string[] = [];
+  options: (StartOptions | undefined)[] = [];
   isCrashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
@@ -63,10 +85,17 @@ export class FakeEngine implements Engine {
   crashed(): boolean {
     return this.isCrashed;
   }
-  async start(canvas: HTMLCanvasElement, _scene?: string, signal?: AbortSignal): Promise<LiveHandle> {
+  async start(
+    canvas: HTMLCanvasElement,
+    scene = '',
+    signal?: AbortSignal,
+    options?: StartOptions,
+  ): Promise<LiveHandle> {
     this.starts += 1;
     this.canvases.push(canvas);
     this.signals.push(signal);
+    this.scenes.push(scene);
+    this.options.push(options);
     if (this.isCrashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     if (this.hold || this.holdNext > 0) {
       this.holdNext = Math.max(0, this.holdNext - 1);

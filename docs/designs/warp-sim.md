@@ -1158,7 +1158,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Section 1 A3
   - Files: crates/metric-compiler/src/expr.rs
   - Verify: compiled Kerr matches hand-written f64 at 1e-10 (milestone-2 gate)
-- [ ] **T14 (P1, human: ~1 week / CC: ~45 min)** — web + render — Showcase Demo 1, fly around a black hole: orbit, zoom and field of view from pointer, wheel and keys; preset views; flat-space toggle; star panorama sky with the numbered grid as debug sky; a `LiveView` camera change that keeps device, pipeline and surface and cancels the rays in flight; reduced resolution while the camera moves; camera range limited to where the GPU column ends no ray in a failure class
+- [x] **T14 (P1, human: ~1 week / CC: ~45 min)** — web + render — Showcase Demo 1, fly around a black hole: orbit, zoom and field of view from pointer, wheel and keys; preset views; flat-space toggle; star panorama sky with the numbered grid as debug sky; a `LiveView` camera change that keeps device, pipeline and surface and cancels the rays in flight; reduced resolution while the camera moves; camera range limited to where the GPU column ends no ray in a failure class
   - Surfaced by: R15; plan review 2026-10-22 (milestone-1 "interactive rates" with no input; D13 scrub determinism not shipped)
   - Files: crates/web/src/live.rs, crates/render/src/{dispatch,job}.rs, crates/render/shaders/integrator.wgsl, crates/scene/src/model.rs (sky pattern), site/src/components/Renderer.tsx, site/src/live/*, site/public/, site/tests/
   - Verify: Playwright (local): the same camera gives the same frame, a camera change gives a new revision id, the page stays responsive while dragging

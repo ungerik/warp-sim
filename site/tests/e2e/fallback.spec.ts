@@ -1,14 +1,20 @@
-// The site without a usable GPU (runs in CI): the oracle's poster is shown
-// first, a browser without WebGPU gets the labelled poster and no canvas, a
-// browser whose WebGPU offers no adapter gets the failure label with a
-// Retry (which also recovers from a renderer that failed to load), a figure
-// below the fold is not activated until scrolled to, an invalid or missing
-// scene file is reported as the scene's fault before any GPU is requested,
-// and the single-figure route takes only the site's own files.
+// The site without a usable GPU (runs in CI): the posters are shown first
+// (the oracle's still, and Demo 1's GPU-column still), a browser without
+// WebGPU gets the labelled poster and no canvas, a browser whose WebGPU
+// offers no adapter gets the failure label with a Retry (which also
+// recovers from a renderer that failed to load), a figure below the fold is
+// not activated until scrolled to, Demo 1's controls wait for the GPU, an
+// invalid or missing scene file is reported as the scene's fault before any
+// GPU is requested, and the single-figure route takes only the site's own
+// files.
 
 import { expect, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
+/** Demo 1, the page's first figure. */
+const demo = (page: Page) => page.locator('figure.warp-orbit');
+/** The figures of oracle stills, below Demo 1. */
+const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
 /**
  * A WebGPU that exists but offers no adapter, as on a machine with no usable
@@ -38,11 +44,18 @@ test('the poster is there before anything else', async ({ page }) => {
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
   await page.goto('/');
-  const first = figures(page).first();
-  const poster = first.locator('img.warp-poster');
+  const poster = demo(page).locator('img.warp-poster');
   await expect(poster).toBeVisible();
-  await expect(poster).toHaveAttribute('src', 'images/black-hole-oracle.png');
-  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
+  await expect(poster).toHaveAttribute('src', 'demo/black-hole.png');
+  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+  await expect(demo(page).locator('.warp-source')).toHaveText('f32 GPU still');
+
+  const first = stills(page).first();
+  await first.scrollIntoViewIfNeeded();
+  const still = first.locator('img.warp-poster');
+  await expect(still).toBeVisible();
+  await expect(still).toHaveAttribute('src', 'images/black-hole-oracle.png');
+  expect(await still.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
   await expect(first.locator('.warp-source')).toHaveText('f64 oracle still');
 });
 
@@ -56,6 +69,8 @@ test('without WebGPU the poster stays, labelled, and no canvas is shown', async 
     await expect(figure.getByRole('status')).toContainText('WebGPU is not available');
     await expect(figure.locator('canvas')).toBeHidden();
   }
+  // Demo 1 never loads its scene: no controls to steer a still with.
+  await expect(demo(page).getByRole('button')).toHaveCount(0);
 });
 
 test('WebGPU without an adapter: failure label, Retry, and lazy activation', async ({ page }) => {
@@ -71,6 +86,9 @@ test('WebGPU without an adapter: failure label, Retry, and lazy activation', asy
   // The second figure is below the fold: not activated yet.
   await expect(second).toHaveAttribute('data-state', 'poster');
 
+  // Demo 1's controls wait for the GPU.
+  await expect(first.getByRole('button', { name: 'Photon sphere' })).toBeDisabled();
+
   await first.getByRole('button', { name: 'Retry' }).click();
   await expect.poll(requests).toBe(2);
   await expect(first).toHaveAttribute('data-state', 'failed');
@@ -85,19 +103,27 @@ test('an invalid scene file keeps the poster, with the reason, before any GPU re
   page,
 }) => {
   await adapterlessWebGpu(page);
-  await page.route('**/scenes/black-hole.json', async (route) => {
-    const response = await route.fetch();
-    const scene = await response.json();
-    scene.entities[0].mass = -1;
-    await route.fulfill({ response, json: scene });
-  });
+  for (const path of ['demo/black-hole.json', 'scenes/black-hole.json']) {
+    await page.route(`**/${path}`, async (route) => {
+      const response = await route.fetch();
+      const scene = await response.json();
+      scene.entities[0].mass = -1;
+      await route.fulfill({ response, json: scene });
+    });
+  }
   await page.goto('/');
-  const first = figures(page).first();
-  await expect(first).toHaveAttribute('data-state', 'failed');
-  await expect(first.getByRole('alert')).toContainText(
-    'The scene scenes/black-hole.json cannot be rendered live (entities[0] (bh).mass: must be finite and > 0',
-  );
-  await expect(first.locator('img.warp-poster')).toBeVisible();
+  // Demo 1 (an interactive start), then the oracle figure below it.
+  for (const [figure, path] of [
+    [demo(page), 'demo/black-hole.json'],
+    [stills(page).first(), 'scenes/black-hole.json'],
+  ] as const) {
+    await figure.scrollIntoViewIfNeeded();
+    await expect(figure).toHaveAttribute('data-state', 'failed');
+    await expect(figure.getByRole('alert')).toContainText(
+      `The scene ${path} cannot be rendered live (entities[0] (bh).mass: must be finite and > 0`,
+    );
+    await expect(figure.locator('img.warp-poster')).toBeVisible();
+  }
   expect(await adapterRequests(page)).toBe(0);
 });
 
@@ -138,7 +164,7 @@ test('the single-figure route refuses paths outside scenes/', async ({ page }) =
   await adapterlessWebGpu(page);
   for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
     await page.goto(`/?scene=${encodeURIComponent(scene)}`);
-    await expect(figures(page), scene).toHaveCount(2);
+    await expect(figures(page), scene).toHaveCount(3);
   }
 });
 

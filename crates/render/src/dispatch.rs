@@ -221,6 +221,28 @@ fn byte_of_half() -> &'static [u8; 1 << 16] {
     })
 }
 
+/// Encodes a render pass that clears `texture` (a render attachment) to
+/// transparent black.
+pub(crate) fn clear_texture(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+    let view = texture.create_view(&Default::default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("warp-sim clear"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+}
+
 impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
     /// not pack or exceeds the device's limits, or, in a browser, when it
@@ -315,7 +337,9 @@ impl Session {
                 format,
                 usage: wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    // Cleared by a render pass (`Session::retrace`).
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             })
         };
@@ -583,6 +607,21 @@ impl Session {
         self.release();
         self.renderer.check()?;
         Ok(generation)
+    }
+
+    /// Publishes `job` with every ray in flight CANCELLED and clears the
+    /// image, so it shows nothing of an earlier revision: the live canvas's
+    /// edit, whose picture is replaced rather than refined. Work already
+    /// queued for the old revision runs before the clear.
+    pub fn retrace(&mut self, job: &GpuJob) -> Result<Generation, RenderError> {
+        let renderer = self.renderer.clone();
+        renderer.scoped(|| {
+            let generation = self.publish_scoped(job, EditPolicy::Cancel)?;
+            let mut encoder = self.renderer.encoder();
+            clear_texture(&mut encoder, &self.image);
+            self.renderer.queue.submit([encoder.finish()]);
+            Ok(generation)
+        })
     }
 
     /// Encodes one compute pass of `pipeline` on revision `generation`:

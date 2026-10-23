@@ -134,7 +134,7 @@
 
 **Why:** The CLI and the diff harness read probes once at the end; a live figure that shows probe values (a geodesic bundle, a diagnostics panel) needs them without stalling a frame. The live canvas of task T8 shows the image only, so nothing needs it yet.
 
-**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. In a browser nothing may block: since task T8, `Renderer::create` is awaited, `Renderer::scoped` runs without error scopes on wasm32 (errors reach the uncaptured-error handler and the next `check`), and the live view calls only `step` (without a ray ring) and `Presenter::present`; `finish`, `read_frame`, `wait_until` and `end_batch` with a full ray ring still wait and are used natively only.
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. In a browser nothing may block: since task T8, `Renderer::create` is awaited, `Renderer::scoped` runs without error scopes on wasm32 (errors reach the uncaptured-error handler and the next `check`), and the live view calls only `step` (without a ray ring), `retrace` and the presenter; `finish`, `read_frame`, `wait_until` and `end_batch` with a full ray ring still wait and are used natively only.
 
 **Effort:** S
 **Priority:** P3
@@ -176,6 +176,30 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Resize the live canvas with its figure
+
+**What:** When a live figure's frame changes size (a window resize, a rotated phone), give its canvas the new size in device pixels: new sessions at the new size on the same device, pipelines and surface, the picture previewed first as after an edit.
+
+**Why:** Demo 1's canvas takes the frame's size once, when the figure goes live (`site/src/components/OrbitView.tsx`, `canvasSize`); CSS scales it afterwards, so a window made larger shows a soft picture until the figure leaves the view and comes back.
+
+**Context:** `crates/render/src/live.rs` `LiveRender` keeps its image sizes for life (`edit` refuses another size); a resize is a new `LiveRender` beside the presenter, or a `resize` that rebuilds both sessions. The surface needs `configure_surface` with the new size. A `ResizeObserver` on the frame would trigger it, debounced.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Keep the live slot for the figure the reader steers
+
+**What:** A figure that scrolls into view while another figure holds the live slot and is still in view waits instead of taking the slot, or the figure the reader last touched keeps it.
+
+**Why:** The slot goes to the figure that became visible last (`site/src/live/slot.ts`). On a tall screen where Demo 1 and a figure below it are both in view, the one below can take the slot and leave the demo on its poster with its controls disabled. Today the front page avoids it with a spacer between them; the demo gallery (T19) and explainer page 1 (T10) put live figures closer together.
+
+**Context:** `FigureController.setVisible`, `LiveSlot.acquire`; the slot would keep a queue of visible figures and hand the slot on when its holder leaves the view.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -192,7 +216,7 @@
 
 **What:** Base the integrator's step-size floor on the ray's distance from the hole (or carry τ as a compensated two-float sum) instead of on |τ|, the time since the camera event, for static metrics.
 
-**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶.
+**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶; the live canvas keeps cameras inside `render::CAMERA_DISTANCE_RANGE` (2.001 M to 3 × 10⁴ M, task T14), which can widen once the floor is fixed.
 
 **Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`. The error atlas's long-path row (`crates/diff/src/atlas.rs`, cameras at 10³ and 5 × 10³ M) is where a camera beyond 7 × 10⁴ M goes once the floor is fixed (with a larger sky radius).
 
@@ -215,6 +239,10 @@
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Showcase Demo 1: fly around a black hole (task T14)
+
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-23). The site opens with a black hole the reader steers: drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider, five preset views (start, 6 M, the photon sphere, 2.05 M looking out, 1000 M at 2°), flat space and the numbered grid as toggles. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it at reduced resolution (at most 100 000 pixels, cancelling nothing until the preview is whole) and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the demo's poster is the CLI's GPU column. In Chrome on an M5 Pro the page painted every frame of a two-second drag (longest 16.8 ms).
 
 ### Release workflow for the warp-sim binary (task T9)
 

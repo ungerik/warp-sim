@@ -7,23 +7,27 @@
 
 use metric::Analytic;
 use oracle::{Camera, Job, JobError, PixelRecord, Settings};
-use render::{CameraRays, GpuJob, GpuRay, GpuSettings};
-use scene::{RevisionId, Scene};
+use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky};
+use scene::{RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
 
-/// Everything `oracle::Job::new` takes besides the revision.
+/// Everything `oracle::Job::new` takes besides the revision, and what the
+/// GPU column paints on the sky.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobInputs {
     pub metric: Analytic,
     pub camera: Camera,
     pub settings: Settings,
+    /// The GPU column's sky; the oracle always paints the numbered grid.
+    pub sky: Sky,
 }
 
 /// Maps a validated scene onto the oracle's inputs: a black hole becomes
 /// Schwarzschild of its mass (spin 0 and the origin are guaranteed by
 /// validation), no entity is Minkowski; the camera event is (time,
-/// position) and its forward vector `look_at − position`.
+/// position) and its forward vector `look_at − position`; the sky pattern
+/// is the GPU column's sky.
 pub fn inputs(scene: &Scene) -> JobInputs {
     let metric = match scene.black_hole() {
         Some(bh) => Analytic::Schwarzschild { mass: bh.mass },
@@ -51,10 +55,15 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         max_steps: o.max_steps,
         null_tolerance: o.null_tolerance,
     };
+    let sky = match scene.sky.pattern {
+        SkyPattern::NumberedGrid => Sky::NumberedGrid,
+        SkyPattern::Stars => Sky::Stars,
+    };
     JobInputs {
         metric,
         camera,
         settings,
+        sky,
     }
 }
 
@@ -73,35 +82,41 @@ pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<s
 
 /// The GPU column's job for the same inputs: the oracle's camera tetrad
 /// (both columns start each pixel's ray from the same f64 frame), the
-/// scene's sky and capture margin, the oracle's length unit, and the f32
-/// integrator's own `settings` (see [`crate::tolerance`] for the ones the
-/// pixel size calls for).
+/// scene's sky sphere, sky pattern and capture margin, the oracle's length
+/// unit, and the f32 integrator's own `settings` (see [`crate::tolerance`]
+/// for the ones the pixel size calls for).
 pub fn gpu_job(
     inputs: &JobInputs,
     revision: RevisionId,
     settings: GpuSettings,
 ) -> Result<GpuJob, Vec<scene::Issue>> {
     let job = oracle_job(inputs, revision)?;
-    Ok(gpu_job_for(&job, settings))
+    Ok(GpuJob {
+        sky: inputs.sky,
+        ..gpu_job_for(&job, settings)
+    })
 }
 
-/// The GPU job of an oracle job, with the f32 integrator's `settings`.
+/// The GPU job of an oracle job, with the f32 integrator's `settings`,
+/// painting the oracle's sky, the numbered grid.
 pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
     let t = job.camera_tetrad();
+    let camera = CameraRays {
+        position: t.position,
+        u: t.u,
+        forward: t.forward,
+        right: t.right,
+        up: t.up,
+        tan_half_fov: t.tan_half_fov,
+        aspect: t.aspect,
+        width: job.camera().width,
+        height: job.camera().height,
+    };
     GpuJob {
         metric: *job.metric(),
-        camera: CameraRays {
-            position: t.position,
-            u: t.u,
-            forward: t.forward,
-            right: t.right,
-            up: t.up,
-            tan_half_fov: t.tan_half_fov,
-            aspect: t.aspect,
-            width: job.camera().width,
-            height: job.camera().height,
-        },
+        camera,
         r_sky: job.settings().r_sky,
+        sky: Sky::NumberedGrid,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -176,6 +191,26 @@ mod tests {
             }
         );
         assert_eq!(inputs.settings, Settings::default());
+        assert_eq!(inputs.sky, Sky::NumberedGrid);
+    }
+
+    /// The star sky reaches the GPU job; the oracle's job has no sky to
+    /// carry it.
+    #[test]
+    fn star_sky_scenes_paint_stars_on_the_gpu() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+        value["sky"]["pattern"] = "stars".into();
+        let inputs = inputs(&scene::parse(&value.to_string()).unwrap());
+        assert_eq!(inputs.sky, Sky::Stars);
+        let revision = RevisionId([3; 32]);
+        let gpu = gpu_job(&inputs, revision, GpuSettings::default()).unwrap();
+        assert_eq!(gpu.sky, Sky::Stars);
+        let job = oracle_job(&inputs, revision).unwrap();
+        assert_eq!(
+            gpu_job_for(&job, GpuSettings::default()).sky,
+            Sky::NumberedGrid
+        );
     }
 
     /// The GPU job carries the oracle's tetrad and the scene's sky, and

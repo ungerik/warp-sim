@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "name": "black-hole",
+  "entities": [
+    {
+      "kind": "black_hole",
+      "id": "bh",
+      "mass": 1.0,
+      "spin": 0.0,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      0.0,
+      -19.696155060244,
+      3.472963553339
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 60.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

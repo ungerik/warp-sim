@@ -69,6 +69,7 @@ fn gpu_job(job: &Job) -> GpuJob {
             height: job.camera().height,
         },
         r_sky: job.settings().r_sky,
+        sky: render::Sky::NumberedGrid,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -1308,5 +1309,225 @@ fn a_cancel_pass_cancels_rays_that_hold_a_rejected_step() {
     assert!(
         flagged > 0,
         "no ray held a rejected step when the edit landed"
+    );
+}
+
+/// A retrace mid-flight leaves nothing of the old revision in the image:
+/// right after it the image is transparent, though rays of the old revision
+/// were in flight and finished before the cancel pass ran; then the new
+/// revision traces to the still a fresh session renders.
+#[test]
+fn a_retrace_clears_the_image_of_the_old_revision() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(64, 36, 1.0, 1));
+    let edit = GpuJob {
+        camera: CameraRays {
+            tan_half_fov: first.camera.tan_half_fov * 0.5,
+            ..first.camera.clone()
+        },
+        revision: [2; 32],
+        ..first.clone()
+    };
+    let options = SessionOptions {
+        batch_size: Some(500),
+        read_diagnostics: false,
+        ..Default::default()
+    };
+    let mut session = r.session(&first, options.clone()).expect("session");
+    // Some of the first revision on the image, a batch of it in flight.
+    while session.traced_fraction() == 0.0 || session.in_flight().is_none() {
+        session.step().expect("step");
+    }
+    session.retrace(&edit).expect("retrace");
+    assert_eq!(session.traced_fraction(), 0.0);
+    let cleared = session.read_frame().expect("frame");
+    assert!(cleared.rgba.iter().all(|&b| b == 0), "the image is cleared");
+    let frame = session.finish(|_| {}).expect("finish");
+    let fresh = r.render(&edit, options, |_| {}).expect("render");
+    assert_eq!(frame.rgba, fresh.rgba);
+}
+
+/// The star sky changes colours, never a ray: every ray ends as on the
+/// numbered grid, captured pixels stay black, and the sky is the same in
+/// every render.
+#[test]
+fn the_star_sky_paints_the_same_rays_the_same_way() {
+    let Some(r) = renderer() else { return };
+    let grid = gpu_job(&oracle_job(160, 90, 1.0, 4));
+    let stars = GpuJob {
+        sky: render::Sky::Stars,
+        ..grid.clone()
+    };
+    let (grid_frame, grid_rays) = render(r, &grid, SessionOptions::default());
+    let (stars_frame, stars_rays) = render(r, &stars, SessionOptions::default());
+    assert!(
+        grid_rays
+            .iter()
+            .zip(&stars_rays)
+            .all(|(a, b)| same_bits(a, b))
+    );
+    assert_eq!(grid_frame.diagnostics, stars_frame.diagnostics);
+    assert_ne!(grid_frame.rgba, stars_frame.rgba);
+    let mut sky = 0;
+    for (ray, pixel) in stars_rays.iter().zip(stars_frame.rgba.as_chunks::<4>().0) {
+        match ray.class() {
+            Some(TerminationClass::Captured) => assert_eq!(*pixel, [0, 0, 0, 255]),
+            Some(TerminationClass::Sky) => sky += 1,
+            other => panic!("ray ended {other:?}"),
+        }
+    }
+    assert!(sky > 1000, "{sky} sky pixels");
+    let again = r
+        .render(&stars, SessionOptions::default(), |_| {})
+        .expect("render");
+    assert_eq!(again.rgba, stars_frame.rgba);
+}
+
+/// Mean linear luminance of 8-bit sRGB pixels.
+fn mean_luminance(rgba: &[u8]) -> f64 {
+    let linear = |b: u8| {
+        let c = f64::from(b) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let sum: f64 = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| 0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2]))
+        .sum();
+    sum / (rgba.len() / 4) as f64
+}
+
+/// The star sky is as bright in a live view's preview as in its full image,
+/// so the canvas does not flash when the full image replaces the preview:
+/// the sky is exposed for its radiance, so a star's flux is spread over the
+/// sky its disc covers whatever the pixels' size, and the stars too faint
+/// for the preview's pixels are too faint to matter.
+#[test]
+fn the_star_sky_is_as_bright_in_a_preview_as_in_full() {
+    let Some(r) = renderer() else { return };
+    for (mass, look) in [(1.0, [0.0, 30.0, 0.0]), (1.0, [30.0, 0.0, 10.0])] {
+        let at = |width, height| {
+            let job = Job::new(
+                Analytic::Schwarzschild { mass },
+                Camera {
+                    position: [0.0, 0.0, -30.0, 0.0],
+                    forward: look,
+                    up: [0.0, 0.0, 1.0],
+                    vertical_fov_deg: 60.0,
+                    width,
+                    height,
+                },
+                Settings::default(),
+                [5; 32],
+            )
+            .expect("valid job");
+            GpuJob {
+                sky: render::Sky::Stars,
+                ..gpu_job(&job)
+            }
+        };
+        let options = || SessionOptions {
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let (pw, ph) = render::live::preview_size(1280, 720, 100_000);
+        let full = mean_luminance(
+            &r.render(&at(1280, 720), options(), |_| {})
+                .expect("full")
+                .rgba,
+        );
+        let preview = mean_luminance(
+            &r.render(&at(pw, ph), options(), |_| {})
+                .expect("preview")
+                .rgba,
+        );
+        eprintln!("star sky looking {look:?}: mean luminance {full:.5} full, {preview:.5} preview");
+        assert!(
+            (preview / full - 1.0).abs() < 0.1,
+            "preview {preview} against full {full}"
+        );
+    }
+}
+
+/// The camera range the live canvas allows: at its ends and between them,
+/// looking at the hole, away from it, along the horizon and obliquely, with
+/// narrow and wide fields of view and both ends of the tolerance range, no
+/// GPU ray ends in a failure class. At the far end the field of view is
+/// also narrowed until the shadow fills the frame, so its rays are sampled.
+#[test]
+fn the_camera_range_ends_no_ray_in_a_failure_class() {
+    let Some(r) = renderer() else { return };
+    let (near, far) = render::CAMERA_DISTANCE_RANGE;
+    let views = [
+        ("at the hole", [0.0, 1.0, 0.0]),
+        ("away", [0.0, -1.0, 0.0]),
+        ("along the horizon", [1.0, 0.0, 0.0]),
+        ("oblique", [1.0, 1.0, 0.5]),
+    ];
+    let shadow_fov = 4.0 * 3.0 * 3f64.sqrt() / far * 180.0 / std::f64::consts::PI;
+    let mut cases = Vec::new();
+    for distance in [near, 2.01, 2.1, 3.0, 6.0, 30.0, 1000.0, far] {
+        for (view, forward) in views {
+            for fov in [1.0, 60.0, 150.0] {
+                cases.push((distance, view, forward, fov));
+            }
+        }
+    }
+    cases.push((far, "at the shadow", [0.0, 1.0, 0.0], shadow_fov));
+    let mut failures = Vec::new();
+    for (distance, view, forward, fov) in cases {
+        let job = Job::new(
+            Analytic::Schwarzschild { mass: 1.0 },
+            Camera {
+                position: [0.0, 0.0, -distance, 0.0],
+                forward,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: fov,
+                width: 48,
+                height: 27,
+            },
+            Settings {
+                r_sky: 2.0 * far,
+                ..Settings::default()
+            },
+            [6; 32],
+        )
+        .expect("valid job");
+        for tolerance in [render::MIN_TOLERANCE, 1e-6] {
+            let gj = GpuJob {
+                settings: GpuSettings {
+                    rtol: tolerance,
+                    atol: tolerance,
+                    ..GpuSettings::default()
+                },
+                ..gpu_job(&job)
+            };
+            let frame = r
+                .render(&gj, SessionOptions::default(), |_| {})
+                .expect("render");
+            let failed = frame
+                .diagnostics
+                .iter()
+                .filter(|t| {
+                    t[0] != TerminationClass::Sky.code()
+                        && t[0] != TerminationClass::Captured.code()
+                })
+                .count();
+            if failed > 0 {
+                failures.push(format!(
+                    "{distance} M, {view}, {fov}°, tolerance {tolerance:e}: {failed} rays"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "rays in a failure class:\n{}",
+        failures.join("\n")
     );
 }
