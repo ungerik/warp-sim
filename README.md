@@ -27,6 +27,43 @@ warp-sim render scene.json -o out.png   # the oracle's still, and the GPU column
 
 Scene files to start from: `fixtures/scenes/`.
 
+## Run the demos
+
+The demos run in the browser, on your own GPU. They need a browser with
+WebGPU: Google Chrome or Edge; Safari and Firefox only where their WebGPU is
+enabled. Without it the page shows each demo's still image with a note, and
+no controls.
+
+Build the site and start its development server from a checkout, with the
+Rust toolchain, wasm-bindgen-cli and Node 24 installed (`docs/dev-setup.md`,
+WASM and Site):
+
+```sh
+cd site
+npm ci           # once, and after package-lock.json changes
+npm run wasm     # the renderer for the browser; again after changing Rust code
+npm run dev      # serves the site at http://localhost:5173/
+```
+
+Open http://localhost:5173/. The first figure is Demo 1, a black hole to fly
+around; it goes live once it scrolls into view, and only one figure on a
+page renders live at a time.
+
+| Input | Does |
+|---|---|
+| drag | orbit the black hole |
+| Shift-drag or right-drag | look around from where the camera is |
+| wheel, pinch | move closer or farther (towards the horizon, never across) |
+| arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus |
+| `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
+| `Home` | back to the start view |
+| buttons and slider | preset views, field of view, flat space, the numbered grid sky |
+
+The canvas shows a coarse preview while the view changes and the full image
+once it rests; the line under the picture says which, and the revision id
+names the exact scene shown. `npm run build && npx vite preview` serves the
+optimised static site instead (`site/dist/`), as it would be published.
+
 ## Layout
 
 | Crate | Role |

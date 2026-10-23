@@ -104,7 +104,9 @@ npx playwright install chromium
 npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation
 ```
 
-`npm run wasm -- --dev` builds faster and unoptimised. The scene files and
+How to use the demos once `npm run dev` runs (browsers, controls): the
+README's "Run the demos". `npm run wasm -- --dev` builds faster and
+unoptimised. The scene files and
 posters the pages show are the evidence page's (`docs/validation/` is the
 site's public directory), so they stay checked against the code (D18). The
 showcase's scenes and their posters are the site's own, in `site/public/demo/`
