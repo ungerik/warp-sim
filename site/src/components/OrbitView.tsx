@@ -169,9 +169,17 @@ export function OrbitView({
       setView(moved);
       const json = sceneFor(base.current, moved, ...size.current);
       if (json === sent.current) return;
+      const before = { view: current, json: sent.current, revision: controller.current.revision };
       sent.current = json;
       edited.current = true;
       controller.update(json);
+      // A view the renderer refused (its notice says why) does not stay:
+      // the controls and the next start keep the view shown.
+      if (controller.current.notice && controller.current.revision === before.revision) {
+        viewRef.current = before.view;
+        setView(before.view);
+        sent.current = before.json;
+      }
     },
     [controller],
   );

@@ -519,9 +519,10 @@ fn sky_color(d: vec3f) -> vec3f {
 // The showcase's sky: stars down to magnitude STAR_FAINTEST in about the
 // counts of the real sky (star_count), with
 // blackbody colours, and a Milky Way band with a bulge and dust lanes. It is
-// procedural, a function of the exit direction alone: every camera and
-// every frame paints the same sky, and there is no texture to load and no
-// seam to see. It is not the real sky.
+// procedural, a function of the exit direction alone (and of the pixel
+// size, which sets how large a star is drawn and how faint a star still
+// shows): every camera and every frame paints the same sky, and there is no
+// texture to load and no seam to see. It is not the real sky.
 //
 // Stars are discs of the camera's pixel size. A ray samples one direction
 // per pixel, so a star smaller than a pixel would be hit by chance; each star
@@ -532,14 +533,19 @@ fn sky_color(d: vec3f) -> vec3f {
 // full image, is the full image blurred and no brighter. Lensing stretches
 // the discs into arcs and keeps their surface brightness, as it does for
 // any extended source; where it shrinks them below a pixel they are hit by
-// chance, which only averaging several rays per pixel removes.
+// chance, which only averaging several rays per pixel removes. A disc ends
+// at STAR_REACH standard deviations, faded to zero there, so the brightest
+// stars, saturated far out, have no hard rim.
 //
 // Each magnitude class lives on a grid of cells over the six faces of an
-// equi-angular cube map, at most one star per cell, placed at least three
-// standard deviations inside its cell: a pixel looks at one cell per class
-// and never at its neighbours. A class whose cells are too small for that at
-// this pixel size is left out; its stars would be fainter than a pixel can
-// show (well below one 8-bit step).
+// equi-angular cube map, at most one star per cell, placed at least
+// STAR_MARGIN of the cell inside it, whatever the pixel size: a star is in
+// the same place in every image, a preview and its full image alike. A pixel
+// looks at the cell it lies in, and at its eight neighbours (across a cube
+// edge on the next face) when a disc can reach past the margin. A class
+// whose discs would reach past the neighbours, cells smaller than a star at
+// this pixel size, is left out: at a full-HD 60° view that starts at
+// magnitude 11, whose stars show at about 4/255 at their brightest.
 
 const SKY_GRID: u32 = 0u;
 const SKY_STARS: u32 = 1u;
@@ -551,8 +557,12 @@ const PI: f32 = 3.14159265;
 const STAR_BRIGHTEST: f32 = -1.0;
 const STAR_CLASSES: u32 = 16u;
 const STAR_FAINTEST: f32 = 15.0;
-// A star's standard deviation in camera pixels.
+// A star's standard deviation in camera pixels, the radius its disc ends at
+// in standard deviations, and how far inside its cell a star lies, as a
+// share of the cell.
 const STAR_SIGMA: f32 = 0.75;
+const STAR_REACH: f32 = 3.0;
+const STAR_MARGIN: f32 = 0.25;
 // The magnitude whose star, centred on a pixel of STAR_REFERENCE_PIXEL
 // radians (about a full-HD canvas at a 60° field of view), fills it to 1
 // before tone mapping.
@@ -737,61 +747,102 @@ fn star_count(m: f32) -> f32 {
     return pow(10.0, 5.1 + 0.38 * (m - 9.0));
 }
 
+// The light the star of class c (magnitudes m to m + 1, `share` of the
+// cells holding one) in `cell` of `face` (n cells a side) sends into
+// direction d, for discs of standard deviation sigma.
+fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec3f, sigma: f32) -> vec3f {
+    let h = hash4(face, u32(cell.x), u32(cell.y), c);
+    let h1 = hash_u32(h ^ 0x68e31da4u);
+    let h2 = hash_u32(h1 ^ 0xb5297a4du);
+    let at = STAR_MARGIN + (1.0 - 2.0 * STAR_MARGIN) * vec2f(unit_float(h1), unit_float(h2));
+    let s = cube_direction(face, (cell + at) / n);
+    let chord = length(d - s);
+    let reach = STAR_REACH * sigma;
+    if (chord >= reach) {
+        return vec3f(0.0);
+    }
+    // Bright stars are near and lie anywhere; faint ones follow the Milky
+    // Way (its density at the star, so a star is whole or absent).
+    let crowding = mix(1.0, galaxy_density(s), smoothstep(3.0, 7.0, m));
+    if (unit_float(h) >= share * crowding) {
+        return vec3f(0.0);
+    }
+    let h3 = hash_u32(h2 ^ 0x1b873593u);
+    let h4 = hash_u32(h3 ^ 0xcc9e2d51u);
+    let magnitude = m + unit_float(h3);
+    // Mostly F to K stars, some M dwarfs and a few hot blue ones.
+    let r = unit_float(h4);
+    var t = 3300.0 + 6500.0 * r * r;
+    if (r > 0.93) {
+        t = 10000.0 + 200000.0 * (r - 0.93);
+    }
+    let x = chord / reach;
+    let window = (1.0 - x * x) * (1.0 - x * x);
+    let profile = exp(-0.5 * chord * chord / (sigma * sigma)) * window;
+    return pow(10.0, -0.4 * magnitude) * profile * blackbody(min(t, 25000.0));
+}
+
 // The star sky in direction d (a unit vector), as sRGB values in [0, 1].
 fn star_sky(d: vec3f) -> vec3f {
     // The angle one camera pixel spans at the image centre, and the stars'
     // standard deviation on the sky.
     let pixel = 2.0 * render.tan_half_fov / f32(render.height);
     let sigma = STAR_SIGMA * pixel;
+    let reach = STAR_REACH * sigma;
     // A star of STAR_FULL_PIXEL centred on a pixel of STAR_REFERENCE_PIXEL
     // fills it to 1; on larger pixels its flux spreads over more sky.
     let exposure = pow(10.0, 0.4 * STAR_FULL_PIXEL) * (STAR_REFERENCE_PIXEL / pixel) * (STAR_REFERENCE_PIXEL / pixel);
     let point = cube_point(d);
     let galaxy = galaxy(d);
-    var light = galaxy.glow;
+    var stars = vec3f(0.0);
     for (var c = 0u; c < STAR_CLASSES; c++) {
         let m = STAR_BRIGHTEST + f32(c);
         // Stars of the class over the whole sky, and cells per face side
         // so that about STAR_CELL_SHARE of them hold one.
         let count = star_count(m + 1.0) - star_count(m);
         let n = max(1.0, floor(sqrt(count / (6.0 * STAR_CELL_SHARE))));
+        let share = count / (6.0 * n * n);
         // The cell's smallest angular size on the equi-angular map is
-        // about 1.11 / n; the star keeps three sigma inside it.
-        let margin = 3.0 * sigma * n / 1.11;
-        if (margin > 0.3) {
+        // about 1.11 / n. Classes get finer cells as they get fainter.
+        let cell_size = 1.11 / n;
+        if (reach > (1.0 + STAR_MARGIN) * cell_size) {
             break;
         }
-        let cell = min(floor(point.uv * n), vec2f(n - 1.0));
-        let h = hash4(point.face, u32(cell.x), u32(cell.y), c);
-        let h1 = hash_u32(h ^ 0x68e31da4u);
-        let h2 = hash_u32(h1 ^ 0xb5297a4du);
-        let at = margin + (1.0 - 2.0 * margin) * vec2f(unit_float(h1), unit_float(h2));
-        let s = cube_direction(point.face, (cell + at) / n);
-        let chord = length(d - s);
-        if (chord > 3.0 * sigma) {
-            continue;
+        let own = min(floor(point.uv * n), vec2f(n - 1.0));
+        // A disc reaches past the margin into the neighbouring cells.
+        var span = 0;
+        if (reach > STAR_MARGIN * cell_size) {
+            span = 1;
         }
-        // Bright stars are near and lie anywhere; faint ones follow the
-        // Milky Way (its density at the star, so a star is whole or absent).
-        let share = count / (6.0 * n * n);
-        let crowding = mix(1.0, galaxy_density(s), smoothstep(3.0, 7.0, m));
-        if (unit_float(h) >= share * crowding) {
-            continue;
+        // Cells already counted: three faces meet at a cube corner, so the
+        // diagonal neighbour beyond one is a cell the others found.
+        var seen: array<vec3u, 9>;
+        var seen_count = 0u;
+        for (var dy = -span; dy <= span; dy++) {
+            for (var dx = -span; dx <= span; dx++) {
+                var face = point.face;
+                var cell = own + vec2f(f32(dx), f32(dy));
+                if (any(cell < vec2f(0.0)) || any(cell >= vec2f(n))) {
+                    // Across a cube edge: the cell of the next face there.
+                    let next = cube_point(cube_direction(face, (cell + 0.5) / n));
+                    face = next.face;
+                    cell = min(floor(next.uv * n), vec2f(n - 1.0));
+                }
+                let key = vec3u(face, u32(cell.x), u32(cell.y));
+                var counted = false;
+                for (var k = 0u; k < seen_count; k++) {
+                    counted = counted || all(seen[k] == key);
+                }
+                if (counted) {
+                    continue;
+                }
+                seen[seen_count] = key;
+                seen_count += 1u;
+                stars += star_light(face, cell, n, c, m, share, d, sigma);
+            }
         }
-        let h3 = hash_u32(h2 ^ 0x1b873593u);
-        let h4 = hash_u32(h3 ^ 0xcc9e2d51u);
-        let magnitude = m + unit_float(h3);
-        // Mostly F to K stars, some M dwarfs and a few hot blue ones.
-        let r = unit_float(h4);
-        var t = 3300.0 + 6500.0 * r * r;
-        if (r > 0.93) {
-            t = 10000.0 + 200000.0 * (r - 0.93);
-        }
-        let flux = pow(10.0, -0.4 * magnitude);
-        let spread = exp(-0.5 * chord * chord / (sigma * sigma));
-        light += exposure * flux * spread * blackbody(min(t, 25000.0));
     }
-    return srgb_encode(1.0 - exp(-light));
+    return srgb_encode(1.0 - exp(-(galaxy.glow + exposure * stars)));
 }
 
 // The faint-star density of the Milky Way at s, relative to the sky's mean.

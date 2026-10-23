@@ -239,7 +239,13 @@ export class FigureController {
       // Another figure took the slot.
       if (this.run === run) this.stop();
     });
-    this.set({ state: 'starting', progress: 0, error: undefined, failure: undefined });
+    this.set({
+      state: 'starting',
+      progress: 0,
+      error: undefined,
+      failure: undefined,
+      notice: undefined,
+    });
     // Each phase has the whole START_TIMEOUT_MS: the downloads, then the GPU.
     const arm = (timedOut: () => Error) => {
       this.cancelTimeout?.();

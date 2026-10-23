@@ -48,8 +48,8 @@ struct Preview {
     session: Session,
     /// The latest edit's preview job (applied when the session takes it up).
     job: GpuJob,
-    /// The edit the session traces; `None` before the first.
-    edit: Option<u64>,
+    /// The edit the session traces, or traced last.
+    edit: u64,
     /// Whether every ray of `edit` has been traced.
     traced: bool,
     /// The last complete preview, and its edit.
@@ -163,9 +163,9 @@ impl LiveRender {
         let mut left = steps;
         let latest = self.latest;
         if let Some(tier) = &mut self.preview {
-            if tier.traced && tier.edit.is_none_or(|e| e < latest) {
+            if tier.traced && tier.edit < latest {
                 tier.session.retrace(&tier.job)?;
-                tier.edit = Some(latest);
+                tier.edit = latest;
                 tier.traced = false;
             }
             while !tier.traced && left > 0 {
@@ -216,12 +216,11 @@ impl LiveRender {
         }
     }
 
-    /// Whether the canvas shows a preview rather than the complete full
-    /// image.
+    /// Whether the canvas shows a preview whose full image has not started:
+    /// the view is changing, or has just stopped.
     pub fn previewing(&self) -> bool {
-        self.layers()
-            .first()
-            .is_some_and(|(_, filter)| *filter == Filter::Smooth)
+        let front = self.preview.as_ref().and_then(|tier| tier.front_edit);
+        front.is_some() && self.full_edit < front
     }
 
     /// Whether the newest edit has been traced at full resolution.
@@ -279,9 +278,10 @@ impl Preview {
         Ok(Self {
             session,
             job: job.clone(),
-            // Not tracing yet counts as traced: the first edit is taken up
-            // at once.
-            edit: trace_now.then_some(0),
+            // The first revision, traced now or never: without the preview
+            // first it goes to the full image alone, and the first edit is
+            // taken up at once.
+            edit: 0,
             traced: !trace_now,
             front,
             front_edit: None,
@@ -298,7 +298,7 @@ impl Preview {
             self.front.size(),
         );
         renderer.queue.submit([encoder.finish()]);
-        self.front_edit = self.edit;
+        self.front_edit = Some(self.edit);
     }
 }
 
@@ -406,8 +406,17 @@ mod tests {
         let mut live =
             LiveRender::new(&r, &a, Some(&a_small), false, options()).expect("live render");
         assert_eq!(live.preview_size(), Some(SMALL));
-        // The first revision goes straight to the full image.
-        until_done(&mut live);
+        // The first revision goes straight to the full image, drawn over
+        // the poster; it is never previewed.
+        while !live.done() {
+            live.frame(1).expect("frame");
+            assert!(!live.previewing());
+            assert!(
+                live.layers()
+                    .iter()
+                    .all(|(_, filter)| *filter == Filter::Nearest)
+            );
+        }
         let first = shown(&r, &presenter, &live);
         assert_eq!(first, still(&r, &a));
         assert!(!live.previewing());
@@ -424,7 +433,14 @@ mod tests {
         let preview = shown(&r, &presenter, &live);
         assert!(opaque(&preview), "a complete preview covers the canvas");
         assert_ne!(preview, first);
-        let rest = until_done(&mut live);
+        // Once the full image starts over the preview, it is no preview.
+        let mut rest = 0;
+        while live.previewing() {
+            live.frame(1).expect("frame");
+            rest += 1;
+        }
+        assert_eq!(live.layers().len(), 2, "the full image over its preview");
+        rest += until_done(&mut live);
         assert!(
             frames + rest >= REST_FRAMES,
             "the full image waits for the edits to stop"
@@ -470,9 +486,12 @@ mod tests {
             .expect("live render");
         assert!(live.layers().is_empty());
         assert!(shown(&r, &presenter, &live).iter().all(|&byte| byte == 0));
-        while !live.previewing() {
+        // Nothing until the preview is whole; the full image may already
+        // have started over it when the preview took longer than the rest.
+        while live.layers().is_empty() {
             live.frame(1).expect("frame");
         }
+        assert_eq!(live.layers()[0].1, Filter::Smooth);
         assert!(opaque(&shown(&r, &presenter, &live)));
         until_done(&mut live);
         assert_eq!(shown(&r, &presenter, &live), still(&r, &b));

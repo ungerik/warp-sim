@@ -1531,3 +1531,100 @@ fn the_camera_range_ends_no_ray_in_a_failure_class() {
         failures.join("\n")
     );
 }
+
+/// Linear luminance of 8-bit sRGB pixels, row-major, `width` wide;
+/// `factor` sums each `factor`×`factor` block into one pixel.
+fn luminance_blocks(rgba: &[u8], width: usize, factor: usize) -> Vec<f64> {
+    let height = rgba.len() / 4 / width;
+    let linear = |b: u8| {
+        let c = f64::from(b) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum = |i: usize| {
+        let p = &rgba[4 * i..4 * i + 3];
+        0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2])
+    };
+    let (w, h) = (width / factor, height / factor);
+    let mut out = vec![0.0; w * h];
+    for y in 0..h * factor {
+        for x in 0..w * factor {
+            out[(y / factor) * w + x / factor] += lum(y * width + x);
+        }
+    }
+    out
+}
+
+/// `values` (`width` wide) with every value replaced by the sum of its 3×3
+/// neighbourhood, so a sampling phase difference counts less than a shift.
+fn blurred(values: &[f64], width: usize) -> Vec<f64> {
+    let height = values.len() / width;
+    let mut out = vec![0.0; values.len()];
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    out[y * width + x] += values[(y + dy - 1) * width + x + dx - 1];
+                }
+            }
+        }
+    }
+    out
+}
+
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        ab += (x - ma) * (y - mb);
+        aa += (x - ma) * (x - ma);
+        bb += (y - mb) * (y - mb);
+    }
+    ab / (aa * bb).sqrt()
+}
+
+/// The stars stay where they are whatever the pixel size: a live view's
+/// preview and its full image show the same stars in the same places, so
+/// nothing jumps when the full image replaces the preview. The sky away
+/// from the Milky Way at half and full size correlate, pixel block for
+/// pixel block, once the full image is summed down to the half's pixels and
+/// both are blurred over 3×3 pixels (a star sampled at another phase of its
+/// pixel is not a star moved).
+#[test]
+fn the_stars_stay_put_at_every_pixel_size() {
+    let Some(r) = renderer() else { return };
+    let at = |width, height| {
+        let job = Job::new(
+            Analytic::Minkowski,
+            Camera {
+                position: [0.0, 0.0, -30.0, 0.0],
+                // Towards the Milky Way's pole: stars, hardly any glow.
+                forward: [-0.548, 0.179, 0.817],
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 40.0,
+                width,
+                height,
+            },
+            Settings::default(),
+            [7; 32],
+        )
+        .expect("valid job");
+        let job = GpuJob {
+            sky: render::Sky::Stars,
+            ..gpu_job(&job)
+        };
+        r.render(&job, SessionOptions::default(), |_| {})
+            .expect("render")
+            .rgba
+    };
+    let half = blurred(&luminance_blocks(&at(480, 270), 480, 1), 480);
+    let full = blurred(&luminance_blocks(&at(960, 540), 960, 2), 480);
+    let c = correlation(&half, &full);
+    eprintln!("star sky at 480x270 against 960x540 averaged down: correlation {c:.3}");
+    // About 0.94; with stars placed by the pixel size it was 0.55.
+    assert!(c > 0.85, "correlation {c}");
+}

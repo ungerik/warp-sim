@@ -125,7 +125,7 @@ describe('OrbitView', () => {
     );
   });
 
-  it('keeps the picture with a notice when the renderer refuses a view', async () => {
+  it('keeps the picture and the view with a notice when the renderer refuses a view', async () => {
     const { engine, figure } = await mount();
     engine.handles[0].updateError = new SceneError('camera.position: outside the range');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Far' })));
@@ -134,6 +134,17 @@ describe('OrbitView', () => {
     expect(screen.getByText(/^This view cannot be rendered live/).textContent).toContain(
       '(camera.position: outside the range)',
     );
+    // The controls show the view still rendered, not the refused one.
+    expect(screen.getByText('r = 20.0 M')).toBeTruthy();
+    // A restart renders the view shown, not the refused one, and clears
+    // the notice.
+    await act(async () => intersect(figure, false));
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(Math.hypot(...JSON.parse(engine.scenes.at(-1)!).camera.position)).toBeCloseTo(20, 9);
+    expect(screen.queryByText(/^This view cannot be rendered live/)).toBeNull();
   });
 
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {

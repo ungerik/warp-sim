@@ -71,8 +71,10 @@ describe('view', () => {
 
   it('keeps every control inside the range the live canvas renders', () => {
     const start = viewOfScene(demo);
-    expect(limits).toEqual({ near: CAMERA_DISTANCE_RANGE[0], far: 5000, fovMin: 1, fovMax: 120 });
-    expect(limitsFor(1e9).far).toBe(CAMERA_DISTANCE_RANGE[1]);
+    expect(limits.near).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 6);
+    expect(limits.far).toBeCloseTo(5000, 3);
+    expect([limits.fovMin, limits.fovMax]).toEqual([1, 120]);
+    expect(limitsFor(1e9).far).toBeCloseTo(CAMERA_DISTANCE_RANGE[1], 3);
 
     // Zooming multiplies the height above the horizon: it slows down near
     // r = 2 M and stops at the nearest distance, however far it is pushed.
@@ -94,6 +96,25 @@ describe('view', () => {
     expect(withFov(start, 0.01, limits).fovDeg).toBe(1);
     expect(withFov(start, 179, limits).fovDeg).toBe(120);
     expect(clampView({ ...start, distance: 0 }, limits).distance).toBe(limits.near);
+  });
+
+  // The scene file rounds coordinates to 12 digits: at either end of the
+  // range, wherever the camera is, its distance must stay inside the range
+  // the renderer checks, or the view at the limit would be refused.
+  it('keeps the rounded camera inside the range at both limits', () => {
+    const [near, far] = CAMERA_DISTANCE_RANGE;
+    for (const sky of [1e4, 1e6]) {
+      const lim = limitsFor(sky);
+      for (const distance of [0, 1e9]) {
+        for (let az = -180; az < 180; az += 7) {
+          for (let el = -85; el <= 85; el += 5) {
+            const view = clampView({ ...viewOfScene(demo), distance, azimuthDeg: az, elevationDeg: el }, lim);
+            const r = norm(poseOf(view).position);
+            expect(r >= near && r <= Math.min(far, sky / 2), `${distance} ${az} ${el}: ${r}`).toBe(true);
+          }
+        }
+      }
+    }
   });
 
   it('orbits around the hole and looks around from where the camera is', () => {

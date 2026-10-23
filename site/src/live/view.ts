@@ -53,12 +53,25 @@ export const MAX_ELEVATION_DEG = 85;
 export const MAX_PITCH_DEG = 80;
 
 /**
+ * How far inside the camera range the controls stop, relative: the scene
+ * file's coordinates are rounded to 12 digits (`poseOf`), which must not
+ * carry a camera at the limit across it.
+ */
+const RANGE_MARGIN = 1e-9;
+
+/**
  * The limits for a scene whose sky sphere has radius `rSky`: the live
- * canvas's camera range, and inside half the sky sphere.
+ * canvas's camera range, and no farther out than half the sky sphere (5000 M
+ * for the default sky, the farthest camera the validation page checks).
  */
 export function limitsFor(rSky: number): Limits {
   const [near, far] = CAMERA_DISTANCE_RANGE;
-  return { near, far: Math.min(far, rSky / 2), fovMin: 1, fovMax: 120 };
+  return {
+    near: near * (1 + RANGE_MARGIN),
+    far: Math.min(far, rSky / 2) * (1 - RANGE_MARGIN),
+    fovMin: 1,
+    fovMax: 120,
+  };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
