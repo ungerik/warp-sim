@@ -1,8 +1,8 @@
 {
   "provenance": {
-    "date": "2026-10-22",
+    "date": "2026-10-23",
     "fingerprint": {
-      "commit": "59e05f681c0b557d4ed47bc318f7090a52623219",
+      "commit": "1314c38a6c662e1f3509e68ab5094a719aa5107e",
       "trees": [
         [
           "crates/metric",
@@ -18,15 +18,15 @@
         ],
         [
           "crates/render",
-          "bbb98540ac066f5a45eb5462618d27b877cbaf7d"
+          "42a1fb6d9779b86b0fd89d76cb741e9d7493be7f"
         ],
         [
           "crates/diff",
-          "7eed5a1c99197008215fa4f18421c29d3120ee07"
+          "757ce57f8a4ea5ae037a37dbe096a162f66f0e2f"
         ],
         [
           "crates/scene",
-          "c4f52e6081206a0a5bcb82480e4310db5f6c9b13"
+          "ece3a4d40e9f192c703a28c88c3798f943a54b8b"
         ],
         [
           "fixtures/gyoto",
@@ -38,7 +38,7 @@
         ],
         [
           "Cargo.lock",
-          "4d85ccbd59779b6c283f37f5e05bf715c3b49e4d"
+          "48450aabf16817757458b9418bec15c99f9d5935"
         ]
       ],
       "dirty": false
@@ -100,7 +100,7 @@
         "oracle_mean_rhs": 104.0,
         "gpu_mean_rhs": 120.36628472222222
       },
-      "oracle_seconds": 0.009074875
+      "oracle_seconds": 0.007654
     },
     {
       "name": "black-hole",
@@ -151,7 +151,7 @@
         "oracle_mean_rhs": 2099.2095833333333,
         "gpu_mean_rhs": 246.07340277777777
       },
-      "oracle_seconds": 0.706958
+      "oracle_seconds": 0.434390167
     },
     {
       "name": "photon-sphere",
@@ -202,7 +202,7 @@
         "oracle_mean_rhs": 1498.8504166666667,
         "gpu_mean_rhs": 168.53008680555556
       },
-      "oracle_seconds": 0.471226292
+      "oracle_seconds": 0.2590725
     },
     {
       "name": "near-horizon",
@@ -253,7 +253,7 @@
         "oracle_mean_rhs": 938.8529166666667,
         "gpu_mean_rhs": 104.81685763888889
       },
-      "oracle_seconds": 0.318930792
+      "oracle_seconds": 0.149194833
     }
   ],
   "referees": {
@@ -605,7 +605,7 @@
           "oracle_mean_rhs": 2611.5433333333335,
           "gpu_mean_rhs": 405.3557465277778
         },
-        "oracle_seconds": 0.778901167
+        "oracle_seconds": 0.45998675
       }
     },
     "sizes": [
@@ -963,7 +963,7 @@
             "oracle_mean_rhs": 2327.7226041666668,
             "gpu_mean_rhs": 463.15553819444443
           },
-          "oracle_seconds": 0.704120875
+          "oracle_seconds": 0.417579375
         },
         "distance": 1000.0,
         "weak": {
@@ -1024,7 +1024,7 @@
             "oracle_mean_rhs": 2459.1714583333332,
             "gpu_mean_rhs": 520.9698090277777
           },
-          "oracle_seconds": 0.861012875
+          "oracle_seconds": 0.476993291
         },
         "distance": 5000.0,
         "weak": {
@@ -1087,7 +1087,7 @@
             "oracle_mean_rhs": 2099.2095833333333,
             "gpu_mean_rhs": 246.07340277777777
           },
-          "oracle_seconds": 0.564345167
+          "oracle_seconds": 0.372361916
         },
         {
           "name": "pan/frame-1",
@@ -1138,7 +1138,7 @@
             "oracle_mean_rhs": 2099.0113541666665,
             "gpu_mean_rhs": 246.02423611111112
           },
-          "oracle_seconds": 0.577053417
+          "oracle_seconds": 0.445387167
         },
         {
           "name": "pan/frame-2",
@@ -1189,7 +1189,7 @@
             "oracle_mean_rhs": 2099.0579166666666,
             "gpu_mean_rhs": 246.0309201388889
           },
-          "oracle_seconds": 0.564729417
+          "oracle_seconds": 0.412424875
         },
         {
           "name": "pan/frame-3",
@@ -1240,7 +1240,7 @@
             "oracle_mean_rhs": 2099.1345833333335,
             "gpu_mean_rhs": 246.04067708333332
           },
-          "oracle_seconds": 0.655127792
+          "oracle_seconds": 0.379981667
         },
         {
           "name": "pan/frame-4",
@@ -1291,7 +1291,7 @@
             "oracle_mean_rhs": 2099.186458333333,
             "gpu_mean_rhs": 246.07015625
           },
-          "oracle_seconds": 0.536582959
+          "oracle_seconds": 0.378345625
         },
         {
           "name": "pan/frame-5",
@@ -1342,7 +1342,7 @@
             "oracle_mean_rhs": 2099.15875,
             "gpu_mean_rhs": 246.0093576388889
           },
-          "oracle_seconds": 1.003957708
+          "oracle_seconds": 0.379254417
         },
         {
           "name": "pan/frame-6",
@@ -1393,7 +1393,7 @@
             "oracle_mean_rhs": 2099.0880208333333,
             "gpu_mean_rhs": 246.0623090277778
           },
-          "oracle_seconds": 0.582928875
+          "oracle_seconds": 0.394158042
         },
         {
           "name": "pan/frame-7",
@@ -1444,7 +1444,7 @@
             "oracle_mean_rhs": 2098.959375,
             "gpu_mean_rhs": 246.03965277777777
           },
-          "oracle_seconds": 0.750797417
+          "oracle_seconds": 0.373383541
         },
         {
           "name": "pan/frame-8",
@@ -1495,7 +1495,7 @@
             "oracle_mean_rhs": 2099.208125,
             "gpu_mean_rhs": 246.0639409722222
           },
-          "oracle_seconds": 0.555226
+          "oracle_seconds": 0.372968875
         }
       ],
       "pan_px_per_frame": 0.125,
@@ -1535,28 +1535,28 @@
         "width": 320,
         "height": 180,
         "gpu_tolerance": 1e-6,
-        "gpu_seconds": 0.001727625
+        "gpu_seconds": 0.003149667
       },
       {
         "width": 960,
         "height": 540,
         "gpu_tolerance": 5.033744324909016e-7,
-        "gpu_seconds": 0.008045666
+        "gpu_seconds": 0.008148208
       },
       {
         "width": 1920,
         "height": 1080,
         "gpu_tolerance": 1.6837082553130917e-7,
-        "gpu_seconds": 0.032317375
+        "gpu_seconds": 0.0320785
       },
       {
         "width": 3840,
         "height": 2160,
         "gpu_tolerance": 1.1920928955078125e-7,
-        "gpu_seconds": 0.113691833
+        "gpu_seconds": 0.1230385
       }
     ],
-    "oracle_seconds": 0.706958,
+    "oracle_seconds": 0.434390167,
     "oracle_tolerance": 1e-12,
     "oracle_mean_steps": 347.6094444444444,
     "gpu_mean_steps": 34.04423611111111,
