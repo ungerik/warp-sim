@@ -58,6 +58,7 @@ page renders live at a time.
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
 | `Home` | back to the start view |
 | buttons and slider | preset views, field of view, flat space, the numbered grid sky |
+| FPS overlay | the page's frames per second and longest frame, new pictures per second, the resolution drawn |
 
 The canvas shows a coarse preview while the view changes and the full image
 once it rests; the line under the picture says which, and the revision id

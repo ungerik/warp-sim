@@ -241,6 +241,10 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await page.goto('/');
   const figure = demo(page);
   const start = await settled(page);
+  // The FPS overlay is HTML over the canvas: on while dragging, no revision.
+  await figure.getByLabel('FPS overlay').check();
+  await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
+  expect(await figure.getAttribute('data-revision')).toBe(start);
   const frame = figure.locator('.warp-orbit-frame');
   const box = (await frame.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -255,7 +259,11 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
     }
   }
   const end = await page.evaluate(() => performance.now());
+  const overlay = (await figure.locator('.warp-fps').textContent()) ?? '';
   await page.mouse.up();
+  console.log(`FPS overlay while dragging: ${overlay}`);
+  expect(overlay).toMatch(/\d+ fps · longest frame [\d.]+ ms/);
+  expect(overlay).toMatch(/[\d.]+ pictures\/s · preview \d+×\d+ of \d+×\d+/);
   expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
   expect(await settled(page)).not.toBe(start);
   const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);

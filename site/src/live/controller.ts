@@ -65,7 +65,24 @@ export interface Snapshot {
   previewing?: boolean;
   /** Why the last update was refused (the revision shown stays). */
   notice?: string;
+  /** How the live loop ran over the last second (the FPS overlay). */
+  stats?: FrameStats;
+  /** The live canvas's image size and its preview's (0 without one), in pixels. */
+  sizes?: { width: number; height: number; previewWidth: number; previewHeight: number };
 }
+
+/** The live loop over the last second. */
+export interface FrameStats {
+  /** Animation frames drawn per second. */
+  fps: number;
+  /** The longest time between two of them, in milliseconds. */
+  longestFrameMs: number;
+  /** New pictures per second: previews put on the canvas and full images traced. */
+  picturesPerSecond: number;
+}
+
+/** The window the frame statistics are measured over, in milliseconds. */
+export const STATS_WINDOW_MS = 1000;
 
 /** Frame and timer scheduling, injectable for tests. */
 export interface Scheduler {
@@ -75,6 +92,8 @@ export interface Scheduler {
   every(ms: number, callback: () => void): () => void;
   /** Runs `callback` once, after `ms` milliseconds; returns a cancel function. */
   after(ms: number, callback: () => void): () => void;
+  /** The time in milliseconds, for the frame statistics. */
+  now(): number;
 }
 
 export const browserScheduler: Scheduler = {
@@ -90,6 +109,7 @@ export const browserScheduler: Scheduler = {
     const id = setTimeout(callback, ms);
     return () => clearTimeout(id);
   },
+  now: () => performance.now(),
 };
 
 /** How often a finished figure checks its device. */
@@ -135,6 +155,8 @@ export class FigureController {
   private canvas: HTMLCanvasElement | undefined;
   /** The newest update that arrived while starting. */
   private pending: string | undefined;
+  /** The live loop's frames over the last STATS_WINDOW_MS: time and pictures completed. */
+  private samples: { time: number; pictures: number }[] = [];
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -213,8 +235,10 @@ export class FigureController {
       notice: undefined,
     });
     if (wasDone) {
-      // From the device checks back to the frame loop.
+      // From the device checks back to the frame loop; the idle time is no
+      // frame.
       this.cancel?.();
+      this.samples = [];
       this.loop(this.run);
     }
   }
@@ -284,11 +308,19 @@ export class FigureController {
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
     this.handle = handle;
+    this.samples = [];
     this.set({
       state: 'live',
       adapter: handle.adapter,
       revision: handle.revision,
       previewing: handle.previewing,
+      stats: undefined,
+      sizes: {
+        width: handle.width ?? 0,
+        height: handle.height ?? 0,
+        previewWidth: handle.previewWidth ?? 0,
+        previewHeight: handle.previewHeight ?? 0,
+      },
     });
     this.loop(run);
     const pending = this.pending;
@@ -320,12 +352,37 @@ export class FigureController {
           });
           return;
         }
-        this.set({ progress, previewing: this.handle.previewing });
+        this.set({
+          progress,
+          previewing: this.handle.previewing,
+          stats: this.measure(this.handle.pictures ?? 0),
+        });
         this.loop(run);
       } catch (err) {
         this.fail(err);
       }
     });
+  }
+
+  /** Records a frame and returns the statistics of the last STATS_WINDOW_MS. */
+  private measure(pictures: number): FrameStats {
+    const time = this.scheduler.now();
+    this.samples.push({ time, pictures });
+    while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
+      this.samples.shift();
+    }
+    const first = this.samples[0];
+    const span = time - first.time;
+    let longestFrameMs = 0;
+    for (let i = 1; i < this.samples.length; i++) {
+      longestFrameMs = Math.max(longestFrameMs, this.samples[i].time - this.samples[i - 1].time);
+    }
+    const perSecond = (n: number) => (span > 0 ? (1000 * n) / span : 0);
+    return {
+      fps: perSecond(this.samples.length - 1),
+      longestFrameMs,
+      picturesPerSecond: perSecond(pictures - first.pictures),
+    };
   }
 
   /** Releases the device, the canvas and the slot, even when freeing the device throws. */

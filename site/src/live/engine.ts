@@ -31,6 +31,13 @@ export interface LiveHandle {
   readonly revision?: string;
   /** Whether the canvas shows a reduced-resolution preview. */
   readonly previewing?: boolean;
+  /** Pictures completed so far: previews put on the canvas and full images traced. */
+  readonly pictures?: number;
+  /** The full image's size, and the preview's (0 without one), in pixels. */
+  readonly width?: number;
+  readonly height?: number;
+  readonly previewWidth?: number;
+  readonly previewHeight?: number;
 }
 
 /** How a live render starts. */

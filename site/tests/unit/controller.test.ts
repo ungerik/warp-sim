@@ -557,3 +557,49 @@ describe('FigureController updates (an interactive view)', () => {
     ]);
   });
 });
+
+describe('FigureController frame statistics (the FPS overlay)', () => {
+  it('measures frames, the longest frame and new pictures per second over the last second', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current.sizes).toEqual({
+      width: 1280,
+      height: 720,
+      previewWidth: 320,
+      previewHeight: 180,
+    });
+    const handle = engine.handles[0];
+    // An interactive view that never finishes while the reader drags.
+    controller.update('{"camera": 1}');
+    for (let i = 1; i <= 120; i++) {
+      if (i % 4 === 0) handle.pictures += 1;
+      if (i === 100) scheduler.frameMs = 50;
+      handle.update(`{"camera": ${i}}`);
+      scheduler.tick();
+      scheduler.frameMs = 1000 / 60;
+    }
+    const stats = controller.current.stats!;
+    // A second at 60 Hz, one frame of it 50 ms long.
+    expect(stats.fps).toBeGreaterThan(55);
+    expect(stats.fps).toBeLessThan(61);
+    expect(stats.longestFrameMs).toBe(50);
+    expect(stats.picturesPerSecond).toBeCloseTo(15, 0);
+  });
+
+  it('forgets the idle time when a finished view goes live again', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect(controller.current.state).toBe('done');
+    scheduler.time += 5000;
+    controller.update('{"camera": "moved"}');
+    scheduler.tick();
+    scheduler.tick();
+    expect(controller.current.stats!.longestFrameMs).toBeCloseTo(1000 / 60, 9);
+  });
+});
+

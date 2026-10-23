@@ -250,6 +250,35 @@ impl LiveView {
         self.live.previewing()
     }
 
+    /// Pictures completed so far: previews put on the canvas and full
+    /// images traced (the FPS overlay's pictures per second).
+    #[wasm_bindgen(getter)]
+    pub fn pictures(&self) -> f64 {
+        self.live.pictures() as f64
+    }
+
+    /// The full image's width and height in pixels.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.live.size().0
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.live.size().1
+    }
+
+    /// The preview's width and height in pixels; 0 without a preview tier.
+    #[wasm_bindgen(getter = previewWidth)]
+    pub fn preview_width(&self) -> u32 {
+        self.live.preview_size().map_or(0, |(w, _)| w)
+    }
+
+    #[wasm_bindgen(getter = previewHeight)]
+    pub fn preview_height(&self) -> u32 {
+        self.live.preview_size().map_or(0, |(_, h)| h)
+    }
+
     /// The revision id of the newest revision, as 64 lowercase hex digits.
     #[wasm_bindgen(getter)]
     pub fn revision(&self) -> String {

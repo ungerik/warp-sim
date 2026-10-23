@@ -70,6 +70,8 @@ pub struct LiveRender {
     /// The newest edit; the first revision is edit 0.
     latest: u64,
     frames_since_edit: u32,
+    /// Pictures completed: previews shown and full images traced.
+    pictures: u64,
 }
 
 impl LiveRender {
@@ -100,6 +102,7 @@ impl LiveRender {
             preview,
             latest: 0,
             frames_since_edit: 0,
+            pictures: 0,
         })
     }
 
@@ -173,6 +176,7 @@ impl LiveRender {
                 if tier.session.step()?.done {
                     tier.traced = true;
                     tier.show(&self.renderer);
+                    self.pictures += 1;
                 }
             }
         }
@@ -187,6 +191,7 @@ impl LiveRender {
                 left -= 1;
                 if self.full.step()?.done {
                     self.full_traced = true;
+                    self.pictures += 1;
                 }
             }
         }
@@ -226,6 +231,13 @@ impl LiveRender {
     /// Whether the newest edit has been traced at full resolution.
     pub fn done(&self) -> bool {
         self.full_edit == Some(self.latest) && self.full_traced
+    }
+
+    /// How many pictures have been completed: previews put on the canvas
+    /// and full images traced. Its rate is how fast the canvas follows the
+    /// edits.
+    pub fn pictures(&self) -> u64 {
+        self.pictures
     }
 
     /// The share of the newest edit traced at full resolution.
@@ -420,6 +432,7 @@ mod tests {
         let first = shown(&r, &presenter, &live);
         assert_eq!(first, still(&r, &a));
         assert!(!live.previewing());
+        assert_eq!(live.pictures(), 1, "the full image");
 
         assert_eq!(live.edit(&b, Some(&b_small)).expect("edit"), 1);
         assert!(!live.done() && live.traced_fraction() == 0.0);
@@ -432,6 +445,7 @@ mod tests {
         }
         let preview = shown(&r, &presenter, &live);
         assert!(opaque(&preview), "a complete preview covers the canvas");
+        assert_eq!(live.pictures(), 2, "and the preview of the edit");
         assert_ne!(preview, first);
         // Once the full image starts over the preview, it is no preview.
         let mut rest = 0;
@@ -448,6 +462,7 @@ mod tests {
         assert!(!live.previewing());
         let second = shown(&r, &presenter, &live);
         assert_eq!(second, still(&r, &b));
+        assert_eq!(live.pictures(), 3, "and its full image");
 
         live.edit(&a, Some(&a_small)).expect("edit back");
         until_done(&mut live);

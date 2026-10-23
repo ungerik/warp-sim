@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { canvasSize, formatDistance, OrbitView } from '../../src/components/OrbitView';
+import { canvasSize, formatDistance, fpsLines, OrbitView } from '../../src/components/OrbitView';
 import { SceneError } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
 import { type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
@@ -182,5 +182,35 @@ describe('OrbitView', () => {
     expect(canvasSize(1600, 2, 1280, 720)).toEqual([1920, 1080]);
     expect(canvasSize(0, 2, 1280, 720)).toEqual([1280, 720]);
     expect([formatDistance(2.001), formatDistance(20), formatDistance(5000)]).toEqual(['2.00', '20.0', '5000']);
+  });
+
+  it('shows the FPS overlay over the picture when asked, without a new revision', async () => {
+    const { engine, figure, scheduler } = await mount();
+    expect(figure.querySelector('.warp-fps')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByLabelText('FPS overlay')));
+    const overlay = figure.querySelector('.warp-fps')!;
+    expect(overlay.closest('.warp-frame')).not.toBeNull();
+    expect(overlay.textContent).toContain('measuring…');
+    expect(engine.handles[0].updates).toEqual([]);
+    await act(async () => {
+      scheduler.tick();
+      scheduler.tick();
+    });
+    expect(overlay.textContent).toMatch(/^60 fps · longest frame 16\.7 ms/);
+    expect(overlay.textContent).toContain('full 1280×720');
+    await act(async () => scheduler.tick());
+    expect(figure.dataset.state).toBe('done');
+    expect(overlay.textContent).toContain('idle: the picture is complete');
+    await act(async () => fireEvent.click(screen.getByLabelText('FPS overlay')));
+    expect(figure.querySelector('.warp-fps')).toBeNull();
+  });
+
+  it('names the preview in the FPS overlay', () => {
+    const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
+    const stats = { fps: 59.6, longestFrameMs: 16.8, picturesPerSecond: 21.25 };
+    expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes })).toEqual([
+      '60 fps · longest frame 16.8 ms',
+      '21.3 pictures/s · preview 352×198 of 1408×792',
+    ]);
   });
 });

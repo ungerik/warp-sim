@@ -9,7 +9,12 @@
 //   drag            orbit the hole          wheel, pinch, + / −   closer, farther
 //   Shift-drag,     look around             [ and ]               field of view
 //   right-drag                              arrows (Shift: look)  orbit in 5° steps
-//   presets, field-of-view slider, flat space, the numbered grid sky (debug)
+//   presets, field-of-view slider, flat space, the numbered grid sky (debug),
+//   and an FPS overlay: the page's frame rate, its longest frame, and how
+//   many new pictures (complete previews, full images) the renderer puts on
+//   the canvas per second. The overlay is HTML over the canvas, not pixels
+//   of the image, off by default, and no part of the scene: toggling it is
+//   no new revision.
 //
 // The canvas renders at the frame's size in device pixels (at most
 // MAX_CANVAS_WIDTH wide), not at the scene file's. The poster is the scene
@@ -19,7 +24,7 @@
 
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { Scheduler } from '../live/controller';
+import type { FrameStats, Scheduler, Snapshot } from '../live/controller';
 import { type Engine, SceneError } from '../live/engine';
 import type { LiveSlot } from '../live/slot';
 import {
@@ -85,6 +90,22 @@ export function formatDistance(distance: number): string {
   return distance >= 1000 ? distance.toFixed(0) : distance.toPrecision(3);
 }
 
+/** The FPS overlay's lines for a figure in `snapshot`'s state. */
+export function fpsLines(snapshot: Snapshot): string[] {
+  const sizes = snapshot.sizes ?? { width: 0, height: 0, previewWidth: 0, previewHeight: 0 };
+  const size = (w: number, h: number) => `${w}×${h}`;
+  const resolution = snapshot.previewing
+    ? `preview ${size(sizes.previewWidth, sizes.previewHeight)} of ${size(sizes.width, sizes.height)}`
+    : `full ${size(sizes.width, sizes.height)}`;
+  if (snapshot.state === 'done') return ['idle: the picture is complete', resolution];
+  const s: FrameStats | undefined = snapshot.stats;
+  if (!s || s.fps === 0) return ['measuring…', resolution];
+  return [
+    `${s.fps.toFixed(0)} fps · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
+    `${s.picturesPerSecond.toFixed(1)} pictures/s · ${resolution}`,
+  ];
+}
+
 /** The field-of-view slider is logarithmic: equal steps zoom by equal factors. */
 const FOV_STEPS = 1000;
 const toSlider = (fov: number, min: number, max: number) =>
@@ -115,6 +136,7 @@ export function OrbitView({
   const sent = useRef<string | undefined>(undefined);
   /** The reader has changed the scene: the poster shows another one. */
   const edited = useRef(false);
+  const [fpsOverlay, setFpsOverlay] = useState(false);
   /** The frame's width in CSS pixels. */
   const frameWidth = useRef<() => number>(() => 0);
 
@@ -292,7 +314,15 @@ export function OrbitView({
         onPointerCancel={onPointerUp}
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
-      />
+      >
+        {fpsOverlay && active && (
+          <div className="warp-fps" aria-live="off">
+            {fpsLines(snapshot).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+          </div>
+        )}
+      </FigureFrame>
       <FigureStatus live={live} scene={scene} poster={poster} posterSource="gpu" />
       {view && (
         <fieldset className="warp-controls" disabled={!active}>
@@ -339,6 +369,14 @@ export function OrbitView({
               onChange={(e) => steer((v) => clampView({ ...v, gridSky: e.target.checked }, limits))}
             />{' '}
             Numbered grid sky (debug)
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={fpsOverlay}
+              onChange={(e) => setFpsOverlay(e.target.checked)}
+            />{' '}
+            FPS overlay
           </label>
           <p className="warp-readout">
             <span>

@@ -20,6 +20,11 @@ export class FakeHandle implements LiveHandle {
   updateError: Error | undefined;
   previewing = false;
   revision = 'rev-0';
+  pictures = 0;
+  readonly width = 1280;
+  readonly height = 720;
+  readonly previewWidth = 320;
+  readonly previewHeight = 180;
   constructor(
     /** Frames until done. */
     private readonly length = 3,
@@ -116,6 +121,12 @@ export class FakeEngine implements Engine {
 /** Runs frames and intervals only when the test says so. */
 export class ManualScheduler implements Scheduler {
   private frames: (() => void)[] = [];
+  /** The clock now() reads; each tick() advances it by `frameMs` first. */
+  time = 0;
+  frameMs = 1000 / 60;
+  now(): number {
+    return this.time;
+  }
   private intervals = new Set<() => void>();
   private timeouts = new Set<() => void>();
   frame(callback: () => void): () => void {
@@ -132,8 +143,9 @@ export class ManualScheduler implements Scheduler {
     this.timeouts.add(callback);
     return () => this.timeouts.delete(callback);
   }
-  /** Runs the frames queued now (not those they queue). */
+  /** Advances the clock by a frame and runs the frames queued now (not those they queue). */
   tick(): void {
+    this.time += this.frameMs;
     this.frames.splice(0).forEach((c) => c());
   }
   /** Runs every interval once. */
