@@ -8,6 +8,8 @@
 // GPU is requested, and the single-figure route takes only the site's own
 // files.
 
+import { readdirSync, readFileSync } from 'node:fs';
+
 import { expect, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
@@ -159,6 +161,23 @@ test('the single-figure route: a missing scene, no poster, no foreign images', a
   expect(await adapterRequests(page)).toBe(0);
 });
 
+// The showcase's files (public/demo) are served by a middleware of the
+// site's own (vite.config.ts, secondPublicDir), ahead of the server's own
+// checks: it serves files under public/ and nothing a `..` in the path
+// reaches, encoded or not.
+// Value: protects=the dev and preview servers' second public directory serves its scene and poster with their types and no file outside it; fails_when=secondPublicDir loses its startsWith guard (a request for /demo/..%2f..%2fpackage.json then gets the site's package.json, or any .json or .png on the disk) or its content types; why_new=the poster test loads one demo file, nothing tried a path out of the directory; seam=none (vite preview, the browser tests' server); no_claim=the production host, which serves the built files only
+test('the demo files are served, and nothing outside their directory', async ({ request }) => {
+  const scene = await request.get('demo/black-hole.json');
+  expect(scene.headers()['content-type']).toBe('application/json');
+  expect((await scene.json()).name).toBe('black-hole');
+  const poster = await request.get('demo/black-hole.png');
+  expect(poster.headers()['content-type']).toBe('image/png');
+  for (const path of ['demo/..%2f..%2fpackage.json', '..%2fpackage.json', 'demo/..%5c..%5cpackage.json']) {
+    const response = await request.get(path);
+    expect(await response.text(), path).not.toContain('"name": "warp-sim-site"');
+  }
+});
+
 // Value: protects=the single-figure route takes only a lowercase scene path under scenes/: a traversal path, an absolute URL or another name renders the normal page; fails_when=SCENE_PATH is loosened or dropped; why_new=focused testing review (the route's test used an accepted path only); seam=none; no_claim=the server's own path handling
 test('the single-figure route refuses paths outside scenes/', async ({ page }) => {
   await adapterlessWebGpu(page);
@@ -192,3 +211,17 @@ test("a scene larger than 4K is refused as the scene's, before any GPU request",
     expect(await adapterRequests(page)).toBe(0);
   }
 });
+
+// The production build carries Demo 1's files: the dev and preview servers
+// serve them from site/public/demo, so only the build's own copy shows that
+// a published site has them.
+test('the build ships the demo files byte for byte', () => {
+  const pub = new URL('../../public/demo/', import.meta.url);
+  const dist = new URL('../../dist/demo/', import.meta.url);
+  const names = readdirSync(pub);
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    expect(readFileSync(new URL(name, dist)).equals(readFileSync(new URL(name, pub))), name).toBe(true);
+  }
+});
+

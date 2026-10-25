@@ -14,7 +14,9 @@ import {
   CAMERA_DISTANCE_RANGE,
   clampView,
   limitsFor,
+  limitsForScene,
   look,
+  massOf,
   MAX_ELEVATION_DEG,
   MAX_PITCH_DEG,
   orbit,
@@ -73,7 +75,7 @@ describe('view', () => {
     const start = viewOfScene(demo);
     expect(limits.near).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 6);
     expect(limits.far).toBeCloseTo(5000, 3);
-    expect([limits.fovMin, limits.fovMax]).toEqual([1, 120]);
+    expect([limits.fovMin, limits.fovMax]).toEqual([30, 150]);
     expect(limitsFor(1e9).far).toBeCloseTo(CAMERA_DISTANCE_RANGE[1], 3);
 
     // Zooming multiplies the height above the horizon: it slows down near
@@ -93,8 +95,8 @@ describe('view', () => {
     expect(orbit(start, 0, -500, limits).elevationDeg).toBe(-MAX_ELEVATION_DEG);
     expect(look(start, 270, 0, limits).yawDeg).toBe(-90);
     expect(look(start, 0, 500, limits).pitchDeg).toBe(MAX_PITCH_DEG);
-    expect(withFov(start, 0.01, limits).fovDeg).toBe(1);
-    expect(withFov(start, 179, limits).fovDeg).toBe(120);
+    expect(withFov(start, 0.01, limits).fovDeg).toBe(30);
+    expect(withFov(start, 179, limits).fovDeg).toBe(150);
     expect(clampView({ ...start, distance: 0 }, limits).distance).toBe(limits.near);
   });
 
@@ -117,6 +119,16 @@ describe('view', () => {
     }
   });
 
+  // A scene file may put the camera on the z axis, where "up" (+z made
+  // perpendicular to the view) does not exist: the frame takes +y instead,
+  // and the pose stays finite.
+  it('gives a camera on the z axis a finite pose', () => {
+    const polar = { ...demo, camera: { ...demo.camera, position: [0, 0, 20] as Vec3 } };
+    const pose = poseOf(viewOfScene(polar));
+    expect([...pose.position, ...pose.look_at, ...pose.up].every(Number.isFinite)).toBe(true);
+    expect(pose.look_at).toEqual([0, 0, 0]);
+  });
+
   it('orbits around the hole and looks around from where the camera is', () => {
     const start = viewOfScene(blackHole);
     // A quarter turn east: from (0, −30, 0) to (30, 0, 0), still at the hole.
@@ -137,13 +149,19 @@ describe('view', () => {
     const start = viewOfScene(demo);
     const presets = presetsFor(start);
     const named = (name: string) => applyPreset(start, presets.find((p) => p.name === name)!, limits);
-    expect(presets[0].name).toBe('Start');
+    expect(presets.map((p) => p.name)).toEqual([
+      'Reset',
+      'Innermost orbit',
+      'Photon sphere',
+      'Near the horizon',
+      'Far',
+    ]);
     expect(applyPreset(look(start, 30, 0, limits), presets[0], limits)).toEqual(start);
     expect(named('Photon sphere').distance).toBe(3);
     expect(towardsHole(named('Photon sphere'))).toBeCloseTo(0, 12);
     expect(towardsHole(named('Near the horizon'))).toBeCloseTo(-1, 12);
-    expect(towardsHole(named('Close'))).toBeCloseTo(1, 12);
-    expect(named('Far')).toMatchObject({ distance: 1000, fovDeg: 2 });
+    expect(towardsHole(named('Innermost orbit'))).toBeCloseTo(1, 12);
+    expect(named('Far')).toMatchObject({ distance: 100, fovDeg: 30 });
     // The reader's toggles survive a preset.
     expect(applyPreset({ ...start, flat: true, gridSky: true }, presets[1], limits)).toMatchObject({
       flat: true,
@@ -152,6 +170,40 @@ describe('view', () => {
     for (const preset of presets) {
       expect(clampView(named(preset.name), limits)).toEqual(named(preset.name));
     }
+  });
+
+  // Value: protects=the view works in units of the hole's mass, so the limits, presets, readout and zoom mean the same for a gallery scene of another mass, and the renderer's range check (in M) agrees with the controls; fails_when=a coordinate is taken as M whatever the mass (a mass-2.5 hole's presets land 2.5 times too close and zooming to the near limit is refused); why_new=red-team review (D4): only mass 1 was ever exercised; seam=none; no_claim=a Kerr hole's horizon (the demo's holes do not spin)
+  it("works in units of the hole's mass M, whatever the mass", () => {
+    const m = 2.5;
+    const heavy: SceneFile = {
+      ...demo,
+      entities: [{ ...(demo.entities[0] as object), mass: m }],
+      camera: { ...demo.camera, position: demo.camera.position.map((c) => c * m) as Vec3 },
+      sky: { ...demo.sky, r_sky: 1e4 * m },
+    };
+    expect(massOf(heavy)).toBe(m);
+    // The same camera in M as the demo's, the same limits.
+    const view = viewOfScene(heavy);
+    expect(view.distance).toBeCloseTo(20, 9);
+    expect(view.elevationDeg).toBeCloseTo(viewOfScene(demo).elevationDeg, 9);
+    const lim = limitsForScene(heavy);
+    expect(lim).toEqual(limitsForScene(demo));
+    // Back to scene units: the camera file's own position, a preset's
+    // distance times the mass, and the nearest distance times the mass.
+    const scene = (v: View) => JSON.parse(sceneFor(heavy, v, 64, 36)) as SceneFile;
+    expect(norm(scene(view).camera.position)).toBeCloseTo(20 * m, 9);
+    const photon = applyPreset(view, presetsFor(view).find((p) => p.name === 'Photon sphere')!, lim);
+    expect(norm(scene(photon).camera.position)).toBeCloseTo(3 * m, 9);
+    let close = view;
+    for (let i = 0; i < 100; i++) close = zoom(close, 0.5, lim);
+    const nearest = norm(scene(close).camera.position) / m;
+    expect(nearest).toBeGreaterThanOrEqual(CAMERA_DISTANCE_RANGE[0]);
+    expect(nearest).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 6);
+    // Flat space keeps the hole's unit: the camera does not jump.
+    expect(norm(scene({ ...view, flat: true }).camera.position)).toBeCloseTo(20 * m, 9);
+    // No hole, or a mass the renderer will refuse: the unit is 1.
+    expect(massOf({ ...demo, entities: [] })).toBe(1);
+    expect(massOf({ ...demo, entities: [{ kind: 'black_hole', mass: -1 }] })).toBe(1);
   });
 
   it('makes the scene file the renderer takes', () => {

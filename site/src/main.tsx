@@ -42,8 +42,9 @@ function Page() {
       <p className="spacer">
         The camera hovers at a fixed distance from the hole, which near the horizon takes a
         rocket: light from the whole sky crowds into a shrinking disc overhead. The closest view
-        allowed, 2.001 M, and the farthest, 5000 M here, are where the GPU's single precision
-        still traces every ray to the sky or into the hole.
+        allowed, 2.001 M, is where the GPU's single precision still traces every ray to the sky
+        or into the hole; the farthest, 5000 M, is half the radius of the sphere the sky is
+        painted on.
       </p>
       <h2>How we know the picture is right</h2>
       <p>

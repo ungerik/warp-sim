@@ -21,6 +21,9 @@ export class FakeHandle implements LiveHandle {
   previewing = false;
   revision = 'rev-0';
   pictures = 0;
+  stalls = 0;
+  /** The preview budgets setPreviewPixels() was given, in order. */
+  previewBudgets: number[] = [];
   readonly width = 1280;
   readonly height = 720;
   readonly previewWidth = 320;
@@ -29,6 +32,9 @@ export class FakeHandle implements LiveHandle {
     /** Frames until done. */
     private readonly length = 3,
   ) {}
+  setPreviewPixels(pixels: number): void {
+    this.previewBudgets.push(pixels);
+  }
   update(sceneJson: string): string {
     const err = this.updateError;
     this.updateError = undefined;
@@ -71,6 +77,8 @@ export class FakeEngine implements Engine {
   isCrashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
+  /** The handle the next start gives, instead of a new one. */
+  next: FakeHandle | undefined;
   /** Calls of prepare(), the renderer's load ahead of start. */
   prepared = 0;
   /** Holds starts until `resolve()`: all of them, or the next `holdNext`. */
@@ -109,7 +117,8 @@ export class FakeEngine implements Engine {
     const err = this.failNext;
     this.failNext = undefined;
     if (err) throw err;
-    const handle = new FakeHandle();
+    const handle = this.next ?? new FakeHandle();
+    this.next = undefined;
     this.handles.push(handle);
     return handle;
   }

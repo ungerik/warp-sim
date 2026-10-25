@@ -69,8 +69,7 @@ pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
 pub const MIN_TOLERANCE: f64 = f32::EPSILON as f64;
 
 /// What a ray that ends SKY shows: the shader paints its exit direction.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sky {
     /// The numbered grid of `oracle::sky`, the validation sky, in the
     /// oracle's colours.

@@ -135,6 +135,11 @@ pub struct Progress {
     /// Whether every batch has been traced on the latest revision and every
     /// readback delivered.
     pub done: bool,
+    /// Whether the step could only wait for the GPU: every counter readback
+    /// is in flight and none had mapped. Natively the step waits for one;
+    /// in a browser readbacks map between frames, so another step this
+    /// frame would find the same.
+    pub waiting: bool,
 }
 
 /// The finished image of a session.
@@ -423,6 +428,10 @@ impl Session {
                     binding: 6,
                     resource: probe_rays.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&renderer.density_map),
+                },
             ],
         });
         let batches = schedule::batches(pixels, batch_size);
@@ -672,6 +681,7 @@ impl Session {
                     let oldest = self.counters.oldest_pending().map(|(_, s)| s);
                     self.renderer.wait(oldest)?;
                     self.collect(&mut progress)?;
+                    progress.waiting = self.counters.pending() >= COUNTER_SLOTS;
                 } else {
                     self.submit_rounds();
                 }

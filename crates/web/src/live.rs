@@ -9,8 +9,10 @@
 //!  canvas ──► wgpu instance (WebGPU) ──► surface ──► Renderer::create
 //!
 //!  update(scene JSON) ──► a new revision for the same device, pipelines and
-//!                         surface: previewed at reduced resolution, then
-//!                         traced at full resolution once the edits stop
+//!                         surface: previewed at reduced resolution (at most
+//!                         setPreviewPixels pixels, which the page adapts so
+//!                         that a preview arrives every frame), then traced
+//!                         at full resolution once the edits stop
 //!                         (render::LiveRender); an invalid one keeps the
 //!                         revision shown
 //!
@@ -35,10 +37,12 @@ use scene::RevisionId;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::jobs::{LiveJobs, live_jobs};
+use crate::jobs::{LiveJobs, PREVIEW_PIXELS, live_jobs};
 
-/// Session steps one animation frame may take.
-pub const STEPS_PER_FRAME: u32 = 8;
+/// Session steps one animation frame may take: the two previews' and the
+/// full image's (a session that can only wait for its readbacks takes no
+/// more).
+pub const STEPS_PER_FRAME: u32 = 12;
 
 /// Frames in a row the canvas may give no texture before the view fails,
 /// about a second at 60 Hz.
@@ -65,6 +69,8 @@ pub struct LiveView {
     live: LiveRender,
     /// Whether edits are previewed (an interactive view).
     interactive: bool,
+    /// The most pixels the next edit's preview holds.
+    preview_pixels: u64,
     revision: RevisionId,
     /// The newest revision traced and its complete image presented.
     done: bool,
@@ -110,7 +116,8 @@ impl LiveView {
             revision,
             full,
             preview,
-        } = live_jobs(scene_json, interactive).map_err(|err| scene_error(&err))?;
+        } = live_jobs(scene_json, interactive.then_some(PREVIEW_PIXELS))
+            .map_err(|err| scene_error(&err))?;
         let (width, height) = (full.camera.width, full.camera.height);
         canvas.set_width(width);
         canvas.set_height(height);
@@ -150,6 +157,7 @@ impl LiveView {
             presenter,
             live,
             interactive,
+            preview_pixels: PREVIEW_PIXELS,
             revision,
             done: false,
             frames_without_texture: 0,
@@ -157,8 +165,11 @@ impl LiveView {
     }
 
     /// Renders a new revision of the scene (a moved camera, a toggled
-    /// metric) on the same device, pipelines and surface, cancelling the
-    /// rays still in flight for the one before. Returns its revision id.
+    /// metric) on the same device, pipelines and surface. An interactive
+    /// view previews it once the preview in flight is whole, and cancels the
+    /// full image's rays in flight when the edits stop and it retraces the
+    /// full image; a view without a preview retraces at once, cancelling
+    /// them. Returns its revision id.
     /// Throws a `SceneError` for a scene the canvas cannot render (as
     /// [`LiveView::start`] does), or one of another image size, and the
     /// revision shown stays.
@@ -167,7 +178,8 @@ impl LiveView {
             revision,
             full,
             preview,
-        } = live_jobs(&scene_json, self.interactive).map_err(|err| scene_error(&err))?;
+        } = live_jobs(&scene_json, self.interactive.then_some(self.preview_pixels))
+            .map_err(|err| scene_error(&err))?;
         let size = self.live.size();
         if (full.camera.width, full.camera.height) != size {
             return Err(scene_error(&format!(
@@ -181,6 +193,19 @@ impl LiveView {
         self.revision = revision;
         self.done = false;
         Ok(revision.to_string())
+    }
+
+    /// How many pixels the previews of the edits from now on hold at most
+    /// (rounded, at least 1; [`crate::PREVIEW_PIXELS`] until set): the page
+    /// raises it while the previews arrive every frame and lowers it when
+    /// they stall. A budget the image fits in previews at full size.
+    #[wasm_bindgen(js_name = setPreviewPixels)]
+    pub fn set_preview_pixels(&mut self, pixels: f64) {
+        self.preview_pixels = if pixels.is_finite() {
+            pixels.round().clamp(1.0, u64::MAX as f64) as u64
+        } else {
+            PREVIEW_PIXELS
+        };
     }
 
     /// Advances the render by up to [`STEPS_PER_FRAME`] steps and draws the
@@ -257,6 +282,13 @@ impl LiveView {
         self.live.pictures() as f64
     }
 
+    /// Frames so far in which the newest edit waited because both preview
+    /// sessions were still tracing ([`render::LiveRender::stalls`]).
+    #[wasm_bindgen(getter)]
+    pub fn stalls(&self) -> f64 {
+        self.live.stalls() as f64
+    }
+
     /// The full image's width and height in pixels.
     #[wasm_bindgen(getter)]
     pub fn width(&self) -> u32 {
@@ -268,7 +300,8 @@ impl LiveView {
         self.live.size().1
     }
 
-    /// The preview's width and height in pixels; 0 without a preview tier.
+    /// The preview's width and height in pixels, the one shown (before
+    /// there is one, the next); 0 without a preview tier.
     #[wasm_bindgen(getter = previewWidth)]
     pub fn preview_width(&self) -> u32 {
         self.live.preview_size().map_or(0, |(w, _)| w)

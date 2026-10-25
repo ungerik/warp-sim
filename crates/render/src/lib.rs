@@ -36,7 +36,9 @@ pub mod schedule;
 pub mod shader;
 mod staging;
 
-pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice};
+pub use device::{
+    DENSITY_MAP_SIZE, DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice,
+};
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_ROUNDS_PER_SUBMIT, Progress,
     Session, SessionOptions, TRIAL_COST,

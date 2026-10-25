@@ -169,6 +169,7 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut want: Vec<_> = [
         shader::ADVANCE,
         shader::CANCEL,
+        shader::FILL_DENSITY_MAP,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
     ]
@@ -215,6 +216,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("finished", 0, 4),
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
+            ("density_map", 0, 7),
+            ("density_map_out", 0, 8),
             ("scene", 1, 0),
             ("render", 1, 1),
         ])
@@ -235,6 +238,16 @@ fn u32_constant(module: &Module, name: &str) -> u32 {
         naga::Expression::Literal(naga::Literal::U32(v)) => v,
         ref other => panic!("const {name} is not a u32 literal: {other:?}"),
     }
+}
+
+/// The density map the renderer allocates is the size the shader reads and
+/// fills.
+#[test]
+fn the_density_map_size_matches_rust() {
+    assert_eq!(
+        u32_constant(&integrator(), "DENSITY_MAP_SIZE"),
+        render::DENSITY_MAP_SIZE
+    );
 }
 
 /// The shader writes these codes into the diagnostics texture; renumbering

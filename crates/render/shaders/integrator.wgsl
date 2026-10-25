@@ -125,6 +125,10 @@ struct BatchParams {
 @group(0) @binding(4) var<storage, read_write> finished: atomic<u32>;
 @group(0) @binding(5) var<storage, read> probe_pixels: array<u32>;
 @group(0) @binding(6) var<storage, read_write> probe_rays: array<Ray>;
+// The Milky Way's faint-star density (galaxy_density), and the same map as
+// fill_density_map writes it, once per renderer, in a pipeline of its own.
+@group(0) @binding(7) var density_map: texture_2d_array<f32>;
+@group(0) @binding(8) var density_map_out: texture_storage_2d_array<r32float, write>;
 @group(1) @binding(1) var<uniform> render: RenderParams;
 
 // Dormand-Prince 5(4) tableau; the system is autonomous, so no c_i.
@@ -516,13 +520,17 @@ fn sky_color(d: vec3f) -> vec3f {
 
 // ---- The star sky (render::Sky::Stars) ----
 //
-// The showcase's sky: stars down to magnitude STAR_FAINTEST in about the
-// counts of the real sky (star_count), with
+// The showcase's sky: stars down to magnitude 15 in about the counts of
+// the real sky (star_count), with
 // blackbody colours, and a Milky Way band with a bulge and dust lanes. It is
 // procedural, a function of the exit direction alone (and of the pixel
 // size, which sets how large a star is drawn and how faint a star still
 // shows): every camera and every frame paints the same sky, and there is no
-// texture to load and no seam to see. It is not the real sky.
+// texture to load and no seam to see. It is not the real sky. The one thing
+// precomputed is the Milky Way's density of faint stars, which every star
+// that might lie near a pixel needs: a cube map of it, computed by the GPU
+// once per renderer from the same function as the glow (fill_density_map),
+// costs a star four texel reads instead of the Milky Way's noise.
 //
 // Stars are discs of the camera's pixel size. A ray samples one direction
 // per pixel, so a star smaller than a pixel would be hit by chance; each star
@@ -553,10 +561,9 @@ const SKY_STARS: u32 = 1u;
 const PI: f32 = 3.14159265;
 // The brightest magnitude class and the number of classes; class c holds
 // the stars of magnitude STAR_BRIGHTEST + c to STAR_BRIGHTEST + c + 1, so
-// the faintest are of magnitude STAR_FAINTEST.
+// the faintest are of magnitude STAR_BRIGHTEST + STAR_CLASSES (15).
 const STAR_BRIGHTEST: f32 = -1.0;
 const STAR_CLASSES: u32 = 16u;
-const STAR_FAINTEST: f32 = 15.0;
 // A star's standard deviation in camera pixels, the radius its disc ends at
 // in standard deviations, and how far inside its cell a star lies, as a
 // share of the cell.
@@ -564,8 +571,8 @@ const STAR_SIGMA: f32 = 0.75;
 const STAR_REACH: f32 = 3.0;
 const STAR_MARGIN: f32 = 0.25;
 // The magnitude whose star, centred on a pixel of STAR_REFERENCE_PIXEL
-// radians (about a full-HD canvas at a 60° field of view), fills it to 1
-// before tone mapping.
+// radians (about a 770-row image at a 60° field of view, the demo's canvas
+// and poster), fills it to 1 before tone mapping.
 const STAR_FULL_PIXEL: f32 = 3.0;
 const STAR_REFERENCE_PIXEL: f32 = 1.5e-3;
 // Share of the cells of a class that hold a star, before the Milky Way's
@@ -763,7 +770,10 @@ fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec
     }
     // Bright stars are near and lie anywhere; faint ones follow the Milky
     // Way (its density at the star, so a star is whole or absent).
-    let crowding = mix(1.0, galaxy_density(s), smoothstep(3.0, 7.0, m));
+    var crowding = 1.0;
+    if (m > 3.0) {
+        crowding = mix(1.0, galaxy_density(face, (cell + at) / n), smoothstep(3.0, 7.0, m));
+    }
     if (unit_float(h) >= share * crowding) {
         return vec3f(0.0);
     }
@@ -845,9 +855,38 @@ fn star_sky(d: vec3f) -> vec3f {
     return srgb_encode(1.0 - exp(-(galaxy.glow + exposure * stars)));
 }
 
-// The faint-star density of the Milky Way at s, relative to the sky's mean.
-fn galaxy_density(s: vec3f) -> f32 {
-    return galaxy(s).density;
+// Texels a side of each face of the density map, corner-aligned: texel
+// (i, j) of a face holds the density at uv = (i, j) / (DENSITY_MAP_SIZE − 1),
+// so the texels on a cube edge hold the same directions on both faces and
+// the map is continuous across the edges. About 0.18° a texel: the
+// density's finest noise is about 0.25° across.
+const DENSITY_MAP_SIZE: u32 = 512u;
+
+// The faint-star density of the Milky Way at point uv of a face of the cube
+// map, relative to the sky's mean: the density map, interpolated bilinearly.
+fn galaxy_density(face: u32, uv: vec2f) -> f32 {
+    let last = f32(DENSITY_MAP_SIZE - 1u);
+    let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * last;
+    let i = min(vec2u(x), vec2u(DENSITY_MAP_SIZE - 2u));
+    let f = x - vec2f(i);
+    let d00 = textureLoad(density_map, i, face, 0).r;
+    let d10 = textureLoad(density_map, i + vec2u(1u, 0u), face, 0).r;
+    let d01 = textureLoad(density_map, i + vec2u(0u, 1u), face, 0).r;
+    let d11 = textureLoad(density_map, i + vec2u(1u, 1u), face, 0).r;
+    return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+}
+
+// Fills the density map: invocation x of row y is texel x % SIZE, x / SIZE of
+// face y, for a dispatch of SIZE² / 64 workgroups by 6.
+@compute @workgroup_size(64)
+fn fill_density_map(@builtin(global_invocation_id) gid: vec3u) {
+    let n = DENSITY_MAP_SIZE;
+    if (gid.x >= n * n || gid.y >= 6u) {
+        return;
+    }
+    let texel = vec2u(gid.x % n, gid.x / n);
+    let d = cube_direction(gid.y, vec2f(texel) / f32(n - 1u));
+    textureStore(density_map_out, texel, gid.y, vec4f(galaxy(d).density, 0.0, 0.0, 1.0));
 }
 
 // Flag colours of sky.rs `class_color`.

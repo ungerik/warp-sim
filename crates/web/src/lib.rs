@@ -9,9 +9,7 @@ mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
 
-pub use jobs::{
-    LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_PIXELS, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs,
-};
+pub use jobs::{LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs};
 #[cfg(target_arch = "wasm32")]
 pub use live::{LiveView, STEPS_PER_FRAME};
 use wasm_bindgen::prelude::*;

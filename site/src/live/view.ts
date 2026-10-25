@@ -10,16 +10,31 @@
 //   sceneFor(base scene, view, size) ──► scene JSON: camera position, look_at
 //   and up from the view, entities [] when flat, the sky pattern, the size
 //
-// Distances are in units of the black hole's mass M (the demo's mass is 1,
-// so scene units). Zooming moves the camera towards the horizon in
-// proportion to its height above it, so the wheel slows down near r = 2M and
-// never crosses it.
+// Distances are in units of the black hole's mass M: the scene file's
+// coordinates are M times the hole's mass (massOf), so the limits, the
+// presets and the readout mean the same for any mass. Zooming moves the
+// camera towards the horizon in proportion to its height above it, so the
+// wheel slows down near r = 2M and never crosses it. The field of view
+// takes whole degrees.
 
 /** The camera distances the live canvas renders, in M: `render::CAMERA_DISTANCE_RANGE`, checked against the WASM build by tests/unit/revision-id.test.ts. */
 export const CAMERA_DISTANCE_RANGE = [2.001, 30000] as const;
 
 /** The horizon radius, in M. */
 const HORIZON = 2;
+
+/**
+ * The sky sphere's radius when a scene file leaves it out:
+ * `scene::Sky::default`'s r_sky.
+ */
+export const DEFAULT_R_SKY = 1e4;
+
+/**
+ * The field of view the controls allow, in degrees: narrower and the view
+ * turns too fast to steer, wider and the pinhole projection stretches the
+ * edges beyond recognition.
+ */
+export const FOV_RANGE = [30, 150] as const;
 
 export interface View {
   /** Distance from the hole, in M. */
@@ -60,17 +75,18 @@ export const MAX_PITCH_DEG = 80;
 const RANGE_MARGIN = 1e-9;
 
 /**
- * The limits for a scene whose sky sphere has radius `rSky`: the live
+ * The limits for a scene whose sky sphere has radius `rSky`, in M: the live
  * canvas's camera range, and no farther out than half the sky sphere (5000 M
- * for the default sky, the farthest camera the validation page checks).
+ * for the default sky and mass, the farthest camera the validation page
+ * checks).
  */
 export function limitsFor(rSky: number): Limits {
   const [near, far] = CAMERA_DISTANCE_RANGE;
   return {
     near: near * (1 + RANGE_MARGIN),
     far: Math.min(far, rSky / 2) * (1 - RANGE_MARGIN),
-    fovMin: 1,
-    fovMax: 120,
+    fovMin: FOV_RANGE[0],
+    fovMax: FOV_RANGE[1],
   };
 }
 
@@ -123,9 +139,9 @@ export function zoom(view: View, factor: number, limits: Limits): View {
   );
 }
 
-/** Sets the field of view. */
+/** Sets the field of view, to the nearest whole degree. */
 export function withFov(view: View, fovDeg: number, limits: Limits): View {
-  return clampView({ ...view, fovDeg }, limits);
+  return clampView({ ...view, fovDeg: Math.round(fovDeg) }, limits);
 }
 
 type Vec3 = [number, number, number];
@@ -144,11 +160,13 @@ const deg = (r: number) => (r * 180) / Math.PI;
 
 /**
  * The camera's frame at its position: `inward` points at the hole, `up` is
- * +z made perpendicular to it, `right` = inward × up.
+ * +z made perpendicular to it (+y for a camera on the z axis, where +z is
+ * the inward direction itself), `right` = inward × up.
  */
 function frameAt(position: Vec3): { inward: Vec3; up: Vec3; right: Vec3 } {
   const inward = normalize(scale(position, -1));
-  const up = normalize(add([0, 0, 1], scale(inward, -inward[2])));
+  const reference: Vec3 = Math.abs(inward[2]) > 1 - 1e-9 ? [0, 1, 0] : [0, 0, 1];
+  const up = normalize(add(reference, scale(inward, -dot(reference, inward))));
   return { inward, up, right: cross(inward, up) };
 }
 
@@ -167,11 +185,14 @@ export interface CameraPose {
   up: Vec3;
 }
 
-/** The scene camera's position, look_at and up for `view`. */
-export function poseOf(view: View): CameraPose {
+/**
+ * The scene camera's position, look_at and up for `view`, positions in scene
+ * units of which `unit` make one M (the hole's mass).
+ */
+export function poseOf(view: View, unit = 1): CameraPose {
   const el = rad(view.elevationDeg);
   const az = rad(view.azimuthDeg);
-  const r = view.distance;
+  const r = view.distance * unit;
   const position: Vec3 = [r * Math.cos(el) * Math.cos(az), r * Math.cos(el) * Math.sin(az), r * Math.sin(el)];
   const f = frameAt(position);
   const yaw = rad(view.yawDeg);
@@ -184,29 +205,6 @@ export function poseOf(view: View): CameraPose {
     position: t(position, r),
     look_at: t(add(position, scale(forward, r)), r),
     up: t(up, 1),
-  };
-}
-
-/** The view of a camera at `position` looking at `lookAt`, with the scene's other settings. */
-export function viewOf(
-  position: Vec3,
-  lookAt: Vec3,
-  fovDeg: number,
-  flat: boolean,
-  gridSky: boolean,
-): View {
-  const distance = Math.sqrt(dot(position, position));
-  const f = frameAt(position);
-  const forward = normalize(add(lookAt, scale(position, -1)));
-  return {
-    distance,
-    azimuthDeg: deg(Math.atan2(position[1], position[0])),
-    elevationDeg: deg(Math.asin(position[2] / distance)),
-    yawDeg: deg(Math.atan2(dot(forward, f.right), dot(forward, f.inward))),
-    pitchDeg: deg(Math.asin(Math.max(-1, Math.min(1, dot(forward, f.up))))),
-    fovDeg,
-    flat,
-    gridSky,
   };
 }
 
@@ -226,16 +224,41 @@ export interface SceneFile {
   [key: string]: unknown;
 }
 
-/** The view a scene file starts with. */
+/**
+ * The mass M of the scene's black hole, the view's unit of length: 1 for a
+ * scene without one (flat space), or whose mass the renderer will refuse.
+ */
+export function massOf(scene: SceneFile): number {
+  const hole = scene.entities.find(
+    (e): e is { kind: string; mass: number } =>
+      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'black_hole',
+  );
+  const mass = hole?.mass;
+  return typeof mass === 'number' && Number.isFinite(mass) && mass > 0 ? mass : 1;
+}
+
+/** The limits for `scene`: its sky sphere's radius in M. */
+export function limitsForScene(scene: SceneFile): Limits {
+  return limitsFor((scene.sky?.r_sky ?? DEFAULT_R_SKY) / massOf(scene));
+}
+
+/** The view a scene file starts with: its camera, in M of its hole's mass. */
 export function viewOfScene(scene: SceneFile): View {
   const c = scene.camera;
-  return viewOf(
-    c.position,
-    c.look_at,
-    c.vertical_fov_deg,
-    scene.entities.length === 0,
-    scene.sky?.pattern !== 'stars',
-  );
+  const position = scale(c.position, 1 / massOf(scene));
+  const distance = Math.sqrt(dot(position, position));
+  const f = frameAt(position);
+  const forward = normalize(add(c.look_at, scale(c.position, -1)));
+  return {
+    distance,
+    azimuthDeg: deg(Math.atan2(position[1], position[0])),
+    elevationDeg: deg(Math.asin(position[2] / distance)),
+    yawDeg: deg(Math.atan2(dot(forward, f.right), dot(forward, f.inward))),
+    pitchDeg: deg(Math.asin(Math.max(-1, Math.min(1, dot(forward, f.up))))),
+    fovDeg: c.vertical_fov_deg,
+    flat: scene.entities.length === 0,
+    gridSky: scene.sky?.pattern !== 'stars',
+  };
 }
 
 /**
@@ -244,7 +267,7 @@ export function viewOfScene(scene: SceneFile): View {
  * the sky's pattern.
  */
 export function sceneFor(base: SceneFile, view: View, width: number, height: number): string {
-  const pose = poseOf(view);
+  const pose = poseOf(view, massOf(base));
   const scene: SceneFile = {
     ...base,
     entities: view.flat ? [] : base.entities,
@@ -274,13 +297,14 @@ export function presetsFor(start: View): Preset[] {
   const { distance, azimuthDeg, elevationDeg, yawDeg, pitchDeg, fovDeg } = start;
   return [
     {
-      name: 'Start',
-      description: 'The view the figure opened with.',
+      name: 'Reset',
+      description: 'Back to the view the figure opened with.',
       camera: { distance, azimuthDeg, elevationDeg, yawDeg, pitchDeg, fovDeg },
     },
     {
-      name: 'Close',
-      description: 'At 6 M, the innermost stable circular orbit, looking at the hole.',
+      name: 'Innermost orbit',
+      description:
+        'At 6 M, the innermost stable circular orbit, where an accretion disk ends: looking at the hole from close up.',
       camera: { distance: 6, azimuthDeg: -100, elevationDeg: 12, yawDeg: 0, pitchDeg: 0, fovDeg: 90 },
     },
     {
@@ -295,8 +319,8 @@ export function presetsFor(start: View): Preset[] {
     },
     {
       name: 'Far',
-      description: 'From 1000 M with a 2° field of view: the shadow and its Einstein ring.',
-      camera: { distance: 1000, azimuthDeg: -90, elevationDeg: 0, yawDeg: 0, pitchDeg: 0, fovDeg: 2 },
+      description: 'From 100 M with a 30° field of view: the shadow and the Einstein ring of the sky behind it.',
+      camera: { distance: 100, azimuthDeg: -90, elevationDeg: 0, yawDeg: 0, pitchDeg: 0, fovDeg: 30 },
     },
   ];
 }

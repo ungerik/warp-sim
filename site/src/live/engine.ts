@@ -5,12 +5,16 @@
 /** A scene rendering onto a canvas (the wasm `LiveView`). */
 export interface LiveHandle {
   /**
-   * Advances and draws one frame; the share of the image traced so far.
+   * Advances and draws one frame; the share of the newest revision traced
+   * at full resolution (0 while an interactive view shows its preview).
    * Throws when the GPU fails, or when the canvas gave no texture for about
    * a second of frames.
    */
   frame(): number;
-  /** Whether every ray has been traced and the final image presented. */
+  /**
+   * Whether the newest revision has been traced and its complete image
+   * presented; false again after `update()`.
+   */
   readonly done: boolean;
   /** Throws when the device was lost or reported an error. */
   check(): void;
@@ -33,7 +37,14 @@ export interface LiveHandle {
   readonly previewing?: boolean;
   /** Pictures completed so far: previews put on the canvas and full images traced. */
   readonly pictures?: number;
-  /** The full image's size, and the preview's (0 without one), in pixels. */
+  /**
+   * Frames so far in which the newest edit waited because every preview
+   * session was still tracing (an interactive view).
+   */
+  readonly stalls?: number;
+  /** The most pixels the previews of later edits hold (an interactive view). */
+  setPreviewPixels?(pixels: number): void;
+  /** The full image's size, and the preview's shown (0 without one), in pixels. */
   readonly width?: number;
   readonly height?: number;
   readonly previewWidth?: number;

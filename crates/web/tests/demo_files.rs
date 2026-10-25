@@ -45,8 +45,8 @@ fn every_demo_scene_renders_live_and_its_poster_is_its_gpu_still() {
         }
         scenes += 1;
         let json = std::fs::read_to_string(&path).expect("a scene file");
-        let jobs =
-            web::live_jobs(&json, true).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let jobs = web::live_jobs(&json, Some(web::PREVIEW_PIXELS))
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         let poster = path.with_extension("png");
         let (text, size) = png_text(&poster);
         let chunk = |key: &str| {

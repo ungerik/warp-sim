@@ -134,22 +134,9 @@ impl Presenter {
         self.format
     }
 
-    /// Draws `session`'s image onto a surface's current texture (from a
-    /// surface configured with [`Renderer::configure_surface`]) and
-    /// presents it.
-    pub fn present_surface(
-        &self,
-        session: &Session,
-        texture: wgpu::SurfaceTexture,
-    ) -> Result<(), RenderError> {
-        let view = texture.texture.create_view(&Default::default());
-        self.present(session, &view)?;
-        self.renderer.queue.present(texture);
-        Ok(())
-    }
-
     /// Draws `live`'s picture ([`LiveRender::layers`]) onto a surface's
-    /// current texture and presents it.
+    /// current texture (from a surface configured with
+    /// [`Renderer::configure_surface`]) and presents it.
     pub fn present_live_surface(
         &self,
         live: &LiveRender,
@@ -348,6 +335,85 @@ pub(crate) mod tests {
         assert_eq!(session.traced_fraction(), 1.0);
         let frame = session.read_frame().expect("frame");
         assert_eq!(presented(&r, &presenter, &session), frame.rgba);
+    }
+
+    /// The live canvas's layers composite: where the full image is traced
+    /// its pixel replaces the stretched preview below it, and where it is
+    /// not traced yet the preview shows through untouched, so the canvas
+    /// never has a hole down to the poster mid-trace.
+    // Value: protects=present_layers draws each layer over the ones below (premultiplied): a traced texel replaces the layer below, an untraced one leaves it as it was; fails_when=the pipeline loses its blending (untraced texels punch transparent holes through the preview) or draws the layers in another order; why_new=the live.rs tests compare only complete pictures, never the full image over its preview mid-trace; seam=none; no_claim=the bilinear filter's weights; a browser surface (the Playwright Demo 1 tests)
+    #[test]
+    fn a_layer_shows_the_one_below_where_it_is_not_traced() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let options = || SessionOptions {
+            batch_size: Some(200),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let job = crate::job::tests::job();
+        let size = (job.camera.width, job.camera.height);
+        // Below: a complete image of half the size, stretched smoothly.
+        let small = crate::GpuJob {
+            camera: crate::CameraRays {
+                width: size.0 / 2,
+                height: size.1 / 2,
+                ..job.camera.clone()
+            },
+            ..job.clone()
+        };
+        let mut below = r.session(&small, options()).expect("session");
+        while !below.step().expect("step").done {}
+        // Above: the full size, its first batch traced, the others queued.
+        let mut above = r.session(&job, options()).expect("session");
+        while above.traced_fraction() == 0.0 {
+            assert!(!above.step().expect("step").done);
+        }
+        let traced = above.read_frame().expect("frame").rgba;
+        let alone = drawn(&r, &presenter, size, |view| {
+            presenter
+                .present_layers(&[(below.image(), Filter::Smooth)], view)
+                .expect("present")
+        });
+        let both = drawn(&r, &presenter, size, |view| {
+            presenter
+                .present_layers(
+                    &[
+                        (below.image(), Filter::Smooth),
+                        (above.image(), Filter::Nearest),
+                    ],
+                    view,
+                )
+                .expect("present")
+        });
+        assert!(
+            alone.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+            "the stretched preview covers the target"
+        );
+        let (mut over, mut through) = (0, 0);
+        let pixels = traced
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(both.as_chunks::<4>().0);
+        for (i, (top, shown)) in pixels.enumerate() {
+            match top[3] {
+                255 => {
+                    assert_eq!(shown, top, "pixel {i}: the traced pixel");
+                    over += 1;
+                }
+                0 => {
+                    assert_eq!(
+                        shown[..],
+                        alone[4 * i..4 * i + 4],
+                        "pixel {i}: the layer below"
+                    );
+                    through += 1;
+                }
+                alpha => panic!("pixel {i}: alpha {alpha}"),
+            }
+        }
+        assert!(over > 0 && through > 0, "{over} traced, {through} not");
     }
 
     // Value: protects=after an edit the progress readout counts only rays traced on the latest revision: a batch still finishing on the old revision (EditPolicy::Finish) counts nothing, then the readout climbs again to 1; fails_when=traced_fraction counts the in-flight batch whatever its revision, so the live canvas's label jumps ahead after an edit; why_new=state-machines review (the in-flight-older cell was untested); seam=Session::publish; no_claim=what the presenter shows meanwhile

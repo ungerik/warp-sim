@@ -57,12 +57,15 @@ page renders live at a time.
 | arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus |
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
 | `Home` | back to the start view |
-| buttons and slider | preset views, field of view, flat space, the numbered grid sky |
+| buttons and slider | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
 | FPS overlay | the page's frames per second and longest frame, new pictures per second, the resolution drawn |
 
-The canvas shows a coarse preview while the view changes and the full image
-once it rests; the line under the picture says which, and the revision id
-names the exact scene shown. `npm run build && npx vite preview` serves the
+The canvas shows a preview while the view changes and the full image once
+it rests; the line under the picture says which, and the revision id names
+the exact scene shown. The preview is as sharp as your GPU can trace about
+60 times a second: the page makes it larger while a new one arrives every
+frame and smaller when the views have to wait, which the FPS overlay's
+resolution shows. `npm run build && npx vite preview` serves the
 optimised static site instead (`site/dist/`), as it would be published.
 
 ## Layout
@@ -88,15 +91,17 @@ with WebGPU, the scene rendered live by the f32 GPU column once it scrolls
 into view. The site opens with the showcase's first demo, a black hole the
 reader flies around: drag to orbit, scroll or pinch to move closer, preset
 views, flat space for comparison, and the numbered grid as the debug sky.
-Every change of the view is a new scene revision, previewed at reduced
-resolution while it changes and traced in full once it rests. The sky is a
+Every change of the view is a new scene revision, previewed while it
+changes, at the resolution the GPU traces about 60 times a second, and
+traced in full once it rests. The sky is a
 procedural star field with a Milky Way (`"pattern": "stars"` in a scene
 file), painted by the GPU column only:
 
 ![A black hole 20 M away in front of a procedural star field: its shadow, and the Milky Way bent into a ring around it](site/public/demo/black-hole.png)
 
 The still is the GPU column of `site/public/demo/black-hole.json`, rendered
-by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`).
+by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`;
+`crates/cli/tests/demo_posters.rs` checks it against today's shader).
 
 How we know the pictures are right, with the test images, the referees
 and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)

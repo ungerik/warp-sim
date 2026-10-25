@@ -10,7 +10,8 @@
 //!       ──► diff::columns (the CLI's mapping) ──► full job at the tolerance its
 //!                                                 pixel size calls for
 //!                                             └─► preview job: the same scene at
-//!                                                 preview_size, its own tolerance
+//!                                                 preview_size for the pixel
+//!                                                 budget, its own tolerance
 //! ```
 
 use render::{CAMERA_DISTANCE_RANGE, GpuJob};
@@ -22,11 +23,12 @@ use scene::{RevisionId, Scene};
 /// largest texture.
 pub const MAX_LIVE_WIDTH: u32 = 3840;
 pub const MAX_LIVE_HEIGHT: u32 = 2160;
-pub const MAX_LIVE_PIXELS: u64 = MAX_LIVE_WIDTH as u64 * MAX_LIVE_HEIGHT as u64;
 
-/// The most pixels a preview holds: on an M5 Pro the GPU column traces
+/// The most pixels a preview holds until the page sizes the previews
+/// itself (`LiveView::setPreviewPixels`): on an M5 Pro the GPU column traces
 /// 100 000 pixels of the black-hole scene in about 2 ms, so the preview of
-/// an edit is on the canvas within a few frames whatever the canvas's size.
+/// an edit is on the canvas within a frame or two whatever the canvas's
+/// size.
 pub const PREVIEW_PIXELS: u64 = 100_000;
 
 /// A scene revision as the live canvas traces it.
@@ -38,23 +40,25 @@ pub struct LiveJobs {
     pub preview: Option<GpuJob>,
 }
 
-/// Maps `json` onto the live canvas's jobs, with a preview job when
-/// `preview` is set. A scene the canvas cannot render gives every issue as
-/// `path: message`, one per line.
-pub fn live_jobs(json: &str, preview: bool) -> Result<LiveJobs, String> {
+/// Maps `json` onto the live canvas's jobs, with a preview job of at most
+/// `preview` pixels when asked for ([`render::live::preview_size`]). A scene
+/// the canvas cannot render gives every issue as `path: message`, one per
+/// line.
+pub fn live_jobs(json: &str, preview: Option<u64>) -> Result<LiveJobs, String> {
     let (scene, revision) = scene::parse_with_revision(json).map_err(|err| err.to_string())?;
     live_checks(&scene)?;
     let inputs = diff::columns::inputs(&scene);
     let full = job(&inputs, revision)?;
-    let preview = if preview {
-        let (width, height) =
-            render::live::preview_size(inputs.camera.width, inputs.camera.height, PREVIEW_PIXELS);
-        let mut small = inputs.clone();
-        small.camera.width = width;
-        small.camera.height = height;
-        Some(job(&small, revision)?)
-    } else {
-        None
+    let preview = match preview {
+        Some(pixels) => {
+            let (width, height) =
+                render::live::preview_size(inputs.camera.width, inputs.camera.height, pixels);
+            let mut small = inputs.clone();
+            small.camera.width = width;
+            small.camera.height = height;
+            Some(job(&small, revision)?)
+        }
+        None => None,
     };
     Ok(LiveJobs {
         revision,
@@ -121,20 +125,23 @@ mod tests {
             v["camera"]["vertical_fov_deg"] = 10.into();
             v["sky"]["pattern"] = "stars".into();
         });
-        let jobs = live_jobs(&json, true).unwrap();
+        let jobs = live_jobs(&json, Some(PREVIEW_PIXELS)).unwrap();
         assert_eq!(jobs.revision, scene::revision_id(&json).unwrap());
         let preview = jobs.preview.expect("a preview job");
         assert_eq!(
             (jobs.full.camera.width, jobs.full.camera.height),
             (1920, 1080)
         );
-        assert_eq!((preview.camera.width, preview.camera.height), (384, 216));
+        assert_eq!((preview.camera.width, preview.camera.height), (421, 237));
         assert_eq!(preview.revision, jobs.full.revision);
         assert_eq!(preview.camera.position, jobs.full.camera.position);
         assert_eq!(preview.camera.forward, jobs.full.camera.forward);
         assert_eq!((preview.sky, jobs.full.sky), (Sky::Stars, Sky::Stars));
         assert!(preview.settings.rtol > jobs.full.settings.rtol);
-        assert!(live_jobs(&json, false).unwrap().preview.is_none());
+        assert!(live_jobs(&json, None).unwrap().preview.is_none());
+        // Another budget, another size, the same shape.
+        let larger = live_jobs(&json, Some(400_000)).unwrap().preview.unwrap();
+        assert_eq!((larger.camera.width, larger.camera.height), (843, 474));
     }
 
     /// Cameras outside the range the GPU column renders cleanly are the
@@ -150,10 +157,10 @@ mod tests {
             })
         };
         for mass in [1.0, 2.5] {
-            assert!(live_jobs(&at(near * 1.000_001, mass), false).is_ok());
-            assert!(live_jobs(&at(far * 0.999_999, mass), false).is_ok());
+            assert!(live_jobs(&at(near * 1.000_001, mass), None).is_ok());
+            assert!(live_jobs(&at(far * 0.999_999, mass), None).is_ok());
             for distance in [near * 0.9999, far * 1.0001] {
-                let err = live_jobs(&at(distance, mass), false).unwrap_err();
+                let err = live_jobs(&at(distance, mass), None).unwrap_err();
                 assert!(err.starts_with("camera.position: "), "{err}");
                 assert!(err.contains("outside the live canvas's range"), "{err}");
             }
@@ -162,7 +169,7 @@ mod tests {
             v["entities"] = serde_json::json!([]);
             v["camera"]["position"] = serde_json::json!([0.0, -1.0, 0.0]);
         });
-        assert!(live_jobs(&flat, false).is_ok());
+        assert!(live_jobs(&flat, None).is_ok());
     }
 
     /// Each side is capped, not only the area; an invalid scene keeps the
@@ -174,12 +181,12 @@ mod tests {
                 v["camera"]["width"] = width.into();
                 v["camera"]["height"] = height.into();
             });
-            let err = live_jobs(&json, false).unwrap_err();
+            let err = live_jobs(&json, None).unwrap_err();
             assert!(err.contains("larger than the live canvas renders"), "{err}");
         }
-        assert!(live_jobs(&scene(|v| v["camera"]["width"] = 2160.into()), false).is_ok());
+        assert!(live_jobs(&scene(|v| v["camera"]["width"] = 2160.into()), None).is_ok());
         let err =
-            live_jobs(&scene(|v| v["entities"][0]["mass"] = (-1.0).into()), false).unwrap_err();
+            live_jobs(&scene(|v| v["entities"][0]["mass"] = (-1.0).into()), None).unwrap_err();
         assert!(
             err.contains("entities[0] (bh).mass: must be finite and > 0"),
             "{err}"

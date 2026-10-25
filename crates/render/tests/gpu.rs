@@ -1347,6 +1347,65 @@ fn a_retrace_clears_the_image_of_the_old_revision() {
     assert_eq!(frame.rgba, fresh.rgba);
 }
 
+// Value: protects=a retrace between two batches (none in flight, so nothing to cancel) still clears the image and requeues every batch, and a retrace the session refuses (another size) leaves the revision being traced untouched, its image ending as a fresh session's; fails_when=retrace assumes a batch in flight, skips the clear when there is none, or a refused retrace has already published, pinned or cleared; why_new=state-machines review (D6): only a retrace with a batch in flight was tested; seam=Session::retrace; no_claim=the live render's use of it (live.rs)
+/// A retrace between batches clears the image and traces the new revision
+/// to a fresh session's still; one of another size is refused, and the
+/// session goes on with its revision as if it had not been asked.
+#[test]
+fn a_retrace_between_batches_and_a_refused_one() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(64, 36, 1.0, 1));
+    let edit = GpuJob {
+        camera: CameraRays {
+            tan_half_fov: first.camera.tan_half_fov * 0.5,
+            ..first.camera.clone()
+        },
+        revision: [2; 32],
+        ..first.clone()
+    };
+    let options = SessionOptions {
+        batch_size: Some(500),
+        read_diagnostics: false,
+        ..Default::default()
+    };
+    let fresh = |job: &GpuJob| r.render(job, options.clone(), |_| {}).expect("render").rgba;
+
+    // Between batches: the first ended, the next not started.
+    let mut session = r.session(&first, options.clone()).expect("session");
+    while session.traced_fraction() == 0.0 || session.in_flight().is_some() {
+        session.step().expect("step");
+    }
+    session.retrace(&edit).expect("retrace");
+    assert_eq!(session.traced_fraction(), 0.0);
+    assert!(
+        session
+            .read_frame()
+            .expect("frame")
+            .rgba
+            .iter()
+            .all(|&b| b == 0),
+        "the image is cleared"
+    );
+    assert_eq!(session.finish(|_| {}).expect("finish").rgba, fresh(&edit));
+
+    // Refused, with a batch in flight: nothing of it happened.
+    let mut session = r.session(&first, options.clone()).expect("session");
+    while session.traced_fraction() == 0.0 || session.in_flight().is_none() {
+        session.step().expect("step");
+    }
+    let generation = session.generation();
+    let traced = session.traced_fraction();
+    let other_size = gpu_job(&oracle_job(32, 18, 1.0, 3));
+    assert!(matches!(
+        session.retrace(&other_size),
+        Err(RenderError::Limit(_))
+    ));
+    assert_eq!(session.generation(), generation);
+    assert_eq!(session.traced_fraction(), traced);
+    assert_eq!(session.pinned_revisions(), 1);
+    assert_eq!(session.finish(|_| {}).expect("finish").rgba, fresh(&first));
+}
+
 /// The star sky changes colours, never a ray: every ray ends as on the
 /// numbered grid, captured pixels stay black, and the sky is the same in
 /// every render.
@@ -1385,21 +1444,8 @@ fn the_star_sky_paints_the_same_rays_the_same_way() {
 
 /// Mean linear luminance of 8-bit sRGB pixels.
 fn mean_luminance(rgba: &[u8]) -> f64 {
-    let linear = |b: u8| {
-        let c = f64::from(b) / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let sum: f64 = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| 0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2]))
-        .sum();
-    sum / (rgba.len() / 4) as f64
+    let lum = luminance_blocks(rgba, rgba.len() / 4, 1);
+    lum.iter().sum::<f64>() / lum.len() as f64
 }
 
 /// The star sky is as bright in a live view's preview as in its full image,

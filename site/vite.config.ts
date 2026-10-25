@@ -2,6 +2,7 @@
 import { createReadStream, statSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
@@ -27,7 +28,14 @@ function secondPublicDir(dir: string): Plugin {
       return;
     }
     res.setHeader('Content-Type', type);
-    createReadStream(file).pipe(res);
+    // A read that fails, or a client that goes away, ends both streams
+    // without taking the server down.
+    pipeline(createReadStream(file), res, (err) => {
+      if (err && !res.headersSent) {
+        res.statusCode = 500;
+        res.end();
+      }
+    });
   };
   return {
     name: 'warp-sim-second-public-dir',

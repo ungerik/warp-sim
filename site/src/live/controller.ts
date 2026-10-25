@@ -16,7 +16,9 @@
 // done (`update`: the reader moved the camera), and goes back to live until
 // the new revision is traced; one that arrives while starting is applied
 // as soon as the view exists. A revision the renderer refuses keeps the one
-// shown, with a notice.
+// shown, with a notice. While the reader steers, the previews' size follows
+// the GPU (budget.ts: as large as still arrives 60 times a second), and the
+// size found carries over to the figure's next start.
 //
 // A figure holds the page's live slot (one live canvas at a time) from
 // `starting` until it leaves the viewport, the slot is taken by another
@@ -40,6 +42,7 @@ import {
   RendererLoadError,
   type StartOptions,
 } from './engine';
+import { PreviewBudget } from './budget';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
@@ -84,6 +87,13 @@ export interface FrameStats {
 /** The window the frame statistics are measured over, in milliseconds. */
 export const STATS_WINDOW_MS = 1000;
 
+/**
+ * How often the frame statistics reach the snapshot, in milliseconds: the
+ * overlay needs no more, and a snapshot every frame re-renders the figure
+ * every frame while the reader drags.
+ */
+export const STATS_PUBLISH_MS = 250;
+
 /** Frame and timer scheduling, injectable for tests. */
 export interface Scheduler {
   /** Runs `callback` before the next repaint; returns a cancel function. */
@@ -92,8 +102,8 @@ export interface Scheduler {
   every(ms: number, callback: () => void): () => void;
   /** Runs `callback` once, after `ms` milliseconds; returns a cancel function. */
   after(ms: number, callback: () => void): () => void;
-  /** The time in milliseconds, for the frame statistics. */
-  now(): number;
+  /** The time in milliseconds, for the frame statistics; `performance.now()` when absent. */
+  now?(): number;
 }
 
 export const browserScheduler: Scheduler = {
@@ -142,6 +152,16 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** The image and preview sizes `handle` renders now. */
+function sizesOf(handle: LiveHandle): NonNullable<Snapshot['sizes']> {
+  return {
+    width: handle.width ?? 0,
+    height: handle.height ?? 0,
+    previewWidth: handle.previewWidth ?? 0,
+    previewHeight: handle.previewHeight ?? 0,
+  };
+}
+
 
 export class FigureController {
   private snapshot: Snapshot;
@@ -157,6 +177,10 @@ export class FigureController {
   private pending: string | undefined;
   /** The live loop's frames over the last STATS_WINDOW_MS: time and pictures completed. */
   private samples: { time: number; pictures: number }[] = [];
+  /** When the statistics last reached the snapshot. */
+  private statsAt = -Infinity;
+  /** How large the previews are while the reader steers (an interactive view). */
+  private budget: PreviewBudget | undefined;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -233,12 +257,14 @@ export class FigureController {
       revision,
       previewing: handle.previewing,
       notice: undefined,
+      // The idle time is no frame: the statistics start again.
+      ...(wasDone ? { stats: undefined } : {}),
     });
     if (wasDone) {
-      // From the device checks back to the frame loop; the idle time is no
-      // frame.
+      // From the device checks back to the frame loop.
       this.cancel?.();
       this.samples = [];
+      this.statsAt = -Infinity;
       this.loop(this.run);
     }
   }
@@ -309,18 +335,20 @@ export class FigureController {
     this.cancelTimeout = undefined;
     this.handle = handle;
     this.samples = [];
+    this.statsAt = -Infinity;
+    if (handle.setPreviewPixels) {
+      // The largest preview is the image itself.
+      const max = (handle.width ?? 0) * (handle.height ?? 0);
+      this.budget = new PreviewBudget(max, this.budget?.pixels);
+      handle.setPreviewPixels(this.budget.pixels);
+    }
     this.set({
       state: 'live',
       adapter: handle.adapter,
       revision: handle.revision,
       previewing: handle.previewing,
       stats: undefined,
-      sizes: {
-        width: handle.width ?? 0,
-        height: handle.height ?? 0,
-        previewWidth: handle.previewWidth ?? 0,
-        previewHeight: handle.previewHeight ?? 0,
-      },
+      sizes: sizesOf(handle),
     });
     this.loop(run);
     const pending = this.pending;
@@ -352,11 +380,27 @@ export class FigureController {
           });
           return;
         }
-        this.set({
-          progress,
-          previewing: this.handle.previewing,
-          stats: this.measure(this.handle.pictures ?? 0),
-        });
+        const pictures = this.handle.pictures ?? 0;
+        const stats = this.measure(pictures);
+        const time = this.now();
+        const previewing = this.handle.previewing;
+        const pixels = this.budget?.frame(time, pictures, this.handle.stalls ?? 0, previewing ?? false);
+        if (pixels !== undefined) this.handle.setPreviewPixels?.(pixels);
+        const statsDue = time - this.statsAt >= STATS_PUBLISH_MS;
+        // A new snapshot only when something shown changed.
+        if (
+          statsDue ||
+          Math.abs(progress - this.snapshot.progress) >= 0.001 ||
+          previewing !== this.snapshot.previewing
+        ) {
+          this.set({
+            progress,
+            previewing,
+            // The preview's size follows the budget.
+            ...(statsDue ? { stats, sizes: sizesOf(this.handle) } : {}),
+          });
+          if (statsDue) this.statsAt = time;
+        }
         this.loop(run);
       } catch (err) {
         this.fail(err);
@@ -364,9 +408,13 @@ export class FigureController {
     });
   }
 
+  private now(): number {
+    return this.scheduler.now?.() ?? performance.now();
+  }
+
   /** Records a frame and returns the statistics of the last STATS_WINDOW_MS. */
   private measure(pictures: number): FrameStats {
-    const time = this.scheduler.now();
+    const time = this.now();
     this.samples.push({ time, pictures });
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
       this.samples.shift();
@@ -418,7 +466,7 @@ export class FigureController {
   /** Back to the poster, ready to go live again. */
   private stop(): void {
     this.end();
-    this.set({ state: 'poster', progress: 0 });
+    this.set({ state: 'poster', progress: 0, notice: undefined });
   }
 
   private fail(err: unknown): void {
@@ -433,6 +481,6 @@ export class FigureController {
             ? 'load'
             : 'gpu';
     if (failure === 'crash') this.options.engine.markCrashed?.();
-    this.set({ state: 'failed', progress: 0, error: message(err), failure });
+    this.set({ state: 'failed', progress: 0, error: message(err), failure, notice: undefined });
   }
 }

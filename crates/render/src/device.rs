@@ -43,6 +43,9 @@ pub(crate) struct Pipelines {
     pub advance: wgpu::ComputePipeline,
     pub cancel: wgpu::ComputePipeline,
     pub gather: wgpu::ComputePipeline,
+    /// The density map's fill pass and its one binding, the map to write.
+    pub fill_density_layout: wgpu::BindGroupLayout,
+    pub fill_density: wgpu::ComputePipeline,
     /// `@group(0)` and `@group(1)` of the probe harness.
     pub probe_io_layout: wgpu::BindGroupLayout,
     pub probe_scene_layout: wgpu::BindGroupLayout,
@@ -60,6 +63,9 @@ pub struct Renderer {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) pipelines: Pipelines,
+    /// The Milky Way's faint-star density on a cube map, filled once by the
+    /// GPU when the renderer is created ([`DENSITY_MAP_SIZE`]).
+    pub(crate) density_map: wgpu::TextureView,
     /// The adapter itself, for the capabilities of a surface to present to.
     handle: wgpu::Adapter,
     adapter: Arc<AdapterSummary>,
@@ -98,14 +104,32 @@ fn uniform(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn storage_texture(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
+fn storage_texture(
+    binding: u32,
+    format: wgpu::TextureFormat,
+    view_dimension: wgpu::TextureViewDimension,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::StorageTexture {
             access: wgpu::StorageTextureAccess::WriteOnly,
             format,
-            view_dimension: wgpu::TextureViewDimension::D2,
+            view_dimension,
+        },
+        count: None,
+    }
+}
+
+/// The density map as the integrator reads it: texels loaded, not sampled.
+fn density_map_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
         },
         count: None,
     }
@@ -118,20 +142,37 @@ pub const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// evaluations, revision word).
 pub const DIAGNOSTICS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
+/// Texels a side of each of the density map's six faces, WGSL
+/// `DENSITY_MAP_SIZE`: 6 MiB of `r32float` (`tests/shader.rs` checks the
+/// two agree).
+pub const DENSITY_MAP_SIZE: u32 = 512;
+const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+
 impl Pipelines {
     fn new(device: &wgpu::Device, metric_wgsl: &str) -> Self {
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim frame"),
             entries: &[
                 storage(0, false, size_of::<GpuRay>()),
-                storage_texture(1, IMAGE_FORMAT),
-                storage_texture(2, DIAGNOSTICS_FORMAT),
+                storage_texture(1, IMAGE_FORMAT, wgpu::TextureViewDimension::D2),
+                storage_texture(2, DIAGNOSTICS_FORMAT, wgpu::TextureViewDimension::D2),
                 uniform(3, size_of::<BatchParams>()),
                 storage(4, false, 4),
                 storage(5, true, 4),
                 storage(6, false, size_of::<GpuRay>()),
+                density_map_entry(7),
             ],
         });
+        // The fill pass binds the map it writes alone.
+        let fill_density_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("warp-sim density map"),
+                entries: &[storage_texture(
+                    8,
+                    DENSITY_MAP_FORMAT,
+                    wgpu::TextureViewDimension::D2Array,
+                )],
+            });
         let revision_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim revision"),
             entries: &[
@@ -148,16 +189,22 @@ impl Pipelines {
             bind_group_layouts: &[Some(&frame_layout), Some(&revision_layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry: &str| {
+        let fill_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("warp-sim density map"),
+            bind_group_layouts: &[Some(&fill_density_layout)],
+            immediate_size: 0,
+        });
+        let entry = |entry: &str, layout: &wgpu::PipelineLayout| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
-                layout: Some(&layout),
+                layout: Some(layout),
                 module: &integrator,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
         };
+        let pipeline = |name: &str| entry(name, &layout);
 
         let probe_io_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim probe io"),
@@ -194,6 +241,8 @@ impl Pipelines {
             advance: pipeline(shader::ADVANCE),
             cancel: pipeline(shader::CANCEL),
             gather: pipeline(shader::GATHER_PROBES),
+            fill_density: entry(shader::FILL_DENSITY_MAP, &fill_layout),
+            fill_density_layout,
             frame_layout,
             revision_layout,
             probe_io_layout,
@@ -270,6 +319,7 @@ impl Renderer {
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = Pipelines::new(&device, METRIC_WGSL);
+        let density_map = fill_density_map(&device, &queue, &pipelines);
         if let Some(err) = scope.pop().await {
             // A browser frees nothing when the device is dropped.
             device.destroy();
@@ -281,6 +331,7 @@ impl Renderer {
             device,
             queue,
             pipelines,
+            density_map,
             handle: adapter,
             adapter: Arc::new(summary),
             lost,
@@ -480,6 +531,59 @@ impl Renderer {
     }
 }
 
+/// The density map, filled by one compute pass the queue runs before any
+/// session's work.
+fn fill_density_map(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipelines: &Pipelines,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("warp-sim density map"),
+        size: wgpu::Extent3d {
+            width: DENSITY_MAP_SIZE,
+            height: DENSITY_MAP_SIZE,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DENSITY_MAP_FORMAT,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("warp-sim density map"),
+        layout: &pipelines.fill_density_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 8,
+            resource: wgpu::BindingResource::TextureView(&view),
+        }],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("warp-sim density map"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("warp-sim density map"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&pipelines.fill_density);
+        pass.set_bind_group(0, &group, &[]);
+        let texels = DENSITY_MAP_SIZE * DENSITY_MAP_SIZE;
+        pass.dispatch_workgroups(texels.div_ceil(shader::WORKGROUP_SIZE), 6, 1);
+    }
+    queue.submit([encoder.finish()]);
+    view
+}
+
 /// Fails in a browser: a call that blocks until the GPU finishes would never
 /// return there (the device polls itself between turns of the event loop,
 /// so a waiting loop spins and freezes the tab). Browser code steps a
@@ -526,7 +630,208 @@ pub fn surface_choice(
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::PI;
+
     use super::*;
+
+    /// Each face of the shader's equi-angular cube map (`cube_point`): the
+    /// axis it faces, its sign, and the axes of its u and v.
+    const FACES: [(usize, f64, usize, usize); 6] = [
+        (0, 1.0, 1, 2),
+        (0, -1.0, 1, 2),
+        (1, 1.0, 2, 0),
+        (1, -1.0, 2, 0),
+        (2, 1.0, 0, 1),
+        (2, -1.0, 0, 1),
+    ];
+
+    /// The shader's `cube_direction`, in f64.
+    fn cube_direction(face: usize, (u, v): (f64, f64)) -> [f64; 3] {
+        let (axis, sign, a, b) = FACES[face];
+        let mut d = [0.0; 3];
+        d[axis] = sign;
+        d[a] = ((2.0 * u - 1.0) * PI / 4.0).tan();
+        d[b] = ((2.0 * v - 1.0) * PI / 4.0).tan();
+        let n = d.iter().map(|c| c * c).sum::<f64>().sqrt();
+        d.map(|c| c / n)
+    }
+
+    /// Where direction `d` lies on `face`, if it does (its edges included).
+    fn uv_on(face: usize, d: [f64; 3]) -> Option<(f64, f64)> {
+        let (axis, sign, a, b) = FACES[face];
+        let m = sign * d[axis];
+        let w = |c: f64| 0.5 * ((c / m).atan() * 4.0 / PI + 1.0);
+        let (u, v) = (w(d[a]), w(d[b]));
+        let inside = |x: f64| (-1e-9..=1.0 + 1e-9).contains(&x);
+        (m > 0.0 && inside(u) && inside(v)).then_some((u, v))
+    }
+
+    /// The galactic pole of the shader's Milky Way (`GALACTIC_POLE`).
+    const GALACTIC_POLE: [f64; 3] = [-0.54800342, 0.17934658, 0.81702329];
+
+    // Value: protects=the density map the stars read holds the Milky Way's density, oriented on the galactic frame and continuous across the cube's edges, so faint stars follow the band with no seam where faces meet; fails_when=the fill pass does not run, writes texel centres at another uv than the lookup reads (half-texel, or n instead of n − 1), or the galaxy's frame or formula drifts from the glow's; why_new=the map is new (decision D1 B of the T14 review): before it every star evaluated the Milky Way's noise itself; seam=Renderer::create (the GPU fill), read back whole; no_claim=that the stars read the map at the right texel (gpu.rs the_faint_stars_follow_the_milky_way)
+    #[test]
+    fn the_density_map_is_the_milky_way_continuous_across_the_cube_edges() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let n = DENSITY_MAP_SIZE as usize;
+        let row = 4 * DENSITY_MAP_SIZE;
+        let texture = r.density_map.texture();
+        let map: Vec<f32> = r
+            .read_via_staging(
+                u64::from(row) * u64::from(DENSITY_MAP_SIZE) * 6,
+                |encoder, buffer| {
+                    encoder.copy_texture_to_buffer(
+                        texture.as_image_copy(),
+                        wgpu::TexelCopyBufferInfo {
+                            buffer,
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(row),
+                                rows_per_image: Some(DENSITY_MAP_SIZE),
+                            },
+                        },
+                        texture.size(),
+                    );
+                },
+                |bytes| bytemuck::cast_slice(bytes).to_vec(),
+            )
+            .expect("read the density map back");
+        let at = |face: usize, (i, j): (usize, usize)| map[(face * n + j) * n + i];
+        let last = (n - 1) as f64;
+        let texel = |(i, j): (usize, usize)| (i as f64 / last, j as f64 / last);
+
+        // Every texel on a face's edge holds the direction of a texel on the
+        // neighbouring face's edge, and the same density.
+        let (mut pairs, mut worst) = (0, 0.0f64);
+        for face in 0..6 {
+            for k in 0..n {
+                for ij in [(k, 0), (k, n - 1), (0, k), (n - 1, k)] {
+                    let d = cube_direction(face, texel(ij));
+                    for other in (0..6).filter(|&f| f != face) {
+                        let Some((u, v)) = uv_on(other, d) else {
+                            continue;
+                        };
+                        let there = ((u * last).round() as usize, (v * last).round() as usize);
+                        let (a, b) = (at(face, ij), at(other, there));
+                        worst = worst.max(f64::from((a - b).abs() / a.abs().max(b.abs())));
+                        pairs += 1;
+                    }
+                }
+            }
+        }
+        assert!(pairs >= 12 * n * 2, "{pairs} edge pairs");
+        assert!(worst < 1e-3, "the faces disagree at an edge by {worst}");
+
+        // Towards the galactic poles only the sky's floor is left, 0.45;
+        // the band is denser.
+        let (mut pole, mut band) = (Vec::new(), Vec::new());
+        for face in 0..6 {
+            for j in 0..n {
+                for i in 0..n {
+                    let d = cube_direction(face, texel((i, j)));
+                    let sin_b: f64 = d.iter().zip(GALACTIC_POLE).map(|(a, b)| a * b).sum();
+                    let value = f64::from(at(face, (i, j)));
+                    if sin_b.abs() > 70f64.to_radians().sin() {
+                        pole.push(value);
+                    } else if sin_b.abs() < 2f64.to_radians().sin() {
+                        band.push(value);
+                    }
+                }
+            }
+        }
+        assert!(
+            pole.iter().all(|v| (v - 0.45).abs() < 1e-3),
+            "the poles' density is not the floor"
+        );
+        band.sort_by(f64::total_cmp);
+        let band_mean = band.iter().sum::<f64>() / band.len() as f64;
+        let densest = band[band.len() * 9 / 10];
+        eprintln!(
+            "density map: band mean {band_mean:.3}, 90th percentile {densest:.3}, poles 0.45, edges agree to {worst:.1e}"
+        );
+        assert!(band_mean > 0.55, "the band's mean density is {band_mean}");
+        assert!(densest > 0.9, "the band's 90th percentile is {densest}");
+    }
+
+    // Value: protects=each star reads the density map at its own face and place, so the faint stars crowd into the Milky Way where the map says; fails_when=the lookup reads another face, transposes u and v, or mirrors one of them; why_new=the map is new (decision D1 B of the T14 review), and the map's own test reads it back without the lookup; seam=the density map, overwritten with a pattern on a renderer of the test's own; no_claim=that the map holds the Milky Way (the test above)
+    /// With a density map that is zero everywhere but the half of face +x
+    /// where u > 1/2 (towards +y), a view along +x shows the faint stars
+    /// only in that half, the image's left (its right is −y): the bright
+    /// stars, which ignore the density, are all the other half keeps.
+    #[test]
+    fn the_stars_read_the_density_map_where_they_lie() {
+        use crate::{CameraRays, GpuJob, GpuSettings, SessionOptions, Sky};
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let n = DENSITY_MAP_SIZE as usize;
+        let mut map = vec![0f32; 6 * n * n];
+        for j in 0..n {
+            for i in n / 2..n {
+                map[j * n + i] = 3.0;
+            }
+        }
+        let texture = r.density_map.texture();
+        r.queue.write_texture(
+            texture.as_image_copy(),
+            bytemuck::cast_slice(&map),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * DENSITY_MAP_SIZE),
+                rows_per_image: Some(DENSITY_MAP_SIZE),
+            },
+            texture.size(),
+        );
+        let size = 200;
+        let job = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0, 0.0, 0.0, 0.0],
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: [0.0, 1.0, 0.0, 0.0],
+                right: [0.0, 0.0, -1.0, 0.0],
+                up: [0.0, 0.0, 0.0, 1.0],
+                tan_half_fov: 10f64.to_radians().tan(),
+                aspect: 1.0,
+                width: size,
+                height: size,
+            },
+            r_sky: 1e4,
+            sky: Sky::Stars,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [9; 32],
+            settings: GpuSettings::default(),
+        };
+        let rgba = r
+            .render(&job, SessionOptions::default(), |_| {})
+            .expect("render")
+            .rgba;
+        // Stars: pixels brighter than their eight neighbours, by green.
+        let size = size as usize;
+        let green = |x: usize, y: usize| rgba[4 * (y * size + x) + 1];
+        let (mut left, mut right) = (0, 0);
+        for y in 1..size - 1 {
+            for x in 1..size - 1 {
+                let v = green(x, y);
+                let peak = (0..3).all(|dy| {
+                    (0..3).all(|dx| (dx, dy) == (1, 1) || green(x + dx - 1, y + dy - 1) < v)
+                });
+                if peak && v >= 8 {
+                    if x < size / 2 {
+                        left += 1;
+                    } else {
+                        right += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("stars: {left} where the map is dense, {right} where it is zero");
+        assert!(left > 4 * right.max(10), "{left} stars against {right}");
+    }
 
     // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration
     #[test]

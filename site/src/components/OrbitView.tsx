@@ -9,12 +9,20 @@
 //   drag            orbit the hole          wheel, pinch, + / −   closer, farther
 //   Shift-drag,     look around             [ and ]               field of view
 //   right-drag                              arrows (Shift: look)  orbit in 5° steps
-//   presets, field-of-view slider, flat space, the numbered grid sky (debug),
-//   and an FPS overlay: the page's frame rate, its longest frame, and how
-//   many new pictures (complete previews, full images) the renderer puts on
-//   the canvas per second. The overlay is HTML over the canvas, not pixels
-//   of the image, off by default, and no part of the scene: toggling it is
-//   no new revision.
+//
+//   presets           the views, and what the one chosen shows
+//   view              field of view (whole degrees), flat space, the distance
+//   keys              a one-line legend of the controls above
+//   diagnostics       the numbered grid sky of the validation figures, an
+//                     FPS overlay and the revision id, smaller and grey
+//
+// The FPS overlay shows the page's frame rate, its longest frame, how many
+// new pictures (complete previews, full images) the renderer puts on the
+// canvas per second, and the preview's size, which follows the GPU. It is
+// HTML over the canvas, not pixels of the image, off by default, and no
+// part of the scene: toggling it is no new revision. The controls take
+// their place before the figure is live (disabled until it is), so the
+// caption does not move when they arrive.
 //
 // The canvas renders at the frame's size in device pixels (at most
 // MAX_CANVAS_WIDTH wide), not at the scene file's. The poster is the scene
@@ -30,9 +38,13 @@ import type { LiveSlot } from '../live/slot';
 import {
   applyPreset,
   clampView,
+  DEFAULT_R_SKY,
   limitsFor,
+  limitsForScene,
   look,
   orbit,
+  poseOf,
+  type Preset,
   presetsFor,
   type SceneFile,
   sceneFor,
@@ -85,9 +97,14 @@ const KEY_ORBIT_DEG = 5;
 const KEY_ZOOM = 0.8;
 const KEY_FOV = 1.2;
 
-/** The distance readout: three significant digits, no exponent. */
+/**
+ * The distance readout: three significant digits, no exponent, and four
+ * below 10 M, so a camera at the nearest distance, 2.001 M, does not read
+ * as one on the horizon.
+ */
 export function formatDistance(distance: number): string {
-  return distance >= 1000 ? distance.toFixed(0) : distance.toPrecision(3);
+  if (distance >= 1000) return distance.toFixed(0);
+  return distance.toPrecision(distance < 10 ? 4 : 3);
 }
 
 /** The FPS overlay's lines for a figure in `snapshot`'s state. */
@@ -106,12 +123,17 @@ export function fpsLines(snapshot: Snapshot): string[] {
   ];
 }
 
-/** The field-of-view slider is logarithmic: equal steps zoom by equal factors. */
-const FOV_STEPS = 1000;
-const toSlider = (fov: number, min: number, max: number) =>
-  Math.round((FOV_STEPS * Math.log(fov / min)) / Math.log(max / min));
-const fromSlider = (step: number, min: number, max: number) =>
-  min * Math.exp((step / FOV_STEPS) * Math.log(max / min));
+/** What the controls show before the scene file is loaded: their place, disabled. */
+const PLACEHOLDER: View = {
+  distance: 20,
+  azimuthDeg: -90,
+  elevationDeg: 10,
+  yawDeg: 0,
+  pitchDeg: 0,
+  fovDeg: 60,
+  flat: false,
+  gridSky: false,
+};
 
 export function OrbitView({
   scene,
@@ -137,32 +159,45 @@ export function OrbitView({
   /** The reader has changed the scene: the poster shows another one. */
   const edited = useRef(false);
   const [fpsOverlay, setFpsOverlay] = useState(false);
+  /** The preset the view was last moved to, until the reader steers away. */
+  const [preset, setPreset] = useState<Preset | undefined>(undefined);
   /** The frame's width in CSS pixels. */
   const frameWidth = useRef<() => number>(() => 0);
 
   const loadScene = useCallback(async () => {
     const text = await fetchScene(scene);
+    // Anything the view cannot make of the file (no JSON, no camera, a
+    // camera without its vectors) is the scene's fault, not the GPU's.
     let file: SceneFile;
+    let view: View;
+    let json: string;
+    let canvas: [number, number];
     try {
       file = JSON.parse(text) as SceneFile;
       if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
+      view = viewRef.current ?? viewOfScene(file);
+      if (!Object.values(poseOf(view)).flat().every(Number.isFinite)) {
+        throw new Error('the camera has no position, look_at or up to steer from');
+      }
+      canvas = canvasSize(
+        frameWidth.current(),
+        globalThis.devicePixelRatio || 1,
+        file.camera.width,
+        file.camera.height,
+      );
+      json = sceneFor(file, view, ...canvas);
     } catch (err) {
       throw new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     }
     base.current = file;
+    size.current = canvas;
     if (!viewRef.current) {
-      viewRef.current = viewOfScene(file);
-      setView(viewRef.current);
-      setStart({ file, view: viewRef.current });
+      viewRef.current = view;
+      setView(view);
+      setStart({ file, view });
     }
-    size.current = canvasSize(
-      frameWidth.current(),
-      globalThis.devicePixelRatio || 1,
-      file.camera.width,
-      file.camera.height,
-    );
-    sent.current = sceneFor(file, viewRef.current, ...size.current);
-    return sent.current;
+    sent.current = json;
+    return json;
   }, [scene]);
 
   const live = useLiveFigure({
@@ -178,20 +213,37 @@ export function OrbitView({
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
   const active = snapshot.state === 'live' || snapshot.state === 'done';
-  const limits = useMemo(() => limitsFor(start?.file.sky?.r_sky ?? 1e4), [start]);
-  const presets = useMemo(() => (start ? presetsFor(start.view) : []), [start]);
+  const limits = useMemo(
+    () => (start ? limitsForScene(start.file) : limitsFor(DEFAULT_R_SKY)),
+    [start],
+  );
+  const presets = useMemo(() => presetsFor(start?.view ?? PLACEHOLDER), [start]);
+  // The controls' place is kept from the start on; without WebGPU, or when
+  // the scene never loaded, there are none.
+  const shownView = view ?? PLACEHOLDER;
+  const controls =
+    snapshot.state !== 'unsupported' && (view !== undefined || snapshot.state !== 'failed');
 
-  /** Moves to `next` and renders it, if it is another scene. */
+  /**
+   * Moves to `next` and renders it, if it is another scene; `chosen` names
+   * the preset it came from (any other move leaves the preset).
+   */
   const steer = useCallback(
-    (next: (v: View) => View) => {
+    (next: (v: View) => View, chosen?: Preset) => {
       const current = viewRef.current;
       if (!current || !base.current) return;
       const moved = next(current);
       viewRef.current = moved;
       setView(moved);
+      setPreset(chosen);
       const json = sceneFor(base.current, moved, ...size.current);
       if (json === sent.current) return;
-      const before = { view: current, json: sent.current, revision: controller.current.revision };
+      const before = {
+        view: current,
+        json: sent.current,
+        edited: edited.current,
+        revision: controller.current.revision,
+      };
       sent.current = json;
       edited.current = true;
       controller.update(json);
@@ -201,6 +253,7 @@ export function OrbitView({
         viewRef.current = before.view;
         setView(before.view);
         sent.current = before.json;
+        edited.current = before.edited;
       }
     },
     [controller],
@@ -232,13 +285,12 @@ export function OrbitView({
       return;
     }
     const [dx, dy] = [now.x - last.x, now.y - last.y];
-    const frameWidth = e.currentTarget.clientWidth;
     if (e.shiftKey || (e.buttons & 2) !== 0) {
       // Grab the sky: it follows the pointer.
       const perPixel = (viewRef.current?.fovDeg ?? 60) / Math.max(e.currentTarget.clientHeight, 1);
       steer((v) => look(v, -dx * perPixel, dy * perPixel, limits));
     } else {
-      const perPixel = orbitPerPixel(frameWidth);
+      const perPixel = orbitPerPixel(e.currentTarget.clientWidth);
       steer((v) => orbit(v, -dx * perPixel, dy * perPixel, limits));
     }
   };
@@ -279,7 +331,7 @@ export function OrbitView({
       '-': () => steer((v) => zoom(v, 1 / KEY_ZOOM, limits)),
       '[': () => steer((v) => withFov(v, v.fovDeg / KEY_FOV, limits)),
       ']': () => steer((v) => withFov(v, v.fovDeg * KEY_FOV, limits)),
-      Home: () => presets[0] && steer((v) => applyPreset(v, presets[0], limits)),
+      Home: () => presets[0] && steer((v) => applyPreset(v, presets[0], limits), presets[0]),
     };
     const action = keys[e.key];
     if (action) {
@@ -306,7 +358,7 @@ export function OrbitView({
         className="warp-orbit-frame"
         role="application"
         aria-roledescription="black hole view"
-        aria-label="Drag to orbit the black hole, Shift-drag to look around, scroll or pinch to move closer; arrow keys, + and −, [ and ] for the field of view."
+        aria-label="Drag to orbit the black hole, Shift-drag to look around, scroll or pinch to move closer; arrow keys (Shift: look around), + and −, [ and ] for the field of view, Home to reset."
         tabIndex={active ? 0 : -1}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -317,77 +369,81 @@ export function OrbitView({
       >
         {fpsOverlay && active && (
           <div className="warp-fps" aria-live="off">
-            {fpsLines(snapshot).map((line) => (
-              <div key={line}>{line}</div>
+            {fpsLines(snapshot).map((line, i) => (
+              <div key={i}>{line}</div>
             ))}
           </div>
         )}
       </FigureFrame>
       <FigureStatus live={live} scene={scene} poster={poster} posterSource="gpu" />
-      {view && (
+      {controls && (
         <fieldset className="warp-controls" disabled={!active}>
           <legend className="warp-visually-hidden">Camera</legend>
           <div className="warp-presets">
-            {presets.map((preset) => (
+            {presets.map((p) => (
               <button
-                key={preset.name}
+                key={p.name}
                 type="button"
-                title={preset.description}
-                onClick={() => steer((v) => applyPreset(v, preset, limits))}
+                aria-pressed={preset === p}
+                onClick={() => steer((v) => applyPreset(v, p, limits), p)}
               >
-                {preset.name}
+                {p.name}
               </button>
             ))}
           </div>
-          <label className="warp-fov">
-            Field of view
-            <input
-              type="range"
-              min={0}
-              max={FOV_STEPS}
-              value={toSlider(view.fovDeg, limits.fovMin, limits.fovMax)}
-              onChange={(e) =>
-                steer((v) =>
-                  withFov(v, fromSlider(Number(e.target.value), limits.fovMin, limits.fovMax), limits),
-                )
-              }
-            />
-            <output>{view.fovDeg.toPrecision(3)}°</output>
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={view.flat}
-              onChange={(e) => steer((v) => clampView({ ...v, flat: e.target.checked }, limits))}
-            />{' '}
-            Flat space (no black hole)
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={view.gridSky}
-              onChange={(e) => steer((v) => clampView({ ...v, gridSky: e.target.checked }, limits))}
-            />{' '}
-            Numbered grid sky (debug)
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={fpsOverlay}
-              onChange={(e) => setFpsOverlay(e.target.checked)}
-            />{' '}
-            FPS overlay
-          </label>
-          <p className="warp-readout">
-            <span>
-              {view.flat ? 'flat space, ' : ''}r = {formatDistance(view.distance)} M
+          {preset && <p className="warp-preset-note">{preset.description}</p>}
+          <div className="warp-view-controls">
+            <label className="warp-fov">
+              Field of view
+              <input
+                type="range"
+                min={limits.fovMin}
+                max={limits.fovMax}
+                step={1}
+                value={Math.round(shownView.fovDeg)}
+                onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
+              />
+              <output>{Math.round(shownView.fovDeg)}°</output>
+            </label>
+            <label className="warp-check">
+              <input
+                type="checkbox"
+                checked={shownView.flat}
+                onChange={(e) => steer((v) => clampView({ ...v, flat: e.target.checked }, limits))}
+              />
+              Flat space (no black hole)
+            </label>
+            <span className="warp-readout">
+              {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
             </span>
+          </div>
+          <p className="warp-keys">
+            Drag to orbit, Shift-drag to look around, scroll or pinch to move closer; arrow keys,
+            + and −, [ and ] for the field of view, Home to reset.
+          </p>
+          <div className="warp-diagnostics">
+            <label className="warp-check">
+              <input
+                type="checkbox"
+                checked={shownView.gridSky}
+                onChange={(e) => steer((v) => clampView({ ...v, gridSky: e.target.checked }, limits))}
+              />
+              Numbered grid sky (as in the validation figures)
+            </label>
+            <label className="warp-check">
+              <input
+                type="checkbox"
+                checked={fpsOverlay}
+                onChange={(e) => setFpsOverlay(e.target.checked)}
+              />
+              FPS overlay
+            </label>
             {snapshot.revision && (
               <span title={snapshot.revision}>revision {snapshot.revision.slice(0, 8)}</span>
             )}
-          </p>
+          </div>
           {snapshot.notice && (
-            <p className="warp-notice" role="status">
+            <p className="warp-label" role="status">
               This view cannot be rendered live ({snapshot.notice}); the picture shows the last one
               that can.
             </p>

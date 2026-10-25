@@ -204,11 +204,11 @@ test('Demo 1: a camera change is a new revision, and the same camera gives the s
   expect(dragged).toMatch(/^[0-9a-f]{64}$/);
   expect(dragged).not.toBe(start);
   expect(await shot(page)).not.toEqual(first);
-  await expect(figure.locator('.warp-readout')).toContainText(`revision ${dragged.slice(0, 8)}`);
+  await expect(figure.locator('.warp-diagnostics')).toContainText(`revision ${dragged.slice(0, 8)}`);
 
   // Each preset and toggle is a revision of its own.
   const seen = new Set([start, dragged]);
-  for (const control of ['Photon sphere', 'Near the horizon', 'Far', 'Close']) {
+  for (const control of ['Photon sphere', 'Near the horizon', 'Far', 'Innermost orbit']) {
     await figure.getByRole('button', { name: control }).click();
     const revision = await settled(page);
     expect(seen.has(revision), control).toBe(false);
@@ -219,7 +219,7 @@ test('Demo 1: a camera change is a new revision, and the same camera gives the s
   await figure.getByLabel('Flat space (no black hole)').uncheck();
 
   // Back to the start: the first revision, and its frame byte for byte.
-  await figure.getByRole('button', { name: 'Start' }).click();
+  await figure.getByRole('button', { name: 'Reset' }).click();
   expect(await settled(page)).toBe(start);
   expect(await shot(page)).toEqual(first);
 });
@@ -246,25 +246,42 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
   const frame = figure.locator('.warp-orbit-frame');
+  // Checking the box scrolled the page to it, below the picture.
+  await frame.scrollIntoViewIfNeeded();
   const box = (await frame.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y);
   await page.mouse.down();
   const begin = await page.evaluate(() => performance.now());
   let previewed = false;
-  for (let i = 1; i <= 120; i++) {
+  // The overlay, read every tenth move: the newest reading that measured
+  // anything (a move after a pause starts the statistics again) and the
+  // highest picture rate read.
+  let overlay = '';
+  let fastest = 0;
+  for (let i = 1; i <= 180; i++) {
     await page.mouse.move(x + 200 * Math.sin(i / 15), y + 60 * Math.sin(i / 23));
     if (i % 10 === 0) {
       previewed ||= (await figure.locator('.warp-source').textContent())?.includes('preview') ?? false;
+      const text = (await figure.locator('.warp-fps').textContent()) ?? '';
+      const rate = text.match(/([\d.]+) pictures\/s/);
+      if (rate) {
+        overlay = text;
+        fastest = Math.max(fastest, Number(rate[1]));
+      }
     }
   }
   const end = await page.evaluate(() => performance.now());
-  const overlay = (await figure.locator('.warp-fps').textContent()) ?? '';
   await page.mouse.up();
-  console.log(`FPS overlay while dragging: ${overlay}`);
+  console.log(`FPS overlay while dragging: ${overlay}; at most ${fastest} pictures/s`);
   expect(overlay).toMatch(/\d+ fps · longest frame [\d.]+ ms/);
   expect(overlay).toMatch(/[\d.]+ pictures\/s · preview \d+×\d+ of \d+×\d+/);
   expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
+  // The previews' size follows the GPU so that one arrives about every
+  // frame (budget.ts), against about one every second frame with a single
+  // preview session.
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
+  expect(fastest).toBeGreaterThan(45);
   expect(await settled(page)).not.toBe(start);
   const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
   const during = frames.filter((t) => t >= begin && t <= end);
@@ -274,6 +291,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
     `dragging for ${(end - begin).toFixed(0)} ms: ${during.length} frames, longest ${longest.toFixed(1)} ms`,
   );
   expect(during.length, 'frames painted while dragging').toBeGreaterThan(30);
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
   expect(longest).toBeLessThan(50);
 });
 

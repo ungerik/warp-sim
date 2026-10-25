@@ -25,36 +25,50 @@
 
 .warp-controls {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.25rem;
+  flex-direction: column;
+  gap: 0.4rem;
   margin: 0.5rem 0 0;
   padding: 0;
   border: 0;
   font: 0.9rem/1.4 system-ui, sans-serif;
+  /* Sliders and checkboxes in the page's ink, not the browser's blue. */
+  accent-color: #1a1a1a;
 }
 
 .warp-controls:disabled {
   opacity: 0.55;
 }
 
-.warp-presets {
+.warp-presets,
+.warp-view-controls,
+.warp-diagnostics {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  width: 100%;
+  align-items: center;
+  gap: 0.4rem 1.25rem;
 }
 
+.warp-presets {
+  gap: 0.4rem;
+}
+
+/* Touch targets of 44 px, as the fallback label's Retry button. */
 .warp-presets button {
-  min-height: 2.25rem;
+  min-height: 2.75rem;
   padding: 0 0.75rem;
   font: inherit;
 }
 
+.warp-presets button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.warp-check,
 .warp-fov {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  min-height: 2.75rem;
 }
 
 .warp-fov input {
@@ -67,25 +81,29 @@
 }
 
 .warp-fov output {
-  min-width: 3.5em;
+  min-width: 2.5em;
 }
 
-.warp-readout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1.25rem;
-  width: 100%;
+/* What the preset just chosen shows. */
+.warp-preset-note {
+  margin: 0;
+  color: #1a1a1a;
+}
+
+.warp-keys {
   margin: 0;
   color: #555;
 }
 
-.warp-notice {
-  width: 100%;
+/* For checking the renderer rather than looking at the hole: smaller and
+   grey, below the rest. */
+.warp-diagnostics {
+  color: #555;
+  font-size: 0.8rem;
+}
+
+.warp-controls .warp-label {
   margin: 0;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid #d0d7de;
-  border-radius: 0.25rem;
-  background: #f6f8fa;
 }
 
 .warp-visually-hidden {
