@@ -18,8 +18,8 @@ function Page() {
       <p>
         Every pixel below is a light ray traced backwards from the camera through the curved
         spacetime of a black hole of mass M, until it reaches the sky or falls in. Your own
-        graphics card traces them as you move: a preview, as sharp as it can trace at the rate
-        you choose, while the view changes, the full picture once it rests.
+        graphics card traces them as you move: a preview while the view changes, as sharp as it
+        can trace in time, the full picture once it rests.
       </p>
       <OrbitView
         scene="demo/black-hole.json"

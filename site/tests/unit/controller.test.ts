@@ -170,7 +170,6 @@ describe('FigureController', () => {
     expect(slot.holderId).toBe('b');
   });
 
-  // Value: protects=one live canvas on the page, and the figure the reader is looking at keeps it: a figure scrolled into view beside it waits on its poster, with no device, and starts once the holder leaves the viewport; one that leaves again before that never starts; fails_when=a new figure takes the slot from a figure in view (the old rule: the demo the reader steers drops to its poster), or a waiting figure starts after it left; why_new=decision D13 of the T14 second review pass (the gap on the page existed only to keep the next figure from taking the slot); seam=LiveSlot; no_claim=the browser's IntersectionObserver
   // Value: protects=a live figure mostly scrolled past (under a quarter in view) stops for a figure waiting in full view, and keeps its device while nobody waits; fails_when=fade is ignored (the waiting figure stays a poster while the holder's caption peeks in) or stops a holder nobody needs to leave; why_new=decision D13 of the T14 second review pass; seam=LiveSlot; no_claim=the observer's thresholds
   it('gives the slot up when mostly scrolled past and another figure waits', async () => {
     const engine = new FakeEngine();
@@ -191,6 +190,7 @@ describe('FigureController', () => {
     expect(engine.handles[0].freed).toBe(true);
   });
 
+  // Value: protects=one live canvas on the page, and the figure the reader is looking at keeps it: a figure scrolled into view beside it waits on its poster, with no device, and starts once the holder leaves the viewport; one that leaves again before that never starts; fails_when=a new figure takes the slot from a figure in view (the old rule: the demo the reader steers drops to its poster), or a waiting figure starts after it left; why_new=decision D13 of the T14 second review pass (the gap on the page existed only to keep the next figure from taking the slot); seam=LiveSlot; no_claim=the browser's IntersectionObserver
   it('keeps one live canvas on the page: the next figure waits until the first leaves', async () => {
     const engine = new FakeEngine();
     const slot = new LiveSlot();
@@ -489,6 +489,200 @@ describe('FigureController', () => {
         expect(f.controller.current, what).toEqual(before);
         if (outcome === 'resolves') expect(engine.handles.at(-1)!.freed, what).toBe(true);
       }
+    }
+  });
+});
+
+// Value: protects=the live slot's cells the third review pass listed: a figure under a quarter in view leaves the line and never starts for a slot it cannot use, a waiter that unmounts leaves the line, a holder with a line keeps the slot while in view and hands it to the first waiter when it goes, a faded holder gives way to a figure asking from full view and keeps the slot while nobody wants it, and a figure leaving while not in line changes nothing; fails_when=fade reaches only the holder (the faded waiter later holds the slot unfaded, blocking the figure in view), release starts only the head of the line, or dispose leaves a figure in line; why_new=state-machines, testing and maintainability review, T14 third pass (the wrong row was reproduced by all three); seam=LiveSlot with FakeEngine; no_claim=the IntersectionObserver's ratios
+describe('FigureController live slot', () => {
+  const three = async () => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => figure(id, engine, slot));
+    a.controller.setVisible(true);
+    await settle();
+    return { engine, slot, a, b, c };
+  };
+
+  it('takes a figure under a quarter in view out of the line', async () => {
+    const { engine, slot, a, b, c } = await three();
+    b.controller.setVisible(true);
+    await settle();
+    b.controller.fade();
+    expect(slot.waitingIds).toEqual([]);
+    a.controller.setVisible(false);
+    await settle();
+    expect([b.controller.current.state, engine.starts]).toEqual(['poster', 1]);
+    c.controller.setVisible(true);
+    await settle();
+    expect([c.controller.current.state, slot.holderId]).toEqual(['live', 'c']);
+  });
+
+  it('starts the next figure in line when the one before it went', async () => {
+    const { slot, a, b, c } = await three();
+    b.controller.setVisible(true);
+    c.controller.setVisible(true);
+    b.controller.dispose();
+    expect(slot.waitingIds).toEqual(['c']);
+    a.controller.setVisible(false);
+    await settle();
+    expect([c.controller.current.state, slot.holderId]).toEqual(['live', 'c']);
+  });
+
+  it('keeps the slot for a holder with a line while in view, and hands it on when the holder goes', async () => {
+    const { engine, slot, a, b } = await three();
+    b.controller.setVisible(true);
+    await settle();
+    a.controller.setVisible(true);
+    await settle();
+    expect([a.controller.current.state, slot.holderId, slot.waitingIds, engine.starts]).toEqual([
+      'live',
+      'a',
+      ['b'],
+      1,
+    ]);
+    a.controller.dispose();
+    await settle();
+    expect([engine.handles[0].freed, b.controller.current.state, slot.holderId]).toEqual([
+      true,
+      'live',
+      'b',
+    ]);
+  });
+
+  it('lets a faded holder keep the slot until a figure in view asks, and frees it when it goes', async () => {
+    const { engine, slot, a, b } = await three();
+    a.controller.fade();
+    a.controller.fade();
+    // A figure leaving that is not in line changes nothing.
+    b.controller.setVisible(false);
+    expect([a.controller.current.state, slot.holderId, engine.handles[0].freed]).toEqual([
+      'live',
+      'a',
+      false,
+    ]);
+    b.controller.setVisible(true);
+    await settle();
+    expect([a.controller.current.state, engine.handles[0].freed]).toEqual(['poster', true]);
+    expect([b.controller.current.state, slot.holderId]).toEqual(['live', 'b']);
+    b.controller.fade();
+    b.controller.dispose();
+    expect(slot.holderId).toBeUndefined();
+  });
+
+  it('disposes a poster without touching the slot', async () => {
+    const { engine, slot, b } = await three();
+    b.controller.dispose();
+    expect([slot.holderId, b.controller.current.state, engine.handles[0].freed]).toEqual([
+      'a',
+      'poster',
+      false,
+    ]);
+  });
+});
+
+// Value: protects=each frame is timed with the scheduler's clock (the full image waits REST_MS of it), the chosen target survives a restart, a figure nobody steers makes no budget whatever its target, a held update is dropped when its start times out, and the learned preview size survives a failure that is not the GPU's while a first start that failed starts at the default; fails_when=frame() gets a constant or no time (an interactive view would never rest), the target is lost at a restart, the budget ignores the interactive option, or the learned size is dropped (or kept) for the wrong failure; why_new=testing and state-machines review, T14 third pass (mutation checks passed the old tests); seam=FakeHandle, FakeEngine, ManualScheduler; no_claim=the budget's policy (budget.test.ts)
+describe('FigureController frame clock and preview budget', () => {
+  it('times each frame with the scheduler clock', async () => {
+    const engine = new FakeEngine();
+    const handle = new FakeHandle(10);
+    const times: number[] = [];
+    const frame = handle.frame.bind(handle);
+    handle.frame = (now: number) => {
+      times.push(now);
+      return frame(now);
+    };
+    engine.next = handle;
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    scheduler.tick();
+    scheduler.tick();
+    expect(times).toEqual([scheduler.frameMs, 2 * scheduler.frameMs]);
+  });
+
+  it('keeps the chosen target rate across a restart', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine, new LiveSlot(), undefined, true);
+    controller.setPreviewTarget(120);
+    controller.setVisible(true);
+    await settle();
+    controller.setVisible(false);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles.at(-1)!;
+    controller.update('{"camera": 0}');
+    handle.previewing = true;
+    // A 120 Hz page, a preview every second frame: 60 a second keep up with
+    // a target of 60, not with 120.
+    scheduler.frameMs = 1000 / 120;
+    for (let i = 1; i <= 80; i++) {
+      handle.update(`{"camera": ${i}}`);
+      if (i % 2 === 0) handle.pictures += 1;
+      scheduler.tick();
+    }
+    expect(handle.previewBudgets).toEqual([100_000]);
+  });
+
+  it('gives a figure nobody steers no budget, whatever its target', async () => {
+    const engine = new FakeEngine();
+    const { controller } = figure('a', engine);
+    controller.setPreviewTarget(30);
+    controller.setVisible(true);
+    await settle();
+    expect([engine.options.at(-1), engine.handles[0].previewBudgets]).toEqual([undefined, []]);
+  });
+
+  it('drops a held update when its start times out', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    controller.update('{"camera": "stale"}');
+    scheduler.expire();
+    expect(controller.current.state).toBe('failed');
+    engine.hold = false;
+    controller.retry();
+    await settle();
+    expect(engine.handles.at(-1)!.updates).toEqual([]);
+  });
+
+  it('starts at the default size after a failed first start, and keeps a learned size over a scene failure', async () => {
+    {
+      const engine = new FakeEngine();
+      const { controller } = figure('a', engine, new LiveSlot(), undefined, true);
+      engine.failNext = new Error('no GPU adapter');
+      controller.setVisible(true);
+      await settle();
+      controller.retry();
+      await settle();
+      expect(engine.options.at(-1)).toEqual({ interactive: true });
+      expect(engine.handles[0].previewBudgets).toEqual([100_000]);
+    }
+    {
+      const engine = new FakeEngine();
+      const { controller, scheduler } = figure('a', engine, new LiveSlot(), undefined, true);
+      controller.setVisible(true);
+      await settle();
+      const handle = engine.handles[0];
+      controller.update('{"camera": 0}');
+      handle.previewing = true;
+      for (let i = 1; i <= 40; i++) {
+        handle.update(`{"camera": ${i}}`);
+        handle.pictures += 1;
+        scheduler.tick();
+      }
+      const learned = handle.previewBudgets.at(-1)!;
+      expect(learned).toBeGreaterThan(100_000);
+      controller.setVisible(false);
+      engine.failNext = new SceneError('HTTP 404');
+      controller.setVisible(true);
+      await settle();
+      expect(controller.current.failure).toBe('scene');
+      controller.retry();
+      await settle();
+      expect(engine.options.at(-1)).toEqual({ interactive: true, previewPixels: learned });
     }
   });
 });
@@ -806,7 +1000,8 @@ describe('FigureController preview budget (an interactive view)', () => {
     controller.update('{"camera": 0}');
     // A drag whose previews arrive every frame: room to grow.
     handle.previewing = true;
-    for (let i = 1; i <= 40; i++) {
+    // A growth every second window: the one after a growth is not judged.
+    for (let i = 1; i <= 80; i++) {
       handle.update(`{"camera": ${i}}`);
       handle.pictures += 1;
       scheduler.tick();
@@ -822,7 +1017,8 @@ describe('FigureController preview budget (an interactive view)', () => {
       scheduler.tick();
     }
     const shrunk = handle.previewBudgets.at(-1)!;
-    expect(shrunk).toBeLessThan(learned / 2);
+    // Halved at least: the largest step down.
+    expect(shrunk).toBeLessThanOrEqual(Math.round(learned / 2));
     controller.setVisible(false);
     controller.setVisible(true);
     await settle();

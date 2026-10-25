@@ -34,8 +34,10 @@ h2 {
   font: 600 1.35rem/1.3 system-ui, sans-serif;
 }
 
-figcaption {
-  margin-top: 0.4rem;
+/* Demo 1's caption is a paragraph that names its figure (OrbitView.tsx). */
+figcaption,
+.warp-caption {
+  margin: 0.4rem 0 0;
   font-size: 0.9rem;
   color: #555;
 }

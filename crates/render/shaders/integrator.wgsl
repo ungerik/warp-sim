@@ -829,9 +829,11 @@ fn star_sky(d: vec3f) -> vec3f {
         if (reach > STAR_MARGIN * cell_size) {
             span = 1;
         }
-        // Cells already counted: three faces meet at a cube corner, so the
-        // diagonal neighbour beyond one is a cell the others found.
-        var seen: array<vec3u, 9>;
+        // Cells across a cube edge already counted: near a corner two
+        // neighbours beyond the edges can fall in one cell of the next face.
+        // Cells on the pixel's own face are always distinct, and at most five
+        // of the nine lie across an edge (a row and a column).
+        var seen: array<vec3u, 5>;
         var seen_count = 0u;
         for (var dy = -span; dy <= span; dy++) {
             for (var dx = -span; dx <= span; dx++) {
@@ -842,17 +844,17 @@ fn star_sky(d: vec3f) -> vec3f {
                     let next = cube_point(cube_direction(face, (cell + 0.5) / n));
                     face = next.face;
                     cell = min(floor(next.uv * n), vec2f(n - 1.0));
+                    let key = vec3u(face, u32(cell.x), u32(cell.y));
+                    var counted = false;
+                    for (var k = 0u; k < seen_count; k++) {
+                        counted = counted || all(seen[k] == key);
+                    }
+                    if (counted) {
+                        continue;
+                    }
+                    seen[seen_count] = key;
+                    seen_count += 1u;
                 }
-                let key = vec3u(face, u32(cell.x), u32(cell.y));
-                var counted = false;
-                for (var k = 0u; k < seen_count; k++) {
-                    counted = counted || all(seen[k] == key);
-                }
-                if (counted) {
-                    continue;
-                }
-                seen[seen_count] = key;
-                seen_count += 1u;
                 stars += star_light(face, cell, n, c, m, share, d, sigma);
             }
         }

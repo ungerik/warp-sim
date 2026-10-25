@@ -5,7 +5,8 @@
 //
 //   poster ──visible──► starting ──LiveView.start──► live ──done──► done
 //     │ ▲  (the slot free)  │                            │ ◄──update──┤
-//     │ ├◄── stop: not visible ◄──────────────────────────┴────────────┤
+//     │ ├◄── stop: not visible, or under a quarter in view while ──────┤
+//     │ │    another figure wants the slot ◄────────────────┴────────────┤
 //     └─┘ visible while another figure holds the slot: waits in line
 //     │                   │                            │              │
 //     │                   │ start failed               │ frame failed │ check failed
@@ -23,8 +24,10 @@
 // figure's next start, unless the GPU failed.
 //
 // A figure holds the page's live slot (one live canvas at a time) from
-// `starting` until it leaves the viewport or fails; a figure that comes into
-// view meanwhile waits on its poster and starts once the slot is free. While
+// `starting` until it leaves the viewport or fails, or, under a quarter in
+// view (`fade`), until another figure wants it; a figure that comes into
+// view meanwhile waits on its poster and starts once the slot is free, and
+// one under a quarter in view leaves the line. While
 // a figure holds no slot it has no GPU device (freeing a LiveView destroys
 // its device). A done figure keeps its device to keep its
 // canvas, and checks it once a second, so a device lost after the render
@@ -169,6 +172,12 @@ function sizesOf(handle: LiveHandle): NonNullable<Snapshot['sizes']> {
 export class FigureController {
   private snapshot: Snapshot;
   private visible = false;
+  /**
+   * In view, but under the share that makes a figure go live: a holder keeps
+   * the slot only while nobody wants it, and a figure waiting for the slot
+   * leaves the line.
+   */
+  private faded = false;
   private handle: LiveHandle | undefined;
   private cancel: (() => void) | undefined;
   private cancelTimeout: (() => void) | undefined;
@@ -210,6 +219,7 @@ export class FigureController {
   /** The figure entered or left the viewport. */
   setVisible(visible: boolean): void {
     this.visible = visible;
+    this.faded = false;
     const { slot, id } = this.options;
     // Out of view, a figure waiting for the slot no longer wants it; back
     // in view, a holder keeps it.
@@ -229,7 +239,10 @@ export class FigureController {
    * figure wants it.
    */
   fade(): void {
-    this.options.slot.fade(this.options.id, true);
+    this.faded = true;
+    const { slot, id } = this.options;
+    if (slot.holderId === id) slot.fade(id, true);
+    else slot.cancel(id);
   }
 
   /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
@@ -317,7 +330,7 @@ export class FigureController {
     const free = slot.acquire(
       id,
       () => {
-        if (this.visible && this.snapshot.state === 'poster') void this.start();
+        if (this.visible && !this.faded && this.snapshot.state === 'poster') void this.start();
       },
       // Mostly scrolled past, and another figure wants the slot.
       () => {
@@ -326,6 +339,8 @@ export class FigureController {
       },
     );
     if (!free) return;
+    // A start under a quarter in view (a Retry) holds the slot as faded.
+    if (this.faded) slot.fade(id, true);
     const run = ++this.run;
     this.set({
       state: 'starting',
@@ -428,7 +443,13 @@ export class FigureController {
         const stats = this.measure(pictures);
         const time = this.now();
         const previewing = this.handle.previewing;
-        const pixels = this.budget?.frame(time, pictures, this.handle.stalls, previewing);
+        const pixels = this.budget?.frame(
+          time,
+          pictures,
+          this.handle.stalls,
+          previewing,
+          this.handle.edits,
+        );
         if (pixels !== undefined) this.handle.setPreviewPixels(pixels);
         const statsDue = time - this.statsAt >= STATS_PUBLISH_MS;
         // A new snapshot only when something shown changed.

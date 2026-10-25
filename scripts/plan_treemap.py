@@ -19,7 +19,7 @@ DEFAULT_PLAN = ROOT / "docs/designs/warp-sim.md"
 DEFAULT_OUTPUT = ROOT / ".context/development-treemap.svg"
 TASK = re.compile(
     r"^- \[([ x])\] \*\*T(\d+) \([^\n]*?CC: ~([\d.]+) (min|h)\)\*\*"
-    r" — ([^—\n]+) — ([^\n]+)$",
+    r" — ([^—\n]+) — [^\n]+$",
     re.MULTILINE,
 )
 NAMES = {
@@ -47,7 +47,6 @@ class Task:
     minutes: int
     done: bool
     area: str
-    description: str
 
     @property
     def name(self) -> str:
@@ -63,9 +62,9 @@ def read_tasks(path: Path) -> list[Task]:
     task_lines = re.findall(r"^- \[[ x]\] \*\*T\d+", body, re.MULTILINE)
     tasks = []
     for match in TASK.finditer(body):
-        state, number, amount, unit, area, description = match.groups()
+        state, number, amount, unit, area = match.groups()
         minutes = round(float(amount) * (60 if unit == "h" else 1))
-        tasks.append(Task(int(number), minutes, state == "x", area, description))
+        tasks.append(Task(int(number), minutes, state == "x", area))
     if not tasks or len(tasks) != len(task_lines) or len({task.number for task in tasks}) != len(tasks):
         raise ValueError("Task lines must have unique numbers and a parseable CC estimate")
     return tasks

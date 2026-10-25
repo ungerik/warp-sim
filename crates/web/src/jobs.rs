@@ -31,6 +31,19 @@ pub const MAX_LIVE_HEIGHT: u32 = 2160;
 /// size.
 pub const PREVIEW_PIXELS: u64 = 100_000;
 
+/// A preview pixel budget from JavaScript (`LiveView.setPreviewPixels`,
+/// `startInteractive`): rounded, at least 1, Infinity the largest, NaN the
+/// default ([`PREVIEW_PIXELS`]).
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn preview_budget(pixels: f64) -> u64 {
+    if pixels.is_nan() {
+        PREVIEW_PIXELS
+    } else {
+        // `as` saturates: Infinity is u64::MAX.
+        pixels.round().max(1.0) as u64
+    }
+}
+
 /// A scene revision as the live canvas traces it.
 #[derive(Clone, Debug)]
 pub struct LiveJobs {
@@ -113,6 +126,17 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         edit(&mut value);
         value.to_string()
+    }
+
+    // Value: protects=a budget from JavaScript becomes a pixel count the live canvas can use: NaN the default, Infinity the full image, anything under one pixel one; fails_when=the conversion panics, wraps, or turns Infinity back into the default; why_new=testing review, T14 third pass (the function lived in the wasm32-only module, untested); seam=none; no_claim=the page's choice of budget
+    #[test]
+    fn preview_budgets_from_javascript() {
+        assert_eq!(preview_budget(f64::NAN), PREVIEW_PIXELS);
+        assert_eq!(preview_budget(f64::INFINITY), u64::MAX);
+        assert_eq!(preview_budget(f64::NEG_INFINITY), 1);
+        assert_eq!(preview_budget(-5.0), 1);
+        assert_eq!(preview_budget(0.4), 1);
+        assert_eq!(preview_budget(1234.6), 1235);
     }
 
     /// The preview is the same revision, camera and sky at the preview's

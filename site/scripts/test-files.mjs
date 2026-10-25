@@ -59,8 +59,9 @@ let failed = 0;
 let exit = 0;
 
 /**
- * Runs `cmd args` in site/, echoing its output as it comes (pregate takes a
- * silent log for a stalled run); resolves to the whole output.
+ * Runs `cmd args` in `cwd` (site/ by default), echoing its output as it comes
+ * (pregate takes a silent log for a stalled run); resolves to the whole
+ * output.
  */
 function run(cmd, args, cwd = site) {
   return new Promise((resolve) => {
@@ -96,6 +97,13 @@ const sum = (text, pattern) => [...text.matchAll(pattern)].reduce((n, m) => n + 
 
 if (crates.length) {
   const out = await run('cargo', ['test', '--locked', ...crates.flatMap((c) => ['-p', c])], root);
+  if (!gpu) {
+    // The GPU tests return at once without the variable, and cargo counts
+    // them as passed: say so, as for the WebGPU specs.
+    console.log(
+      `GPU tests in ${crates.join(', ')} returned without running (set WARP_GPU_TESTS=1 on a machine with a GPU)`,
+    );
+  }
   const passed = sum(out, /^test result: \w+\. (\d+) passed/gm);
   const bad = sum(out, /^test result: \w+\. \d+ passed; (\d+) failed/gm);
   ran += passed + bad;

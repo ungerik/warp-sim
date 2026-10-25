@@ -1,5 +1,19 @@
 /* The interactive figure (OrbitView.tsx): the frame takes the pointer and
-   the wheel while the view is live, the controls sit below the source line. */
+   the wheel while the view is live; below it the source line, the frame
+   rate row, the caption and the controls. */
+
+/* Wider than the prose column on wide screens, at most 64rem, and centred
+   on it: the picture is the page's evidence. 1rem from the window's edges
+   on narrow ones, as the column. */
+figure.warp-orbit {
+  width: min(64rem, 100vw - 2rem);
+  margin-left: calc(50% - min(32rem, 50vw - 1rem));
+}
+
+/* The caption keeps the column's measure under the wider picture. */
+.warp-orbit .warp-caption {
+  max-width: 44rem;
+}
 
 /* Black behind the poster and the canvas: the night sky. */
 .warp-orbit-frame {
@@ -37,7 +51,7 @@
 
 /* Until the figure is live only the controls are dimmed; the legend and the
    preset note keep their contrast. */
-.warp-controls:disabled :is(button, input, .warp-check, .warp-fov) {
+.warp-controls:disabled :is(.warp-presets button, .warp-check, .warp-fov) {
   opacity: 0.55;
 }
 
@@ -66,7 +80,7 @@
   cursor: pointer;
 }
 
-.warp-presets button:hover {
+.warp-presets button:enabled:hover {
   background: #eaeef2;
 }
 
@@ -109,11 +123,22 @@
 }
 
 /* What the preset just chosen shows. */
+/* The note shown over the longest one, invisible: the line keeps that
+   height at every width, so the controls below stay put. */
 .warp-preset-note {
-  /* Two lines kept, whatever it says, so the controls below stay put. */
-  min-height: 2.8em;
+  display: grid;
   margin: 0;
   color: #1a1a1a;
+}
+
+.warp-preset-note::before {
+  content: attr(data-longest);
+  visibility: hidden;
+}
+
+.warp-preset-note::before,
+.warp-preset-note > span {
+  grid-area: 1 / 1;
 }
 
 .warp-keys {
@@ -171,6 +196,8 @@
 }
 
 .warp-fps-bar select {
+  min-height: 2.75rem;
+  padding: 0 0.4rem;
   font: inherit;
 }
 

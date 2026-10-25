@@ -43,17 +43,13 @@ describe('camera_distance_range', () => {
   });
 });
 
-// Value: protects=the preview policy starts at the size the renderer uses until it is told one, and the wasm LiveView has the members the controller reads with optional chaining (a renamed export would silently switch the preview policy off); fails_when=web::PREVIEW_PIXELS and START_PREVIEW_PIXELS drift, or setPreviewPixels, stalls, pictures or previewing is renamed in the bindings; why_new=testing and maintainability review, T14 second pass; seam=the built bindings; no_claim=what the members do (the WebGPU tests)
+// Value: protects=the preview policy starts at the size the renderer uses until it is told one, and the live view takes the frame's time and the start's preview size (a missing argument there stops the full image or the learned size without a type error, as the bindings take optional and numeric arguments); fails_when=web::PREVIEW_PIXELS and START_PREVIEW_PIXELS drift, frame stops taking the time, or startInteractive the preview size; why_new=testing, maintainability and API-contract review, T14 second and third passes (typecheck already fails on a renamed member); seam=the built bindings; no_claim=what the members do (the WebGPU tests)
 describe('the live view the controller drives', () => {
   it('starts the previews where the preview policy does, and has what the controller reads', async () => {
     const bindings = await import('../../src/wasm/warp_sim.js');
     bindings.initSync({ module: readFileSync(wasm) });
     expect(bindings.default_preview_pixels()).toBe(START_PREVIEW_PIXELS);
-    const proto = bindings.LiveView.prototype;
-    expect(typeof proto.setPreviewPixels).toBe('function');
-    expect(typeof proto.update).toBe('function');
-    for (const name of ['stalls', 'pictures', 'previewing', 'previewWidth', 'previewHeight']) {
-      expect(Object.getOwnPropertyDescriptor(proto, name)?.get, name).toBeTypeOf('function');
-    }
+    expect(bindings.LiveView.prototype.frame.length).toBe(1);
+    expect(bindings.LiveView.startInteractive.length).toBe(4);
   });
 });

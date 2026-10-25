@@ -22,6 +22,10 @@ export class FakeHandle implements LiveHandle {
   revision = 'rev-0';
   pictures = 0;
   stalls = 0;
+  /** Revisions taken after the first, as LiveView.edits counts them. */
+  get edits(): number {
+    return this.updates.length;
+  }
   /** The preview budgets setPreviewPixels() was given, in order. */
   previewBudgets: number[] = [];
   readonly width = 1280;
@@ -44,7 +48,7 @@ export class FakeHandle implements LiveHandle {
     this.revision = `rev-${this.updates.length}`;
     return this.revision;
   }
-  frame(): number {
+  frame(_now = 0): number {
     if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
     this.frames += 1;

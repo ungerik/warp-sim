@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Renderer } from '../../src/components/Renderer';
 import { LiveSlot } from '../../src/live/slot';
 import { FakeEngine, ManualScheduler, settle } from './fakes';
-import { intersect } from './setup';
+import { intersect, pictureOf } from './setup';
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -57,7 +57,7 @@ describe('Renderer', () => {
     expect(engine.starts).toBe(0);
 
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     expect(figure.dataset.state).toBe('live');
@@ -83,7 +83,7 @@ describe('Renderer', () => {
     engine.failNext = new Error('no GPU adapter');
     const { figure } = mount(engine);
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     expect(figure.dataset.state).toBe('failed');
@@ -103,7 +103,7 @@ describe('Renderer', () => {
     // A URL of its own: the component caches scene files per URL.
     const { figure } = mount(engine, new ManualScheduler(), 'scenes/missing.json');
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     expect(figure.dataset.state).toBe('failed');
@@ -132,7 +132,7 @@ describe('Renderer', () => {
     const engine = new FakeEngine();
     const { figure } = mount(engine, new ManualScheduler(), 'scenes/html.json');
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     expect(screen.getByRole('alert').textContent).toMatch(
@@ -147,7 +147,7 @@ describe('Renderer', () => {
     engine.failNext = new Error('no GPU adapter');
     const { figure } = mount(engine);
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     engine.failNext = new Error('no GPU adapter');
@@ -168,7 +168,7 @@ describe('Renderer', () => {
     const engine = new FakeEngine();
     const { figure, view, slot } = mount(engine);
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     expect(slot.holderId).toBeDefined();
@@ -182,21 +182,37 @@ describe('Renderer', () => {
     const engine = new FakeEngine();
     const { figure } = mount(engine);
     await act(async () => {
-      intersect(figure, true, 0.1);
+      intersect(pictureOf(figure), true, 0.1);
       await settle();
     });
     expect(figure.dataset.state).toBe('poster');
     expect(engine.starts).toBe(0);
     await act(async () => {
-      intersect(figure, true, 0.25);
+      intersect(pictureOf(figure), true, 0.25);
       await settle();
     });
     expect(figure.dataset.state).toBe('live');
-    await act(async () => intersect(figure, true, 0.2));
+    await act(async () => intersect(pictureOf(figure), true, 0.2));
     expect(figure.dataset.state).toBe('live');
-    await act(async () => intersect(figure, false));
+    await act(async () => intersect(pictureOf(figure), false));
     expect(figure.dataset.state).toBe('poster');
     expect(engine.starts).toBe(1);
+  });
+
+  // Value: protects=a figure goes live by the share of its picture in view, not of the whole figure, so a tall figure (Demo 1: controls and caption below the picture, about twice its height) neither needs half its picture in view to start nor keeps the slot while only its controls are on screen; fails_when=useLiveFigure observes the figure element again; why_new=red team, T14 third pass; seam=the IntersectionObserver stand-in reports only to observers of the element; no_claim=the browser's intersection geometry
+  it('goes live by the share of its picture in view', async () => {
+    const engine = new FakeEngine();
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(figure, true);
+      await settle();
+    });
+    expect(engine.starts).toBe(0);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
   });
 
   // Value: protects=the figure keeps the scene's shape before its poster loads (no layout shift, and the canvas is never squashed): the poster carries the scene's size and the frame its aspect ratio; fails_when=the width/height props stop reaching the img or the frame; why_new=performance and design review, and exploratory QA (checkpoint 005: a 16 px frame); seam=none; no_claim=layout in a real browser (jsdom computes none)
@@ -213,7 +229,7 @@ describe('Renderer', () => {
     const scheduler = new ManualScheduler();
     const { figure } = mount(engine, scheduler);
     await act(async () => {
-      intersect(figure, true);
+      intersect(pictureOf(figure), true);
       await settle();
     });
     engine.handles[0].trapped = true;
@@ -243,7 +259,7 @@ describe('Renderer', () => {
       />,
     );
     await act(async () => {
-      intersect(view.container.querySelector('figure')!, true);
+      intersect(pictureOf(view.container.querySelector('figure')!), true);
       await settle();
     });
     expect(screen.getByRole('alert').textContent).toMatch(

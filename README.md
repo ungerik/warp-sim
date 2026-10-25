@@ -58,16 +58,16 @@ page renders live at a time.
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
 | `Home` | back to the start view |
 | buttons and slider | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
-| below the picture | the FPS readout (the new pictures the renderer puts on the canvas per second, the page's own refresh and longest frame, the resolution drawn) and the target rate: 30, 60 or 120 new pictures a second while you steer |
+| below the picture | Show FPS: the readout (the new pictures the renderer puts on the canvas per second, the page's own refresh and longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
 
 The canvas shows a preview while the view changes and the full image once
 it rests; the line under the picture says which, and the revision id names
-the exact scene shown. The preview is as sharp as your GPU can trace at the
-target rate: the page makes it larger while the previews keep up and
+the exact scene shown. The preview is as sharp as your GPU can trace at
+Min FPS: the page makes it larger while the previews keep up and
 smaller when the views have to wait, which the FPS readout's resolution
-shows. The readout's fps are the renderer's new pictures, the rate the
-target aims for; the page's own refresh below them is your display's (120 Hz
-on a ProMotion screen), whatever the target. `npm run build && npx vite preview` serves the
+shows. The readout's fps count the renderer's new pictures, the rate Min
+FPS sets; the page's own refresh below them is your display's (120 Hz on a
+ProMotion screen), whatever Min FPS is. `npm run build && npx vite preview` serves the
 optimised static site instead (`site/dist/`), as it would be published.
 
 ## Layout

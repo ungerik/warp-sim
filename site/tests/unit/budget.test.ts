@@ -20,10 +20,10 @@ const FRAME_MS = 1000 / 60;
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
 /**
- * Steers `budget` for `frames` frames, an edit each, at 60 Hz on a GPU of
- * `capacity` (preview pixels traced a frame, or a share of the frames the
- * page refreshes in when `refresh` is faster); the sizes it held, a frame
- * each.
+ * Steers `budget` for `frames` frames of `frameMs` each (60 Hz by default),
+ * an edit each, on a GPU that traces `capacity(frame)` preview pixels a
+ * frame: a larger preview takes several frames, and the edits between wait
+ * (a stall each frame). The sizes it held, a frame each.
  */
 function steer(
   budget: PreviewBudget,
@@ -51,16 +51,54 @@ function steer(
       stalls += 1;
     }
     sizes.push(budget.pixels);
-    budget.frame(time, pictures, stalls, true);
+    budget.frame(time, pictures, stalls, true, f + 1);
   }
   return sizes;
+}
+
+/** A hand-made window's frame: exactly 250 ms in 16 frames, 64 a second. */
+const FEED_MS = BUDGET_WINDOW_MS / 16;
+
+/** Feeds a budget hand-made windows of steering, its counts spread over each window's frames. */
+class Feed {
+  time = 0;
+  pictures = 0;
+  stalls = 0;
+  edits = 0;
+  constructor(readonly budget: PreviewBudget) {
+    budget.frame(0, 0, 0, true, 0);
+  }
+  /** One window adding `pictures` (four times the rate a second), `stalls` and `edits` (an edit a frame unless given); what its last frame returned. */
+  window({ pictures, stalls = 0, edits = 16 }: { pictures: number; stalls?: number; edits?: number }) {
+    const [p, s, e] = [this.pictures, this.stalls, this.edits];
+    let result: number | undefined;
+    for (let i = 1; i <= 16; i++) {
+      this.time += FEED_MS;
+      this.pictures = p + Math.round((pictures * i) / 16);
+      this.stalls = s + Math.round((stalls * i) / 16);
+      this.edits = e + Math.round((edits * i) / 16);
+      result = this.budget.frame(this.time, this.pictures, this.stalls, true, this.edits);
+    }
+    return result;
+  }
+  /** A frame without steering, then the first frame of steering again (a new window). */
+  pause() {
+    this.time += FEED_MS;
+    this.budget.frame(this.time, this.pictures, this.stalls, false, this.edits);
+    this.restart();
+  }
+  /** Starts a window now, after one was dropped (a pause, a new target). */
+  restart() {
+    this.budget.frame(this.time, this.pictures, this.stalls, true, this.edits);
+  }
 }
 
 describe('PreviewBudget', () => {
   it('grows while the previews keep up, up to the largest preview', () => {
     const budget = new PreviewBudget(518_400);
     expect(budget.pixels).toBe(START_PREVIEW_PIXELS);
-    const sizes = steer(budget, 180, () => Infinity);
+    // A step every second window: the window after a change is not judged.
+    const sizes = steer(budget, 360, () => Infinity);
     expect(sizes.at(-1)).toBe(518_400);
     // A step every window, by a quarter.
     const first = sizes.findIndex((p) => p !== START_PREVIEW_PIXELS);
@@ -71,23 +109,27 @@ describe('PreviewBudget', () => {
   it('settles just under what the GPU traces a frame, from above and from below', () => {
     for (const start of [20_000, 400_000]) {
       const budget = new PreviewBudget(1_000_000, start);
-      const sizes = steer(budget, 600, () => 150_000);
-      // The last five seconds: larger only while probing, rarely, and
-      // otherwise not much smaller.
-      const late = sizes.slice(300);
-      const over = late.filter((p) => p > 150_000).length;
+      // 15 s: growth takes two windows a step (the one after is not judged).
+      const sizes = steer(budget, 900, () => 150_000);
+      // The last five seconds: no larger than keeps the rate within the
+      // policy's band around the target (SLOW), but while probing, rarely,
+      // and otherwise not much smaller.
+      const late = sizes.slice(600);
+      const over = late.filter((p) => p > 150_000 / 0.95).length;
       expect(over / late.length).toBeLessThan(0.15);
-      const sorted = [...late].sort((a, b) => a - b);
-      expect(sorted[Math.floor(late.length / 2)]).toBeGreaterThan(0.6 * 150_000);
-      expect(sorted[Math.floor(late.length / 2)]).toBeLessThanOrEqual(150_000);
+      expect(median(late)).toBeGreaterThan(0.6 * 150_000);
+      expect(median(late)).toBeLessThanOrEqual(150_000 / 0.95);
     }
   });
 
   it('shrinks within a second when the GPU is much slower than the start', () => {
     const budget = new PreviewBudget(1_000_000);
-    const sizes = steer(budget, 60, () => 15_000);
-    expect(sizes.at(-1)).toBeLessThanOrEqual(15_000);
-    expect(sizes.at(-1)).toBeGreaterThanOrEqual(MIN_PREVIEW_PIXELS);
+    const sizes = steer(budget, 120, () => 15_000);
+    // Within the policy's band around the target by the end of the first second.
+    const within = sizes.findIndex((p) => p <= 15_000 / 0.95);
+    expect(within).toBeGreaterThan(0);
+    expect(within).toBeLessThan(60);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(MIN_PREVIEW_PIXELS);
   });
 
   it('never goes below the smallest preview', () => {
@@ -124,7 +166,7 @@ describe('PreviewBudget', () => {
     const gaps = late.slice(1).map((i, k) => i - late[k]);
     const holdFrames = MAX_HOLD_WINDOWS * (BUDGET_WINDOW_MS / FRAME_MS);
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(holdFrames);
-    const overLate = sizes.slice(60 * 60).filter((p) => p > 100_000).length;
+    const overLate = sizes.slice(60 * 60).filter((p) => p > 100_000 / 0.95).length;
     expect(overLate / (60 * 60)).toBeLessThan(0.1);
   });
 
@@ -148,7 +190,7 @@ describe('PreviewBudget', () => {
       time += FRAME_MS;
       // Ten edits a second, each previewed at once.
       if (f % 6 === 0) pictures += 1;
-      budget.frame(time, pictures, 0, true);
+      budget.frame(time, pictures, 0, true, pictures);
     }
     expect(budget.pixels).toBe(100_000);
   });
@@ -172,26 +214,25 @@ describe('PreviewBudget', () => {
     expect(at30).toBeGreaterThan(1.5 * at60);
   });
 
-  // Value: protects=the policy's three states (free, capped by a ceiling, holding just under it) each answer the dead band (stalls at about the target: hold), stalls at well over the target (a 120 Hz page: grow) and a pause (the window is dropped, the ceiling kept); fails_when=the dead band shrinks or grows, a fast window with stalls is taken as too slow, or a pause resets the ceiling; why_new=state-machines review, T14 second pass: the model GPU never produces these; seam=hand-made windows; no_claim=none
+  // Value: protects=the policy's three states (free, capped by a ceiling, holding just under it) each answer the dead band (stalls at about the target: hold), stalls at well over the target (grow) and a pause (the window is dropped, the ceiling kept), and the window after a change is not judged; fails_when=the dead band shrinks or grows, a fast window with stalls is taken as too slow, a pause resets the ceiling, or the first window at a new size is judged; why_new=state-machines review, T14 second and third passes; seam=hand-made windows; no_claim=none
   it('holds in the dead band, grows when the previews outrun the target despite stalls, and keeps its ceiling over a pause', () => {
-    const free = new PreviewBudget(1_000_000, 100_000);
-    free.frame(0, 0, 0, true);
+    const free = new Feed(new PreviewBudget(1_000_000, 100_000));
     // 60 a second with a stall: about the target, the size stays.
-    expect(free.frame(250, 15, 1, true)).toBeUndefined();
+    expect(free.window({ pictures: 15, stalls: 1 })).toBeUndefined();
     // 72 a second despite stalls: the previews outrun the target.
-    expect(free.frame(500, 33, 2, true)).toBe(125_000);
-    const capped = new PreviewBudget(1_000_000, 100_000);
-    capped.frame(0, 0, 0, true);
+    expect(free.window({ pictures: 18, stalls: 1 })).toBe(125_000);
+    // The first window at the new size is not judged, however slow.
+    expect(free.window({ pictures: 1, stalls: 16 })).toBeUndefined();
+    const capped = new Feed(new PreviewBudget(1_000_000, 100_000));
     // Too slow: the ceiling is 100 000, the size halves.
-    expect(capped.frame(250, 5, 1, true)).toBe(50_000);
-    expect(capped.frame(500, 20, 2, true)).toBeUndefined();
+    expect(capped.window({ pictures: 5, stalls: 1 })).toBe(50_000);
+    expect(capped.window({ pictures: 15, stalls: 1 })).toBeUndefined();
     // A pause drops the window, not the ceiling.
-    expect(capped.frame(600, 20, 2, false)).toBeUndefined();
-    capped.frame(700, 20, 2, true);
-    expect(capped.frame(950, 38, 3, true)).toBe(62_500);
-    for (let t = 1200; t <= 2000; t += 250) capped.frame(t, 38 + (t - 950) * 0.072, 3, true);
+    capped.pause();
+    expect(capped.window({ pictures: 18, stalls: 1 })).toBe(62_500);
+    for (let i = 0; i < 6; i++) capped.window({ pictures: 16 });
     // Grown to just under the ceiling and held there.
-    expect(capped.pixels).toBe(90_000);
+    expect(capped.budget.pixels).toBe(90_000);
   });
 
   it('judges only the frames while the reader steers', () => {
@@ -199,11 +240,82 @@ describe('PreviewBudget', () => {
     let time = 0;
     for (let i = 0; i < 100; i++) {
       time += FRAME_MS;
-      expect(budget.frame(time, i, 0, false)).toBeUndefined();
+      expect(budget.frame(time, i, 0, false, i)).toBeUndefined();
     }
     // A window does not span a pause: the first steering frame starts one.
-    expect(budget.frame(time + 5000, 100, 0, true)).toBeUndefined();
-    expect(budget.frame(time + 5000 + BUDGET_WINDOW_MS / 2, 108, 0, true)).toBeUndefined();
-    expect(budget.frame(time + 5000 + BUDGET_WINDOW_MS, 115, 0, true)).toBe(125_000);
+    const feed = new Feed(budget);
+    expect(feed.window({ pictures: 16 })).toBe(125_000);
+  });
+});
+
+// Value: protects=each window is judged against what it could reach (the target, no more than the frames the page drew, and for a shortfall the edits there were), the window after a change is skipped, and a change of target lifts the ceiling found at the old one at once; a budget held at its cap neither grows nor counts sparse or dead-band windows, counts fast ones with stalls, and keeps its count over a pause; fails_when=a 120 target on a 60 Hz display never grows and halves at a stall, key repeat at 30 a second shrinks the previews by half, setTarget keeps the old ceiling or the open window, or the held count mishandles a window; why_new=performance, testing and state-machines review, T14 third pass; seam=hand-made windows; no_claim=a real GPU's timing
+describe('PreviewBudget windows', () => {
+  it('grows at a 120 target on a page that draws 64 frames a second', () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000, 120));
+    // Every frame brings a preview: as many as the page can show.
+    expect(feed.window({ pictures: 16 })).toBe(125_000);
+  });
+
+  it('measures a shortfall against the edits there were', () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    // Key repeat: 32 edits a second, 28 previews, a stall. Against 60 that
+    // would halve the size; against the edits it is a small shortfall.
+    expect(feed.window({ pictures: 7, stalls: 1, edits: 8 })).toBe(85_000);
+  });
+
+  it('lifts the ceiling found at the old target at once', () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    expect(feed.window({ pictures: 5, stalls: 1 })).toBe(50_000);
+    // The open window is dropped too: the next one judges at the new rate.
+    feed.budget.setTarget(30);
+    feed.restart();
+    const sizes = [1, 2, 3, 4, 5].map(() => feed.window({ pictures: 8 }));
+    // 32 a second at a target of 30: up past the old cap of 90 000.
+    expect(sizes.filter((s) => s !== undefined)).toEqual([62_500, 78_125, 97_656]);
+  });
+
+  it('keeps a capped size while sparse edits prove nothing', () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    feed.window({ pictures: 5, stalls: 1 });
+    for (let i = 0; i < 10; i++) expect(feed.window({ pictures: 2, edits: 2 })).toBeUndefined();
+    expect(feed.budget.pixels).toBe(50_000);
+  });
+
+  /** A budget at its cap: ceiling 100 000, size 90 000, no window held yet. */
+  const holding = () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    feed.window({ pictures: 5, stalls: 1 });
+    // 62 500, 78 125, then 90 000, each growth followed by a window not judged.
+    for (let i = 0; i < 6; i++) feed.window({ pictures: 16 });
+    expect(feed.budget.pixels).toBe(90_000);
+    return feed;
+  };
+
+  it('neither grows nor counts dead-band and sparse windows at its cap', () => {
+    const feed = holding();
+    for (let i = 0; i < 10; i++) {
+      expect(feed.window({ pictures: 15, stalls: 1 })).toBeUndefined();
+      expect(feed.window({ pictures: 2, edits: 2 })).toBeUndefined();
+    }
+    // Still within the first eight windows that count.
+    for (let i = 0; i < 6; i++) expect(feed.window({ pictures: 16 })).toBeUndefined();
+  });
+
+  it('counts fast windows with stalls at its cap, and keeps the count over a pause', () => {
+    const feed = holding();
+    for (let i = 0; i < 3; i++) feed.window({ pictures: 18, stalls: 1 });
+    feed.pause();
+    for (let i = 0; i < 4; i++) feed.window({ pictures: 18, stalls: 1 });
+    // The eighth window held lifts the ceiling; the next grows past it.
+    expect(feed.window({ pictures: 18, stalls: 1 })).toBeUndefined();
+    expect(feed.window({ pictures: 18, stalls: 1 })).toBe(112_500);
+  });
+
+  it('lifts the ceiling of a held budget when the target changes', () => {
+    const feed = holding();
+    feed.budget.setTarget(30);
+    feed.restart();
+    feed.window({ pictures: 9 });
+    expect(feed.budget.pixels).toBe(112_500);
   });
 });

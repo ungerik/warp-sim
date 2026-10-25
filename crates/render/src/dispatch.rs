@@ -1022,6 +1022,67 @@ mod tests {
 
     use super::*;
 
+    // Value: protects=a session dropped with a batch in flight or between batches, and a revision released by a publish, free their GPU buffers and textures at once (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes), while the renderer goes on: the aborted readbacks leave no device error behind; fails_when=Session's Drop or release() stop destroying a resource, or destroying one with work or maps pending breaks the next render; why_new=state-machines and testing review, T14 third pass (only a traced session's image and the front texture were tested); seam=natively a destroyed resource fails validation when used; no_claim=the browser's own accounting
+    /// What a dropped session or a released revision held is destroyed: using
+    /// it again fails validation, and the renderer renders on.
+    #[test]
+    fn dropped_sessions_and_released_revisions_free_their_resources() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let job = crate::job::tests::job();
+        let edited = GpuJob {
+            revision: [42; 32],
+            ..job.clone()
+        };
+        let options = SessionOptions {
+            batch_size: Some(200),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let fails = |use_it: &dyn Fn()| {
+            let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            use_it();
+            pollster::block_on(scope.pop()).is_some()
+        };
+        for in_flight in [true, false] {
+            let mut s = r.session(&job, options.clone()).expect("session");
+            while s.traced_fraction() == 0.0 || s.in_flight().is_some() != in_flight {
+                s.step().expect("step");
+            }
+            // A revision released by the publish: the first one's buffers.
+            let first = s.revisions[0].buffers[0].clone();
+            s.publish(&edited, EditPolicy::Cancel).expect("publish");
+            while s.in_flight().is_none() {
+                s.step().expect("step");
+            }
+            let released = s.revisions.iter().all(|p| p.generation != 0);
+            let (image, rays) = (s.image.clone(), s.rays.clone());
+            drop(s);
+            let what = format!("in flight: {in_flight}");
+            if released {
+                assert!(
+                    fails(&|| r.queue.write_buffer(&first, 0, &[0; 4])),
+                    "{what}: released revision"
+                );
+            }
+            assert!(
+                fails(&|| r.queue.write_buffer(&rays, 0, &[0; 4])),
+                "{what}: rays"
+            );
+            assert!(
+                fails(&|| {
+                    let mut encoder = r.encoder();
+                    clear_texture(&mut encoder, &image);
+                    r.queue.submit([encoder.finish()]);
+                }),
+                "{what}: image"
+            );
+            r.render(&job, options.clone(), |_| {})
+                .expect("a render after the drop");
+        }
+    }
+
     #[test]
     fn the_half_table_decodes_the_byte_values_exactly() {
         let table = byte_of_half();

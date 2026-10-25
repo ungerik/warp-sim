@@ -10,24 +10,27 @@
 //   Shift-drag,     look around             [ and ]               field of view
 //   right-drag                              arrows (Shift: look)  orbit in 5° steps
 //
-//   FPS               directly below the picture: the readout's switch, the
-//                     target rate (30, 60 or 120 new pictures a second while
-//                     the reader steers) and the readout
+//   source line       directly below the picture: what it shows, as below
+//                     every figure
+//   FPS               the readout's switch (Show FPS), the rate the previews
+//                     keep at least (Min FPS: 30, 60 or 120 new pictures a
+//                     second while the reader steers) and the readout
+//   caption           what the picture shows, before the controls
 //   presets           the views, and what the one chosen shows
 //   view              field of view (whole degrees), flat space, the distance
 //   keys              a legend of the controls above
 //   diagnostics       the numbered grid sky of the validation figures and
 //                     the revision id, smaller and grey
 //
-// The FPS readout leads with the rate the target governs: how many new
+// The FPS readout leads with the rate Min FPS governs: how many new
 // pictures (complete previews, full images) the renderer puts on the canvas
 // per second. Then the page's own frame rate, the display's (120 Hz on a
-// ProMotion screen) whatever the target, and its longest frame, and the
+// ProMotion screen) whatever Min FPS, and its longest frame, and the
 // preview's size, which follows the GPU. The readout and its switches are
 // below the picture, not over it (every pixel is evidence), and no part of
 // the scene: changing them is no new revision. They and the controls take
 // their place before the figure is live (disabled until it is), so the
-// caption does not move when they arrive.
+// caption and the page below do not move when they arrive.
 //
 // The canvas renders at the frame's size in device pixels (at most
 // MAX_CANVAS_WIDTH wide), not at the scene file's. The poster is the scene
@@ -126,18 +129,27 @@ export function fpsLines(snapshot: Snapshot, target: number): string[] {
   const resolution = snapshot.previewing
     ? `preview ${size(sizes.previewWidth, sizes.previewHeight)} of ${size(sizes.width, sizes.height)}`
     : `full ${size(sizes.width, sizes.height)}`;
-  if (snapshot.state === 'done') return ['idle: the picture is complete', resolution];
+  // Always three lines, so the readout's box never changes its height.
+  const blank = '\u00a0';
+  if (snapshot.state === 'done') return ['idle: the picture is complete', blank, resolution];
   const s: FrameStats | undefined = snapshot.stats;
-  if (!s || s.pageFps === 0) return ['measuring…', resolution];
+  if (!s || s.pageFps === 0) return ['measuring…', blank, resolution];
   return [
-    `${s.picturesPerSecond.toFixed(1)} fps · target ${target}`,
+    `${s.picturesPerSecond.toFixed(1)} fps · min ${target}`,
     `page ${s.pageFps.toFixed(0)} Hz · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
     resolution,
   ];
 }
 
-/** The preset note when no preset applies: the line keeps its place. */
+/** The preset note once the reader has steered away from every preset. */
 export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset above.';
+
+/** The preset note before the reader first steers: where the figure opens. */
+export function openingNote(start?: View): string {
+  return start
+    ? `The view the figure opens with, from ${formatDistance(start.distance)} M.`
+    : 'The view the figure opens with.';
+}
 
 /** The controls, for the frame's accessible name and the visible legend. */
 export const KEY_LEGEND =
@@ -184,6 +196,7 @@ export function OrbitView({
   /** New previews per second aimed for while the reader steers. */
   const [target, setTarget] = useState<number>(DEFAULT_TARGET);
   const fovId = useId();
+  const captionId = useId();
   /** The preset the view was last moved to, until the reader steers away. */
   const [preset, setPreset] = useState<Preset | undefined>(undefined);
   /** The frame's width in CSS pixels. */
@@ -245,6 +258,13 @@ export function OrbitView({
     [start],
   );
   const presets = useMemo(() => presetsFor(start?.view ?? PLACEHOLDER), [start]);
+  const longestNote = useMemo(
+    () =>
+      [OWN_VIEW, openingNote(start?.view), ...presets.map((p) => p.description)].reduce((a, b) =>
+        b.length > a.length ? b : a,
+      ),
+    [presets, start],
+  );
   // The controls' place is kept from the start on; without WebGPU, or when
   // the scene never loaded, there are none.
   const shownView = view ?? PLACEHOLDER;
@@ -375,6 +395,7 @@ export function OrbitView({
       data-state={snapshot.state}
       data-progress={snapshot.progress.toFixed(3)}
       data-revision={snapshot.revision ?? ''}
+      aria-labelledby={caption ? captionId : undefined}
       tabIndex={-1}
     >
       <FigureFrame
@@ -395,38 +416,6 @@ export function OrbitView({
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
       />
-      {controls && (
-        <fieldset className="warp-fps-bar" disabled={!active}>
-          <legend className="warp-visually-hidden">Frame rate</legend>
-          <label>
-            <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
-            FPS
-          </label>
-          <label>
-            Target
-            <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
-              {TARGET_OPTIONS.map((rate) => (
-                <option key={rate} value={rate}>
-                  {rate} fps
-                </option>
-              ))}
-            </select>
-          </label>
-          {active && !steered && (
-            // The frame's accessible name says it already.
-            <span className="warp-hint" aria-hidden="true">
-              Drag the picture to fly around
-            </span>
-          )}
-          {showFps && active && (
-            <div className="warp-fps" aria-live="off">
-              {fpsLines(snapshot, target).map((line, i) => (
-                <div key={i}>{line}</div>
-              ))}
-            </div>
-          )}
-        </fieldset>
-      )}
       <FigureStatus
         live={live}
         scene={scene}
@@ -434,6 +423,47 @@ export function OrbitView({
         posterSource="gpu"
         unsupportedNote="In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it."
       />
+      {controls && (
+        <fieldset className="warp-fps-bar" disabled={!active}>
+          <legend className="warp-visually-hidden">Frame rate</legend>
+          <label>
+            <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
+            Show FPS
+          </label>
+          <label>
+            Min FPS
+            <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+              {TARGET_OPTIONS.map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}
+                </option>
+              ))}
+            </select>
+          </label>
+          {showFps && active && (
+            <div className="warp-fps" aria-live="off">
+              {fpsLines(snapshot, target).map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          )}
+          {active && !steered && (
+            // Last in the row, so nothing moves when it goes; the frame's
+            // accessible name says it already.
+            <span className="warp-hint" aria-hidden="true">
+              Drag the picture to fly around
+            </span>
+          )}
+        </fieldset>
+      )}
+      {/* The caption under the picture, before the controls: a figcaption
+          must be the figure's first or last child, so it names the figure
+          by aria-labelledby. */}
+      {caption && (
+        <p id={captionId} className="warp-caption">
+          {caption}
+        </p>
+      )}
       {controls && (
         <fieldset className="warp-controls" disabled={!active}>
           <legend className="warp-visually-hidden">Camera</legend>
@@ -449,8 +479,12 @@ export function OrbitView({
               </button>
             ))}
           </div>
-          <p className="warp-preset-note" aria-live="polite">
-            {preset ? preset.description : OWN_VIEW}
+          {/* The longest note, invisible under the one shown, keeps the
+              line's height at every width. */}
+          <p className="warp-preset-note" data-longest={longestNote}>
+            <span aria-live="polite">
+              {preset ? preset.description : steered ? OWN_VIEW : openingNote(start?.view)}
+            </span>
           </p>
           <div className="warp-view-controls">
             <span className="warp-fov">
@@ -501,7 +535,6 @@ export function OrbitView({
           )}
         </fieldset>
       )}
-      {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );
 }

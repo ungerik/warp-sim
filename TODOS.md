@@ -188,18 +188,6 @@
 **Priority:** P3
 **Depends on:** None.
 
-### Keep the live slot for the figure the reader steers
-
-**What:** A figure that scrolls into view while another figure holds the live slot and is still in view waits instead of taking the slot, or the figure the reader last touched keeps it.
-
-**Why:** The slot goes to the figure that became visible last (`site/src/live/slot.ts`). On a tall screen where Demo 1 and a figure below it are both in view, the one below can take the slot and leave the demo on its poster with its controls disabled. Today the front page avoids it with a spacer between them; the demo gallery (T19) and explainer page 1 (T10) put live figures closer together.
-
-**Context:** `FigureController.setVisible`, `LiveSlot.acquire`; the slot would keep a queue of visible figures and hand the slot on when its holder leaves the view.
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** None.
-
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -242,7 +230,11 @@
 
 ### Showcase Demo 1: fly around a black hole (task T14)
 
-**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). The site opens with a black hole the reader steers: drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider from 30° to 150° in whole degrees, five preset views (Reset, the innermost stable orbit at 6 M, the photon sphere, 2.05 M looking out, 100 M at 30°), flat space and the numbered grid as toggles, and, below the picture, an FPS readout and the target rate (30, 60 or 120 new pictures a second); distances are in units of the hole's mass whatever it is. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it on one of two preview sessions, so a new preview starts while the last one's completion is read back, and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The page sizes the previews to the GPU at the reader's target rate (`site/src/live/budget.ts`), and the full image waits for 100 ms without an edit: in Chrome on an M5 Pro a drag on a 1496×842 canvas put 59 to 60 previews a second on the canvas at about four fifths of its pixels, the page painting every frame (longest 17 ms). Preview sessions and textures replaced as the size changes are destroyed at once (wgpu's WebGPU backend frees nothing on drop). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the Milky Way's faint-star density is a cube map the GPU fills once per renderer. The demo's poster is the CLI's GPU column, checked against today's shader by `crates/cli/tests/demo_posters.rs`.
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). The site opens with a black hole the reader steers, wider than the prose column on wide screens (at most 64rem): drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider from 30° to 150° in whole degrees, five preset views (Reset, the innermost stable orbit at 6 M, the photon sphere, 2.05 M looking out, 100 M at 30°), flat space and the numbered grid as toggles, and, below the picture, the source line, an FPS readout (Show FPS) and the rate the previews keep at least (Min FPS: 30, 60 or 120 new pictures a second), then the caption; distances are in units of the hole's mass whatever it is. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it on one of two preview sessions, so a new preview starts while the last one's completion is read back, and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The page sizes the previews to the GPU at the reader's Min FPS (`site/src/live/budget.ts`), and the full image waits for 100 ms without an edit: in Chrome on an M5 Pro a drag on a 1496×842 canvas put 59 to 60 previews a second on the canvas at about four fifths of its pixels, the page painting every frame (longest 17 ms). Preview sessions and textures replaced as the size changes are destroyed at once (wgpu's WebGPU backend frees nothing on drop). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the Milky Way's faint-star density is a cube map the GPU fills once per renderer. The demo's poster is the CLI's GPU column, checked against today's shader by `crates/cli/tests/demo_posters.rs`.
+
+### Keep the live slot for the figure the reader steers
+
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). A figure in view keeps the page's live slot: one that scrolls into view beside it waits in line on its poster and starts once the holder leaves the view, and a holder with under a quarter of its picture in view gives the slot to a figure that wants it (`site/src/live/slot.ts`). Visibility is the share of the picture in view, not of the figure with its controls and caption. The front page needs no spacer between Demo 1 and the next figure any more.
 
 ### Release workflow for the warp-sim binary (task T9)
 

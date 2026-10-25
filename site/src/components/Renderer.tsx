@@ -5,8 +5,11 @@
 // sees an empty frame, and a source line below the image says which of the
 // two is shown. Without WebGPU, or when the GPU fails, the poster
 // stays with a label saying so, and a Retry unless the renderer crashed. The
-// figure goes live once a quarter of it is in view and returns to its poster
-// once it is out of view. An empty `poster` means the scene has no still.
+// figure goes live once a quarter of its picture is in view and the page's
+// one live slot is free (another figure in view keeps it), and returns to
+// its poster once the picture is out of view, or once under a quarter in
+// view while another figure wants the slot. An empty `poster` means the
+// scene has no still.
 //
 //   <Renderer scene="scenes/black-hole.json" poster="images/black-hole-oracle.png"
 //             width={320} height={180} alt="…" />
@@ -99,7 +102,7 @@ function failureLabel(s: Snapshot, scene: string, poster: boolean, source: Poste
   }
 }
 
-/** The share of a figure in view that makes it go live. */
+/** The share of a figure's picture in view that makes it go live. */
 export const VISIBLE_RATIO = 0.25;
 
 /**
@@ -143,16 +146,21 @@ export interface LiveFigureOptions {
 export interface LiveFigure {
   controller: FigureController;
   snapshot: Snapshot;
-  /** The figure element, watched for visibility. */
+  /** The figure element, with the browser tests' device-lost drill. */
   figure: RefObject<LiveFigureElement | null>;
-  /** The element the live canvas is put in, over the poster. */
+  /**
+   * The element the live canvas is put in, over the poster, watched for
+   * visibility: the picture, not the controls and caption below it.
+   */
   frame: RefObject<HTMLDivElement | null>;
 }
 
 /**
  * A figure's lifecycle in a component: its controller, the controller's
- * snapshot, and the refs of the figure (live from a quarter in view, poster
- * again only once out of view) and of the frame its canvas goes in.
+ * snapshot, and the refs of the figure and of the frame its canvas goes in
+ * (live from a quarter of the frame in view when the live slot is free,
+ * poster again once it is out of view, or under a quarter while another
+ * figure wants the slot).
  */
 export function useLiveFigure({
   scene,
@@ -189,13 +197,14 @@ export function useLiveFigure({
   useEffect(() => {
     setSnapshot(controller.current);
     const element = figure.current;
-    if (!element) return;
+    const picture = frame.current;
+    if (!element || !picture) return;
     element.warpSimLoseDevice = () => controller.loseDevice();
     const observer = new IntersectionObserver(
       (entries) => {
-        // Live from a quarter in view, poster again only once out of view
-        // (small scrolls near the line never rebuild the device), or once
-        // under a quarter when another figure wants the live slot.
+        // Live from a quarter of the picture in view, poster again only once
+        // out of view (small scrolls near the line never rebuild the device),
+        // or once under a quarter when another figure wants the live slot.
         for (const entry of entries) {
           if (!entry.isIntersecting) controller.setVisible(false);
           else if (entry.intersectionRatio >= VISIBLE_RATIO) controller.setVisible(true);
@@ -204,7 +213,7 @@ export function useLiveFigure({
       },
       { threshold: [0, VISIBLE_RATIO] },
     );
-    observer.observe(element);
+    observer.observe(picture);
     return () => {
       observer.disconnect();
       controller.dispose();
@@ -223,7 +232,6 @@ export function FigureFrame({
   height,
   alt,
   className,
-  children,
   ...rest
 }: {
   live: LiveFigure;
@@ -232,8 +240,7 @@ export function FigureFrame({
   height?: number;
   alt: string;
   className?: string;
-  children?: ReactNode;
-} & React.HTMLAttributes<HTMLDivElement>) {
+} & Omit<React.HTMLAttributes<HTMLDivElement>, 'children'>) {
   return (
     <div
       ref={live.frame}
@@ -242,7 +249,6 @@ export function FigureFrame({
       {...rest}
     >
       {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
-      {children}
     </div>
   );
 }

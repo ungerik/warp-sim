@@ -3,13 +3,16 @@
 // target rate (30, 60 or 120 a second, the reader's choice) on the reader's
 // GPU. Pure, so the policy is unit tested (tests/unit/budget.test.ts).
 //
-//   each BUDGET_WINDOW_MS of steering (the canvas shows a preview):
+//   each BUDGET_WINDOW_MS of steering (the canvas shows a preview), against
+//   the rate the window could reach: the target, but no more than the frames
+//   the page drew (a 60 Hz display shows at most 60 new pictures a second,
+//   whatever the target) and, for a shortfall, the edits the reader made:
 //     previews too slow: an edit had to wait for a free preview session
-//     (a stall) and fewer than SLOW · target arrived
+//     (a stall) and fewer than SLOW · that rate arrived
 //        ──► smaller, in proportion to the shortfall (at most by half);
 //            the size that was too slow becomes the ceiling
-//     previews kept up: at least FAST · target arrived, or no edit waited
-//     while at least KEPT_UP · target arrived
+//     previews kept up: at least FAST · that rate arrived, or no edit waited
+//     while at least KEPT_UP · that rate arrived
 //        ──► larger by GROWTH, at most just under the ceiling; after
 //            CEILING_HOLD_WINDOWS such windows there the ceiling is lifted,
 //            so a scene that got cheaper (the reader flew away from the
@@ -21,7 +24,11 @@
 //        ──► the size stays
 //
 // A reader who drags slowly sends fewer edits than the target: that proves
-// nothing about the GPU, so the size stays until the edits come faster.
+// nothing about the GPU, so the size stays until the edits come faster. The
+// window after the previews grew is not judged: the first previews at the new
+// size run on new sessions, whose first trace is slower, and would make a
+// size that keeps up look too slow. After shrinking, a window still too slow
+// shrinks them again at once.
 
 /** The rates the reader can choose, new previews per second. */
 export const TARGET_OPTIONS = [30, 60, 120] as const;
@@ -75,8 +82,12 @@ export class PreviewBudget {
   /** Windows to keep up just under the ceiling before it is lifted, and how many have. */
   private hold = CEILING_HOLD_WINDOWS;
   private held = 0;
-  /** Where the current window started: its time and the renderer's counts then. */
-  private window: { time: number; pictures: number; stalls: number } | undefined;
+  /** Where the current window started (its time, the renderer's counts then) and its frames so far. */
+  private window:
+    | { time: number; pictures: number; stalls: number; edits: number; frames: number }
+    | undefined;
+  /** The size just grew: the next window is not judged. */
+  private settling = false;
 
   /**
    * `max` is the largest preview of this view (its full image's pixels);
@@ -108,34 +119,50 @@ export class PreviewBudget {
     this.hold = CEILING_HOLD_WINDOWS;
     this.held = 0;
     this.window = undefined;
+    this.settling = false;
   }
 
   /**
-   * One frame of the live loop at `time` (ms): the renderer's pictures and
-   * stalls so far, and whether the reader is steering (the canvas shows a
-   * preview). Returns the new size when it changes.
+   * One frame of the live loop at `time` (ms): the renderer's pictures,
+   * stalls and edits so far, and whether the reader is steering (the canvas
+   * shows a preview). Returns the new size when it changes.
    */
-  frame(time: number, pictures: number, stalls: number, steering: boolean): number | undefined {
+  frame(
+    time: number,
+    pictures: number,
+    stalls: number,
+    steering: boolean,
+    edits: number,
+  ): number | undefined {
     if (!steering) {
       this.window = undefined;
       return undefined;
     }
     const window = this.window;
     if (!window) {
-      this.window = { time, pictures, stalls };
+      this.window = { time, pictures, stalls, edits, frames: 0 };
       return undefined;
     }
+    window.frames += 1;
     const span = time - window.time;
     if (span < BUDGET_WINDOW_MS) return undefined;
-    this.window = { time, pictures, stalls };
-    const rate = (1000 * (pictures - window.pictures)) / span;
+    this.window = { time, pictures, stalls, edits, frames: 0 };
+    if (this.settling) {
+      this.settling = false;
+      return undefined;
+    }
+    const perSecond = (n: number) => (1000 * n) / span;
+    const rate = perSecond(pictures - window.pictures);
     const stalled = stalls > window.stalls;
-    const target = this.target;
+    // What the window could reach: the target, as fast as the page drew.
+    const target = Math.min(this.target, perSecond(window.frames));
+    // A shortfall is measured against the edits there were to show.
+    const wanted = Math.min(target, perSecond(edits - window.edits));
     // Growth stops at the same whole number the size is rounded to, so a
     // size held there is seen as at the ceiling.
     const cap = Math.round(CEILING_MARGIN * this.ceiling);
     let next = this.pixels;
-    if (stalled && rate < SLOW * target) {
+    if (stalled && rate < SLOW * wanted) {
       this.hold =
         this.pixels >= SAME_LIMIT * this.failed
           ? Math.min(2 * this.hold, MAX_HOLD_WINDOWS)
@@ -143,7 +170,7 @@ export class PreviewBudget {
       this.failed = this.pixels;
       this.ceiling = this.pixels;
       this.held = 0;
-      next = this.pixels * clamp(rate / target, MAX_SHRINK, MIN_SHRINK);
+      next = this.pixels * clamp(rate / wanted, MAX_SHRINK, MIN_SHRINK);
     } else if (rate >= FAST * target || (!stalled && rate >= KEPT_UP * target)) {
       if (this.pixels >= cap) {
         this.held += 1;
@@ -156,6 +183,7 @@ export class PreviewBudget {
     }
     next = clamp(Math.round(next), MIN_PREVIEW_PIXELS, this.max);
     if (next === this.pixels) return undefined;
+    this.settling = next > this.pixels;
     this.pixels = next;
     return next;
   }

@@ -27,8 +27,8 @@
 //! Nothing here waits for the GPU: each frame takes a bounded number of
 //! session steps, so the same code drives a browser canvas and native tests.
 //! How large the previews are is the caller's choice, edit by edit: the live
-//! canvas sizes them so that a new one arrives about every frame
-//! ([`LiveRender::stalls`] says when they do not).
+//! canvas sizes them so that new ones arrive at its target rate
+//! ([`LiveRender::stalls`] says when edits wait for them).
 
 use crate::present::Filter;
 use crate::{GpuJob, RenderError, Renderer, Session, SessionOptions};
@@ -37,9 +37,6 @@ use crate::{GpuJob, RenderError, Renderer, Session, SessionOptions};
 /// drag that pauses briefly does not start it: a time, not a frame count, so
 /// a 120 Hz display rests as long as a 60 Hz one.
 pub const REST_MS: f64 = 100.0;
-
-/// The frame interval [`LiveRender::frame`] assumes: 60 Hz.
-pub const FRAME_MS: f64 = 1000.0 / 60.0;
 
 /// Preview sessions that trace at once: while one's completion is read back
 /// (the counter maps a frame after the work is submitted, in a browser), the
@@ -109,7 +106,8 @@ pub struct LiveRender {
     preview: Option<Previews>,
     /// The newest edit; the first revision is edit 0.
     latest: u64,
-    /// The time of the latest frame, in milliseconds.
+    /// The time of the latest frame: the tests' 60 Hz clock steps from it.
+    #[cfg(test)]
     now_ms: f64,
     /// The time of the first frame after the newest edit; `None` until that
     /// frame.
@@ -162,6 +160,7 @@ impl LiveRender {
             full_traced: false,
             preview,
             latest: 0,
+            #[cfg(test)]
             now_ms: 0.0,
             edit_ms: None,
             pictures: 0,
@@ -224,39 +223,42 @@ impl LiveRender {
         Ok(())
     }
 
-    /// [`LiveRender::frame_at`] a frame of [`FRAME_MS`] after the last.
-    pub fn frame(&mut self, steps: u32) -> Result<(), RenderError> {
-        self.frame_at(steps, self.now_ms + FRAME_MS)
-    }
-
     /// One animation frame's work at `now_ms` (any clock in milliseconds):
     /// at most `steps` session steps (each submits bounded work and never
     /// waits in a browser), the previews' first, in turns, the oldest
     /// edit's first.
     pub fn frame_at(&mut self, steps: u32, now_ms: f64) -> Result<(), RenderError> {
-        self.now_ms = now_ms;
+        #[cfg(test)]
+        {
+            self.now_ms = now_ms;
+        }
         let edit_ms = *self.edit_ms.get_or_insert(now_ms);
         let mut left = steps;
         let latest = self.latest;
+        let before = self.shown_edit();
         if let Some(tier) = &mut self.preview {
             for preview in &mut tier.sessions {
                 preview.waiting = false;
             }
             let wanted = tier.taken.is_none_or(|taken| taken < latest);
             let started = wanted && tier.take_up(&self.renderer, latest)?;
-            self.pictures += tier.step(&self.renderer, &mut left)?;
+            tier.step(&self.renderer, &mut left)?;
             if wanted && !started {
                 // A session these steps freed takes the edit up at once.
                 if tier.take_up(&self.renderer, latest)? {
-                    self.pictures += tier.step(&self.renderer, &mut left)?;
+                    tier.step(&self.renderer, &mut left)?;
                 } else {
                     self.stalls += 1;
                 }
             }
         }
         let shown = self.shown_edit();
-        // Within a microsecond: frame()'s clock adds up FRAME_MS.
-        let resting = now_ms - edit_ms >= REST_MS - 1e-3 && shown == Some(latest);
+        // The canvas presents once a frame: a preview replaced in the frame
+        // it was shown is no picture.
+        if shown != before {
+            self.pictures += 1;
+        }
+        let resting = now_ms - edit_ms >= REST_MS && shown == Some(latest);
         if resting && self.full_edit.is_none_or(|e| e < latest) {
             self.retrace_full()?;
         }
@@ -317,16 +319,17 @@ impl LiveRender {
         self.full_edit == Some(self.latest) && self.full_traced
     }
 
-    /// How many pictures have been completed: previews put on the canvas
-    /// and full images traced. Its rate is how fast the canvas follows the
-    /// edits.
+    /// How many pictures have been completed: previews put on the canvas,
+    /// one a frame at most, and full images traced. Its rate is how fast
+    /// the canvas follows the edits.
     pub fn pictures(&self) -> u64 {
         self.pictures
     }
 
     /// How many frames the newest edit had to wait because every preview
-    /// session was still tracing: while the edits come every frame, a sign
-    /// that the previews are too large to arrive every frame.
+    /// session was still tracing: while the edits come faster than the
+    /// previews arrive, a sign that they are too large for the rate the
+    /// caller wants.
     pub fn stalls(&self) -> u64 {
         self.stalls
     }
@@ -392,20 +395,20 @@ impl Previews {
 
     /// Steps the sessions still tracing, one step each in turn, the oldest
     /// edit's first, until they are traced, wait for the GPU, or `left`
-    /// runs out; shows each that completes newer than the preview shown.
-    /// A session tracing an edit older than the preview shown takes no
-    /// steps: its picture would never be shown, and the next edit takes the
-    /// session over. Returns how many it showed.
-    fn step(&mut self, renderer: &Renderer, left: &mut u32) -> Result<u64, RenderError> {
+    /// runs out; then shows the newest that completed, if it is newer than
+    /// the preview shown. A session tracing an edit older than the preview
+    /// shown, or than one completed, takes no steps: its picture would
+    /// never be shown, and the next edit takes the session over.
+    fn step(&mut self, renderer: &Renderer, left: &mut u32) -> Result<(), RenderError> {
         let mut order: Vec<usize> = (0..self.sessions.len()).collect();
         order.sort_by_key(|&i| self.sessions[i].edit);
-        let mut shown = 0;
+        let mut newest = self.front.as_ref().map(|(_, e)| *e);
+        let mut completed = None;
         loop {
             let mut stepped = false;
             for &i in &order {
-                let shown_edit = self.front.as_ref().map(|(_, e)| *e);
                 let preview = &mut self.sessions[i];
-                let obsolete = shown_edit.is_some_and(|e| preview.edit < e);
+                let obsolete = newest.is_some_and(|e| preview.edit < e);
                 if preview.traced || preview.waiting || obsolete || *left == 0 {
                     continue;
                 }
@@ -415,16 +418,21 @@ impl Previews {
                 preview.waiting = progress.waiting;
                 if progress.done {
                     preview.traced = true;
-                    if self.front.as_ref().is_none_or(|(_, e)| *e < preview.edit) {
-                        show(renderer, &preview.session, &mut self.front, preview.edit)?;
-                        shown += 1;
+                    if newest.is_none_or(|e| e < preview.edit) {
+                        newest = Some(preview.edit);
+                        completed = Some(i);
                     }
                 }
             }
             if !stepped {
-                return Ok(shown);
+                break;
             }
         }
+        if let Some(i) = completed {
+            let preview = &self.sessions[i];
+            show(renderer, &preview.session, &mut self.front, preview.edit)?;
+        }
+        Ok(())
     }
 }
 
@@ -519,6 +527,16 @@ mod tests {
             length_unit: job.length_unit(),
             revision: job.revision(),
             settings: GpuSettings::default(),
+        }
+    }
+
+    /// The tests' frame interval: 60 Hz.
+    const FRAME_MS: f64 = 1000.0 / 60.0;
+
+    impl LiveRender {
+        /// [`LiveRender::frame_at`] a 60 Hz frame after the last.
+        fn frame(&mut self, steps: u32) -> Result<(), RenderError> {
+            self.frame_at(steps, self.now_ms + FRAME_MS)
         }
     }
 
@@ -912,6 +930,47 @@ mod tests {
         assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(A, FULL, 4)));
     }
 
+    // Value: protects=two previews completed in one frame count as one picture, the newer, so the budget's rate and the FPS readout count only pictures the canvas presents; fails_when=step shows and counts each completion, the older copied in and replaced before the frame is presented; why_new=red team, third pass (pictures counted that never reach the canvas); seam=frame_at(0) takes both edits up without stepping, one frame with steps enough finishes both, the clock held so the full image waits; no_claim=browser readback timing
+    /// Two previews that complete in the same frame are one picture: the
+    /// newer edit's.
+    #[test]
+    fn previews_completed_in_one_frame_are_one_picture() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            options(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        // B's preview is smaller than C's, so it completes first.
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (16, 9), 2)))
+            .expect("edit");
+        live.frame_at(0, live.now_ms).expect("frame");
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, SMALL, 3)))
+            .expect("edit");
+        live.frame_at(0, live.now_ms).expect("frame");
+        let before = live.pictures();
+        live.frame_at(10_000, live.now_ms).expect("frame");
+        assert_eq!(live.shown_edit(), Some(2), "C's preview is on the canvas");
+        assert_eq!(live.pictures() - before, 1, "C's preview alone");
+        assert!(
+            live.preview
+                .as_ref()
+                .expect("a preview tier")
+                .sessions
+                .iter()
+                .all(|p| p.traced),
+            "both previews completed in that frame"
+        );
+        until_done(&mut live);
+        assert_eq!(live.pictures() - before, 2, "and C's full image");
+        assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(C, FULL, 3)));
+    }
+
     // Value: protects=the full image is not retraced (cleared) at rest while the newest edit's preview is still tracing, so the canvas keeps the old picture instead of uncovering the poster; fails_when=the rest stops requiring the newest edit's preview on the canvas; why_new=state-machines review, second pass (preview-tracing x rest): every other test previews faster than the rest; seam=small batches at one step a frame make the preview outlast the rest; no_claim=browser timing
     /// A preview slower than the rest: until it is shown, the old picture
     /// stays and the full image waits.
@@ -1053,6 +1112,96 @@ mod tests {
         live.edit(&job_at(A, FULL, 4), Some(&job_at(A, SMALL, 4)))
             .expect("edit");
         until_done(&mut live);
+    }
+
+    // Value: protects=the rest before the full image is a time on the caller's clock, so a 120 Hz display rests 100 ms, not six frames (50 ms), and the full image starts at the first frame at or past it once the preview is shown; fails_when=frame_at ignores its clock or the rest goes back to counting frames; why_new=testing and state-machines review, T14 third pass: every other test steps a 60 Hz clock, where six frames and 100 ms agree; seam=frame_at; no_claim=a browser's frame pacing
+    /// At 120 Hz the full image waits REST_MS of the caller's clock: twelve
+    /// frames, not six.
+    #[test]
+    fn the_rest_is_a_time_at_any_display_rate() {
+        let Some(r) = renderer() else { return };
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            options(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
+            .expect("edit");
+        let step = 1000.0 / 120.0;
+        let mut now = live.now_ms;
+        let first = now + step;
+        let mut shown_at = None;
+        while live.full_edit != Some(1) {
+            now += step;
+            live.frame_at(8, now).expect("frame");
+            if shown_at.is_none() && live.shown_edit() == Some(1) {
+                shown_at = Some(now);
+            }
+            assert!(now - first < 10.0 * REST_MS, "the full image never started");
+        }
+        let due = (first + REST_MS).max(shown_at.expect("the preview was shown"));
+        assert!(
+            now >= due && now < due + step,
+            "started at {now}, due {due}"
+        );
+    }
+
+    // Value: protects=an obsolete preview session of the next edit's size is retraced in place for it (cancelled, cleared), and its preview shows nothing of the obsolete edit's rays; fails_when=take_up reuses an obsolete session without retracing it, or the retrace keeps the obsolete edit's pixels; why_new=state-machines review, T14 third pass (the reclaim test replaced a session of another size, so only the replace branch ran); seam=a frozen clock keeps the full image out; no_claim=none
+    /// An obsolete session of the same size takes the next edit, and its
+    /// preview is that edit's alone.
+    #[test]
+    fn an_obsolete_session_of_the_same_size_is_retraced_for_the_next_edit() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let mut fresh = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 4),
+            Some(&job_at(A, FULL, 4)),
+            true,
+            small_batches(),
+        )
+        .expect("live render");
+        while fresh.shown_edit().is_none() {
+            fresh.frame_at(8, 0.0).expect("frame");
+        }
+        let expected = shown(&r, &presenter, &fresh);
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            small_batches(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        // A frozen clock from here on: no rest, so the previews are compared alone.
+        let t = live.now_ms;
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, FULL, 2)))
+            .expect("edit");
+        live.frame_at(0, t).expect("frame");
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, (1, 1), 3)))
+            .expect("edit");
+        while live.shown_edit() != Some(2) {
+            live.frame_at(2, t).expect("frame");
+        }
+        let stalls = live.stalls();
+        live.edit(&job_at(A, FULL, 4), Some(&job_at(A, FULL, 4)))
+            .expect("edit");
+        live.frame_at(0, t).expect("frame");
+        assert_eq!(live.stalls(), stalls, "B's obsolete session took the edit");
+        while live.shown_edit() != Some(3) {
+            live.frame_at(8, t).expect("frame");
+        }
+        assert_eq!(live.layers().len(), 1);
+        assert_eq!(
+            shown(&r, &presenter, &live),
+            expected,
+            "nothing of B's rays"
+        );
     }
 
     /// The stages a live render goes through after an edit, for the edits

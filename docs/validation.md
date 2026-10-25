@@ -614,9 +614,10 @@ While the reader steers, each new view is traced first as a preview and at
 full resolution once no edit has come for 100 ms. Two preview sessions take
 turns, so a new preview can start while the last one's completion is read
 back, and the page sizes the previews to the GPU: larger while they arrive
-at the target rate the reader chose (30, 60 or 120 a second, 60 at first),
-smaller when the views have to wait (`site/src/live/budget.ts`). In Chrome
-on the M5 Pro, on a 1496×842 canvas at the 60 target, a drag kept the page
+at the rate the reader chose as the minimum (Min FPS: 30, 60 or 120 a
+second, 60 at first), smaller when the views have to wait
+(`site/src/live/budget.ts`). In Chrome on the M5 Pro, on a 1496×842 canvas
+at Min FPS 60, a drag kept the page
 at 60 frames per second with no frame longer than 17 ms and put 59 to 60
 new pictures a second on the canvas, the previews settling at about a
 million pixels, four fifths of the canvas, and reaching the full image when

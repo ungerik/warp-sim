@@ -245,7 +245,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   const figure = demo(page);
   const start = await settled(page);
   // The FPS readout is HTML below the canvas: on while dragging, no revision.
-  await figure.getByLabel('FPS', { exact: true }).check();
+  await figure.getByLabel('Show FPS', { exact: true }).check();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
   const frame = figure.locator('.warp-orbit-frame');
@@ -267,7 +267,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
     if (i % 10 === 0) {
       previewed ||= (await figure.locator('.warp-source').textContent())?.includes('preview') ?? false;
       const text = (await figure.locator('.warp-fps').textContent()) ?? '';
-      const rate = text.match(/([\d.]+) fps · target/);
+      const rate = text.match(/([\d.]+) fps · min/);
       if (rate) {
         readout = text;
         fastest = Math.max(fastest, Number(rate[1]));
@@ -277,7 +277,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   const end = await page.evaluate(() => performance.now());
   await page.mouse.up();
   console.log(`FPS readout while dragging: ${readout}; at most ${fastest} pictures/s`);
-  expect(readout).toMatch(/^[\d.]+ fps · target 60/);
+  expect(readout).toMatch(/^[\d.]+ fps · min 60/);
   expect(readout).toMatch(/page \d+ Hz · longest frame [\d.]+ ms/);
   expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
   expect(previewed, 'the canvas showed the preview while dragging').toBe(true);

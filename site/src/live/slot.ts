@@ -46,11 +46,14 @@ export class LiveSlot {
     this.waiting = this.waiting.filter((w) => w.id !== id);
   }
 
-  /** Gives the slot up, if `id` holds it; the first figure waiting starts. */
+  /**
+   * Gives the slot up, if `id` holds it; the first figure waiting that still
+   * wants it starts (a figure's `start` takes the slot at once, or declines).
+   */
   release(id: string): void {
     if (this.holder?.id !== id) return;
     this.holder = undefined;
-    this.waiting.shift()?.start();
+    while (this.holder === undefined && this.waiting.length > 0) this.waiting.shift()?.start();
   }
 
   /** The figure holding the slot. */

@@ -40,3 +40,6 @@ export function intersect(
     if (targets.has(element)) callback([{ target: element, isIntersecting, intersectionRatio }]);
   }
 }
+
+/** A figure's picture frame: the element whose share in view counts. */
+export const pictureOf = (figure: Element): Element => figure.querySelector('.warp-frame')!;

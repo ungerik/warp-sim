@@ -11,14 +11,14 @@
 //!  update(scene JSON) ──► a new revision for the same device, pipelines and
 //!                         surface: previewed at reduced resolution (at most
 //!                         setPreviewPixels pixels, which the page adapts so
-//!                         that a preview arrives every frame), then traced
-//!                         at full resolution once the edits stop
+//!                         that previews arrive at its target rate), then
+//!                         traced at full resolution once the edits stop
 //!                         (render::LiveRender); an invalid one keeps the
 //!                         revision shown
 //!
 //!  each animation frame: frame(now)
-//!     up to STEPS_PER_FRAME session steps (the full image waits until no
-//!     edit came for render::live::REST_MS of that clock) (each submits bounded work:
+//!     up to STEPS_PER_FRAME session steps; the full image waits until no
+//!     edit came for render::live::REST_MS of that clock (each submits bounded work:
 //!     a batch start, advance rounds, or a batch end; never a wait)
 //!     present: the preview and the full image as traced so far, untraced
 //!     pixels transparent
@@ -38,7 +38,7 @@ use scene::RevisionId;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::jobs::{LiveJobs, PREVIEW_PIXELS, live_jobs};
+use crate::jobs::{LiveJobs, PREVIEW_PIXELS, live_jobs, preview_budget};
 
 /// Session steps one animation frame may take: the two previews' and the
 /// full image's (a session that can only wait for its readbacks takes no
@@ -68,10 +68,9 @@ pub struct LiveView {
     surface: wgpu::Surface<'static>,
     presenter: Presenter,
     live: LiveRender,
-    /// Whether edits are previewed (an interactive view).
-    interactive: bool,
-    /// The most pixels the next edit's preview holds.
-    preview_pixels: u64,
+    /// The most pixels the next edit's preview holds; none for a view
+    /// whose edits are not previewed (not interactive).
+    preview_pixels: Option<u64>,
     revision: RevisionId,
     /// The newest revision traced and its complete image presented.
     done: bool,
@@ -118,7 +117,6 @@ impl LiveView {
         preview: Option<u64>,
         preview_first: bool,
     ) -> Result<LiveView, JsValue> {
-        let interactive = preview.is_some();
         let LiveJobs {
             revision,
             full,
@@ -162,8 +160,7 @@ impl LiveView {
             surface,
             presenter,
             live,
-            interactive,
-            preview_pixels: preview.unwrap_or(PREVIEW_PIXELS),
+            preview_pixels: preview,
             revision,
             done: false,
             frames_without_texture: 0,
@@ -185,8 +182,7 @@ impl LiveView {
             revision,
             full,
             preview,
-        } = live_jobs(&scene_json, self.interactive.then_some(self.preview_pixels))
-            .map_err(|err| scene_error(&err))?;
+        } = live_jobs(&scene_json, self.preview_pixels).map_err(|err| scene_error(&err))?;
         let size = self.live.size();
         if (full.camera.width, full.camera.height) != size {
             return Err(scene_error(&format!(
@@ -206,10 +202,13 @@ impl LiveView {
     /// (rounded, at least 1; [`crate::PREVIEW_PIXELS`] until set, and for
     /// NaN): the page raises it while the previews arrive at its target rate
     /// and lowers it when they stall. A budget the image fits in, Infinity
-    /// included, previews at full size.
+    /// included, previews at full size. A view started without previews
+    /// keeps none.
     #[wasm_bindgen(js_name = setPreviewPixels)]
     pub fn set_preview_pixels(&mut self, pixels: f64) {
-        self.preview_pixels = preview_budget(pixels);
+        if let Some(budget) = &mut self.preview_pixels {
+            *budget = preview_budget(pixels);
+        }
     }
 
     /// Advances the render by up to [`STEPS_PER_FRAME`] steps and draws the
@@ -220,8 +219,16 @@ impl LiveView {
     /// [`MAX_FRAMES_WITHOUT_TEXTURE`] frames in a row.
     ///
     /// `now` is the frame's time in milliseconds (`performance.now()`),
-    /// which times the rest before the full image.
+    /// which times the rest before the full image; one that is not a finite
+    /// number throws.
     pub fn frame(&mut self, now: f64) -> Result<f64, JsError> {
+        if !now.is_finite() {
+            // A rest timed by NaN would never come: the full image would
+            // never be traced.
+            return Err(JsError::new(
+                "frame(now) needs the frame's time in milliseconds",
+            ));
+        }
         if !self.live.done() {
             self.live.frame_at(STEPS_PER_FRAME, now).map_err(js)?;
         }
@@ -296,6 +303,14 @@ impl LiveView {
         self.live.stalls() as f64
     }
 
+    /// Revisions taken so far after the first ([`LiveView::update`] calls
+    /// that were not refused): the page's preview policy weighs the
+    /// previews against the edits there were to show.
+    #[wasm_bindgen(getter)]
+    pub fn edits(&self) -> f64 {
+        self.live.edit_number() as f64
+    }
+
     /// The full image's width and height in pixels.
     #[wasm_bindgen(getter)]
     pub fn width(&self) -> u32 {
@@ -337,17 +352,6 @@ impl LiveView {
     #[wasm_bindgen(js_name = loseDevice)]
     pub fn lose_device(&self) {
         self.renderer.destroy_device();
-    }
-}
-
-/// A preview pixel budget from JavaScript: rounded, at least 1, Infinity
-/// the largest, NaN the default.
-fn preview_budget(pixels: f64) -> u64 {
-    if pixels.is_nan() {
-        PREVIEW_PIXELS
-    } else {
-        // `as` saturates: Infinity is u64::MAX.
-        pixels.round().max(1.0) as u64
     }
 }
 

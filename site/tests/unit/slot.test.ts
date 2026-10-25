@@ -7,8 +7,12 @@ describe('LiveSlot', () => {
   it('keeps the slot for its holder and starts the first figure waiting once it is free', () => {
     const slot = new LiveSlot();
     const events: string[] = [];
-    const start = (id: string) => () => events.push(`start ${id}`);
     const give = (id: string) => () => events.push(`give ${id}`);
+    // A figure started takes the slot at once, as a controller's start() does.
+    const start = (id: string) => () => {
+      events.push(`start ${id}`);
+      slot.acquire(id, start(id), give(id));
+    };
     // Releasing an empty slot is a no-op.
     slot.release('a');
     expect(slot.holderId).toBeUndefined();
@@ -23,8 +27,7 @@ describe('LiveSlot', () => {
     expect(slot.holderId).toBe('a');
     slot.release('a');
     expect(events).toEqual(['start b']);
-    expect(slot.holderId).toBeUndefined();
-    expect(slot.acquire('b', start('b'), give('b'))).toBe(true);
+    expect([slot.holderId, slot.waitingIds]).toEqual(['b', ['c']]);
     // A figure that stops waiting is not started.
     slot.cancel('c');
     slot.release('b');
@@ -32,14 +35,32 @@ describe('LiveSlot', () => {
     expect([slot.holderId, slot.waitingIds]).toEqual([undefined, []]);
   });
 
+  // Value: protects=a figure first in line that no longer wants the slot (it declines when started) does not hold up the figures behind it; fails_when=release starts only the head of the line; why_new=testing review, T14 third pass; seam=none; no_claim=when a controller declines (controller tests)
+  it('starts the next figure when the first in line declines', () => {
+    const slot = new LiveSlot();
+    const started: string[] = [];
+    slot.acquire('a', () => {}, () => {});
+    slot.acquire('b', () => started.push('b declines'), () => {});
+    slot.acquire('c', () => {
+      started.push('c');
+      slot.acquire('c', () => {}, () => {});
+    }, () => {});
+    slot.release('a');
+    expect(started).toEqual(['b declines', 'c']);
+    expect([slot.holderId, slot.waitingIds]).toEqual(['c', []]);
+  });
+
   // Value: protects=a holder mostly scrolled past keeps the slot while nobody wants it (small scrolls never rebuild its device), gives it up at once to a figure already waiting, and to the next figure that asks, and keeps it again once back in view; fails_when=fading gives the slot up with nobody waiting, a waiting figure stays blocked by a holder under a quarter in view, or fade(false) is ignored; why_new=the T14 second review pass's slot rule (D13): without it a holder's caption at the screen's edge would block the figure in view; seam=none; no_claim=the IntersectionObserver's ratios (Renderer.tsx)
   it('lets a holder mostly scrolled past give the slot to a figure that wants it', () => {
     const slot = new LiveSlot();
     const events: string[] = [];
-    const start = (id: string) => () => events.push(`start ${id}`);
     const give = (id: string) => () => {
       events.push(`give ${id}`);
       slot.release(id);
+    };
+    const start = (id: string) => () => {
+      events.push(`start ${id}`);
+      slot.acquire(id, start(id), give(id));
     };
     slot.acquire('a', start('a'), give('a'));
     slot.fade('a', true);

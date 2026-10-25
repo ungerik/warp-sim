@@ -43,6 +43,8 @@ export interface LiveHandle {
    * session was still tracing (0 without a preview tier).
    */
   readonly stalls: number;
+  /** Revisions taken so far after the first (`update` calls that were not refused). */
+  readonly edits: number;
   /** The most pixels the previews of later edits hold (an interactive view). */
   setPreviewPixels(pixels: number): void;
   /** The full image's size, and the preview's shown (0 without one), in pixels. */
