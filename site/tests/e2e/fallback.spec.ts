@@ -179,6 +179,14 @@ test('the demo files are served, and nothing outside their directory', async ({ 
 });
 
 // Value: protects=the single-figure route takes only a lowercase scene path under scenes/: a traversal path, an absolute URL or another name renders the normal page; fails_when=SCENE_PATH is loosened or dropped; why_new=focused testing review (the route's test used an accepted path only); seam=none; no_claim=the server's own path handling
+// Value: protects=the demo server passes a request it cannot decode on (a malformed escape, a NUL byte) instead of failing it with a 500; fails_when=fileOf's try/catch goes and decodeURIComponent or statSync throws in the middleware; why_new=Claude adversarial review, T14 fifth pass, and testing review, sixth pass; seam=Playwright's request client against vite preview; no_claim=the dev server (the same middleware)
+test('the demo server passes malformed paths on', async ({ request }) => {
+  for (const path of ['demo/%E0%A4%A', 'demo/%00.json']) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBeLessThan(500);
+  }
+});
+
 test('the single-figure route refuses paths outside scenes/', async ({ page }) => {
   await adapterlessWebGpu(page);
   for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
@@ -240,21 +248,32 @@ test("Demo 1's width follows the window, without WebGPU too", async ({ page }) =
       const main = document.querySelector('main')!;
       const style = getComputedStyle(main);
       const column = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const root = getComputedStyle(document.documentElement);
+      const rem = parseFloat(root.fontSize);
+      // page.css's own numbers, so the test follows them.
+      const length = (name: string) => parseFloat(root.getPropertyValue(name)) * rem;
       const frame = document.querySelector('figure.warp-orbit .warp-orbit-frame')!.getBoundingClientRect();
-      return { column, rem, frame: { width: frame.width, height: frame.height }, scroll: document.documentElement.scrollWidth };
+      return {
+        column,
+        rem,
+        columnWidth: length('--column'),
+        gutter: length('--gutter'),
+        frame: { width: frame.width, height: frame.height },
+        scroll: document.documentElement.scrollWidth,
+      };
     });
     expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
     if (wider) {
       expect(layout.frame.width, `${size}: wider than the column`).toBeGreaterThan(layout.column + 1);
+      // The title and the introduction above it: page.css's 22rem.
       expect(layout.frame.height, `${size}: short enough`).toBeLessThanOrEqual(height - 22 * layout.rem + 1);
-    } else if (width >= 46 * layout.rem) {
+    } else if (width >= layout.columnWidth + 2 * layout.gutter) {
       expect(Math.abs(layout.frame.width - layout.column), `${size}: the column`).toBeLessThanOrEqual(1);
     } else {
       // The window's width less the gutters (100vw counts a classic
       // scrollbar, so it may reach a little into them), never less than
       // the column.
-      expect(layout.frame.width, `${size}: the gutters`).toBeLessThanOrEqual(width - 2 * layout.rem + 1);
+      expect(layout.frame.width, `${size}: the gutters`).toBeLessThanOrEqual(width - 2 * layout.gutter + 1);
       expect(layout.frame.width, `${size}: at least the column`).toBeGreaterThanOrEqual(layout.column - 1);
     }
   }

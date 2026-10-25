@@ -19,6 +19,10 @@ export class FakeHandle implements LiveHandle {
   /** The next update() throws this. */
   updateError: Error | undefined;
   previewing = false;
+  /** A view the reader steers (the start's interactive option): its edits make it changing. */
+  interactive = false;
+  /** As LiveView: from an edit of an interactive view until it is done. */
+  changing = false;
   revision = 'rev-0';
   pictures = 0;
   stalls = 0;
@@ -45,6 +49,7 @@ export class FakeHandle implements LiveHandle {
     if (err) throw err;
     this.updates.push(sceneJson);
     this.frames = 0;
+    this.changing = this.interactive;
     this.revision = `rev-${this.updates.length}`;
     return this.revision;
   }
@@ -52,6 +57,7 @@ export class FakeHandle implements LiveHandle {
     if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
     this.frames += 1;
+    if (this.done) this.changing = false;
     return Math.min(1, this.frames / this.length);
   }
   get done(): boolean {
@@ -123,6 +129,7 @@ export class FakeEngine implements Engine {
     if (err) throw err;
     const handle = this.next ?? new FakeHandle();
     this.next = undefined;
+    handle.interactive = options?.interactive ?? false;
     this.handles.push(handle);
     return handle;
   }

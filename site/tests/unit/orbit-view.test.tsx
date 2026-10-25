@@ -228,6 +228,15 @@ describe('OrbitView', () => {
     expect(screen.getByText(/^Drag to orbit, Shift-drag to look around/)).toBeTruthy();
   });
 
+  // Value: protects=from a steer on, before its preview is whole, the source line says the view changes, not '0 % traced' over the old picture: the line follows the handle's changing, set by the update itself; fails_when=the label reads only previewing (whether a preview is on the canvas), or the controller stops taking changing from the handle; why_new=red team, T14 fifth pass, and api-contract and testing review, sixth pass (the fake did not model it, so nothing guarded the boundary); seam=FakeHandle.changing, set by update() on an interactive view as LiveView does; no_claim=the WASM getter (live.rs a_view_is_changing...)
+  it('says the view changes from the steer on, before its preview is drawn', async () => {
+    const { figure, frame, scheduler } = await mount();
+    await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
+    expect(figure.dataset.state).toBe('done');
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(screen.getByText('f32 GPU, live · preview while the view changes')).toBeTruthy();
+  });
+
   it('labels a preview and sizes the canvas for the screen', async () => {
     const { engine, scheduler } = await mount();
     engine.handles[0].previewing = true;
@@ -416,7 +425,7 @@ describe('OrbitView', () => {
     expect(distance()).toBeCloseTo(11, 9);
   });
 
-  // Value: protects=the revision id under the picture names the live picture only: once the figure is back on its poster (out of view, failed) it goes, so the poster is never labelled with a scene it does not show; fails_when=the diagnostics row shows snapshot.revision whatever the state; why_new=Codex adversarial review, T14 fourth pass; seam=IntersectionObserver stand-in; no_claim=none
+  // Value: protects=the revision id under the picture names the live picture only, and on the poster (out of view, failed) it is hidden in a place it keeps, so nothing below moves and the poster is never labelled with a scene it does not show; fails_when=the label shows on the poster, or loses its place (rendered only while live); why_new=Codex adversarial review, T14 fourth pass, and design review, fifth pass; seam=IntersectionObserver stand-in; no_claim=the label's width (a monospace id, orbit.css)
   it('names the live picture\'s revision only, in a place it keeps', async () => {
     const { figure } = await mount();
     const label = figure.querySelector<HTMLElement>('.warp-revision')!;
@@ -459,7 +468,9 @@ describe('OrbitView', () => {
   it('keeps the view readouts out of the live regions', async () => {
     const { figure } = await mount();
     expect(figure.querySelectorAll('output')).toHaveLength(0);
-    for (const readout of figure.querySelectorAll('.warp-readout, .warp-fov-value')) {
+    const readouts = figure.querySelectorAll('.warp-readout, .warp-fov-value');
+    expect(readouts).toHaveLength(2);
+    for (const readout of readouts) {
       expect(readout.closest('[aria-live], [role="status"]'), readout.className).toBeNull();
     }
   });

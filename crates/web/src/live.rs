@@ -283,11 +283,17 @@ impl LiveView {
         self.done
     }
 
-    /// Whether the view is changing: the canvas shows a reduced-resolution
-    /// preview, or the newest edit's preview is on its way while the old
-    /// picture stays ([`LiveRender::changing`]).
+    /// Whether the canvas shows a reduced-resolution preview.
     #[wasm_bindgen(getter)]
     pub fn previewing(&self) -> bool {
+        self.live.previewing()
+    }
+
+    /// Whether the view is changing: from an edit, or a preview-first
+    /// start, until its full image starts, the old picture staying until
+    /// the preview is whole ([`LiveRender::changing`]).
+    #[wasm_bindgen(getter)]
+    pub fn changing(&self) -> bool {
         self.live.changing()
     }
 

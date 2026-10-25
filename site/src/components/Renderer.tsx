@@ -65,7 +65,7 @@ export function sourceLabel(s: Snapshot, poster = true, source: PosterSource = '
     case 'starting':
       return `${still} · starting the GPU`;
     case 'live':
-      return s.previewing
+      return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
         : `f32 GPU, live · ${Math.floor(100 * s.progress)} % traced`;
     case 'done':

@@ -107,17 +107,15 @@
   min-height: 2.75rem;
 }
 
-/* On a narrow screen, or with large text, the slider gives way and the
-   group wraps rather than overflowing. */
+/* On a narrow screen the slider gives way, its value staying beside it. */
 .warp-fov {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   max-width: 100%;
 }
 
 .warp-fov input {
-  width: 10rem;
-  min-width: 0;
-  flex-shrink: 1;
+  flex: 0 1 10rem;
+  min-width: 4rem;
 }
 
 .warp-fov-value,
@@ -221,11 +219,13 @@
 /* The FPS readout over the picture's top right corner, as FPS readouts
    are: light on a dark, translucent box, readable over stars and the
    poster alike. It takes no pointer, so drags over it steer the view. Its
-   lines fit 30 characters (fpsLines, FPS_LINE_CHARS) and the box is that
-   wide whatever it shows, so its edge never jumps while the reader steers;
-   on a phone it leaves most of the picture's width free. */
+   lines fit FPS_LINE_CHARS, the box's width (set from it in OrbitView),
+   and it holds four lines whatever it shows, so it keeps one size while
+   the reader steers. On a narrow screen its text is smaller: at 390 px it
+   takes about three fifths of the picture's width and a third of its
+   height. */
 .warp-fps {
-  min-width: 30ch;
+  min-height: calc(4 * 1.3em);
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
@@ -250,7 +250,19 @@
   visibility: hidden;
 }
 
-/* Hidden while the poster shows, its place kept, so nothing below moves. */
+/* Hidden while the poster shows, its place kept, and as wide for every id
+   (fixed-width digits), so nothing below moves. */
+.warp-revision {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: nowrap;
+}
+
 .warp-revision[data-shown='false'] {
   visibility: hidden;
+}
+
+@media (max-width: 30rem) {
+  .warp-fps {
+    font-size: 0.65rem;
+  }
 }

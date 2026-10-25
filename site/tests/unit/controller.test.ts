@@ -716,9 +716,22 @@ describe('FigureController Retry by share in view and slot', () => {
       await settle();
       if (held === 'held') {
         expect([a.controller.current.state, slot.waitingIds], held).toEqual(['poster', []]);
-      } else {
-        expect([a.controller.current.state, slot.holderId], held).toEqual(['live', 'a']);
+        continue;
       }
+      expect([a.controller.current.state, b.controller.current.state, slot.holderId], held).toEqual([
+        'live',
+        'poster',
+        'a',
+      ]);
+      // It holds the slot faded: the next figure that asks takes it.
+      const c = figure('c', engine, slot);
+      c.controller.setVisible(true);
+      await settle();
+      expect([a.controller.current.state, c.controller.current.state, slot.holderId], held).toEqual([
+        'poster',
+        'live',
+        'c',
+      ]);
     }
   });
 

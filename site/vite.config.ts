@@ -19,25 +19,25 @@ const TYPES: Record<string, string> = {
  * showcase's scenes and their GPU-column posters, at /demo/....
  */
 function secondPublicDir(dir: string): Plugin {
-  /** The file a request names under `dir`, if it is one this serves. */
-  const fileOf = (url: string): string | undefined => {
+  /** The file a request names under `dir` and its type, if it is one this serves. */
+  const fileOf = (url: string): { file: string; type: string } | undefined => {
     try {
       const file = normalize(join(dir, decodeURIComponent(url.split('?')[0])));
       const type = TYPES[extname(file)];
       const ok = type && file.startsWith(dir + sep) && statSync(file, { throwIfNoEntry: false })?.isFile();
-      return ok ? file : undefined;
+      return ok ? { file, type } : undefined;
     } catch {
       // A malformed escape or a NUL byte names no file of ours.
       return undefined;
     }
   };
   const serve: Connect.NextHandleFunction = (req, res, next) => {
-    const file = fileOf(req.url ?? '');
-    const type = file && TYPES[extname(file)];
-    if (!file || !type) {
+    const found = fileOf(req.url ?? '');
+    if (!found) {
       next();
       return;
     }
+    const { file, type } = found;
     res.setHeader('Content-Type', type);
     // A read that fails, or a client that goes away, ends both streams
     // (the client sees the connection close) without taking the server

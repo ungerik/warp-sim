@@ -29,8 +29,9 @@
 // target too: the first previews at the new size run on new sessions, whose
 // first trace is slower, and would make a size that keeps up look too slow.
 // After shrinking, a window still too slow shrinks them again at once. A
-// window stretched past LONGEST_WINDOW_MS by a gap in the frames (a hidden
-// tab, a locked phone) says nothing about the GPU and is dropped.
+// window with a gap in the frames (a hidden tab, a locked phone: one frame
+// interval over GAP_MS and GAP_FACTOR times the one before) says nothing about
+// the GPU and is dropped; a GPU whose every frame is slow is judged.
 
 /** The rates the reader can choose, new previews per second. */
 export const TARGET_OPTIONS = [30, 60, 120] as const;
@@ -47,8 +48,9 @@ export const START_PREVIEW_PIXELS = 100_000;
 /** How long a stretch of steering each judgement covers, in milliseconds. */
 export const BUDGET_WINDOW_MS = 250;
 
-/** The longest a window may last and still be judged: a longer one spans a gap in the frames. */
-export const LONGEST_WINDOW_MS = 4 * BUDGET_WINDOW_MS;
+/** A frame interval over GAP_MS and GAP_FACTOR times the one before is a gap in the frames, not a slow GPU. */
+export const GAP_MS = 4 * BUDGET_WINDOW_MS;
+export const GAP_FACTOR = 4;
 
 /** How much larger the previews get after a window that kept up. */
 export const GROWTH = 1.25;
@@ -93,6 +95,9 @@ export class PreviewBudget {
     | undefined;
   /** The size just grew: the next window is not judged. */
   private settling = false;
+  /** The last frame's time and the interval before it, to tell a gap in the frames. */
+  private last: number | undefined;
+  private interval = 0;
 
   /**
    * `max` is the largest preview of this view (its full image's pixels);
@@ -134,12 +139,20 @@ export class PreviewBudget {
     steering: boolean,
     edits: number,
   ): number | undefined {
+    const gap = this.last === undefined ? 0 : time - this.last;
+    this.last = time;
+    const paused = gap > GAP_MS && gap > GAP_FACTOR * this.interval;
+    // The interval a gap is told by: the gap itself after one, so a GPU
+    // whose every frame is that slow is judged from its next window on.
+    this.interval = gap;
     if (!steering) {
       this.window = undefined;
       return undefined;
     }
     const window = this.window;
-    if (!window) {
+    if (!window || paused) {
+      // A new window from this frame: a gap in the frames (a hidden tab)
+      // says nothing about the GPU.
       this.window = { time, pictures, stalls, edits, frames: 0 };
       return undefined;
     }
@@ -147,8 +160,6 @@ export class PreviewBudget {
     const span = time - window.time;
     if (span < BUDGET_WINDOW_MS) return undefined;
     this.window = { time, pictures, stalls, edits, frames: 0 };
-    // A gap in the frames (a hidden tab), not a slow GPU.
-    if (span > LONGEST_WINDOW_MS) return undefined;
     if (this.settling) {
       this.settling = false;
       return undefined;

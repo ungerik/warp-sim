@@ -197,6 +197,33 @@ mod tests {
         );
     }
 
+    // Value: protects=a ring dropped while a slot is mapped and not yet collected (a preview session replaced after its readback mapped, in a browser) destroys that buffer too, leaves no device error, and the renderer renders on; fails_when=Drop skips mapped slots or destroying a mapped buffer breaks the next render; why_new=state-machines review, T14 sixth pass; seam=natively a destroyed buffer fails validation when written; no_claim=the browser's own accounting
+    #[test]
+    fn a_ring_dropped_with_a_mapped_slot_destroys_it() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let mut ring = StagingRing::new(&r.device, 1, 4, "test");
+        let slot = ring.acquire().expect("a free slot");
+        let submission = r.queue.submit([]);
+        ring.submitted(slot, 0, 4, submission.clone());
+        r.wait_until(Some(submission), || ring.is_settled(slot))
+            .expect("mapped");
+        let buffer = ring.buffer(slot).clone();
+        drop(ring);
+        // Unmapped first: a write to a mapped buffer fails whether or not it
+        // was destroyed; to a destroyed one it fails either way.
+        let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        buffer.unmap();
+        r.queue.write_buffer(&buffer, 0, &[0; 4]);
+        assert!(
+            pollster::block_on(scope.pop()).is_some(),
+            "the mapped buffer is destroyed"
+        );
+        r.render(&crate::job::tests::job(), Default::default(), |_| {})
+            .expect("a render after the drop");
+    }
+
     // Value: protects=a failed mapping makes collect fail, and keeps failing, instead of returning no data as if nothing were ready; fails_when=the Failed state is skipped like Pending or reset to Free; why_new=no test reaches a failed map; seam=none; no_claim=how wgpu reports device loss
     #[test]
     fn a_failed_mapping_fails_collect_and_stays_failed() {

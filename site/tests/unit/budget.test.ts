@@ -97,7 +97,7 @@ describe('PreviewBudget', () => {
   it('grows while the previews keep up, up to the largest preview', () => {
     const budget = new PreviewBudget(518_400);
     expect(budget.pixels).toBe(START_PREVIEW_PIXELS);
-    // A step every second window: the window after a change is not judged.
+    // A step every second window: the window after a growth is not judged.
     const sizes = steer(budget, 360, () => Infinity);
     expect(sizes.at(-1)).toBe(518_400);
     // A step every window, by a quarter.
@@ -213,7 +213,7 @@ describe('PreviewBudget', () => {
     expect(at30).toBeGreaterThan(1.5 * at60);
   });
 
-  // Value: protects=the policy's three states (free, capped by a ceiling, holding just under it) each answer the dead band (stalls at about the target: hold), stalls at well over the target (grow) and a pause (the window is dropped, the ceiling kept), and the window after a change is not judged; fails_when=the dead band shrinks or grows, a fast window with stalls is taken as too slow, a pause resets the ceiling, or the first window at a new size is judged; why_new=state-machines review, T14 second and third passes; seam=hand-made windows; no_claim=none
+  // Value: protects=the policy's three states (free, capped by a ceiling, holding just under it) each answer the dead band (stalls at about the target: hold), stalls at well over the target (grow) and a pause (the window is dropped, the ceiling kept), and the window after a growth is not judged; fails_when=the dead band shrinks or grows, a fast window with stalls is taken as too slow, a pause resets the ceiling, or the first window at a grown size is judged; why_new=state-machines review, T14 second and third passes; seam=hand-made windows; no_claim=none
   it('holds in the dead band, grows when the previews outrun the target despite stalls, and keeps its ceiling over a pause', () => {
     const free = new Feed(new PreviewBudget(1_000_000, 100_000));
     // 60 a second with a stall: about the target, the size stays.
@@ -308,6 +308,43 @@ describe('PreviewBudget windows', () => {
     // The eighth window held lifts the ceiling; the next grows past it.
     expect(feed.window({ pictures: 18, stalls: 1 })).toBeUndefined();
     expect(feed.window({ pictures: 18, stalls: 1 })).toBe(112_500);
+  });
+
+  // Value: protects=a gap in the frames (a hidden tab: one interval over GAP_MS and GAP_FACTOR times the one before) drops its window and nothing else: the window after a growth stays unjudged over it, a capped budget keeps its ceiling and a held one its count, while a GPU whose every frame is slow is still judged and shrinks, and a window that long frames stretch under the gap is judged; fails_when=a window's length alone decides (the fifth pass dropped every window of a GPU with frames over a second apart, so it never shrank), the gap check runs after the settling check, or a gap resets the ceiling or the held count; why_new=performance, testing and state-machines review, T14 sixth pass; seam=Feed's hand-made windows and steer's slow frames; no_claim=a real tab's timing
+  it('drops a gap in the frames and nothing else, and judges a slow GPU', () => {
+    const settling = new Feed(new PreviewBudget(1_000_000, 100_000));
+    expect(settling.window({ pictures: 18, stalls: 1 })).toBe(125_000);
+    settling.time += 2000;
+    settling.restart();
+    expect(settling.window({ pictures: 1, stalls: 16 })).toBeUndefined();
+    expect(settling.budget.pixels).toBe(125_000);
+    expect(settling.window({ pictures: 5, stalls: 1 })).toBe(62_500);
+
+    const capped = new Feed(new PreviewBudget(1_000_000, 100_000));
+    expect(capped.window({ pictures: 5, stalls: 1 })).toBe(50_000);
+    capped.time += 2000;
+    capped.restart();
+    for (let i = 0; i < 8; i++) capped.window({ pictures: 16 });
+    expect(capped.budget.pixels).toBe(90_000);
+
+    const held = holding();
+    for (let i = 0; i < 3; i++) held.window({ pictures: 18, stalls: 1 });
+    held.time += 2000;
+    held.restart();
+    for (let i = 0; i < 4; i++) held.window({ pictures: 18, stalls: 1 });
+    expect(held.window({ pictures: 18, stalls: 1 })).toBeUndefined();
+    expect(held.window({ pictures: 18, stalls: 1 })).toBe(112_500);
+
+    // A GPU 50 times too slow: 1.2 s a frame, a tenth of a preview each.
+    const slow = new PreviewBudget(1_000_000, 100_000);
+    steer(slow, 20, () => 10_000, 0, 1200);
+    expect(slow.pixels).toBeLessThan(100_000);
+
+    // Two 200 ms frames, a preview every other one, an edit waiting at each.
+    const stretched = new PreviewBudget(1_000_000, 100_000);
+    stretched.frame(0, 0, 0, true, 0);
+    expect(stretched.frame(200, 0, 1, true, 1)).toBeUndefined();
+    expect(stretched.frame(400, 1, 2, true, 2)).toBe(50_000);
   });
 
   it('lifts the ceiling of a held budget when the target changes', () => {

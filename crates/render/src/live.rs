@@ -193,7 +193,7 @@ impl LiveRender {
     /// at once; with one, the next free preview session takes the edit up,
     /// and the full image once the edits stop.
     pub fn edit(&mut self, full: &GpuJob, preview: Option<&GpuJob>) -> Result<u64, RenderError> {
-        check_size(full, self.full.size(), "the full image")?;
+        check_size(full, self.full.size())?;
         full.validate()?;
         match (&mut self.preview, preview) {
             (Some(tier), Some(job)) => {
@@ -352,11 +352,11 @@ impl LiveRender {
     }
 }
 
-fn check_size(job: &GpuJob, size: (u32, u32), what: &str) -> Result<(), RenderError> {
+fn check_size(job: &GpuJob, size: (u32, u32)) -> Result<(), RenderError> {
     let got = (job.camera.width, job.camera.height);
     if got != size {
         return Err(RenderError::Limit(format!(
-            "an edit must keep {what}'s size {}x{}, got {}x{}",
+            "an edit must keep the full image's size {}x{}, got {}x{}",
             size.0, size.1, got.0, got.1
         )));
     }
@@ -796,6 +796,7 @@ mod tests {
         live.frame(0).expect("frame");
         live.frame(0).expect("frame");
         assert_eq!(live.stalls(), 2, "both sessions busy for two frames");
+        assert!(live.changing(), "the newest edit waits for a session");
         // While it waits, a refused edit changes nothing, and the rest does
         // not start the full image: the newest edit has no preview yet.
         let edits = live.edit_number();
@@ -1122,11 +1123,25 @@ mod tests {
         until_done(&mut live);
     }
 
-    // Value: protects=an interactive view counts as changing from the edit on, before its preview is whole, until its full image starts, so the page's source line says the view changes instead of '0 % traced' over the old picture; a view without previews never is; fails_when=changing() follows previewing() (the canvas showing a preview) or the full image's progress again; why_new=red team, T14 fifth pass; seam=frame(0) takes the edit up without stepping; no_claim=the label's wording (Renderer.tsx)
-    /// A view is changing from an edit until its full image starts.
+    // Value: protects=an interactive view counts as changing from a preview-first start or an edit, while its preview traces and while it rests on the canvas, until its full image starts, and not while that image traces; a view without previews never is; so the source line says the view changes instead of '0 % traced' over the old picture, and returns to the full image's progress once it starts; fails_when=changing() follows the shown preview, needs a started full image, or follows !done(); why_new=red team, T14 fifth pass, and testing and state-machines review, sixth pass (the first test checked changing only before take-up and at done); seam=frame(8) and frame(1) as in each_edit_is_shown_whole...; no_claim=the label's wording (Renderer.tsx)
+    /// A view is changing from a start or an edit until its full image
+    /// starts.
     #[test]
-    fn a_view_is_changing_from_the_edit_until_its_full_image_starts() {
+    fn a_view_is_changing_until_its_full_image_starts() {
         let Some(r) = renderer() else { return };
+        let mut first = LiveRender::new(
+            &r,
+            &job_at(B, FULL, 2),
+            Some(&job_at(B, SMALL, 2)),
+            true,
+            options(),
+        )
+        .expect("live render");
+        while first.full_edit.is_none() {
+            assert!(first.changing(), "a preview-first start");
+            first.frame(8).expect("frame");
+        }
+        assert!(!first.changing(), "its full image started");
         let mut live = LiveRender::new(
             &r,
             &job_at(A, FULL, 1),
@@ -1140,10 +1155,14 @@ mod tests {
         live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
             .expect("edit");
         assert!(live.changing() && !live.previewing(), "before its preview");
-        live.frame(0).expect("frame");
-        assert!(live.changing(), "while its preview traces");
-        until_done(&mut live);
-        assert!(!live.changing());
+        while !live.previewing() {
+            live.frame(8).expect("frame");
+        }
+        assert!(live.changing(), "the preview shown, resting");
+        while live.previewing() {
+            live.frame(1).expect("frame");
+        }
+        assert!(!live.done() && !live.changing(), "the full image traces");
         let mut plain =
             LiveRender::new(&r, &job_at(A, FULL, 1), None, false, options()).expect("live render");
         until_done(&mut plain);

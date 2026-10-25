@@ -72,6 +72,11 @@ export interface Snapshot {
   revision?: string;
   /** Whether the canvas shows a reduced-resolution preview. */
   previewing?: boolean;
+  /**
+   * Whether the view is changing: from an edit until its full image starts
+   * (the source line says so before the preview is whole).
+   */
+  changing?: boolean;
   /** Why the last update was refused (the revision shown stays). */
   notice?: string;
   /** How the live loop ran over the last second (the FPS readout). */
@@ -306,6 +311,7 @@ export class FigureController {
       progress: 0,
       revision,
       previewing: handle.previewing,
+      changing: handle.changing,
       notice: undefined,
       // The idle time is no frame: the statistics start again.
       ...(wasDone ? { stats: undefined } : {}),
@@ -420,6 +426,7 @@ export class FigureController {
       adapter: handle.adapter,
       revision: handle.revision,
       previewing: handle.previewing,
+      changing: handle.changing,
       stats: undefined,
       sizes: sizesOf(handle),
     });
@@ -437,9 +444,11 @@ export class FigureController {
         return;
       }
       try {
-        const progress = this.handle.frame(this.now());
+        // One time for the frame: the rest, the statistics and the budget.
+        const time = this.scheduler.now();
+        const progress = this.handle.frame(time);
         if (this.handle.done) {
-          this.set({ state: 'done', progress: 1, previewing: false });
+          this.set({ state: 'done', progress: 1, previewing: false, changing: false });
           this.cancel = this.scheduler.every(CHECK_INTERVAL_MS, () => {
             if (this.options.engine.crashed?.()) {
               this.fail(new RendererCrash('the live renderer crashed on this page'));
@@ -454,9 +463,8 @@ export class FigureController {
           return;
         }
         const pictures = this.handle.pictures;
-        const stats = this.measure(pictures);
-        const time = this.now();
-        const previewing = this.handle.previewing;
+        const stats = this.measure(pictures, time);
+        const { previewing, changing } = this.handle;
         const pixels = this.budget?.frame(
           time,
           pictures,
@@ -470,11 +478,13 @@ export class FigureController {
         if (
           statsDue ||
           Math.abs(progress - this.snapshot.progress) >= 0.001 ||
-          previewing !== this.snapshot.previewing
+          previewing !== this.snapshot.previewing ||
+          changing !== this.snapshot.changing
         ) {
           this.set({
             progress,
             previewing,
+            changing,
             // The preview's size follows the budget.
             ...(statsDue ? { stats, sizes: sizesOf(this.handle) } : {}),
           });
@@ -487,13 +497,8 @@ export class FigureController {
     });
   }
 
-  private now(): number {
-    return this.scheduler.now();
-  }
-
-  /** Records a frame and returns the statistics of the last STATS_WINDOW_MS. */
-  private measure(pictures: number): FrameStats {
-    const time = this.now();
+  /** Records a frame at `time` and returns the statistics of the last STATS_WINDOW_MS. */
+  private measure(pictures: number, time: number): FrameStats {
     this.samples.push({ time, pictures });
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
       this.samples.shift();

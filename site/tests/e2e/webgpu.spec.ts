@@ -281,7 +281,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(readout).toMatch(/screen \d+ Hz/);
   expect(readout).toMatch(/longest frame [\d.]+ ms/);
   expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
-  expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
+  expect(previewed, 'the source line said the view changes while dragging').toBe(true);
   // The previews' size follows the GPU so that one arrives about every
   // frame (budget.ts), against about one every second frame with a single
   // preview session.
