@@ -122,8 +122,9 @@ export function formatDistance(distance: number): string {
   return distance.toPrecision(distance < 10 ? 4 : 3);
 }
 
-/** The FPS readout's longest line, in characters: its box is that wide. */
+/** The FPS readout's longest line, in characters, and its most lines: its box's size. */
 export const FPS_LINE_CHARS = 30;
+export const FPS_LINES = 4;
 
 /**
  * The FPS readout's lines for a figure in `snapshot`'s state aiming at
@@ -432,7 +433,11 @@ export function OrbitView({
         onKeyDown={onKeyDown}
       >
         {showFps && active && (
-          <div className="warp-fps" aria-live="off" style={{ minWidth: `${FPS_LINE_CHARS}ch` }}>
+          <div
+            className="warp-fps"
+            aria-live="off"
+            style={{ minWidth: `${FPS_LINE_CHARS}ch`, minHeight: `${FPS_LINES}lh` }}
+          >
             {fpsLines(snapshot, target).map((line, i) => (
               <div key={i}>{line}</div>
             ))}

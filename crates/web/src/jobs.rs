@@ -69,7 +69,12 @@ pub fn live_jobs(json: &str, preview: Option<u64>) -> Result<LiveJobs, String> {
             let mut small = inputs.clone();
             small.camera.width = width;
             small.camera.height = height;
-            Some(job(&small, revision)?)
+            let mut preview = job(&small, revision)?;
+            // The full image's view exactly: its sides are rounded to whole
+            // pixels, so its own aspect would widen or narrow the view by up
+            // to a pixel's worth, and the full image would shift over it.
+            preview.camera.aspect = full.camera.aspect;
+            Some(preview)
         }
         None => None,
     };
@@ -160,6 +165,9 @@ mod tests {
         assert_eq!(preview.revision, jobs.full.revision);
         assert_eq!(preview.camera.position, jobs.full.camera.position);
         assert_eq!(preview.camera.forward, jobs.full.camera.forward);
+        // The same view, not the preview's rounded sides' own aspect.
+        assert_eq!(preview.camera.aspect, jobs.full.camera.aspect);
+        assert_eq!(preview.camera.tan_half_fov, jobs.full.camera.tan_half_fov);
         assert_eq!((preview.sky, jobs.full.sky), (Sky::Stars, Sky::Stars));
         assert!(preview.settings.rtol > jobs.full.settings.rtol);
         assert!(live_jobs(&json, None).unwrap().preview.is_none());

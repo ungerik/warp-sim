@@ -283,7 +283,8 @@ impl LiveView {
         self.done
     }
 
-    /// Whether the canvas shows a reduced-resolution preview.
+    /// Whether the canvas shows a reduced-resolution preview whose full
+    /// image has not started (false once the full image traces over it).
     #[wasm_bindgen(getter)]
     pub fn previewing(&self) -> bool {
         self.live.previewing()

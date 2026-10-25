@@ -3,6 +3,12 @@
 //! Field order here is irrelevant to the revision id: the canonical form
 //! sorts keys. Every field is part of the canonical form, so adding one
 //! changes the id of every scene and needs a schema version bump.
+//!
+//! Until the format's first release a version may gain values of an
+//! existing field (the `stars` sky pattern joined version 1 with the
+//! showcase): a build rejects a value it does not know, as it rejects an
+//! unknown field, so a scene that uses a new value needs a build that has
+//! it.
 
 use serde::{Deserialize, Serialize};
 

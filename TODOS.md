@@ -212,6 +212,30 @@
 **Priority:** P3
 **Depends on:** A slow GPU to measure on.
 
+### Reuse a preview session of the edit's size
+
+**What:** When an edit takes up a preview session, take a free one of its size first, and replace one of another size only when none fits.
+
+**Why:** `take_up` takes the first free session whatever its size, so after a size change it can destroy and rebuild one while a session of the right size sits idle: an extra allocation, and the slower first trace the budget worries about (Claude adversarial review, /ship of T14).
+
+**Context:** `crates/render/src/live.rs` `Previews::take_up`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Count a picture once it is presented
+
+**What:** Count a completed preview or full image when `LiveView::frame` has presented it, not when the GPU completed it.
+
+**Why:** A surface frame that times out, is occluded or lost still counts its picture, which the FPS readout and the preview budget then read as reaching the canvas (Codex adversarial review, /ship of T14).
+
+**Context:** `crates/render/src/live.rs` `frame_at` (`pictures`), `crates/web/src/live.rs` `frame`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -346,11 +370,37 @@
 **Priority:** P3
 **Depends on:** T19.
 
+### The revision Demo 1 names while the reader steers
+
+**What:** Decide what the revision id under the picture names while the view changes: the newest accepted revision (today), or the one on the canvas, labelled as such.
+
+**Why:** While edits stall or are skipped the canvas shows an older preview, so the id names a scene not yet drawn (Claude adversarial review, /ship of T14). At rest both agree.
+
+**Context:** `site/src/live/controller.ts` (`snapshot.revision`), `OrbitView.tsx` diagnostics.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### Roll back a refused update that waited for a start
+
+**What:** When an update held while the figure starts (`pending`) is refused as a scene error, roll the view back as `steer` does for an update refused at once.
+
+**Why:** Today only the notice is set, so the view keeps the refused camera and the next start loads it (Claude adversarial review, /ship of T14). Clamping makes it hard to reach.
+
+**Context:** `site/src/live/controller.ts` `update`/`apply`, `OrbitView.tsx` `steer`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
 ### Demo 1's controls for the explainer's design pass (T10)
 
 **What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, a caption that leaves the renderer's provenance to the source line, feedback for assistive technology while the reader steers (a summary of the view once it rests), DOI or arXiv sources for the page's physics (the horizon, the innermost stable orbit, the photon sphere), and the narrow text blocks centred under the wide figure.
 
-**Why:** Codex's design reviews of /ship of T14 (decisions D26 and D30: left to T10's design pass, which writes the explainer with its sources).
+Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sentence; the sentence about the live slot moved out of "How we know the picture is right"; the dead space the hidden drag hint and the reserved preset note leave on phones; the first screen of a 1280×720 window (the column-wide picture still pushes the row under it below the fold); the FPS box's share of a 320 px picture (shorter lines would let FPS_LINE_CHARS drop to about 22); only the id of the revision in fixed-width digits.
+
+**Why:** Codex's design reviews of /ship of T14 (decisions D26, D30 and D32: left to T10's design pass, which writes the explainer with its sources).
 
 **Context:** `OrbitView.tsx`, `orbit.css`, `site/src/main.tsx`.
 

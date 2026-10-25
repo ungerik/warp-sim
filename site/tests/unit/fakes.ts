@@ -21,7 +21,11 @@ export class FakeHandle implements LiveHandle {
   previewing = false;
   /** A view the reader steers (the start's interactive option): its edits make it changing. */
   interactive = false;
-  /** As LiveView: from an edit of an interactive view until it is done. */
+  /**
+   * As LiveView, simplified: from an update of an interactive view, or a
+   * preview-first interactive start, until startFull() (its full image
+   * started) or done.
+   */
   changing = false;
   revision = 'rev-0';
   pictures = 0;
@@ -53,6 +57,10 @@ export class FakeHandle implements LiveHandle {
     this.revision = `rev-${this.updates.length}`;
     return this.revision;
   }
+  /** The full image started over the preview: no longer changing, not yet done. */
+  startFull(): void {
+    this.changing = false;
+  }
   frame(_now = 0): number {
     if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
@@ -66,7 +74,9 @@ export class FakeHandle implements LiveHandle {
   check(): void {
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
   }
-  readonly adapter = 'Fake GPU (WebGPU, IntegratedGpu)';
+  get adapter(): string {
+    return 'Fake GPU (WebGPU, IntegratedGpu)';
+  }
   loseDevice(): void {
     this.lost = true;
   }
@@ -130,6 +140,7 @@ export class FakeEngine implements Engine {
     const handle = this.next ?? new FakeHandle();
     this.next = undefined;
     handle.interactive = options?.interactive ?? false;
+    if (handle.interactive && options?.previewFirst) handle.changing = true;
     this.handles.push(handle);
     return handle;
   }

@@ -32,6 +32,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  /* A fieldset is no narrower than its content by default: let it fit. */
+  min-width: 0;
   margin: 0.5rem 0 0;
   padding: 0;
   border: 0;
@@ -107,14 +109,17 @@
   min-height: 2.75rem;
 }
 
-/* On a narrow screen the slider gives way, its value staying beside it. */
+/* On a narrow screen the slider gives way, its label and value keep their
+   width on one line beside it: the slider has a width of its own (the
+   group is sized from it) and takes all the shrinking. */
 .warp-fov {
   flex-wrap: nowrap;
   max-width: 100%;
 }
 
 .warp-fov input {
-  flex: 0 1 10rem;
+  width: 10rem;
+  flex: 0 1000 10rem;
   min-width: 4rem;
 }
 
@@ -219,13 +224,12 @@
 /* The FPS readout over the picture's top right corner, as FPS readouts
    are: light on a dark, translucent box, readable over stars and the
    poster alike. It takes no pointer, so drags over it steer the view. Its
-   lines fit FPS_LINE_CHARS, the box's width (set from it in OrbitView),
-   and it holds four lines whatever it shows, so it keeps one size while
-   the reader steers. On a narrow screen its text is smaller: at 390 px it
+   lines fit FPS_LINE_CHARS and number at most FPS_LINES, the box's size
+   (set from them in OrbitView), so it keeps one size whatever it shows
+   while the reader steers. On a narrow screen its text is smaller: at 390 px it
    takes about three fifths of the picture's width and a third of its
    height. */
 .warp-fps {
-  min-height: calc(4 * 1.3em);
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;

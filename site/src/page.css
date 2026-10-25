@@ -3,10 +3,12 @@
   font: 1.0625rem/1.6 Georgia, 'Times New Roman', serif;
   color: #1a1a1a;
   background: #fff;
-  /* The page's column, the gutters beside it, and Demo 1 on wide screens. */
+  /* The page's column, the gutters beside it, Demo 1 on wide screens, and
+     the title and introduction above it. */
   --column: 44rem;
   --gutter: 1rem;
   --wide: 64rem;
+  --above: 22rem;
 }
 
 main {
@@ -18,14 +20,14 @@ main {
 /* Demo 1 (OrbitView) is wider than the column on wide screens, at most
    --wide, and centred on it: the picture is the page's evidence. Its 16:9
    picture stays short enough that the row under it, with the drag hint, is
-   on the first screen below the title and the introduction (about 22rem),
+   on the first screen below the title and the introduction (--above),
    but never narrower than the column; on narrow screens it keeps the
    gutters. The small viewport height, so a phone's toolbars never count;
    every browser the site is built for has it. */
 main > figure.warp-orbit {
   --demo: min(
     100vw - 2 * var(--gutter),
-    max(var(--column), min(var(--wide), (100svh - 22rem) * 16 / 9))
+    max(var(--column), min(var(--wide), (100svh - var(--above)) * 16 / 9))
   );
   width: var(--demo);
   margin-left: calc(50% - var(--demo) / 2);

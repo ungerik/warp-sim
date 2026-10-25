@@ -1155,6 +1155,13 @@ mod tests {
         live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
             .expect("edit");
         assert!(live.changing() && !live.previewing(), "before its preview");
+        // frame(0) takes the edit up without stepping: its preview traces
+        // over the finished picture.
+        live.frame(0).expect("frame");
+        assert!(
+            live.changing() && !live.previewing(),
+            "while its preview traces"
+        );
         while !live.previewing() {
             live.frame(8).expect("frame");
         }
@@ -1163,6 +1170,16 @@ mod tests {
             live.frame(1).expect("frame");
         }
         assert!(!live.done() && !live.changing(), "the full image traces");
+        // An edit over the half-traced full image: changing again until its
+        // own full image starts.
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, SMALL, 3)))
+            .expect("edit");
+        assert!(
+            live.changing() && !live.previewing(),
+            "an edit over the half-traced full image"
+        );
+        until_done(&mut live);
+        assert!(!live.changing());
         let mut plain =
             LiveRender::new(&r, &job_at(A, FULL, 1), None, false, options()).expect("live render");
         until_done(&mut plain);

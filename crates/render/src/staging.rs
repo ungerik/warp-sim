@@ -224,6 +224,34 @@ mod tests {
             .expect("a render after the drop");
     }
 
+    // Value: protects=a ring dropped while a slot's map is still pending (an obsolete preview session replaced right after its step submitted a readback) destroys that buffer, aborts the map without a device error or a panic, and the renderer renders on; fails_when=Drop skips pending slots, or an aborted map reports an error or panics; why_new=state-machines review, T14 seventh pass; seam=natively a destroyed buffer fails validation when written; no_claim=the browser's own accounting
+    #[test]
+    fn a_ring_dropped_with_a_pending_slot_destroys_it() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let mut ring = StagingRing::new(&r.device, 1, 4, "test");
+        let slot = ring.acquire().expect("a free slot");
+        let submission = r.queue.submit([]);
+        ring.submitted(slot, 0, 4, submission.clone());
+        let buffer = ring.buffer(slot).clone();
+        // Its map still pending.
+        drop(ring);
+        r.wait(Some(submission))
+            .expect("the aborted map leaves no device error");
+        // Had the drop skipped it, the map would have finished: unmapped, it
+        // would take the write.
+        let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        buffer.unmap();
+        r.queue.write_buffer(&buffer, 0, &[0; 4]);
+        assert!(
+            pollster::block_on(scope.pop()).is_some(),
+            "the pending buffer is destroyed"
+        );
+        r.render(&crate::job::tests::job(), Default::default(), |_| {})
+            .expect("a render after the drop");
+    }
+
     // Value: protects=a failed mapping makes collect fail, and keeps failing, instead of returning no data as if nothing were ready; fails_when=the Failed state is skipped like Pending or reset to Free; why_new=no test reaches a failed map; seam=none; no_claim=how wgpu reports device loss
     #[test]
     fn a_failed_mapping_fails_collect_and_stays_failed() {

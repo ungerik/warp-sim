@@ -34,7 +34,10 @@ export interface LiveHandle {
   update(sceneJson: string): string;
   /** The revision id of the newest revision. */
   readonly revision: string;
-  /** Whether the canvas shows a reduced-resolution preview. */
+  /**
+   * Whether the canvas shows a reduced-resolution preview whose full image
+   * has not started (false once the full image traces over it).
+   */
   readonly previewing: boolean;
   /**
    * Whether the view is changing: from an edit, or a preview-first start,

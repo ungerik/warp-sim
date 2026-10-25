@@ -70,11 +70,15 @@ export interface Snapshot {
   adapter?: string;
   /** The revision id of the newest revision rendered live. */
   revision?: string;
-  /** Whether the canvas shows a reduced-resolution preview. */
+  /**
+   * Whether the canvas shows a reduced-resolution preview whose full image
+   * has not started (false once the full image traces over it).
+   */
   previewing?: boolean;
   /**
-   * Whether the view is changing: from an edit until its full image starts
-   * (the source line says so before the preview is whole).
+   * Whether the view is changing: from an edit, or a preview-first start,
+   * until its full image starts (the source line says so before the preview
+   * is whole).
    */
   changing?: boolean;
   /** Why the last update was refused (the revision shown stays). */
@@ -298,8 +302,11 @@ export class FigureController {
     const handle = this.handle;
     if (!handle) return;
     let revision: string;
+    let previewing: boolean;
+    let changing: boolean;
     try {
       revision = handle.update(sceneJson);
+      ({ previewing, changing } = handle);
     } catch (err) {
       if (isSceneError(err)) this.set({ notice: message(err) });
       else this.fail(err);
@@ -310,8 +317,8 @@ export class FigureController {
       state: 'live',
       progress: 0,
       revision,
-      previewing: handle.previewing,
-      changing: handle.changing,
+      previewing,
+      changing,
       notice: undefined,
       // The idle time is no frame: the statistics start again.
       ...(wasDone ? { stats: undefined } : {}),
@@ -415,21 +422,28 @@ export class FigureController {
     this.handle = handle;
     this.samples = [];
     this.statsAt = -Infinity;
-    if (interactive) {
-      // The largest preview is the image itself.
-      const max = handle.width * handle.height;
-      this.budget = new PreviewBudget(max, this.budget?.pixels, this.target);
-      handle.setPreviewPixels(this.budget.pixels);
+    // Calls into the renderer, which can throw (a trapped instance): the
+    // figure fails instead of staying 'starting' with the slot.
+    try {
+      if (interactive) {
+        // The largest preview is the image itself.
+        const max = handle.width * handle.height;
+        this.budget = new PreviewBudget(max, this.budget?.pixels, this.target);
+        handle.setPreviewPixels(this.budget.pixels);
+      }
+      this.set({
+        state: 'live',
+        adapter: handle.adapter,
+        revision: handle.revision,
+        previewing: handle.previewing,
+        changing: handle.changing,
+        stats: undefined,
+        sizes: sizesOf(handle),
+      });
+    } catch (err) {
+      this.fail(err);
+      return;
     }
-    this.set({
-      state: 'live',
-      adapter: handle.adapter,
-      revision: handle.revision,
-      previewing: handle.previewing,
-      changing: handle.changing,
-      stats: undefined,
-      sizes: sizesOf(handle),
-    });
     this.loop(run);
     const pending = this.pending;
     this.pending = undefined;

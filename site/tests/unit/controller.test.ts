@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { FigureController, type FigureState, type Snapshot } from '../../src/live/controller';
-import { RendererLoadError, SceneError } from '../../src/live/engine';
+import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
 
@@ -16,8 +16,8 @@ function figure(
   engine: FakeEngine,
   slot = new LiveSlot(),
   loadScene = async () => '{"scene": true}',
-  /** A view the reader steers: it gets a preview budget. */
-  interactive = false,
+  /** A view the reader steers (it gets a preview budget), or the start options to give. */
+  interactive: boolean | StartOptions = false,
 ) {
   const scheduler = new ManualScheduler();
   const states: Snapshot['state'][] = [];
@@ -29,7 +29,12 @@ function figure(
     scheduler,
     loadScene,
     frame: () => frame,
-    startOptions: interactive ? () => ({ interactive: true }) : undefined,
+    startOptions:
+      typeof interactive === 'object'
+        ? () => interactive
+        : interactive
+          ? () => ({ interactive: true })
+          : undefined,
     onChange: (s) => {
       if (states.at(-1) !== s.state) states.push(s.state);
     },
@@ -862,6 +867,70 @@ describe('FigureController frame clock and preview budget', () => {
       await settle();
       expect(engine.options.at(-1)).toEqual({ interactive: true, previewPixels: learned });
     }
+  });
+});
+
+// Value: protects=the previews' budget follows a preview on the canvas (previewing), not the view changing (changing): the wait for an edit's first preview never counts as missing pictures, and the source line follows changing from a preview-first start, through a steer, back to the full image's progress once it starts; fails_when=the controller passes changing to the budget (the fifth pass's shrink at every drag start), stops publishing changing from the loop or the start, or the fake drifts from LiveView's contract; why_new=testing, state-machines and api-contract review, T14 seventh pass (every budget test set previewing and changing together, so reverting the sixth pass's split passed); seam=FakeHandle.changing, set by update() and a preview-first start, cleared by startFull(); no_claim=the WASM getters (live.rs)
+describe('FigureController previewing and changing', () => {
+  it('does not judge the wait for an edit\'s first preview', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine, undefined, undefined, true);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    for (let i = 0; i < 3; i++) scheduler.tick();
+    controller.update('{"camera": 0}');
+    expect([handle.changing, handle.previewing]).toEqual([true, false]);
+    for (let i = 1; i <= 60; i++) {
+      handle.update(`{"camera": ${i}}`);
+      handle.stalls += 1;
+      scheduler.tick();
+    }
+    expect(handle.previewBudgets).toEqual([100_000]);
+  });
+
+  it('says the view changes until the full image starts, then how far it is traced', async () => {
+    const engine = new FakeEngine();
+    engine.next = new FakeHandle(10);
+    const { controller, scheduler } = figure('a', engine, undefined, undefined, true);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    controller.update('{"camera": 1}');
+    expect(controller.current.changing).toBe(true);
+    scheduler.tick();
+    expect(controller.current.changing).toBe(true);
+    handle.startFull();
+    scheduler.tick();
+    expect(controller.current).toMatchObject({ state: 'live', changing: false, previewing: false });
+    expect(controller.current.progress).toBeCloseTo(0.2);
+  });
+
+  it('starts changing after a preview-first start', async () => {
+    const engine = new FakeEngine();
+    const { controller } = figure('a', engine, undefined, undefined, { interactive: true, previewFirst: true });
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'live', changing: true, previewing: false });
+  });
+});
+
+// Value: protects=a renderer call that throws right after a start resolves (a trapped instance's getters) fails the figure, frees its device and gives the slot up, instead of leaving it 'starting' with the slot and no timeout; fails_when=the calls after the start leave their try; why_new=Claude adversarial review, T14 seventh pass; seam=a FakeHandle whose adapter getter throws; no_claim=a real trap
+describe('FigureController after a start resolves', () => {
+  it('fails a figure whose renderer throws as the start completes', async () => {
+    class Throwing extends FakeHandle {
+      override get adapter(): string {
+        throw new Error('unreachable');
+      }
+    }
+    const engine = new FakeEngine();
+    const handle = new Throwing();
+    engine.next = handle;
+    const slot = new LiveSlot();
+    const { controller } = figure('a', engine, slot);
+    controller.setVisible(true);
+    await settle();
+    expect([controller.current.state, slot.holderId, handle.freed]).toEqual(['failed', undefined, true]);
   });
 });
 

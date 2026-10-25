@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUDGET_WINDOW_MS,
   CEILING_HOLD_WINDOWS,
+  GAP_MS,
   MAX_HOLD_WINDOWS,
   MIN_PREVIEW_PIXELS,
   PreviewBudget,
@@ -314,7 +315,7 @@ describe('PreviewBudget windows', () => {
   it('drops a gap in the frames and nothing else, and judges a slow GPU', () => {
     const settling = new Feed(new PreviewBudget(1_000_000, 100_000));
     expect(settling.window({ pictures: 18, stalls: 1 })).toBe(125_000);
-    settling.time += 2000;
+    settling.time += 2 * GAP_MS;
     settling.restart();
     expect(settling.window({ pictures: 1, stalls: 16 })).toBeUndefined();
     expect(settling.budget.pixels).toBe(125_000);
@@ -322,14 +323,14 @@ describe('PreviewBudget windows', () => {
 
     const capped = new Feed(new PreviewBudget(1_000_000, 100_000));
     expect(capped.window({ pictures: 5, stalls: 1 })).toBe(50_000);
-    capped.time += 2000;
+    capped.time += 2 * GAP_MS;
     capped.restart();
     for (let i = 0; i < 8; i++) capped.window({ pictures: 16 });
     expect(capped.budget.pixels).toBe(90_000);
 
     const held = holding();
     for (let i = 0; i < 3; i++) held.window({ pictures: 18, stalls: 1 });
-    held.time += 2000;
+    held.time += 2 * GAP_MS;
     held.restart();
     for (let i = 0; i < 4; i++) held.window({ pictures: 18, stalls: 1 });
     expect(held.window({ pictures: 18, stalls: 1 })).toBeUndefined();
@@ -370,7 +371,7 @@ describe('PreviewBudget windows', () => {
     expect(paused.window({ pictures: 5, stalls: 1 })).toBe(62_500);
   });
 
-  // Value: protects=the budget judges each window by the frames the page drew in it, so a display whose rate falls (a 120 Hz screen to a 60 Hz one, a power-saving cap) or one long or dropped frame never shrinks previews that arrive every frame, and a window stretched by a gap in the frames (a hidden tab, a locked phone) is dropped rather than judged too slow; fails_when=the reachable rate is a remembered maximum again (the fourth pass: previews collapsed to the minimum after the display slowed, and one dropped frame at 60 Hz shrank them), or a window of seconds with a stall halves the size; why_new=performance, testing, api-contract, state-machines and adversarial review, T14 fifth pass, and the red team (the unbounded window); seam=hand-driven frames; no_claim=the browser's frame pacing
+  // Value: protects=the budget judges each window by the frames the page drew in it, so a display whose rate falls (a 120 Hz screen to a 60 Hz one, a power-saving cap) or one long or dropped frame never shrinks previews that arrive every frame, and a window stretched by a gap in the frames (a hidden tab, a locked phone) is dropped rather than judged too slow; fails_when=the reachable rate is a remembered maximum again (the fourth pass: previews collapsed to the minimum after the display slowed, and one dropped frame at 60 Hz shrank them), or a gap in the frames with a stall halves the size; why_new=performance, testing, api-contract, state-machines and adversarial review, T14 fifth pass, and the red team (the unbounded window); seam=hand-driven frames; no_claim=the browser's frame pacing
   it('keeps previews that arrive every frame when the display slows, a frame drops or the frames pause', () => {
     const run = (budget: PreviewBudget, clock: { time: number; pictures: number }, hz: number, ms: number) => {
       for (const end = clock.time + ms; clock.time < end; ) {
@@ -408,7 +409,7 @@ describe('PreviewBudget windows', () => {
     // Two seconds without a frame, an edit waiting through them: dropped.
     const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
     feed.window({ pictures: 15, stalls: 1 });
-    feed.time += 2000;
+    feed.time += 2 * GAP_MS;
     feed.stalls += 1;
     feed.edits += 1;
     feed.budget.frame(feed.time, feed.pictures, feed.stalls, true, feed.edits);

@@ -15,6 +15,7 @@ import {
   canvasSize,
   formatDistance,
   FPS_LINE_CHARS,
+  FPS_LINES,
   fpsLines,
   OrbitView,
   OWN_VIEW,
@@ -507,7 +508,7 @@ describe('OrbitView', () => {
     ]);
   });
 
-  // Value: protects=every line of the FPS readout fits FPS_LINE_CHARS in every state (measuring, idle, live, a 4K preview), the box's width in orbit.css, so the readout over the picture keeps its width while the reader steers and leaves most of a phone's picture free, and it shows no blank line; fails_when=a line outgrows the box (the screen rate and the longest frame on one line were 37 characters) or a blank line pads it; why_new=design review, T14 fifth pass; seam=none; no_claim=the box's pixels
+  // Value: protects=every line of the FPS readout fits FPS_LINE_CHARS and they number at most FPS_LINES in every state (measuring, idle, live, a 4K preview), the box's size OrbitView sets from them, so the readout over the picture keeps its width while the reader steers and leaves most of a phone's picture free, and it shows no blank line; fails_when=a line outgrows the box (the screen rate and the longest frame on one line were 37 characters) or a blank line pads it; why_new=design review, T14 fifth pass; seam=none; no_claim=the box's pixels
   it('keeps every line of the FPS readout within its box, with no blank line', () => {
     const big = { width: 3840, height: 2160, previewWidth: 3840, previewHeight: 2160 };
     const stats = { pageFps: 119.6, longestFrameMs: 108.4, picturesPerSecond: 120 };
@@ -517,6 +518,7 @@ describe('OrbitView', () => {
       fpsLines({ state: 'live', progress: 0, previewing: true, sizes: big, stats }, 120),
     ];
     for (const lines of states) {
+      expect(lines.length, JSON.stringify(lines)).toBeLessThanOrEqual(FPS_LINES);
       for (const line of lines) {
         expect(line.length, line).toBeLessThanOrEqual(FPS_LINE_CHARS);
         expect(line.trim(), JSON.stringify(lines)).not.toBe('');

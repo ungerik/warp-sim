@@ -322,3 +322,20 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
     expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
   }
 });
+
+// Value: protects=Demo 1's field-of-view group keeps its label on one line and its value beside the slider at phone and desktop widths, the slider taking the shrinking; fails_when=the slider loses its own width or its shrink weight (the sixth round wrapped the label at every width), or the controls' fieldset may not shrink; why_new=design review, T14 seventh pass; seam=Playwright viewport sizes in Chrome; no_claim=every text size
+test("Demo 1: the field of view's label stays on one line", async ({ page }) => {
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    const figure = demo(page);
+    await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
+    const fov = figure.locator('.warp-fov');
+    const label = (await fov.locator('label').boundingBox())!;
+    const lineHeight = await fov.locator('label').evaluate((l) => parseFloat(getComputedStyle(l).lineHeight));
+    expect(label.height, `${width}: one line`).toBeLessThan(1.5 * lineHeight);
+    const slider = (await fov.locator('input').boundingBox())!;
+    const value = (await fov.locator('.warp-fov-value').boundingBox())!;
+    expect(Math.abs(value.y + value.height / 2 - (slider.y + slider.height / 2)), `${width}: the value beside the slider`).toBeLessThan(8);
+  }
+});
