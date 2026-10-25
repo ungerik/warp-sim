@@ -194,7 +194,7 @@
 
 **Why:** Every renderer runs the 1.57-million-invocation noise pass and keeps its 6 MiB map, grid-sky figures, the CLI and every start of a live figure included (Claude adversarial review and Codex, /ship of T14).
 
-**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view.
+**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view. The fill pass could take its layout from the shader (`layout: None`), as the `star_cells` test does, dropping the hand-built one (simplification review).
 
 **Effort:** S
 **Priority:** P3
@@ -206,7 +206,7 @@
 
 **Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
 
-**Context:** `crates/render/shaders/integrator.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading.
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
 
 **Effort:** M
 **Priority:** P3
@@ -298,6 +298,18 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Min FPS as a floor when the previews slow the page
+
+**What:** Shrink the previews when their own GPU work drags the page below the display's refresh rate, judged against a refresh rate measured while the GPU is idle (the animation frames' intervals while the figure is done), not against the frames a busy window drew.
+
+**Why:** Today the budget caps what a window could reach by the frames that window drew, so previews that slow the page are judged against the slowed rate (performance review, /ship of T14). The fourth pass's attempt, the most frames any window drew, was reverted: it never came down (a 60 Hz monitor, Low Power Mode or Energy Saver collapsed the previews to the minimum), a single dropped frame at 60 Hz shrank them, and a page slowed from the start grew them (five reviewers, fifth pass).
+
+**Context:** `site/src/live/budget.ts`, `site/src/live/controller.ts` (the frame loop's clock); a test page whose frame rate depends on the preview size.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** None.
+
 ### Judge the window after any change of the preview size
 
 **What:** Skip the window after a shrink too (not only after a growth), and let a window far below the rate shrink by more than half.
@@ -322,11 +334,23 @@
 **Priority:** P3
 **Depends on:** None.
 
+### OrbitView for any scene (the demo gallery, T19)
+
+**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`).
+
+**Why:** Codex's adversarial and structured reviews of /ship of T14. Demo 1's scene reaches none of these; the gallery will.
+
+**Context:** `site/src/components/OrbitView.tsx` (`loadScene`, `canvasSize`), `site/src/live/view.ts` (`limitsFor`, `viewOfScene`).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** T19.
+
 ### Demo 1's controls for the explainer's design pass (T10)
 
-**What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, and a caption that leaves the renderer's provenance to the source line.
+**What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, a caption that leaves the renderer's provenance to the source line, feedback for assistive technology while the reader steers (a summary of the view once it rests), DOI or arXiv sources for the page's physics (the horizon, the innermost stable orbit, the photon sphere), and the narrow text blocks centred under the wide figure.
 
-**Why:** Codex's design review of /ship of T14 (decision D26: left to T10's design pass).
+**Why:** Codex's design reviews of /ship of T14 (decisions D26 and D30: left to T10's design pass, which writes the explainer with its sources).
 
 **Context:** `OrbitView.tsx`, `orbit.css`, `site/src/main.tsx`.
 

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   canvasSize,
   formatDistance,
+  FPS_LINE_CHARS,
   fpsLines,
   OrbitView,
   OWN_VIEW,
@@ -260,7 +261,8 @@ describe('OrbitView', () => {
       }
     });
     expect(readout.textContent).toMatch(/^0\.0 fps · min 60/);
-    expect(readout.textContent).toContain('screen 60 Hz · longest frame 16.7 ms');
+    expect(readout.textContent).toContain('screen 60 Hz');
+    expect(readout.textContent).toContain('longest frame 16.7 ms');
     expect(readout.textContent).toContain('full 1280×720');
     await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
     expect(figure.dataset.state).toBe('done');
@@ -415,12 +417,51 @@ describe('OrbitView', () => {
   });
 
   // Value: protects=the revision id under the picture names the live picture only: once the figure is back on its poster (out of view, failed) it goes, so the poster is never labelled with a scene it does not show; fails_when=the diagnostics row shows snapshot.revision whatever the state; why_new=Codex adversarial review, T14 fourth pass; seam=IntersectionObserver stand-in; no_claim=none
-  it('names the live picture\'s revision only', async () => {
+  it('names the live picture\'s revision only, in a place it keeps', async () => {
     const { figure } = await mount();
-    expect(screen.getByText('revision rev-0')).toBeTruthy();
+    const label = figure.querySelector<HTMLElement>('.warp-revision')!;
+    expect([label.textContent, label.dataset.shown]).toEqual(['revision rev-0', 'true']);
     await act(async () => intersect(pictureOf(figure), false));
     expect(figure.dataset.state).toBe('poster');
-    expect(screen.queryByText(/^revision /)).toBeNull();
+    // Still there, hidden, so the line below does not move.
+    expect(figure.querySelector('.warp-revision')).toBe(label);
+    expect([label.textContent, label.dataset.shown]).toEqual(['revision --------', 'false']);
+  });
+
+  // Value: protects=a pointer whose release went elsewhere (focus lost mid-drag, the system took the gesture) is forgotten: lost pointer capture, or a mouse moving with no button down, ends it, so hovering never orbits and a later drag is not a pinch with a phantom finger; fails_when=the frame stops handling lostpointercapture, or a buttonless mouse move still steers; why_new=Claude adversarial review, T14 fifth pass; seam=pointer events in jsdom; no_claim=which browsers drop a pointerup
+  it('forgets a pointer whose release went elsewhere', async () => {
+    const { engine, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const before = updates();
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.lostPointerCapture(frame, { pointerId: 1 });
+      // A pixel is half a turn in jsdom (no layout): one pixel steers.
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 11, clientY: 10, buttons: 1 });
+    });
+    expect(updates()).toBe(before);
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 2, pointerType: 'mouse', clientX: 10, clientY: 10, buttons: 1 });
+      // The button came up outside the window: the next moves have none.
+      fireEvent.pointerMove(frame, { pointerId: 2, pointerType: 'mouse', clientX: 11, clientY: 10, buttons: 0 });
+      fireEvent.pointerMove(frame, { pointerId: 2, pointerType: 'mouse', clientX: 12, clientY: 10, buttons: 0 });
+    });
+    expect(updates()).toBe(before);
+    // A drag with the button down still steers.
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 3, pointerType: 'mouse', clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 3, pointerType: 'mouse', clientX: 11, clientY: 10, buttons: 1 });
+    });
+    expect(updates()).toBe(before + 1);
+  });
+
+  // Value: protects=the distance and field-of-view readouts are no live regions: a wheel or a drag changes them many times a second, which a screen reader would read out each time (the slider announces its own value); fails_when=either goes back to an <output> or gets aria-live; why_new=red team, T14 fourth pass, and testing review, T14 fifth pass (an <output> passed every test); seam=none; no_claim=what a screen reader announces
+  it('keeps the view readouts out of the live regions', async () => {
+    const { figure } = await mount();
+    expect(figure.querySelectorAll('output')).toHaveLength(0);
+    for (const readout of figure.querySelectorAll('.warp-readout, .warp-fov-value')) {
+      expect(readout.closest('[aria-live], [role="status"]'), readout.className).toBeNull();
+    }
   });
 
   it('names the preset chosen, until the reader steers away', async () => {
@@ -449,18 +490,27 @@ describe('OrbitView', () => {
     const stats = { pageFps: 119.6, longestFrameMs: 8.4, picturesPerSecond: 61.25 };
     expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes }, 60)).toEqual([
       '61.3 fps · min 60',
-      'screen 120 Hz · longest frame 8.4 ms',
+      'screen 120 Hz',
+      'longest frame 8.4 ms',
       'preview 352×198 of 1408×792',
     ]);
   });
 
-  // Value: protects=the FPS readout keeps three lines in every state (measuring, idle, live), so its box over the picture keeps its size; fails_when=the blank line goes from the measuring or the idle state; why_new=testing review, T14 fourth pass (removing either blank line passed every test); seam=none; no_claim=the box's pixels
-  it('keeps the FPS readout at three lines in every state', () => {
-    const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
-    const stats = { pageFps: 0, longestFrameMs: 0, picturesPerSecond: 0 };
-    expect(fpsLines({ state: 'done', progress: 1, previewing: false, sizes }, 60)).toHaveLength(3);
-    expect(fpsLines({ state: 'live', progress: 0, previewing: false, sizes }, 60)).toHaveLength(3);
-    expect(fpsLines({ state: 'live', progress: 0, previewing: false, sizes, stats }, 60)).toHaveLength(3);
+  // Value: protects=every line of the FPS readout fits FPS_LINE_CHARS in every state (measuring, idle, live, a 4K preview), the box's width in orbit.css, so the readout over the picture keeps its width while the reader steers and leaves most of a phone's picture free, and it shows no blank line; fails_when=a line outgrows the box (the screen rate and the longest frame on one line were 37 characters) or a blank line pads it; why_new=design review, T14 fifth pass; seam=none; no_claim=the box's pixels
+  it('keeps every line of the FPS readout within its box, with no blank line', () => {
+    const big = { width: 3840, height: 2160, previewWidth: 3840, previewHeight: 2160 };
+    const stats = { pageFps: 119.6, longestFrameMs: 108.4, picturesPerSecond: 120 };
+    const states = [
+      fpsLines({ state: 'done', progress: 1, previewing: false, sizes: big }, 120),
+      fpsLines({ state: 'live', progress: 0, previewing: true, sizes: big }, 120),
+      fpsLines({ state: 'live', progress: 0, previewing: true, sizes: big, stats }, 120),
+    ];
+    for (const lines of states) {
+      for (const line of lines) {
+        expect(line.length, line).toBeLessThanOrEqual(FPS_LINE_CHARS);
+        expect(line.trim(), JSON.stringify(lines)).not.toBe('');
+      }
+    }
   });
 
   // Value: protects=the preset note reserves the height of its longest text (the CSS draws data-longest, invisible, under the note shown), so choosing a preset or steering never moves the controls below, and the opening note without a scene says so plainly; fails_when=data-longest is empty or not the longest of OWN_VIEW, the opening note and the preset descriptions, or openingNote() without a view changes; why_new=testing review, T14 fourth pass (either mutation passed every test); seam=none; no_claim=the layout's heights (jsdom lays nothing out)

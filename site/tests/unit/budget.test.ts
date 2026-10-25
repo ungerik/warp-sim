@@ -247,7 +247,7 @@ describe('PreviewBudget', () => {
   });
 });
 
-// Value: protects=each window is judged against what it could reach (the target, no more than the frames the page drew, and for a shortfall the edits there were), the window after a change is skipped, and a change of target lifts the ceiling found at the old one at once; a budget held at its cap neither grows nor counts sparse or dead-band windows, counts fast ones with stalls, and keeps its count over a pause; fails_when=a 120 target on a 60 Hz display never grows and halves at a stall, key repeat at 30 a second shrinks the previews by half, setTarget keeps the old ceiling or the open window, or the held count mishandles a window; why_new=performance, testing and state-machines review, T14 third pass; seam=hand-made windows; no_claim=a real GPU's timing
+// Value: protects=each window is judged against what it could reach (the target, no more than the frames the page drew, and for a shortfall the edits there were), the window after a growth is skipped, and a change of target lifts the ceiling found at the old one at once; a budget held at its cap neither grows nor counts sparse or dead-band windows, counts fast ones with stalls, and keeps its count over a pause; fails_when=a 120 target on a 60 Hz display never grows and halves at a stall, key repeat at 30 a second shrinks the previews by half, setTarget keeps the old ceiling or the open window, or the held count mishandles a window; why_new=performance, testing and state-machines review, T14 third pass; seam=hand-made windows; no_claim=a real GPU's timing
 describe('PreviewBudget windows', () => {
   it('grows at a 120 target on a page that draws 64 frames a second', () => {
     const feed = new Feed(new PreviewBudget(1_000_000, 100_000, 120));
@@ -333,26 +333,48 @@ describe('PreviewBudget windows', () => {
     expect(paused.window({ pictures: 5, stalls: 1 })).toBe(62_500);
   });
 
-  // Value: protects=Min FPS stays a floor when the previews' own GPU work slows the page: judged against the display's refresh rate (the most frames a window drew), not this window's frames, a size that drags a 120 Hz page down to 70 frames a second no longer counts as keeping up and shrinks without a stall, while a page that draws every frame and a 60 Hz display at a 120 target behave as before; fails_when=the reachable rate follows the window's own frames again (the size keeps growing as the page slows), or a slowed page needs a stall to shrink; why_new=performance review, T14 fourth pass; seam=a model page whose frame rate drops with the preview size; no_claim=the GPU's real frame pacing
-  it('shrinks previews that slow the page under the display rate', () => {
-    // A 120 Hz display, Min FPS 120: a new preview every frame, no stall.
-    const budget = new PreviewBudget(1920 * 1080, START_PREVIEW_PIXELS, 120);
-    let time = 0;
-    let pictures = 0;
-    budget.frame(time, pictures, 0, true, pictures);
-    const run = (hz: number, ms: number) => {
-      for (const end = time + ms; time < end; ) {
-        time += 1000 / hz;
-        pictures += 1;
-        budget.frame(time, pictures, 0, true, pictures);
+  // Value: protects=the budget judges each window by the frames the page drew in it, so a display whose rate falls (a 120 Hz screen to a 60 Hz one, a power-saving cap) or one long or dropped frame never shrinks previews that arrive every frame, and a window stretched by a gap in the frames (a hidden tab, a locked phone) is dropped rather than judged too slow; fails_when=the reachable rate is a remembered maximum again (the fourth pass: previews collapsed to the minimum after the display slowed, and one dropped frame at 60 Hz shrank them), or a window of seconds with a stall halves the size; why_new=performance, testing, api-contract, state-machines and adversarial review, T14 fifth pass, and the red team (the unbounded window); seam=hand-driven frames; no_claim=the browser's frame pacing
+  it('keeps previews that arrive every frame when the display slows, a frame drops or the frames pause', () => {
+    const run = (budget: PreviewBudget, clock: { time: number; pictures: number }, hz: number, ms: number) => {
+      for (const end = clock.time + ms; clock.time < end; ) {
+        clock.time += 1000 / hz;
+        clock.pictures += 1;
+        budget.frame(clock.time, clock.pictures, 0, true, clock.pictures);
       }
     };
-    run(120, 1000);
-    const settled = budget.pixels;
-    expect(settled).toBeGreaterThan(START_PREVIEW_PIXELS);
-    // The larger previews' GPU work slows the page to 70 frames a second;
-    // each frame still shows a new preview and no edit waits.
-    run(70, 2000);
-    expect(budget.pixels).toBeLessThan(settled);
+    // A 120 Hz screen, then a 60 Hz one (or Low Power Mode, Energy Saver).
+    for (const target of [120, 60]) {
+      const budget = new PreviewBudget(4_000_000, 100_000, target);
+      const clock = { time: 0, pictures: 0 };
+      budget.frame(0, 0, 0, true, 0);
+      run(budget, clock, 120, 2000);
+      const before = budget.pixels;
+      run(budget, clock, 60, 4000);
+      expect(budget.pixels, `Min FPS ${target}`).toBeGreaterThanOrEqual(before);
+    }
+    // One long frame (a garbage collection) or one dropped frame at 60 Hz,
+    // at every phase of the windows.
+    for (const pauseMs of [300, 1000 / 30]) {
+      for (let offset = 0; offset < 16; offset++) {
+        const budget = new PreviewBudget(4_000_000, 100_000, 60);
+        const clock = { time: 0, pictures: 0 };
+        budget.frame(0, 0, 0, true, 0);
+        run(budget, clock, 60, 2000 + (offset * 1000) / 60);
+        const before = budget.pixels;
+        clock.time += pauseMs;
+        clock.pictures += 1;
+        budget.frame(clock.time, clock.pictures, 0, true, clock.pictures);
+        run(budget, clock, 60, 1000);
+        expect(budget.pixels, `${pauseMs} ms at ${offset}`).toBeGreaterThanOrEqual(before);
+      }
+    }
+    // Two seconds without a frame, an edit waiting through them: dropped.
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    feed.window({ pictures: 15, stalls: 1 });
+    feed.time += 2000;
+    feed.stalls += 1;
+    feed.edits += 1;
+    feed.budget.frame(feed.time, feed.pictures, feed.stalls, true, feed.edits);
+    expect(feed.budget.pixels).toBe(100_000);
   });
 });

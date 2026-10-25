@@ -20,25 +20,15 @@ main {
    picture stays short enough that the row under it, with the drag hint, is
    on the first screen below the title and the introduction (about 22rem),
    but never narrower than the column; on narrow screens it keeps the
-   gutters. */
+   gutters. The small viewport height, so a phone's toolbars never count;
+   every browser the site is built for has it. */
 main > figure.warp-orbit {
   --demo: min(
     100vw - 2 * var(--gutter),
-    max(var(--column), min(var(--wide), (100vh - 22rem) * 16 / 9))
+    max(var(--column), min(var(--wide), (100svh - 22rem) * 16 / 9))
   );
   width: var(--demo);
   margin-left: calc(50% - var(--demo) / 2);
-}
-
-/* The small viewport height, where browsers have it: a phone's toolbars
-   never count. */
-@supports (height: 100svh) {
-  main > figure.warp-orbit {
-    --demo: min(
-      100vw - 2 * var(--gutter),
-      max(var(--column), min(var(--wide), (100svh - 22rem) * 16 / 9))
-    );
-  }
 }
 
 /* The text under the wider picture keeps the column's measure. */

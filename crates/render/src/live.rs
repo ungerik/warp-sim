@@ -314,6 +314,14 @@ impl LiveRender {
         front.is_some() && self.full_edit < front
     }
 
+    /// Whether an interactive view's newest edit has no full image yet: its
+    /// preview is traced or shown, or the rest before its full image runs.
+    /// From the edit on, so a page can say the view is changing while the
+    /// old picture stays until the preview is whole.
+    pub fn changing(&self) -> bool {
+        self.preview.is_some() && self.full_edit < Some(self.latest)
+    }
+
     /// Whether the newest edit has been traced at full resolution.
     pub fn done(&self) -> bool {
         self.full_edit == Some(self.latest) && self.full_traced
@@ -1112,6 +1120,35 @@ mod tests {
         live.edit(&job_at(A, FULL, 4), Some(&job_at(A, SMALL, 4)))
             .expect("edit");
         until_done(&mut live);
+    }
+
+    // Value: protects=an interactive view counts as changing from the edit on, before its preview is whole, until its full image starts, so the page's source line says the view changes instead of '0 % traced' over the old picture; a view without previews never is; fails_when=changing() follows previewing() (the canvas showing a preview) or the full image's progress again; why_new=red team, T14 fifth pass; seam=frame(0) takes the edit up without stepping; no_claim=the label's wording (Renderer.tsx)
+    /// A view is changing from an edit until its full image starts.
+    #[test]
+    fn a_view_is_changing_from_the_edit_until_its_full_image_starts() {
+        let Some(r) = renderer() else { return };
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            options(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        assert!(!live.changing());
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
+            .expect("edit");
+        assert!(live.changing() && !live.previewing(), "before its preview");
+        live.frame(0).expect("frame");
+        assert!(live.changing(), "while its preview traces");
+        until_done(&mut live);
+        assert!(!live.changing());
+        let mut plain =
+            LiveRender::new(&r, &job_at(A, FULL, 1), None, false, options()).expect("live render");
+        until_done(&mut plain);
+        plain.edit(&job_at(B, FULL, 2), None).expect("edit");
+        assert!(!plain.changing(), "a view without previews");
     }
 
     // Value: protects=the rest before the full image is a time on the caller's clock, so a 120 Hz display rests 100 ms, not six frames (50 ms), and the full image starts at the first frame at or past it once the preview is shown, on any clock: the test judges the start with frame_at's own comparison, from clocks a slower GPU could leave behind, where sums of 1/120 s land a hair under or over the rest; fails_when=frame_at ignores its clock or the rest goes back to counting frames; why_new=testing and state-machines review, T14 third pass: every other test steps a 60 Hz clock, where six frames and 100 ms agree; the fourth pass found the old bound failing at some clock offsets while frame_at was right; seam=frame_at, and the test clock set for each case; no_claim=a browser's frame pacing

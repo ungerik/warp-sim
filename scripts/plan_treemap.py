@@ -63,7 +63,8 @@ def read_tasks(path: Path) -> list[Task]:
     tasks = []
     for match in TASK.finditer(body):
         state, number, amount, unit, area = match.groups()
-        minutes = round(float(amount) * (60 if unit == "h" else 1))
+        # At least a minute: a task of no area would divide by zero below.
+        minutes = max(1, round(float(amount) * (60 if unit == "h" else 1)))
         tasks.append(Task(int(number), minutes, state == "x", area))
     if not tasks or len(tasks) != len(task_lines) or len({task.number for task in tasks}) != len(tasks):
         raise ValueError("Task lines must have unique numbers and a parseable CC estimate")

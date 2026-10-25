@@ -694,6 +694,34 @@ describe('FigureController Retry by share in view and slot', () => {
     }
   });
 
+  // Value: protects=a Retry under a quarter in view has one row whichever side the reader scrolled from: coming back from below (out of view, then under a quarter) it starts and holds a free slot as faded, takes the slot from a faded holder, and stays out of the line behind a holder in view, as from above; fails_when=retry() starts only a figure marked visible (from below the click only cleared the label); why_new=state-machines review, T14 fifth pass; seam=LiveSlot with FakeEngine; no_claim=the IntersectionObserver's ratios
+  it('gives a Retry under a quarter in view one row from either side', async () => {
+    for (const held of ['free', 'held', 'held-faded'] as const) {
+      const engine = new FakeEngine();
+      const slot = new LiveSlot();
+      const [a, b] = ['a', 'b'].map((id) => figure(id, engine, slot));
+      engine.failNext = new SceneError('HTTP 404');
+      a.controller.setVisible(true);
+      await settle();
+      // Out of view, then back in from below: under a quarter of the
+      // picture in view, its Retry under it on screen.
+      a.controller.setVisible(false);
+      a.controller.fade();
+      if (held !== 'free') {
+        b.controller.setVisible(true);
+        await settle();
+      }
+      if (held === 'held-faded') b.controller.fade();
+      a.controller.retry();
+      await settle();
+      if (held === 'held') {
+        expect([a.controller.current.state, slot.waitingIds], held).toEqual(['poster', []]);
+      } else {
+        expect([a.controller.current.state, slot.holderId], held).toEqual(['live', 'a']);
+      }
+    }
+  });
+
   it('keeps the slot after a Retry once back in full view', async () => {
     const engine = new FakeEngine();
     const slot = new LiveSlot();

@@ -13,6 +13,9 @@
   cursor: grab;
   /* Touch drags steer the view instead of scrolling the page. */
   touch-action: none;
+  /* A drag past the picture, or a Shift-drag, selects no text. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .warp-orbit[data-state='live'] .warp-orbit-frame:active,
@@ -60,6 +63,11 @@
 .warp-presets button {
   min-height: 2.75rem;
   padding: 0 0.75rem;
+}
+
+/* The presets and the Min FPS select: one control style. */
+.warp-presets button,
+.warp-fps-bar select {
   border: 1px solid #8c959f;
   border-radius: 0.25rem;
   color: #1a1a1a;
@@ -68,11 +76,13 @@
   cursor: pointer;
 }
 
-.warp-presets button:enabled:hover {
+.warp-presets button:enabled:hover,
+.warp-fps-bar select:enabled:hover {
   background: #eaeef2;
 }
 
-.warp-presets button:focus-visible {
+.warp-presets button:focus-visible,
+.warp-fps-bar select:focus-visible {
   outline: 2px solid #1a1a1a;
   outline-offset: 2px;
 }
@@ -97,8 +107,17 @@
   min-height: 2.75rem;
 }
 
+/* On a narrow screen, or with large text, the slider gives way and the
+   group wraps rather than overflowing. */
+.warp-fov {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .warp-fov input {
   width: 10rem;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .warp-fov-value,
@@ -187,16 +206,10 @@
    44 px for a pointer, and a finger gets a select that tall. */
 .warp-fps-bar select {
   padding: 0.1rem 0.3rem;
-  border: 1px solid #8c959f;
-  border-radius: 0.25rem;
-  color: #1a1a1a;
-  background-color: #f6f8fa;
-  font: inherit;
 }
 
-.warp-fps-bar select:focus-visible {
-  outline: 2px solid #1a1a1a;
-  outline-offset: 2px;
+.warp-fps-bar:disabled select {
+  cursor: default;
 }
 
 @media (pointer: coarse) {
@@ -207,9 +220,12 @@
 
 /* The FPS readout over the picture's top right corner, as FPS readouts
    are: light on a dark, translucent box, readable over stars and the
-   poster alike. It takes no pointer, so drags over it steer the view.
-   fpsLines keeps it at three lines, so the box keeps its size. */
+   poster alike. It takes no pointer, so drags over it steer the view. Its
+   lines fit 30 characters (fpsLines, FPS_LINE_CHARS) and the box is that
+   wide whatever it shows, so its edge never jumps while the reader steers;
+   on a phone it leaves most of the picture's width free. */
 .warp-fps {
+  min-width: 30ch;
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
@@ -231,5 +247,10 @@
 }
 
 .warp-hint[data-shown='false'] {
+  visibility: hidden;
+}
+
+/* Hidden while the poster shows, its place kept, so nothing below moves. */
+.warp-revision[data-shown='false'] {
   visibility: hidden;
 }

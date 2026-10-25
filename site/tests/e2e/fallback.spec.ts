@@ -225,3 +225,37 @@ test('the build ships the demo files byte for byte', () => {
   }
 });
 
+// Value: protects=Demo 1's width rule in page.css on the page CI builds: wider than the text column on laptop windows, its 16:9 picture short enough to leave the title, the introduction and the row under it on the first screen, the column's width on a short window, the gutters on a phone, and never a sideways scroll; fails_when=the rule's selector, custom properties or formula break, or the figure overflows a narrow window; why_new=testing review, T14 fifth pass (only the GPU-only project checked it, though it needs no GPU); seam=Playwright viewport sizes, the poster-only page; no_claim=the row itself (it shows only with WebGPU, webgpu.spec.ts)
+test("Demo 1's width follows the window, without WebGPU too", async ({ page }) => {
+  for (const [width, height, wider] of [
+    [1440, 900, true],
+    [1470, 830, true],
+    [1280, 720, false],
+    [390, 844, false],
+  ] as const) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const layout = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const style = getComputedStyle(main);
+      const column = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const frame = document.querySelector('figure.warp-orbit .warp-orbit-frame')!.getBoundingClientRect();
+      return { column, rem, frame: { width: frame.width, height: frame.height }, scroll: document.documentElement.scrollWidth };
+    });
+    expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
+    if (wider) {
+      expect(layout.frame.width, `${size}: wider than the column`).toBeGreaterThan(layout.column + 1);
+      expect(layout.frame.height, `${size}: short enough`).toBeLessThanOrEqual(height - 22 * layout.rem + 1);
+    } else if (width >= 46 * layout.rem) {
+      expect(Math.abs(layout.frame.width - layout.column), `${size}: the column`).toBeLessThanOrEqual(1);
+    } else {
+      // The window's width less the gutters (100vw counts a classic
+      // scrollbar, so it may reach a little into them), never less than
+      // the column.
+      expect(layout.frame.width, `${size}: the gutters`).toBeLessThanOrEqual(width - 2 * layout.rem + 1);
+      expect(layout.frame.width, `${size}: at least the column`).toBeGreaterThanOrEqual(layout.column - 1);
+    }
+  }
+});

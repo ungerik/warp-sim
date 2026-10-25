@@ -82,7 +82,10 @@ export interface Snapshot {
 
 /** The live loop over the last second. */
 export interface FrameStats {
-  /** The page's animation frames per second: the display's refresh, whatever the target. */
+  /**
+   * The page's animation frames per second (the readout's screen rate): the
+   * display's refresh while the page keeps up, whatever the target.
+   */
   pageFps: number;
   /** The longest time between two of them, in milliseconds. */
   longestFrameMs: number;
@@ -247,11 +250,15 @@ export class FigureController {
     else slot.cancel(id);
   }
 
-  /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
+  /**
+   * After a failure: back to the poster, and live again if in view, under a
+   * quarter included (it then holds the slot as faded, from whichever side
+   * the reader scrolled). A crash is not retried.
+   */
   retry(): void {
     if (this.snapshot.state !== 'failed' || this.snapshot.failure === 'crash') return;
     this.set({ state: 'poster', error: undefined, failure: undefined, progress: 0 });
-    if (this.visible) void this.start();
+    if (this.visible || this.faded) void this.start();
   }
 
   /**

@@ -173,6 +173,30 @@ impl StagingRing {
 mod tests {
     use super::*;
 
+    // Value: protects=a dropped staging ring destroys its buffers at once (a live view makes a new session, with its counter ring, at every preview size change, and wgpu's WebGPU backend frees nothing on drop); fails_when=StagingRing's Drop stops destroying them; why_new=state-machines review, T14 fifth pass (the session drop test probes every resource but the rings); seam=natively a destroyed buffer fails validation when written; no_claim=the browser's own accounting
+    #[test]
+    fn a_dropped_ring_destroys_its_buffers() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let ring = StagingRing::new(&r.device, 3, 4, "test");
+        let buffers: Vec<wgpu::Buffer> = (0..3).map(|k| ring.buffer(k).clone()).collect();
+        let fails = |b: &wgpu::Buffer| {
+            let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            r.queue.write_buffer(b, 0, &[0; 4]);
+            pollster::block_on(scope.pop()).is_some()
+        };
+        assert!(
+            buffers.iter().all(|b| !fails(b)),
+            "each probe works before the drop"
+        );
+        drop(ring);
+        assert!(
+            buffers.iter().all(fails),
+            "the ring's buffers are destroyed"
+        );
+    }
+
     // Value: protects=a failed mapping makes collect fail, and keeps failing, instead of returning no data as if nothing were ready; fails_when=the Failed state is skipped like Pending or reset to Free; why_new=no test reaches a failed map; seam=none; no_claim=how wgpu reports device loss
     #[test]
     fn a_failed_mapping_fails_collect_and_stays_failed() {

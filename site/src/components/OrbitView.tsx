@@ -122,10 +122,14 @@ export function formatDistance(distance: number): string {
   return distance.toPrecision(distance < 10 ? 4 : 3);
 }
 
+/** The FPS readout's longest line, in characters: its box is that wide (orbit.css). */
+export const FPS_LINE_CHARS = 30;
+
 /**
  * The FPS readout's lines for a figure in `snapshot`'s state aiming at
- * `target` new pictures a second: the renderer's pictures, the page's
- * refresh, the resolution drawn.
+ * `target` new pictures a second: the renderer's pictures, the screen's rate
+ * and the longest frame, the resolution drawn. Each fits FPS_LINE_CHARS, so
+ * the box over the picture stays narrow on a phone and keeps its width.
  */
 export function fpsLines(snapshot: Snapshot, target: number): string[] {
   const sizes = snapshot.sizes ?? { width: 0, height: 0, previewWidth: 0, previewHeight: 0 };
@@ -133,14 +137,13 @@ export function fpsLines(snapshot: Snapshot, target: number): string[] {
   const resolution = snapshot.previewing
     ? `preview ${size(sizes.previewWidth, sizes.previewHeight)} of ${size(sizes.width, sizes.height)}`
     : `full ${size(sizes.width, sizes.height)}`;
-  // Always three lines, so the readout's box never changes its height.
-  const blank = '\u00a0';
-  if (snapshot.state === 'done') return ['idle: the picture is complete', blank, resolution];
+  if (snapshot.state === 'done') return ['idle: the picture is complete', resolution];
   const s: FrameStats | undefined = snapshot.stats;
-  if (!s || s.pageFps === 0) return ['measuring…', blank, resolution];
+  if (!s || s.pageFps === 0) return ['measuring…', resolution];
   return [
     `${s.picturesPerSecond.toFixed(1)} fps · min ${target}`,
-    `screen ${s.pageFps.toFixed(0)} Hz · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
+    `screen ${s.pageFps.toFixed(0)} Hz`,
+    `longest frame ${s.longestFrameMs.toFixed(1)} ms`,
     resolution,
   ];
 }
@@ -324,6 +327,11 @@ export function OrbitView({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const last = pointers.current.get(e.pointerId);
     if (!last || !active) return;
+    // A mouse with no button down: its release went elsewhere.
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      onPointerUp(e);
+      return;
+    }
     const now = { x: e.clientX, y: e.clientY };
     pointers.current.set(e.pointerId, now);
     if (pointers.current.size >= 2) {
@@ -419,6 +427,7 @@ export function OrbitView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
       >
@@ -533,10 +542,15 @@ export function OrbitView({
               />
               Numbered grid sky (as in the validation figures)
             </label>
-            {/* The live picture's revision: the poster has none. */}
-            {active && snapshot.revision && (
-              <span title={snapshot.revision}>revision {snapshot.revision.slice(0, 8)}</span>
-            )}
+            {/* The live picture's revision, in a place kept from the start
+                (hidden while the poster shows), so nothing below moves. */}
+            <span
+              className="warp-revision"
+              data-shown={Boolean(active && snapshot.revision)}
+              title={active ? snapshot.revision : undefined}
+            >
+              revision {(active && snapshot.revision ? snapshot.revision : '--------').slice(0, 8)}
+            </span>
           </div>
           {snapshot.notice && (
             <p className="warp-label" role="status">

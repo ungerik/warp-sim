@@ -797,14 +797,12 @@ fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec
     return pow(10.0, -0.4 * magnitude) * profile * blackbody(min(t, 25000.0));
 }
 
-// The star sky in direction d (a unit vector), as sRGB values in [0, 1].
 // The cells whose stars can light a pixel in cell `own` of `face`, of n
 // cells a side: its own and, `span` deep, its neighbours, a neighbour across
 // a cube edge as the cell of the next face there; each as (face, x, y), in
 // rows from the lowest. Each cell once: near a corner two neighbours beyond
 // the edges can fall in one cell of the next face. Cells on the pixel's own
-// face are always distinct, and at most five of the nine lie across an edge
-// (a row and a column).
+// face are always distinct.
 struct StarCells {
     cells: array<vec3u, 9>,
     count: u32,
@@ -838,6 +836,7 @@ fn star_cells(face: u32, own: vec2f, n: f32, span: i32) -> StarCells {
     return near;
 }
 
+// The star sky in direction d (a unit vector), as sRGB values in [0, 1].
 fn star_sky(d: vec3f) -> vec3f {
     // The angle one camera pixel spans at the image centre, and the stars'
     // standard deviation on the sky.
