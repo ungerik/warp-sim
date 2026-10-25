@@ -200,7 +200,6 @@ describe('PreviewBudget', () => {
     // At 120 Hz a GPU that traces 200 000 preview pixels in a frame.
     const refreshMs = 1000 / 120;
     const budget = new PreviewBudget(2_000_000, 100_000, 120);
-    expect(budget.targetRate).toBe(120);
     const settled = (sizes: number[]) => median(sizes.slice(-120 * 5));
     const at120 = settled(steer(budget, 120 * 20, () => 200_000, 0, refreshMs));
     // At most the capacity, or so little above that the rate stays within
@@ -317,5 +316,43 @@ describe('PreviewBudget windows', () => {
     feed.restart();
     feed.window({ pictures: 9 });
     expect(feed.budget.pixels).toBe(112_500);
+  });
+
+  // Value: protects=the window after a growth stays unjudged over a new target and over a pause (its previews run on new sessions, whose first traces are slower), and the window after it is judged again; fails_when=setTarget clears the settling mark (a growth, a new Min FPS and one slow first window halve the size and set a ceiling), or a pause clears it; why_new=state-machines review, T14 fourth pass (the wrong row and the untested pause cell); seam=Feed's hand-made windows; no_claim=none
+  it('keeps the window after a growth unjudged over a new target and over a pause', () => {
+    const feed = new Feed(new PreviewBudget(1_000_000, 100_000));
+    expect(feed.window({ pictures: 18, stalls: 1 })).toBe(125_000);
+    feed.budget.setTarget(30);
+    feed.restart();
+    expect(feed.window({ pictures: 1, stalls: 16 })).toBeUndefined();
+    expect(feed.budget.pixels).toBe(125_000);
+    const paused = new Feed(new PreviewBudget(1_000_000, 100_000));
+    expect(paused.window({ pictures: 18, stalls: 1 })).toBe(125_000);
+    paused.pause();
+    expect(paused.window({ pictures: 1, stalls: 16 })).toBeUndefined();
+    expect(paused.window({ pictures: 5, stalls: 1 })).toBe(62_500);
+  });
+
+  // Value: protects=Min FPS stays a floor when the previews' own GPU work slows the page: judged against the display's refresh rate (the most frames a window drew), not this window's frames, a size that drags a 120 Hz page down to 70 frames a second no longer counts as keeping up and shrinks without a stall, while a page that draws every frame and a 60 Hz display at a 120 target behave as before; fails_when=the reachable rate follows the window's own frames again (the size keeps growing as the page slows), or a slowed page needs a stall to shrink; why_new=performance review, T14 fourth pass; seam=a model page whose frame rate drops with the preview size; no_claim=the GPU's real frame pacing
+  it('shrinks previews that slow the page under the display rate', () => {
+    // A 120 Hz display, Min FPS 120: a new preview every frame, no stall.
+    const budget = new PreviewBudget(1920 * 1080, START_PREVIEW_PIXELS, 120);
+    let time = 0;
+    let pictures = 0;
+    budget.frame(time, pictures, 0, true, pictures);
+    const run = (hz: number, ms: number) => {
+      for (const end = time + ms; time < end; ) {
+        time += 1000 / hz;
+        pictures += 1;
+        budget.frame(time, pictures, 0, true, pictures);
+      }
+    };
+    run(120, 1000);
+    const settled = budget.pixels;
+    expect(settled).toBeGreaterThan(START_PREVIEW_PIXELS);
+    // The larger previews' GPU work slows the page to 70 frames a second;
+    // each frame still shows a new preview and no edit waits.
+    run(70, 2000);
+    expect(budget.pixels).toBeLessThan(settled);
   });
 });

@@ -1114,9 +1114,9 @@ mod tests {
         until_done(&mut live);
     }
 
-    // Value: protects=the rest before the full image is a time on the caller's clock, so a 120 Hz display rests 100 ms, not six frames (50 ms), and the full image starts at the first frame at or past it once the preview is shown; fails_when=frame_at ignores its clock or the rest goes back to counting frames; why_new=testing and state-machines review, T14 third pass: every other test steps a 60 Hz clock, where six frames and 100 ms agree; seam=frame_at; no_claim=a browser's frame pacing
+    // Value: protects=the rest before the full image is a time on the caller's clock, so a 120 Hz display rests 100 ms, not six frames (50 ms), and the full image starts at the first frame at or past it once the preview is shown, on any clock: the test judges the start with frame_at's own comparison, from clocks a slower GPU could leave behind, where sums of 1/120 s land a hair under or over the rest; fails_when=frame_at ignores its clock or the rest goes back to counting frames; why_new=testing and state-machines review, T14 third pass: every other test steps a 60 Hz clock, where six frames and 100 ms agree; the fourth pass found the old bound failing at some clock offsets while frame_at was right; seam=frame_at, and the test clock set for each case; no_claim=a browser's frame pacing
     /// At 120 Hz the full image waits REST_MS of the caller's clock: twelve
-    /// frames, not six.
+    /// frames, not six, from whatever time the clock shows.
     #[test]
     fn the_rest_is_a_time_at_any_display_rate() {
         let Some(r) = renderer() else { return };
@@ -1129,25 +1129,44 @@ mod tests {
         )
         .expect("live render");
         until_done(&mut live);
-        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
-            .expect("edit");
         let step = 1000.0 / 120.0;
-        let mut now = live.now_ms;
-        let first = now + step;
-        let mut shown_at = None;
-        while live.full_edit != Some(1) {
-            now += step;
-            live.frame_at(8, now).expect("frame");
-            if shown_at.is_none() && live.shown_edit() == Some(1) {
-                shown_at = Some(now);
+        for (k, (position, frames)) in [(B, 1u32), (C, 11), (A, 26)].into_iter().enumerate() {
+            // The clock until_done would leave on a GPU that took `frames`
+            // frames.
+            live.now_ms = (0..frames).fold(0.0, |t, _| t + FRAME_MS);
+            let revision = 2 + k as u8;
+            live.edit(
+                &job_at(position, FULL, revision),
+                Some(&job_at(position, SMALL, revision)),
+            )
+            .expect("edit");
+            let n = live.edit_number();
+            let mut now = live.now_ms;
+            let first = now + step;
+            let (mut before, mut shown_at) = (now, None);
+            while live.full_edit != Some(n) {
+                before = now;
+                now += step;
+                live.frame_at(8, now).expect("frame");
+                if shown_at.is_none() && live.shown_edit() == Some(n) {
+                    shown_at = Some(now);
+                }
+                assert!(
+                    now - first < 10.0 * REST_MS,
+                    "{frames} frames: the full image never started"
+                );
             }
-            assert!(now - first < 10.0 * REST_MS, "the full image never started");
+            let shown_at = shown_at.expect("the preview was shown");
+            assert!(
+                now - first >= REST_MS,
+                "{frames} frames: started early at {now}, first frame {first}"
+            );
+            assert!(
+                before - first < REST_MS || before < shown_at,
+                "{frames} frames: started a frame late at {now}, first frame {first}"
+            );
+            until_done(&mut live);
         }
-        let due = (first + REST_MS).max(shown_at.expect("the preview was shown"));
-        assert!(
-            now >= due && now < due + step,
-            "started at {now}, due {due}"
-        );
     }
 
     // Value: protects=an obsolete preview session of the next edit's size is retraced in place for it (cancelled, cleared), and its preview shows nothing of the obsolete edit's rays; fails_when=take_up reuses an obsolete session without retracing it, or the retrace keeps the obsolete edit's pixels; why_new=state-machines review, T14 third pass (the reclaim test replaced a session of another size, so only the replace branch ran); seam=a frozen clock keeps the full image out; no_claim=none

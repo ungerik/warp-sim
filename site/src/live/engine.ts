@@ -8,8 +8,8 @@ export interface LiveHandle {
    * Advances and draws one frame at `now` (milliseconds, the clock the rest
    * before the full image is timed with); the share of the newest revision
    * traced at full resolution (0 while an interactive view shows its
-   * preview). Throws when the GPU fails, or when the canvas gave no texture
-   * for about a second of frames.
+   * preview). Throws when the GPU fails, when the canvas gave no texture
+   * for about a second of frames, or when `now` is not a finite number.
    */
   frame(now: number): number;
   /**

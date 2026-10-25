@@ -54,11 +54,11 @@ page renders live at a time.
 | drag | orbit the black hole |
 | Shift-drag or right-drag | look around from where the camera is |
 | wheel, pinch | move closer or farther (towards the horizon, never across) |
-| arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus |
+| arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus (with Ctrl, Cmd or Alt the browser's shortcuts keep them) |
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
 | `Home` | back to the start view |
 | buttons and slider | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
-| below the picture | Show FPS: the readout (the new pictures the renderer puts on the canvas per second, the page's own refresh and longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
+| below the picture | Show FPS: a readout over the picture's corner (the new pictures the renderer puts on the canvas per second, the screen's rate and the longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
 
 The canvas shows a preview while the view changes and the full image once
 it rests; the line under the picture says which, and the revision id names
@@ -66,8 +66,9 @@ the exact scene shown. The preview is as sharp as your GPU can trace at
 Min FPS: the page makes it larger while the previews keep up and
 smaller when the views have to wait, which the FPS readout's resolution
 shows. The readout's fps count the renderer's new pictures, the rate Min
-FPS sets; the page's own refresh below them is your display's (120 Hz on a
-ProMotion screen), whatever Min FPS is. `npm run build && npx vite preview` serves the
+FPS sets; the screen's rate below them is how often the page is drawn, your
+display's refresh (120 Hz on a ProMotion screen) while the page keeps up,
+whatever Min FPS is. `npm run build && npx vite preview` serves the
 optimised static site instead (`site/dist/`), as it would be published.
 
 ## Layout

@@ -64,8 +64,8 @@ function Page() {
         caption="A Schwarzschild black hole seen from 30 M with a 60° field of view: the shadow, the Einstein ring and, just outside the shadow, the thin photon rings."
       />
       <p>
-        Only one figure on a page renders live at a time: the others show the oracle's still until
-        you scroll to them and the one rendering live has left the screen.
+        Only one figure on a page renders live at a time: the others show their still until you
+        scroll to them and the one rendering live is mostly off the screen.
       </p>
       <h2>On the photon sphere</h2>
       <Renderer

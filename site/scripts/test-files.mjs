@@ -16,7 +16,7 @@
 //   node site/scripts/test-files.mjs site/tests/unit/slot.test.ts crates/render/tests/shader.rs
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -32,15 +32,30 @@ const gpu = process.env.WARP_GPU_TESTS === '1';
 const runnable = browser.filter((f) => gpu || !f.endsWith('webgpu.spec.ts'));
 const other = files.filter((f) => !unit.includes(f) && !browser.includes(f));
 
+/** Each crate's directory, by package name, as crateOf finds them. */
+const crateDirs = new Map();
+
 /** The package name of the crate a Rust file belongs to: its nearest Cargo.toml with one. */
 function crateOf(file) {
   for (let dir = dirname(join(root, file)); dir.startsWith(root); dir = dirname(dir)) {
     const manifest = join(dir, 'Cargo.toml');
     if (!existsSync(manifest)) continue;
     const name = /^\[package\][^[]*?^name\s*=\s*"([A-Za-z0-9_-]+)"/m.exec(readFileSync(manifest, 'utf8'));
-    if (name) return name[1];
+    if (name) {
+      crateDirs.set(name[1], dir);
+      return name[1];
+    }
   }
   return undefined;
+}
+
+/** Whether a crate has GPU tests: its Rust sources read WARP_GPU_TESTS. */
+function hasGpuTests(crate) {
+  const dir = crateDirs.get(crate);
+  return readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter((f) => f.endsWith('.rs'))
+    .some((f) => readFileSync(join(dir, f), 'utf8').includes('WARP_GPU_TESTS'));
 }
 const crates = [...new Set(rust.map(crateOf))];
 if (crates.includes(undefined)) other.push(...rust.filter((f) => crateOf(f) === undefined));
@@ -97,11 +112,12 @@ const sum = (text, pattern) => [...text.matchAll(pattern)].reduce((n, m) => n + 
 
 if (crates.length) {
   const out = await run('cargo', ['test', '--locked', ...crates.flatMap((c) => ['-p', c])], root);
-  if (!gpu) {
+  const gated = crates.filter(hasGpuTests);
+  if (!gpu && gated.length) {
     // The GPU tests return at once without the variable, and cargo counts
     // them as passed: say so, as for the WebGPU specs.
     console.log(
-      `GPU tests in ${crates.join(', ')} returned without running (set WARP_GPU_TESTS=1 on a machine with a GPU)`,
+      `GPU tests in ${gated.join(', ')} returned without running (set WARP_GPU_TESTS=1 on a machine with a GPU)`,
     );
   }
   const passed = sum(out, /^test result: \w+\. (\d+) passed/gm);

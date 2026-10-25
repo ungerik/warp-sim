@@ -10,11 +10,13 @@
 //   Shift-drag,     look around             [ and ]               field of view
 //   right-drag                              arrows (Shift: look)  orbit in 5° steps
 //
+//   FPS readout       over the picture's top right corner, while Show FPS
+//                     is on
 //   source line       directly below the picture: what it shows, as below
 //                     every figure
-//   FPS               the readout's switch (Show FPS), the rate the previews
-//                     keep at least (Min FPS: 30, 60 or 120 new pictures a
-//                     second while the reader steers) and the readout
+//   frame rate        the readout's switch (Show FPS) and the rate the
+//                     previews keep at least (Min FPS: 30, 60 or 120 new
+//                     pictures a second while the reader steers)
 //   caption           what the picture shows, before the controls
 //   presets           the views, and what the one chosen shows
 //   view              field of view (whole degrees), flat space, the distance
@@ -24,13 +26,15 @@
 //
 // The FPS readout leads with the rate Min FPS governs: how many new
 // pictures (complete previews, full images) the renderer puts on the canvas
-// per second. Then the page's own frame rate, the display's (120 Hz on a
-// ProMotion screen) whatever Min FPS, and its longest frame, and the
-// preview's size, which follows the GPU. The readout and its switches are
-// below the picture, not over it (every pixel is evidence), and no part of
-// the scene: changing them is no new revision. They and the controls take
-// their place before the figure is live (disabled until it is), so the
-// caption and the page below do not move when they arrive.
+// per second. Then the screen's rate, how often the page is drawn: the
+// display's refresh (120 Hz on a ProMotion screen) while the page keeps up,
+// whatever Min FPS, and its longest frame, and the preview's size, which
+// follows the GPU. The readout lies over the canvas, as FPS readouts do, and
+// only while asked for; it takes no pointer, and it is no part of the scene
+// or its pixels: changing it is no new revision. The switches and the
+// controls are below the picture, and take their place before the figure is
+// live (disabled until it is), so the caption and the page below do not move
+// when they arrive.
 //
 // The canvas renders at the frame's size in device pixels (at most
 // MAX_CANVAS_WIDTH wide), not at the scene file's. The poster is the scene
@@ -136,7 +140,7 @@ export function fpsLines(snapshot: Snapshot, target: number): string[] {
   if (!s || s.pageFps === 0) return ['measuring…', blank, resolution];
   return [
     `${s.picturesPerSecond.toFixed(1)} fps · min ${target}`,
-    `page ${s.pageFps.toFixed(0)} Hz · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
+    `screen ${s.pageFps.toFixed(0)} Hz · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
     resolution,
   ];
 }
@@ -329,7 +333,8 @@ export function OrbitView({
         const factor = pinch.current / spread;
         steer((v) => zoom(v, factor, limits));
       }
-      pinch.current = spread;
+      // Fingers at one point give no baseline: the next spread starts one.
+      pinch.current = spread > 0 ? spread : undefined;
       return;
     }
     const [dx, dy] = [now.x - last.x, now.y - last.y];
@@ -366,7 +371,8 @@ export function OrbitView({
   }, [frameElement, steer, limits]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!active) return;
+    // Browser shortcuts (Back and Forward, page zoom) keep their keys.
+    if (!active || e.ctrlKey || e.metaKey || e.altKey) return;
     const turn = (dx: number, dy: number) =>
       steer((v) => (e.shiftKey ? look(v, dx, dy, limits) : orbit(v, dx, dy, limits)));
     const keys: Record<string, () => void> = {
@@ -415,7 +421,15 @@ export function OrbitView({
         onPointerCancel={onPointerUp}
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
-      />
+      >
+        {showFps && active && (
+          <div className="warp-fps" aria-live="off">
+            {fpsLines(snapshot, target).map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        )}
+      </FigureFrame>
       <FigureStatus
         live={live}
         scene={scene}
@@ -440,20 +454,12 @@ export function OrbitView({
               ))}
             </select>
           </label>
-          {showFps && active && (
-            <div className="warp-fps" aria-live="off">
-              {fpsLines(snapshot, target).map((line, i) => (
-                <div key={i}>{line}</div>
-              ))}
-            </div>
-          )}
-          {active && !steered && (
-            // Last in the row, so nothing moves when it goes; the frame's
-            // accessible name says it already.
-            <span className="warp-hint" aria-hidden="true">
-              Drag the picture to fly around
-            </span>
-          )}
+          {/* Kept in the row, hidden once the reader steers, so nothing
+              moves when it comes or goes; the frame's accessible name says
+              it already. */}
+          <span className="warp-hint" aria-hidden="true" data-shown={active && !steered}>
+            Drag the picture to fly around
+          </span>
         </fieldset>
       )}
       {/* The caption under the picture, before the controls: a figcaption
@@ -499,7 +505,10 @@ export function OrbitView({
                 aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
                 onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
               />
-              <output htmlFor={fovId}>{Math.round(shownView.fovDeg)}°</output>
+              {/* Not a live region: the slider announces its value. */}
+              <span className="warp-fov-value" aria-hidden="true">
+                {Math.round(shownView.fovDeg)}°
+              </span>
             </span>
             <label className="warp-check">
               <input
@@ -509,9 +518,10 @@ export function OrbitView({
               />
               Flat space (no black hole)
             </label>
-            <output className="warp-readout">
+            {/* Not a live region: a wheel or a drag changes it many times a second. */}
+            <span className="warp-readout">
               {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
-            </output>
+            </span>
           </div>
           <p className="warp-keys">{KEY_LEGEND}</p>
           <div className="warp-diagnostics">
@@ -523,7 +533,8 @@ export function OrbitView({
               />
               Numbered grid sky (as in the validation figures)
             </label>
-            {snapshot.revision && (
+            {/* The live picture's revision: the poster has none. */}
+            {active && snapshot.revision && (
               <span title={snapshot.revision}>revision {snapshot.revision.slice(0, 8)}</span>
             )}
           </div>

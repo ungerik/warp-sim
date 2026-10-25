@@ -798,6 +798,46 @@ fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec
 }
 
 // The star sky in direction d (a unit vector), as sRGB values in [0, 1].
+// The cells whose stars can light a pixel in cell `own` of `face`, of n
+// cells a side: its own and, `span` deep, its neighbours, a neighbour across
+// a cube edge as the cell of the next face there; each as (face, x, y), in
+// rows from the lowest. Each cell once: near a corner two neighbours beyond
+// the edges can fall in one cell of the next face. Cells on the pixel's own
+// face are always distinct, and at most five of the nine lie across an edge
+// (a row and a column).
+struct StarCells {
+    cells: array<vec3u, 9>,
+    count: u32,
+}
+
+fn star_cells(face: u32, own: vec2f, n: f32, span: i32) -> StarCells {
+    var near: StarCells;
+    near.count = 0u;
+    for (var dy = -span; dy <= span; dy++) {
+        for (var dx = -span; dx <= span; dx++) {
+            var f = face;
+            var cell = own + vec2f(f32(dx), f32(dy));
+            if (any(cell < vec2f(0.0)) || any(cell >= vec2f(n))) {
+                // Across a cube edge: the cell of the next face there.
+                let next = cube_point(cube_direction(f, (cell + 0.5) / n));
+                f = next.face;
+                cell = min(floor(next.uv * n), vec2f(n - 1.0));
+                let key = vec3u(f, u32(cell.x), u32(cell.y));
+                var counted = false;
+                for (var k = 0u; k < near.count; k++) {
+                    counted = counted || all(near.cells[k] == key);
+                }
+                if (counted) {
+                    continue;
+                }
+            }
+            near.cells[near.count] = vec3u(f, u32(cell.x), u32(cell.y));
+            near.count += 1u;
+        }
+    }
+    return near;
+}
+
 fn star_sky(d: vec3f) -> vec3f {
     // The angle one camera pixel spans at the image centre, and the stars'
     // standard deviation on the sky.
@@ -829,34 +869,10 @@ fn star_sky(d: vec3f) -> vec3f {
         if (reach > STAR_MARGIN * cell_size) {
             span = 1;
         }
-        // Cells across a cube edge already counted: near a corner two
-        // neighbours beyond the edges can fall in one cell of the next face.
-        // Cells on the pixel's own face are always distinct, and at most five
-        // of the nine lie across an edge (a row and a column).
-        var seen: array<vec3u, 5>;
-        var seen_count = 0u;
-        for (var dy = -span; dy <= span; dy++) {
-            for (var dx = -span; dx <= span; dx++) {
-                var face = point.face;
-                var cell = own + vec2f(f32(dx), f32(dy));
-                if (any(cell < vec2f(0.0)) || any(cell >= vec2f(n))) {
-                    // Across a cube edge: the cell of the next face there.
-                    let next = cube_point(cube_direction(face, (cell + 0.5) / n));
-                    face = next.face;
-                    cell = min(floor(next.uv * n), vec2f(n - 1.0));
-                    let key = vec3u(face, u32(cell.x), u32(cell.y));
-                    var counted = false;
-                    for (var k = 0u; k < seen_count; k++) {
-                        counted = counted || all(seen[k] == key);
-                    }
-                    if (counted) {
-                        continue;
-                    }
-                    seen[seen_count] = key;
-                    seen_count += 1u;
-                }
-                stars += star_light(face, cell, n, c, m, share, d, sigma);
-            }
+        let near = star_cells(point.face, own, n, span);
+        for (var k = 0u; k < near.count; k++) {
+            let cell = near.cells[k];
+            stars += star_light(cell.x, vec2f(f32(cell.y), f32(cell.z)), n, c, m, share, d, sigma);
         }
     }
     return srgb_encode(1.0 - exp(-(galaxy.glow + exposure * stars)));

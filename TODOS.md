@@ -188,6 +188,30 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Fill the Milky Way's density map only for star skies
+
+**What:** Fill the density cube map on the first `Sky::Stars` job instead of in `Renderer::create`.
+
+**Why:** Every renderer runs the 1.57-million-invocation noise pass and keeps its 6 MiB map, grid-sky figures, the CLI and every start of a live figure included (Claude adversarial review and Codex, /ship of T14).
+
+**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Measure the star sky's dispatch length on a slow GPU
+
+**What:** Time the longest dispatch of a star-sky frame on a laptop GPU 3 to 5 times slower than the M5 Pro, and split the shading off the integrator dispatch if it nears a watchdog.
+
+**Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
+
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** A slow GPU to measure on.
+
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -212,6 +236,104 @@
 **Priority:** P2
 **Depends on:** None.
 
+## Site
+
+### Coalesce Demo 1's pointer moves per animation frame
+
+**What:** Keep the newest view from pointer moves and send one `LiveView.update` per animation frame.
+
+**Why:** Every pointer move serializes the scene, crosses into WASM and builds both jobs at once; a high-rate mouse or stylus can crowd out the frame loop while the reader steers (Codex, /ship of T14).
+
+**Context:** `site/src/components/OrbitView.tsx` `steer`; the controller's frame loop.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Safari's trackpad pinch on Demo 1
+
+**What:** Zoom the camera on Safari's `gesturestart`/`gesturechange` over the live view, as Chrome's ctrl+wheel does.
+
+**Why:** Desktop Safari sends trackpad pinches as gesture events, so a pinch over the picture zooms the page there (red team, /ship of T14).
+
+**Context:** `OrbitView.tsx` wheel handler; WebGPU in Safari.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Clamp a scene's opening view to the controls' limits
+
+**What:** Clamp the opening view (`viewOfScene`) with `clampView` and `limitsForScene` once in `loadScene`, or refuse such a scene with a `SceneError`.
+
+**Why:** A scene file with a field of view under 30°, a camera beyond half the sky sphere, or a steep elevation snaps on the first drag, and Reset goes to the clamped view (red team, /ship of T14). Today's demo scene is in range; the demo gallery (T19) will reuse the component.
+
+**Context:** `OrbitView.tsx` `loadScene`, `site/src/live/view.ts`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Show browsers without a GPU adapter as without WebGPU
+
+**What:** Reject `LiveView.start` with a named error when no adapter is found, and show such a figure as `unsupported` (poster, note, no controls, no Retry).
+
+**Why:** A browser that offers `navigator.gpu` but no adapter (hardware acceleration off, a blocklisted GPU, a virtual machine) shows "GPU unavailable", a Retry that cannot succeed and the disabled controls (red team, /ship of T14).
+
+**Context:** `crates/web/src/live.rs` start; `site/src/live/controller.ts` `fail()`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Recover from a failure that follows a steer
+
+**What:** After a failure following a steer, roll the view back (or let Reset work while failed), so Retry does not restart on the view that failed.
+
+**Why:** Only a `SceneError` rolls a view back; any other error from an update fails the figure, and Retry restarts on the same view (Claude adversarial review, /ship of T14).
+
+**Context:** `OrbitView.tsx` `steer`; `controller.ts` `apply`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Judge the window after any change of the preview size
+
+**What:** Skip the window after a shrink too (not only after a growth), and let a window far below the rate shrink by more than half.
+
+**Why:** The previews after a shrink run on new sessions, whose first traces are slower, which can shrink them again at once; a size learned on a cheap view takes several windows to shrink on an expensive one (red team, /ship of T14, confidence 4 of 10).
+
+**Context:** `site/src/live/budget.ts` `settling`, `MAX_SHRINK`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### A sharper poster for Demo 1 on wide 2× screens
+
+**What:** Render a 2560×1440 still and offer it through `srcset` and `sizes`, so only wide 2× screens download it.
+
+**Why:** At 64rem a 2× screen scales the 1280×720 poster up 1.7×; readers without WebGPU see nothing else (design review, /ship of T14). The poster stays PNG (decision D16).
+
+**Context:** `site/public/demo/black-hole.png`, `FigureFrame`'s `<img>`, `crates/cli/tests/demo_posters.rs`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Demo 1's controls for the explainer's design pass (T10)
+
+**What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, and a caption that leaves the renderer's provenance to the source line.
+
+**Why:** Codex's design review of /ship of T14 (decision D26: left to T10's design pass).
+
+**Context:** `OrbitView.tsx`, `orbit.css`, `site/src/main.tsx`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** T10.
+
 ## Metric compiler
 
 ### Input caps for user-supplied metric expressions (milestone 2)
@@ -230,7 +352,7 @@
 
 ### Showcase Demo 1: fly around a black hole (task T14)
 
-**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). The site opens with a black hole the reader steers, wider than the prose column on wide screens (at most 64rem): drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider from 30° to 150° in whole degrees, five preset views (Reset, the innermost stable orbit at 6 M, the photon sphere, 2.05 M looking out, 100 M at 30°), flat space and the numbered grid as toggles, and, below the picture, the source line, an FPS readout (Show FPS) and the rate the previews keep at least (Min FPS: 30, 60 or 120 new pictures a second), then the caption; distances are in units of the hole's mass whatever it is. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it on one of two preview sessions, so a new preview starts while the last one's completion is read back, and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The page sizes the previews to the GPU at the reader's Min FPS (`site/src/live/budget.ts`), and the full image waits for 100 ms without an edit: in Chrome on an M5 Pro a drag on a 1496×842 canvas put 59 to 60 previews a second on the canvas at about four fifths of its pixels, the page painting every frame (longest 17 ms). Preview sessions and textures replaced as the size changes are destroyed at once (wgpu's WebGPU backend frees nothing on drop). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the Milky Way's faint-star density is a cube map the GPU fills once per renderer. The demo's poster is the CLI's GPU column, checked against today's shader by `crates/cli/tests/demo_posters.rs`.
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). The site opens with a black hole the reader steers, wider than the prose column on wide screens (at most 64rem, and short enough that the row under it stays on the first screen): drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider from 30° to 150° in whole degrees, five preset views (Reset, the innermost stable orbit at 6 M, the photon sphere, 2.05 M looking out, 100 M at 30°), flat space and the numbered grid as toggles, an FPS readout over the picture's corner while Show FPS is on, and below the picture the source line, Show FPS and the rate the previews keep at least (Min FPS: 30, 60 or 120 new pictures a second), then the caption; distances are in units of the hole's mass whatever it is. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it on one of two preview sessions, so a new preview starts while the last one's completion is read back, and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The page sizes the previews to the GPU at the reader's Min FPS (`site/src/live/budget.ts`), and the full image waits for 100 ms without an edit: in Chrome on an M5 Pro a drag on a 1496×842 canvas (the 44rem column, measured before the figure grew wider) put 59 to 60 previews a second on the canvas at about four fifths of its pixels, the page painting every frame (longest 17 ms). Preview sessions and textures replaced as the size changes are destroyed at once (wgpu's WebGPU backend frees nothing on drop). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the Milky Way's faint-star density is a cube map the GPU fills once per renderer. The demo's poster is the CLI's GPU column, checked against today's shader by `crates/cli/tests/demo_posters.rs`.
 
 ### Keep the live slot for the figure the reader steers
 

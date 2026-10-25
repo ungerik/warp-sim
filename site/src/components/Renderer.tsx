@@ -224,7 +224,10 @@ export function useLiveFigure({
   return { controller, snapshot, figure, frame };
 }
 
-/** The image area: the poster, and over it the live canvas the controller puts in. */
+/**
+ * The image area: the poster, over it the live canvas the controller puts
+ * in, and over both `children` (Demo 1's FPS readout).
+ */
 export function FigureFrame({
   live,
   poster,
@@ -232,6 +235,7 @@ export function FigureFrame({
   height,
   alt,
   className,
+  children,
   ...rest
 }: {
   live: LiveFigure;
@@ -240,7 +244,8 @@ export function FigureFrame({
   height?: number;
   alt: string;
   className?: string;
-} & Omit<React.HTMLAttributes<HTMLDivElement>, 'children'>) {
+  children?: ReactNode;
+} & React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       ref={live.frame}
@@ -249,6 +254,7 @@ export function FigureFrame({
       {...rest}
     >
       {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
+      {children}
     </div>
   );
 }

@@ -4,11 +4,14 @@
 // GPU. Pure, so the policy is unit tested (tests/unit/budget.test.ts).
 //
 //   each BUDGET_WINDOW_MS of steering (the canvas shows a preview), against
-//   the rate the window could reach: the target, but no more than the frames
-//   the page drew (a 60 Hz display shows at most 60 new pictures a second,
-//   whatever the target) and, for a shortfall, the edits the reader made:
-//     previews too slow: an edit had to wait for a free preview session
-//     (a stall) and fewer than SLOW · that rate arrived
+//   the rate the window could reach: the target, but no more than the
+//   display refreshes (the most frames a window of steering drew: a 60 Hz
+//   display shows at most 60 new pictures a second, whatever the target)
+//   and, for a shortfall, the edits the reader made:
+//     previews too slow: fewer than SLOW · that rate arrived, and an edit
+//     had to wait for a free preview session (a stall), or the page drew
+//     under SLOW · the refresh rate with an edit every frame (the previews'
+//     own GPU work slows it: the shortfall is then against the whole rate)
 //        ──► smaller, in proportion to the shortfall (at most by half);
 //            the size that was too slow becomes the ceiling
 //     previews kept up: at least FAST · that rate arrived, or no edit waited
@@ -23,12 +26,12 @@
 //     otherwise (sparse edits, or about at the target)
 //        ──► the size stays
 //
-// A reader who drags slowly sends fewer edits than the target: that proves
-// nothing about the GPU, so the size stays until the edits come faster. The
-// window after the previews grew is not judged: the first previews at the new
-// size run on new sessions, whose first trace is slower, and would make a
-// size that keeps up look too slow. After shrinking, a window still too slow
-// shrinks them again at once.
+// A reader who drags slowly sends fewer edits than the target: the size
+// never grows on them, and a shortfall counts only against the edits made.
+// The window after the previews grew is not judged, over a pause or a new
+// target too: the first previews at the new size run on new sessions, whose
+// first trace is slower, and would make a size that keeps up look too slow.
+// After shrinking, a window still too slow shrinks them again at once.
 
 /** The rates the reader can choose, new previews per second. */
 export const TARGET_OPTIONS = [30, 60, 120] as const;
@@ -48,7 +51,7 @@ export const BUDGET_WINDOW_MS = 250;
 /** How much larger the previews get after a window that kept up. */
 export const GROWTH = 1.25;
 
-/** Shares of the target: below SLOW with a stall is too slow; FAST or more, or KEPT_UP or more without a stall, kept up. */
+/** Shares of the rate a window could reach: below SLOW (with a stall, or on a slowed page) is too slow; FAST or more, or KEPT_UP or more without a stall, kept up. */
 export const SLOW = 0.95;
 export const FAST = 1.1;
 export const KEPT_UP = 0.9;
@@ -88,6 +91,8 @@ export class PreviewBudget {
     | undefined;
   /** The size just grew: the next window is not judged. */
   private settling = false;
+  /** The display's refresh rate as seen: the most frames per second a window drew. */
+  private refresh = 0;
 
   /**
    * `max` is the largest preview of this view (its full image's pixels);
@@ -102,14 +107,10 @@ export class PreviewBudget {
     this.pixels = clamp(Math.round(start), MIN_PREVIEW_PIXELS, this.max);
   }
 
-  /** The previews per second aimed for. */
-  get targetRate(): number {
-    return this.target;
-  }
-
   /**
    * Aims for another rate from the next window on. What was learned about
-   * sizes at the old rate no longer holds: the ceiling goes, the size stays.
+   * sizes at the old rate no longer holds: the ceiling goes, the size stays
+   * (and the window after a growth is still not judged).
    */
   setTarget(target: number): void {
     if (target === this.target) return;
@@ -119,7 +120,6 @@ export class PreviewBudget {
     this.hold = CEILING_HOLD_WINDOWS;
     this.held = 0;
     this.window = undefined;
-    this.settling = false;
   }
 
   /**
@@ -147,22 +147,30 @@ export class PreviewBudget {
     const span = time - window.time;
     if (span < BUDGET_WINDOW_MS) return undefined;
     this.window = { time, pictures, stalls, edits, frames: 0 };
+    const perSecond = (n: number) => (1000 * n) / span;
+    const frames = perSecond(window.frames);
+    this.refresh = Math.max(this.refresh, frames);
     if (this.settling) {
       this.settling = false;
       return undefined;
     }
-    const perSecond = (n: number) => (1000 * n) / span;
     const rate = perSecond(pictures - window.pictures);
     const stalled = stalls > window.stalls;
-    // What the window could reach: the target, as fast as the page drew.
-    const target = Math.min(this.target, perSecond(window.frames));
-    // A shortfall is measured against the edits there were to show.
-    const wanted = Math.min(target, perSecond(edits - window.edits));
+    // What the window could reach: the target, as fast as the display
+    // refreshes.
+    const reachable = Math.min(this.target, this.refresh);
+    // The page drew fewer frames than the display refreshes while an edit
+    // came every frame: the previews' own GPU work slows it.
+    const slowed =
+      frames < SLOW * this.refresh && edits - window.edits >= KEPT_UP * window.frames;
+    // A shortfall is measured against the edits there were to show, or on a
+    // slowed page against what it could reach.
+    const wanted = slowed ? reachable : Math.min(reachable, perSecond(edits - window.edits));
     // Growth stops at the same whole number the size is rounded to, so a
     // size held there is seen as at the ceiling.
     const cap = Math.round(CEILING_MARGIN * this.ceiling);
     let next = this.pixels;
-    if (stalled && rate < SLOW * wanted) {
+    if ((stalled || slowed) && rate < SLOW * wanted) {
       this.hold =
         this.pixels >= SAME_LIMIT * this.failed
           ? Math.min(2 * this.hold, MAX_HOLD_WINDOWS)
@@ -171,7 +179,7 @@ export class PreviewBudget {
       this.ceiling = this.pixels;
       this.held = 0;
       next = this.pixels * clamp(rate / wanted, MAX_SHRINK, MIN_SHRINK);
-    } else if (rate >= FAST * target || (!stalled && rate >= KEPT_UP * target)) {
+    } else if (rate >= FAST * reachable || (!stalled && rate >= KEPT_UP * reachable)) {
       if (this.pixels >= cap) {
         this.held += 1;
         if (this.held >= this.hold) {

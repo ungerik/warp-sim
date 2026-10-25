@@ -954,4 +954,175 @@ mod tests {
         let probe = r.probe_metric(&params, &[([0.0, 10.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0])]);
         assert!(lost(probe.map(|_| ())));
     }
+
+    /// The shader's `cube_point`: the face a direction lies on, with the
+    /// same tie-breaking (x before y before z), and its uv there.
+    fn cube_point(d: [f64; 3]) -> (usize, (f64, f64)) {
+        let a = d.map(f64::abs);
+        let face = if a[0] >= a[1] && a[0] >= a[2] {
+            usize::from(d[0] <= 0.0)
+        } else if a[1] >= a[2] {
+            2 + usize::from(d[1] <= 0.0)
+        } else {
+            4 + usize::from(d[2] <= 0.0)
+        };
+        (face, uv_on(face, d).expect("a direction lies on its face"))
+    }
+
+    /// `star_cells` in f64: the cells whose stars can light a pixel in cell
+    /// `own` of `face`, one deep, each once.
+    fn star_cells(face: usize, own: (i64, i64), n: i64) -> Vec<[u32; 3]> {
+        let mut near: Vec<[u32; 3]> = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (own.0 + dx, own.1 + dy);
+                let key = if (0..n).contains(&x) && (0..n).contains(&y) {
+                    [face as u32, x as u32, y as u32]
+                } else {
+                    let uv = ((x as f64 + 0.5) / n as f64, (y as f64 + 0.5) / n as f64);
+                    let (f, (u, v)) = cube_point(cube_direction(face, uv));
+                    let cell = |w: f64| ((w * n as f64).floor() as i64).min(n - 1) as u32;
+                    [f as u32, cell(u), cell(v)]
+                };
+                if !near.contains(&key) {
+                    near.push(key);
+                }
+            }
+        }
+        near
+    }
+
+    // Value: protects=each star near a pixel is summed once wherever the pixel lies: the cells its stars come from (star_cells) are the pixel's own, its neighbours on the face, and across a cube edge the next face's cells, each once, so near a corner the cell two neighbours beyond the edges both fall in is not counted twice (a star there would shine twice as bright on one side of the edge); fails_when=the dedupe in star_cells goes (a face corner then sums nine cells, one twice) or the cells across an edge are taken on the wrong face; why_new=testing review, T14 fourth pass (deleting the dedupe passed every render test; a star near a corner is too rare for an image test); seam=a test entry point appended to the integrator module calls star_cells for chosen cells; no_claim=the stars' light itself
+    #[test]
+    fn the_stars_near_a_pixel_come_from_each_cell_once() {
+        use wgpu::util::DeviceExt;
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let entry = r#"
+@group(0) @binding(20) var<storage, read> star_cell_cases: array<vec4f>;
+@group(0) @binding(21) var<storage, read_write> star_cell_out: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn test_star_cells(@builtin(global_invocation_id) gid: vec3u) {
+    let probe = star_cell_cases[gid.x];
+    let near = star_cells(u32(probe.x), probe.yz, probe.w, 1);
+    star_cell_out[10u * gid.x] = vec4u(near.count, 0u, 0u, 0u);
+    for (var k = 0u; k < 9u; k++) {
+        star_cell_out[10u * gid.x + 1u + k] = vec4u(near.cells[k], 0u);
+    }
+}
+"#;
+        // Every face; each one's corners, an edge's middle and an inside
+        // cell, on faces of 1, 2, 5 and 16 cells a side.
+        let mut cases: Vec<(usize, (i64, i64), i64)> = Vec::new();
+        for face in 0..6 {
+            cases.push((face, (0, 0), 1));
+            for n in [2, 5, 16] {
+                let last = n - 1;
+                for own in [
+                    (0, 0),
+                    (last, 0),
+                    (0, last),
+                    (last, last),
+                    (n / 2, 0),
+                    (n / 2, n / 2),
+                ] {
+                    cases.push((face, own, n));
+                }
+            }
+        }
+        let input: Vec<[f32; 4]> = cases
+            .iter()
+            .map(|&(face, (x, y), n)| [face as f32, x as f32, y as f32, n as f32])
+            .collect();
+        let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("warp-sim star_cells test"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}\n{entry}", shader::integrator_source(METRIC_WGSL)).into(),
+            ),
+        });
+        let pipeline = r
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("warp-sim star_cells test"),
+                layout: None,
+                module: &module,
+                entry_point: Some("test_star_cells"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        if let Some(err) = pollster::block_on(scope.pop()) {
+            panic!("the test entry point: {err}");
+        }
+        let cases_buffer = r
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("warp-sim star_cells cases"),
+                contents: bytemuck::cast_slice(&input),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let out_bytes = (cases.len() * 10 * 16) as u64;
+        let out = r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("warp-sim star_cells out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let group = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("warp-sim star_cells test"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: cases_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 21,
+                    resource: out.as_entire_binding(),
+                },
+            ],
+        });
+        let words: Vec<u32> = r
+            .read_via_staging(
+                out_bytes,
+                |encoder, buffer| {
+                    {
+                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(&pipeline);
+                        pass.set_bind_group(0, &group, &[]);
+                        pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+                    }
+                    encoder.copy_buffer_to_buffer(&out, 0, buffer, 0, out_bytes);
+                },
+                |bytes| bytemuck::cast_slice(bytes).to_vec(),
+            )
+            .expect("run star_cells");
+        for (i, &(face, own, n)) in cases.iter().enumerate() {
+            let at = |k: usize| &words[4 * (10 * i + k)..4 * (10 * i + k) + 4];
+            let count = at(0)[0] as usize;
+            let gpu: Vec<[u32; 3]> = (0..count)
+                .map(|k| at(1 + k)[..3].try_into().unwrap())
+                .collect();
+            let what = format!("face {face}, cell {own:?} of {n}");
+            let corner = (own.0 == 0 || own.0 == n - 1) && (own.1 == 0 || own.1 == n - 1);
+            // A face corner sums its eight cells, the one beyond the corner
+            // falling in a neighbour's cell; a one-cell face its own and the
+            // four faces around it.
+            let expected = match n {
+                1 => 5,
+                _ if corner => 8,
+                _ => 9,
+            };
+            assert_eq!(count, expected, "{what}: {gpu:?}");
+            // As sets: on a face of one cell the neighbours lie at tan(±π/2),
+            // where f32 and f64 round to opposite signs, so the order differs.
+            let (mut gpu, mut cpu) = (gpu, star_cells(face, own, n));
+            gpu.sort_unstable();
+            cpu.sort_unstable();
+            assert_eq!(gpu, cpu, "{what}");
+        }
+    }
 }

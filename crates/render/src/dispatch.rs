@@ -1022,9 +1022,10 @@ mod tests {
 
     use super::*;
 
-    // Value: protects=a session dropped with a batch in flight or between batches, and a revision released by a publish, free their GPU buffers and textures at once (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes), while the renderer goes on: the aborted readbacks leave no device error behind; fails_when=Session's Drop or release() stop destroying a resource, or destroying one with work or maps pending breaks the next render; why_new=state-machines and testing review, T14 third pass (only a traced session's image and the front texture were tested); seam=natively a destroyed resource fails validation when used; no_claim=the browser's own accounting
-    /// What a dropped session or a released revision held is destroyed: using
-    /// it again fails validation, and the renderer renders on.
+    // Value: protects=a session dropped with a batch in flight or between batches frees every GPU buffer and texture it held (the rays, the finished counts, the probe rays, the batch parameters, the probe list, every pinned revision's buffers, the image and the diagnostics), and a revision released by a publish frees its buffers, at once (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes), while the renderer goes on: the aborted readbacks leave no device error behind; fails_when=Session's Drop or release() stop destroying any one resource, or destroying one with work or maps pending breaks the next render; why_new=state-machines and testing review, T14 third pass, and the fourth pass (the old test probed rays with a write its usage forbids, so it failed whether or not the buffer was destroyed, and its between-batches case dropped in flight); seam=natively a destroyed resource fails validation when used as its usage allows, and each probe is checked to work before the drop; no_claim=the browser's own accounting
+    /// What a dropped session or a released revision held is destroyed: each
+    /// resource fails validation when used as its usage allows, where it
+    /// worked before the drop, and the renderer renders on.
     #[test]
     fn dropped_sessions_and_released_revisions_free_their_resources() {
         let Some(r) = crate::present::tests::renderer() else {
@@ -1045,42 +1046,88 @@ mod tests {
             use_it();
             pollster::block_on(scope.pop()).is_some()
         };
+        let scratch = r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("warp-sim test probe"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let copy_from = |b: &wgpu::Buffer| {
+            let mut encoder = r.encoder();
+            encoder.copy_buffer_to_buffer(b, 0, &scratch, 0, 4);
+            r.queue.submit([encoder.finish()]);
+        };
+        let write_to = |b: &wgpu::Buffer| r.queue.write_buffer(b, 0, &[0; 4]);
+        let clear = |t: &wgpu::Texture| {
+            let mut encoder = r.encoder();
+            clear_texture(&mut encoder, t);
+            r.queue.submit([encoder.finish()]);
+        };
         for in_flight in [true, false] {
+            let what = format!("in flight: {in_flight}");
             let mut s = r.session(&job, options.clone()).expect("session");
             while s.traced_fraction() == 0.0 || s.in_flight().is_some() != in_flight {
                 s.step().expect("step");
             }
-            // A revision released by the publish: the first one's buffers.
-            let first = s.revisions[0].buffers[0].clone();
-            s.publish(&edited, EditPolicy::Cancel).expect("publish");
-            while s.in_flight().is_none() {
-                s.step().expect("step");
-            }
-            let released = s.revisions.iter().all(|p| p.generation != 0);
-            let (image, rays) = (s.image.clone(), s.rays.clone());
-            drop(s);
-            let what = format!("in flight: {in_flight}");
-            if released {
+            assert!(
+                s.traced_fraction() < 1.0,
+                "{what}: the session is still tracing"
+            );
+            let read = [s.rays.clone(), s.finished.clone(), s.probe_rays.clone()];
+            let written: Vec<wgpu::Buffer> = [s.batch_params.clone(), s.probe_list.clone()]
+                .into_iter()
+                .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
+                .collect();
+            let textures = [s.image.clone(), s.diagnostics.clone()];
+            // Controls: every probe works on a live resource.
+            for (k, b) in read.iter().enumerate() {
                 assert!(
-                    fails(&|| r.queue.write_buffer(&first, 0, &[0; 4])),
-                    "{what}: released revision"
+                    !fails(&|| copy_from(b)),
+                    "{what}: read buffer {k} before the drop"
                 );
             }
-            assert!(
-                fails(&|| r.queue.write_buffer(&rays, 0, &[0; 4])),
-                "{what}: rays"
-            );
-            assert!(
-                fails(&|| {
-                    let mut encoder = r.encoder();
-                    clear_texture(&mut encoder, &image);
-                    r.queue.submit([encoder.finish()]);
-                }),
-                "{what}: image"
-            );
+            for (k, b) in written.iter().enumerate() {
+                assert!(
+                    !fails(&|| write_to(b)),
+                    "{what}: written buffer {k} before the drop"
+                );
+            }
+            for (k, t) in textures.iter().enumerate() {
+                assert!(!fails(&|| clear(t)), "{what}: texture {k} before the drop");
+            }
+            drop(s);
+            for (k, b) in read.iter().enumerate() {
+                assert!(fails(&|| copy_from(b)), "{what}: read buffer {k}");
+            }
+            for (k, b) in written.iter().enumerate() {
+                assert!(fails(&|| write_to(b)), "{what}: written buffer {k}");
+            }
+            for (k, t) in textures.iter().enumerate() {
+                assert!(fails(&|| clear(t)), "{what}: texture {k}");
+            }
             r.render(&job, options.clone(), |_| {})
                 .expect("a render after the drop");
         }
+        // A revision released by a publish: the first one's buffers.
+        let mut s = r.session(&job, options.clone()).expect("session");
+        while s.traced_fraction() == 0.0 || s.in_flight().is_none() {
+            s.step().expect("step");
+        }
+        let first: Vec<wgpu::Buffer> = s.revisions[0].buffers.to_vec();
+        s.publish(&edited, EditPolicy::Cancel).expect("publish");
+        while s.in_flight().is_none() {
+            s.step().expect("step");
+        }
+        assert!(
+            s.revisions.iter().all(|p| p.generation != 0),
+            "the first revision was released"
+        );
+        for (k, b) in first.iter().enumerate() {
+            assert!(fails(&|| write_to(b)), "released revision buffer {k}");
+        }
+        drop(s);
+        r.render(&job, options, |_| {})
+            .expect("a render after the drop");
     }
 
     #[test]

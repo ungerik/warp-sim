@@ -17,10 +17,11 @@ import {
   fpsLines,
   OrbitView,
   OWN_VIEW,
+  openingNote,
 } from '../../src/components/OrbitView';
 import { SceneError } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
-import { type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
+import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
 
@@ -158,7 +159,6 @@ describe('OrbitView', () => {
     engine.handles[0].updateError = new SceneError('camera.position: outside the range');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Far' })));
     expect(figure.dataset.state).toBe('live');
-    // (The field of view's <output> is a status too.)
     expect(screen.getByText(/^This view cannot be rendered live/).textContent).toContain(
       '(camera.position: outside the range)',
     );
@@ -221,8 +221,9 @@ describe('OrbitView', () => {
     }
     expect(screen.getByRole('button', { name: 'Photon sphere' })).toBeTruthy();
     expect(screen.getByText('r = … M')).toBeTruthy();
-    // A poster is not dragged: no hint until the view is live.
-    expect(screen.queryByText('Drag the picture to fly around')).toBeNull();
+    // A poster is not dragged: the hint keeps its place, hidden, until the
+    // view is live.
+    expect(screen.getByText('Drag the picture to fly around').dataset.shown).toBe('false');
     expect(screen.getByText(/^Drag to orbit, Shift-drag to look around/)).toBeTruthy();
   });
 
@@ -237,14 +238,16 @@ describe('OrbitView', () => {
     expect([formatDistance(2.001), formatDistance(20), formatDistance(5000)]).toEqual(['2.001', '20.0', '5000']);
   });
 
-  it('shows the FPS readout below the picture when asked, without a new revision', async () => {
+  it('shows the FPS readout over the picture when asked, without a new revision', async () => {
     const { engine, figure, frame, scheduler } = await mount();
     expect(figure.querySelector('.warp-fps')).toBeNull();
     await act(async () => fireEvent.click(screen.getByLabelText('Show FPS')));
     const readout = figure.querySelector('.warp-fps')!;
-    // Below the picture, not over it: the frame holds only the poster and the canvas.
-    expect(readout.closest('.warp-frame')).toBeNull();
-    expect(frame.nextElementSibling?.nextElementSibling).toBe(readout.closest('.warp-fps-bar'));
+    // Over the picture, as FPS readouts are; its switch in the row below.
+    expect(readout.parentElement).toBe(frame);
+    expect(screen.getByLabelText('Show FPS').closest('.warp-fps-bar')).toBe(
+      frame.nextElementSibling?.nextElementSibling,
+    );
     expect(readout.textContent).toContain('measuring…');
     expect(engine.handles[0].updates).toEqual([]);
     // A third of a second of frames that never finish the picture: the
@@ -257,7 +260,7 @@ describe('OrbitView', () => {
       }
     });
     expect(readout.textContent).toMatch(/^0\.0 fps · min 60/);
-    expect(readout.textContent).toContain('page 60 Hz · longest frame 16.7 ms');
+    expect(readout.textContent).toContain('screen 60 Hz · longest frame 16.7 ms');
     expect(readout.textContent).toContain('full 1280×720');
     await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
     expect(figure.dataset.state).toBe('done');
@@ -357,15 +360,67 @@ describe('OrbitView', () => {
     expect(screen.getByRole('figure', { name: 'What the picture shows.' })).toBe(figure);
   });
 
-  // Value: protects=a live picture says it can be dragged until the reader first steers, below the picture (no pixel of the image is covered), and not while the figure is still the poster; fails_when=the hint shows before the view is live, covers the picture, or never goes; why_new=Codex design review, T14 second pass (decision D14); seam=none; no_claim=what a reader notices
+  // Value: protects=a live picture says it can be dragged until the reader first steers, below the picture, and the hint keeps its place once hidden, so the caption and the controls never move when it comes or goes (on a phone it has a line of its own); fails_when=the hint shows before the view is live, covers the picture, never goes, or is mounted and unmounted again; why_new=Codex design review, T14 second pass (decision D14), and the design review of the fourth pass (a 19 px shift on phones); seam=none; no_claim=what a reader notices
   it('says the picture can be dragged until the reader first steers', async () => {
     const { figure, frame } = await mount();
-    const hint = () => screen.queryByText('Drag the picture to fly around');
-    expect(hint()).toBeTruthy();
-    expect(hint()!.closest('.warp-frame')).toBeNull();
+    const hint = screen.getByText('Drag the picture to fly around');
+    expect(hint.dataset.shown).toBe('true');
+    expect(hint.closest('.warp-frame')).toBeNull();
     await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
-    expect(hint()).toBeNull();
+    expect(screen.getByText('Drag the picture to fly around')).toBe(hint);
+    expect(hint.dataset.shown).toBe('false');
     expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=the browser's shortcuts keep their keys over the focused picture: Cmd+[ and Alt+arrows (Back and Forward) and Ctrl or Cmd with + and − (page zoom) neither steer the view nor have their default prevented, while the plain keys still steer; fails_when=onKeyDown stops checking ctrlKey, metaKey or altKey; why_new=Claude adversarial review, T14 fourth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds
+  it('leaves the browser its shortcuts over the picture', async () => {
+    const { engine, frame } = await mount();
+    const updates = engine.handles[0].updates.length;
+    for (const init of [
+      { key: '[', metaKey: true },
+      { key: ']', metaKey: true },
+      { key: 'ArrowLeft', altKey: true },
+      { key: '+', ctrlKey: true },
+      { key: '-', metaKey: true },
+    ]) {
+      expect(fireEvent.keyDown(frame, init), JSON.stringify(init)).toBe(true);
+    }
+    expect(engine.handles[0].updates).toHaveLength(updates);
+    let steered = true;
+    await act(async () => {
+      steered = !fireEvent.keyDown(frame, { key: '[' });
+    });
+    expect(steered).toBe(true);
+    expect(engine.handles[0].updates).toHaveLength(updates + 1);
+  });
+
+  // Value: protects=two fingers that meet at one point give no pinch baseline, so moving them apart again does not snap the camera to the near limit; fails_when=a spread of 0 is stored and divides the next one (factor 0: the camera at 2.001 M); why_new=Claude adversarial review and Codex structured review, T14 fourth pass; seam=pointer events in jsdom; no_claim=a real touch screen's events
+  it('takes no pinch baseline from fingers at one point', async () => {
+    const { engine, frame } = await mount();
+    const distance = () => Math.hypot(...lastCamera(engine).camera.position);
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 50, clientY: 0, buttons: 1 });
+      fireEvent.pointerDown(frame, { pointerId: 2, clientX: 60, clientY: 0, buttons: 1 });
+      // The fingers meet: no spread to zoom from.
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 50, clientY: 0, buttons: 1 });
+      // Apart again: this move starts a new baseline and zooms nothing.
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 150, clientY: 0, buttons: 1 });
+    });
+    expect(distance()).toBeCloseTo(20, 9);
+    await act(async () => {
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 250, clientY: 0, buttons: 1 });
+    });
+    // Twice the spread halves the height above the horizon: 20 M to 11 M.
+    expect(distance()).toBeCloseTo(11, 9);
+  });
+
+  // Value: protects=the revision id under the picture names the live picture only: once the figure is back on its poster (out of view, failed) it goes, so the poster is never labelled with a scene it does not show; fails_when=the diagnostics row shows snapshot.revision whatever the state; why_new=Codex adversarial review, T14 fourth pass; seam=IntersectionObserver stand-in; no_claim=none
+  it('names the live picture\'s revision only', async () => {
+    const { figure } = await mount();
+    expect(screen.getByText('revision rev-0')).toBeTruthy();
+    await act(async () => intersect(pictureOf(figure), false));
+    expect(figure.dataset.state).toBe('poster');
+    expect(screen.queryByText(/^revision /)).toBeNull();
   });
 
   it('names the preset chosen, until the reader steers away', async () => {
@@ -387,15 +442,35 @@ describe('OrbitView', () => {
   });
 
   // The rate Min FPS governs comes first and is the one called fps: the
-  // page's own frame rate is the display's whatever Min FPS.
+  // screen's rate, how often the page is drawn, is the display's whatever
+  // Min FPS.
   it('names the preview in the FPS readout, the renderer\'s rate first', () => {
     const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
     const stats = { pageFps: 119.6, longestFrameMs: 8.4, picturesPerSecond: 61.25 };
     expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes }, 60)).toEqual([
       '61.3 fps · min 60',
-      'page 120 Hz · longest frame 8.4 ms',
+      'screen 120 Hz · longest frame 8.4 ms',
       'preview 352×198 of 1408×792',
     ]);
+  });
+
+  // Value: protects=the FPS readout keeps three lines in every state (measuring, idle, live), so its box over the picture keeps its size; fails_when=the blank line goes from the measuring or the idle state; why_new=testing review, T14 fourth pass (removing either blank line passed every test); seam=none; no_claim=the box's pixels
+  it('keeps the FPS readout at three lines in every state', () => {
+    const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
+    const stats = { pageFps: 0, longestFrameMs: 0, picturesPerSecond: 0 };
+    expect(fpsLines({ state: 'done', progress: 1, previewing: false, sizes }, 60)).toHaveLength(3);
+    expect(fpsLines({ state: 'live', progress: 0, previewing: false, sizes }, 60)).toHaveLength(3);
+    expect(fpsLines({ state: 'live', progress: 0, previewing: false, sizes, stats }, 60)).toHaveLength(3);
+  });
+
+  // Value: protects=the preset note reserves the height of its longest text (the CSS draws data-longest, invisible, under the note shown), so choosing a preset or steering never moves the controls below, and the opening note without a scene says so plainly; fails_when=data-longest is empty or not the longest of OWN_VIEW, the opening note and the preset descriptions, or openingNote() without a view changes; why_new=testing review, T14 fourth pass (either mutation passed every test); seam=none; no_claim=the layout's heights (jsdom lays nothing out)
+  it('reserves the longest preset note, and names the opening view without a scene', async () => {
+    expect(openingNote()).toBe('The view the figure opens with.');
+    const { figure } = await mount();
+    const start = viewOfScene(demo);
+    const notes = [OWN_VIEW, openingNote(start), ...presetsFor(start).map((p) => p.description)];
+    const longest = notes.reduce((x, y) => (y.length > x.length ? y : x));
+    expect(figure.querySelector<HTMLElement>('.warp-preset-note')!.dataset.longest).toBe(longest);
   });
 
   // Value: protects=the reader's target rate reaches the controller's preview budget, and the switches below the picture do not steer it (a click on them neither orbits nor zooms); fails_when=the select is not wired to setPreviewTarget, or the switches move back into the frame, whose handlers take their events and steer; why_new=the target rate and its switches are new (the owner's request, T14 second review pass), and moved below the picture; seam=FakeHandle.previewBudgets via the controller; no_claim=the budget's policy (budget.test.ts)

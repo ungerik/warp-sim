@@ -581,6 +581,142 @@ describe('FigureController live slot', () => {
   });
 });
 
+// Value: protects=a Retry starts, waits or stays on its poster by how much of its picture is in view and who holds the slot: in view it starts, waits in line behind a holder in view, or takes the slot from a faded holder; under a quarter in view it holds a free slot as faded, takes it from a faded holder, and never joins the line behind a holder (which would give a faded holder's device up for a figure that declines to start); out of view it starts nothing; and setVisible(true) clears the faded mark; fails_when=a Retry under a quarter in view waits in line again (both figures end on their posters), start() stops marking a faded holder, or setVisible stops clearing the mark; why_new=state-machines, testing and api-contract review, T14 fourth pass (the wrong row reproduced by all three; every earlier Retry test retried in view with the slot free); seam=LiveSlot with FakeEngine; no_claim=the IntersectionObserver's ratios
+describe('FigureController Retry by share in view and slot', () => {
+  /** `a` fails its first start, then is retried at `share`, with the slot `held` by `b` or not. */
+  const retryAt = async (
+    share: 'in-view' | 'under-a-quarter' | 'out-of-view',
+    held: 'free' | 'held' | 'held-faded',
+  ) => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => figure(id, engine, slot));
+    engine.failNext = new SceneError('HTTP 404');
+    a.controller.setVisible(true);
+    await settle();
+    if (share === 'under-a-quarter') a.controller.fade();
+    if (share === 'out-of-view') a.controller.setVisible(false);
+    if (held !== 'free') {
+      b.controller.setVisible(true);
+      await settle();
+    }
+    if (held === 'held-faded') b.controller.fade();
+    a.controller.retry();
+    await settle();
+    return { engine, slot, a, b, c };
+  };
+
+  it('starts in view, waits behind a holder in view, and takes the slot from a faded holder', async () => {
+    {
+      const { slot, a } = await retryAt('in-view', 'free');
+      expect([a.controller.current.state, slot.holderId]).toEqual(['live', 'a']);
+    }
+    {
+      const { slot, a, b } = await retryAt('in-view', 'held');
+      expect([a.controller.current.state, slot.waitingIds]).toEqual(['poster', ['a']]);
+      b.controller.setVisible(false);
+      await settle();
+      expect([a.controller.current.state, slot.holderId]).toEqual(['live', 'a']);
+    }
+    {
+      const { engine, slot, a, b } = await retryAt('in-view', 'held-faded');
+      expect([a.controller.current.state, b.controller.current.state, slot.holderId]).toEqual([
+        'live',
+        'poster',
+        'a',
+      ]);
+      expect(engine.handles[0].freed).toBe(true);
+    }
+  });
+
+  it('keeps a Retry under a quarter in view out of the line, so a faded holder keeps the slot', async () => {
+    const { engine, slot, a, b } = await retryAt('under-a-quarter', 'held');
+    expect([a.controller.current.state, slot.waitingIds]).toEqual(['poster', []]);
+    b.controller.fade();
+    await settle();
+    expect([b.controller.current.state, slot.holderId, engine.handles[0].freed]).toEqual([
+      'live',
+      'b',
+      false,
+    ]);
+    // A quarter of its picture in view again, it asks, and the faded holder
+    // gives way.
+    a.controller.setVisible(true);
+    await settle();
+    expect([a.controller.current.state, b.controller.current.state, slot.holderId]).toEqual([
+      'live',
+      'poster',
+      'a',
+    ]);
+  });
+
+  it('holds the slot as faded after a Retry under a quarter in view, and takes it from a faded holder', async () => {
+    {
+      const { slot, a, c } = await retryAt('under-a-quarter', 'free');
+      expect([a.controller.current.state, slot.holderId]).toEqual(['live', 'a']);
+      c.controller.setVisible(true);
+      await settle();
+      expect([a.controller.current.state, c.controller.current.state, slot.holderId]).toEqual([
+        'poster',
+        'live',
+        'c',
+      ]);
+    }
+    {
+      const { slot, a, b, c } = await retryAt('under-a-quarter', 'held-faded');
+      expect([a.controller.current.state, b.controller.current.state, slot.holderId]).toEqual([
+        'live',
+        'poster',
+        'a',
+      ]);
+      c.controller.setVisible(true);
+      await settle();
+      expect([a.controller.current.state, slot.holderId]).toEqual(['poster', 'c']);
+    }
+  });
+
+  it('starts nothing on a Retry out of view, and leaves the holder alone', async () => {
+    {
+      const { engine, slot, a } = await retryAt('out-of-view', 'free');
+      expect([a.controller.current.state, engine.starts, slot.holderId]).toEqual(['poster', 1, undefined]);
+      a.controller.setVisible(true);
+      await settle();
+      expect(a.controller.current.state).toBe('live');
+    }
+    for (const held of ['held', 'held-faded'] as const) {
+      const { slot, a, b } = await retryAt('out-of-view', held);
+      expect([a.controller.current.state, b.controller.current.state, slot.holderId, slot.waitingIds]).toEqual([
+        'poster',
+        'live',
+        'b',
+        [],
+      ]);
+    }
+  });
+
+  it('keeps the slot after a Retry once back in full view', async () => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const [a, b] = ['a', 'b'].map((id) => figure(id, engine, slot));
+    a.controller.setVisible(true);
+    await settle();
+    a.controller.fade();
+    a.controller.setVisible(true);
+    engine.handles[0].lost = true;
+    a.scheduler.tick();
+    expect(a.controller.current.state).toBe('failed');
+    a.controller.retry();
+    await settle();
+    b.controller.setVisible(true);
+    await settle();
+    expect([a.controller.current.state, b.controller.current.state, slot.holderId]).toEqual([
+      'live',
+      'poster',
+      'a',
+    ]);
+  });
+});
+
 // Value: protects=each frame is timed with the scheduler's clock (the full image waits REST_MS of it), the chosen target survives a restart, a figure nobody steers makes no budget whatever its target, a held update is dropped when its start times out, and the learned preview size survives a failure that is not the GPU's while a first start that failed starts at the default; fails_when=frame() gets a constant or no time (an interactive view would never rest), the target is lost at a restart, the budget ignores the interactive option, or the learned size is dropped (or kept) for the wrong failure; why_new=testing and state-machines review, T14 third pass (mutation checks passed the old tests); seam=FakeHandle, FakeEngine, ManualScheduler; no_claim=the budget's policy (budget.test.ts)
 describe('FigureController frame clock and preview budget', () => {
   it('times each frame with the scheduler clock', async () => {
@@ -649,10 +785,11 @@ describe('FigureController frame clock and preview budget', () => {
   });
 
   it('starts at the default size after a failed first start, and keeps a learned size over a scene failure', async () => {
-    {
+    // A first start that failed on the GPU or on the scene learned no size.
+    for (const failure of [new Error('no GPU adapter'), new SceneError('HTTP 404')]) {
       const engine = new FakeEngine();
       const { controller } = figure('a', engine, new LiveSlot(), undefined, true);
-      engine.failNext = new Error('no GPU adapter');
+      engine.failNext = failure;
       controller.setVisible(true);
       await settle();
       controller.retry();

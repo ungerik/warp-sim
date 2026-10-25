@@ -1,19 +1,7 @@
 /* The interactive figure (OrbitView.tsx): the frame takes the pointer and
-   the wheel while the view is live; below it the source line, the frame
-   rate row, the caption and the controls. */
-
-/* Wider than the prose column on wide screens, at most 64rem, and centred
-   on it: the picture is the page's evidence. 1rem from the window's edges
-   on narrow ones, as the column. */
-figure.warp-orbit {
-  width: min(64rem, 100vw - 2rem);
-  margin-left: calc(50% - min(32rem, 50vw - 1rem));
-}
-
-/* The caption keeps the column's measure under the wider picture. */
-.warp-orbit .warp-caption {
-  max-width: 44rem;
-}
+   the wheel while the view is live, with the FPS readout over its corner;
+   below it the source line, the frame rate row, the caption and the
+   controls. Its width on the page is the page's (page.css). */
 
 /* Black behind the poster and the canvas: the night sky. */
 .warp-orbit-frame {
@@ -113,18 +101,18 @@ figure.warp-orbit {
   width: 10rem;
 }
 
-.warp-fov output,
+.warp-fov-value,
 .warp-readout {
   font-variant-numeric: tabular-nums;
 }
 
-.warp-fov output {
+.warp-fov-value {
   min-width: 2.5em;
 }
 
-/* What the preset just chosen shows. */
-/* The note shown over the longest one, invisible: the line keeps that
-   height at every width, so the controls below stay put. */
+/* The preset note (the preset chosen, the view the figure opens with, or
+   the reader's own view) over the longest of them, invisible: the line
+   keeps that height at every width, so the controls below stay put. */
 .warp-preset-note {
   display: grid;
   margin: 0;
@@ -166,9 +154,9 @@ figure.warp-orbit {
   white-space: nowrap;
 }
 
-/* The FPS readout, its switch and the target rate: directly below the
-   picture, not over it (every pixel is evidence). Smaller and grey, as the
-   diagnostics: they are for checking the renderer. */
+/* The frame rate row (Show FPS, Min FPS and the drag hint): under the
+   source line, below the picture. Smaller and grey, as the diagnostics:
+   they are for checking the renderer. */
 .warp-fps-bar {
   display: flex;
   flex-wrap: wrap;
@@ -195,24 +183,53 @@ figure.warp-orbit {
   min-height: 2.75rem;
 }
 
+/* Styled as the presets, at the text's own height: the row's labels keep
+   44 px for a pointer, and a finger gets a select that tall. */
 .warp-fps-bar select {
-  min-height: 2.75rem;
-  padding: 0 0.4rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid #8c959f;
+  border-radius: 0.25rem;
+  color: #1a1a1a;
+  background-color: #f6f8fa;
   font: inherit;
 }
 
-/* Three lines in the row's height, and the height of three whatever it
-   shows (two before the first measurement and once idle), so the page
-   below does not jump while the reader steers. */
-.warp-fps {
-  min-height: 3.6em;
-  color: #1a1a1a;
-  font: 0.75rem/1.2 ui-monospace, 'SF Mono', Menlo, monospace;
-  font-variant-numeric: tabular-nums;
+.warp-fps-bar select:focus-visible {
+  outline: 2px solid #1a1a1a;
+  outline-offset: 2px;
 }
 
-/* Until the reader first steers: at the row's far end, under the picture. */
+@media (pointer: coarse) {
+  .warp-fps-bar select {
+    min-height: 2.75rem;
+  }
+}
+
+/* The FPS readout over the picture's top right corner, as FPS readouts
+   are: light on a dark, translucent box, readable over stars and the
+   poster alike. It takes no pointer, so drags over it steer the view.
+   fpsLines keeps it at three lines, so the box keeps its size. */
+.warp-fps {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 1;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.25rem;
+  color: #fff;
+  background: rgb(0 0 0 / 0.6);
+  font: 0.75rem/1.3 ui-monospace, 'SF Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* Until the reader first steers: at the row's far end, under the picture.
+   It keeps its place once hidden, so nothing below moves. */
 .warp-hint {
   margin-left: auto;
   color: #1a1a1a;
+}
+
+.warp-hint[data-shown='false'] {
+  visibility: hidden;
 }

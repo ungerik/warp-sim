@@ -244,7 +244,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await page.goto('/');
   const figure = demo(page);
   const start = await settled(page);
-  // The FPS readout is HTML below the canvas: on while dragging, no revision.
+  // The FPS readout is HTML over the canvas: on while dragging, no revision.
   await figure.getByLabel('Show FPS', { exact: true }).check();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
@@ -278,7 +278,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await page.mouse.up();
   console.log(`FPS readout while dragging: ${readout}; at most ${fastest} pictures/s`);
   expect(readout).toMatch(/^[\d.]+ fps · min 60/);
-  expect(readout).toMatch(/page \d+ Hz · longest frame [\d.]+ ms/);
+  expect(readout).toMatch(/screen \d+ Hz · longest frame [\d.]+ ms/);
   expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
   expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
   // The previews' size follows the GPU so that one arrives about every
@@ -299,3 +299,25 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(longest).toBeLessThan(50);
 });
 
+// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, is on the first screen while the picture stays wider than the text column (decision D25); fails_when=the figure's width stops following the window's height (64rem pushed the hint below the fold), or the breakout leaves the page's stylesheet and the figure keeps the column; why_new=Codex design review, T14 fourth pass; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
+test('Demo 1: the drag hint is on the first screen of a laptop window', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 900],
+    [1470, 830],
+  ]) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const figure = demo(page);
+    await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
+    const row = (await figure.locator('.warp-fps-bar').boundingBox())!;
+    expect(row.y + row.height, `${size}: the row's bottom`).toBeLessThanOrEqual(height);
+    const column = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const style = getComputedStyle(main);
+      return main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+    const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
+    expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
+  }
+});

@@ -236,7 +236,9 @@ export class FigureController {
   /**
    * The figure is in view, but under the share that makes it go live: it
    * keeps its slot (small scrolls never rebuild the device) unless another
-   * figure wants it.
+   * figure wants it. A figure waiting for the slot leaves the line, and
+   * starts only once it is back at a quarter or more in view
+   * (setVisible(true)).
    */
   fade(): void {
     this.faded = true;
@@ -338,7 +340,12 @@ export class FigureController {
         if (state === 'starting' || state === 'live' || state === 'done') this.stop();
       },
     );
-    if (!free) return;
+    if (!free) {
+      // Under a quarter in view (a Retry), a figure does not wait for a slot
+      // it would not use: it starts once a quarter of it is in view.
+      if (this.faded) slot.cancel(id);
+      return;
+    }
     // A start under a quarter in view (a Retry) holds the slot as faded.
     if (this.faded) slot.fade(id, true);
     const run = ++this.run;
