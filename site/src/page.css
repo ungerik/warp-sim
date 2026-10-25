@@ -39,8 +39,3 @@ figcaption {
   font-size: 0.9rem;
   color: #555;
 }
-
-/* Puts the second figure below the fold, so it activates on scroll. */
-.spacer {
-  margin-bottom: 120vh;
-}

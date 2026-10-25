@@ -35,7 +35,9 @@
   accent-color: #1a1a1a;
 }
 
-.warp-controls:disabled {
+/* Until the figure is live only the controls are dimmed; the legend and the
+   preset note keep their contrast. */
+.warp-controls:disabled :is(button, input, .warp-check, .warp-fov) {
   opacity: 0.55;
 }
 
@@ -56,11 +58,33 @@
 .warp-presets button {
   min-height: 2.75rem;
   padding: 0 0.75rem;
+  border: 1px solid #8c959f;
+  border-radius: 0.25rem;
+  color: #1a1a1a;
+  background: #f6f8fa;
   font: inherit;
+  cursor: pointer;
 }
 
+.warp-presets button:hover {
+  background: #eaeef2;
+}
+
+.warp-presets button:focus-visible {
+  outline: 2px solid #1a1a1a;
+  outline-offset: 2px;
+}
+
+/* The preset chosen, in the page's ink: the same width as the others, so
+   choosing one moves no button. */
 .warp-presets button[aria-pressed='true'] {
-  font-weight: 600;
+  border-color: #1a1a1a;
+  color: #fff;
+  background: #1a1a1a;
+}
+
+.warp-controls:disabled .warp-presets button {
+  cursor: default;
 }
 
 .warp-check,
@@ -86,6 +110,8 @@
 
 /* What the preset just chosen shows. */
 .warp-preset-note {
+  /* Two lines kept, whatever it says, so the controls below stay put. */
+  min-height: 2.8em;
   margin: 0;
   color: #1a1a1a;
 }
@@ -115,20 +141,51 @@
   white-space: nowrap;
 }
 
-/* The FPS overlay: HTML over the canvas's top-left corner, not pixels of
-   the image; the pointer passes through it to the view. */
+/* The FPS readout, its switch and the target rate: directly below the
+   picture, not over it (every pixel is evidence). Smaller and grey, as the
+   diagnostics: they are for checking the renderer. */
+.warp-fps-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+  min-width: 0;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  border: 0;
+  color: #555;
+  font: 0.8rem/1.4 system-ui, sans-serif;
+  accent-color: #1a1a1a;
+}
+
+.warp-fps-bar:disabled label {
+  opacity: 0.55;
+}
+
+/* Touch targets of 44 px, as the presets. */
+.warp-fps-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+}
+
+.warp-fps-bar select {
+  font: inherit;
+}
+
+/* Three lines in the row's height, and the height of three whatever it
+   shows (two before the first measurement and once idle), so the page
+   below does not jump while the reader steers. */
 .warp-fps {
-  position: absolute;
-  /* Above the canvas, which each start appends to the frame after it. */
-  z-index: 1;
-  top: 0.5rem;
-  left: 0.5rem;
-  padding: 0.3rem 0.5rem;
-  border-radius: 0.25rem;
-  color: #e6edf3;
-  background: rgb(0 0 0 / 0.6);
-  font: 0.75rem/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  min-height: 3.6em;
+  color: #1a1a1a;
+  font: 0.75rem/1.2 ui-monospace, 'SF Mono', Menlo, monospace;
   font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  user-select: none;
+}
+
+/* Until the reader first steers: at the row's far end, under the picture. */
+.warp-hint {
+  margin-left: auto;
+  color: #1a1a1a;
 }

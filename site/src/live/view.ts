@@ -55,12 +55,10 @@ export interface View {
   gridSky: boolean;
 }
 
-/** What the controls may reach. */
+/** How near and how far the camera may go, in M (the field of view's range is FOV_RANGE). */
 export interface Limits {
   near: number;
   far: number;
-  fovMin: number;
-  fovMax: number;
 }
 
 /** Elevation and pitch stop short of the poles, where "up" is undefined. */
@@ -85,8 +83,6 @@ export function limitsFor(rSky: number): Limits {
   return {
     near: near * (1 + RANGE_MARGIN),
     far: Math.min(far, rSky / 2) * (1 - RANGE_MARGIN),
-    fovMin: FOV_RANGE[0],
-    fovMax: FOV_RANGE[1],
   };
 }
 
@@ -104,7 +100,7 @@ export function clampView(view: View, limits: Limits): View {
     elevationDeg: clamp(view.elevationDeg, -MAX_ELEVATION_DEG, MAX_ELEVATION_DEG),
     yawDeg: wrap(view.yawDeg),
     pitchDeg: clamp(view.pitchDeg, -MAX_PITCH_DEG, MAX_PITCH_DEG),
-    fovDeg: clamp(view.fovDeg, limits.fovMin, limits.fovMax),
+    fovDeg: clamp(view.fovDeg, FOV_RANGE[0], FOV_RANGE[1]),
   };
 }
 

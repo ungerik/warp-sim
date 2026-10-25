@@ -49,7 +49,8 @@
         "referee/metrics/**",
         "docs/validation/**",
         "docs/validation.md",
-        "docs/validation.html"
+        "docs/validation.html",
+        "site/public/demo/**"
       ],
       "command": "cargo test --workspace --locked",
       "fix": "run cargo test --workspace and fix the failing tests",

@@ -101,7 +101,10 @@ test('one live canvas at a time', async ({ page }) => {
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   const destroyed = () => page.evaluate(() => (window as unknown as { destroyed: number }).destroyed);
   expect(await destroyed()).toBe(0);
-  await second.scrollIntoViewIfNeeded();
+  // The second figure at the top of the screen: the first has scrolled
+  // away and gives the slot up, its device destroyed, and the second
+  // takes it.
+  await second.evaluate((element) => element.scrollIntoView({ block: 'start' }));
   await expect(second).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first).toHaveAttribute('data-state', 'poster');
   await expect(first.locator('canvas')).toBeHidden();
@@ -241,8 +244,8 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await page.goto('/');
   const figure = demo(page);
   const start = await settled(page);
-  // The FPS overlay is HTML over the canvas: on while dragging, no revision.
-  await figure.getByLabel('FPS overlay').check();
+  // The FPS readout is HTML below the canvas: on while dragging, no revision.
+  await figure.getByLabel('FPS', { exact: true }).check();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
   const frame = figure.locator('.warp-orbit-frame');
@@ -254,28 +257,29 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await page.mouse.down();
   const begin = await page.evaluate(() => performance.now());
   let previewed = false;
-  // The overlay, read every tenth move: the newest reading that measured
+  // The readout, read every tenth move: the newest reading that measured
   // anything (a move after a pause starts the statistics again) and the
   // highest picture rate read.
-  let overlay = '';
+  let readout = '';
   let fastest = 0;
   for (let i = 1; i <= 180; i++) {
     await page.mouse.move(x + 200 * Math.sin(i / 15), y + 60 * Math.sin(i / 23));
     if (i % 10 === 0) {
       previewed ||= (await figure.locator('.warp-source').textContent())?.includes('preview') ?? false;
       const text = (await figure.locator('.warp-fps').textContent()) ?? '';
-      const rate = text.match(/([\d.]+) pictures\/s/);
+      const rate = text.match(/([\d.]+) fps · target/);
       if (rate) {
-        overlay = text;
+        readout = text;
         fastest = Math.max(fastest, Number(rate[1]));
       }
     }
   }
   const end = await page.evaluate(() => performance.now());
   await page.mouse.up();
-  console.log(`FPS overlay while dragging: ${overlay}; at most ${fastest} pictures/s`);
-  expect(overlay).toMatch(/\d+ fps · longest frame [\d.]+ ms/);
-  expect(overlay).toMatch(/[\d.]+ pictures\/s · preview \d+×\d+ of \d+×\d+/);
+  console.log(`FPS readout while dragging: ${readout}; at most ${fastest} pictures/s`);
+  expect(readout).toMatch(/^[\d.]+ fps · target 60/);
+  expect(readout).toMatch(/page \d+ Hz · longest frame [\d.]+ ms/);
+  expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
   expect(previewed, 'the canvas showed the preview while dragging').toBe(true);
   // The previews' size follows the GPU so that one arrives about every
   // frame (budget.ts), against about one every second frame with a single

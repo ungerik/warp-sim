@@ -29,13 +29,10 @@ function secondPublicDir(dir: string): Plugin {
     }
     res.setHeader('Content-Type', type);
     // A read that fails, or a client that goes away, ends both streams
-    // without taking the server down.
-    pipeline(createReadStream(file), res, (err) => {
-      if (err && !res.headersSent) {
-        res.statusCode = 500;
-        res.end();
-      }
-    });
+    // (the client sees the connection close) without taking the server
+    // down: pipeline destroys the response on an error, so there is no
+    // status left to send.
+    pipeline(createReadStream(file), res, () => {});
   };
   return {
     name: 'warp-sim-second-public-dir',

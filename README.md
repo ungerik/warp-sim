@@ -58,14 +58,16 @@ page renders live at a time.
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view |
 | `Home` | back to the start view |
 | buttons and slider | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
-| FPS overlay | the page's frames per second and longest frame, new pictures per second, the resolution drawn |
+| below the picture | the FPS readout (the new pictures the renderer puts on the canvas per second, the page's own refresh and longest frame, the resolution drawn) and the target rate: 30, 60 or 120 new pictures a second while you steer |
 
 The canvas shows a preview while the view changes and the full image once
 it rests; the line under the picture says which, and the revision id names
-the exact scene shown. The preview is as sharp as your GPU can trace about
-60 times a second: the page makes it larger while a new one arrives every
-frame and smaller when the views have to wait, which the FPS overlay's
-resolution shows. `npm run build && npx vite preview` serves the
+the exact scene shown. The preview is as sharp as your GPU can trace at the
+target rate: the page makes it larger while the previews keep up and
+smaller when the views have to wait, which the FPS readout's resolution
+shows. The readout's fps are the renderer's new pictures, the rate the
+target aims for; the page's own refresh below them is your display's (120 Hz
+on a ProMotion screen), whatever the target. `npm run build && npx vite preview` serves the
 optimised static site instead (`site/dist/`), as it would be published.
 
 ## Layout
@@ -92,8 +94,8 @@ into view. The site opens with the showcase's first demo, a black hole the
 reader flies around: drag to orbit, scroll or pinch to move closer, preset
 views, flat space for comparison, and the numbered grid as the debug sky.
 Every change of the view is a new scene revision, previewed while it
-changes, at the resolution the GPU traces about 60 times a second, and
-traced in full once it rests. The sky is a
+changes, at the resolution the GPU traces at the chosen rate (60 new
+pictures a second at first), and traced in full once it rests. The sky is a
 procedural star field with a Milky Way (`"pattern": "stars"` in a scene
 file), painted by the GPU column only:
 

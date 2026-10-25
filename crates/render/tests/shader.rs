@@ -250,6 +250,18 @@ fn the_density_map_size_matches_rust() {
     );
 }
 
+// Value: protects=a scene's sky pattern paints the sky it names: the job's Sky::code and the shader's SKY_GRID and SKY_STARS agree, checked in CI without a GPU; fails_when=either side is renumbered and star scenes paint the grid (or the reverse), which only the local GPU lane would notice; why_new=testing and API-contract review, T14 second pass; seam=naga's constants; no_claim=what each sky looks like (the GPU tests)
+/// The shader paints the sky the job's code names.
+#[test]
+fn sky_codes_match_the_shader() {
+    let m = integrator();
+    assert_eq!(
+        u32_constant(&m, "SKY_GRID"),
+        render::Sky::NumberedGrid.code()
+    );
+    assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
+}
+
 /// The shader writes these codes into the diagnostics texture; renumbering
 /// one side would misreport every ray.
 #[test]

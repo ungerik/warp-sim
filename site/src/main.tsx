@@ -18,9 +18,8 @@ function Page() {
       <p>
         Every pixel below is a light ray traced backwards from the camera through the curved
         spacetime of a black hole of mass M, until it reaches the sky or falls in. Your own
-        graphics card traces them as you move: a coarse preview while the view changes, the full
-        picture once it rests. Drag to orbit the hole, Shift-drag to look around, scroll or pinch
-        to move closer; the keyboard works too once the picture has focus.
+        graphics card traces them as you move: a preview, as sharp as it can trace at the rate
+        you choose, while the view changes, the full picture once it rests.
       </p>
       <OrbitView
         scene="demo/black-hole.json"
@@ -32,14 +31,12 @@ function Page() {
           <>
             A Schwarzschild black hole in front of a star field. The stars and the Milky Way are
             made up (a procedural sky, the same in every direction you look, not the real one);
-            the bending of their light is computed. Take the black hole away with{' '}
-            <em>Flat space</em> to see the same sky undistorted, or switch to the numbered grid
-            the validation figures use. The still shown until your GPU takes over is the same
-            view rendered by <code>warp-sim render</code>.
+            the bending of their light is computed. The still shown until your GPU takes over is
+            the same view rendered by <code>warp-sim render</code>.
           </>
         }
       />
-      <p className="spacer">
+      <p>
         The camera hovers at a fixed distance from the hole, which near the horizon takes a
         rocket: light from the whole sky crowds into a shrinking disc overhead. The closest view
         allowed, 2.001 M, is where the GPU's single precision still traces every ray to the sky
@@ -66,9 +63,9 @@ function Page() {
         alt="A black disc, the shadow of the black hole, surrounded by the sky's grid cells pulled into rings around it."
         caption="A Schwarzschild black hole seen from 30 M with a 60° field of view: the shadow, the Einstein ring and, just outside the shadow, the thin photon rings."
       />
-      <p className="spacer">
-        Only one figure on a page renders live at a time; the others show the oracle's still until
-        you scroll to them.
+      <p>
+        Only one figure on a page renders live at a time: the others show the oracle's still until
+        you scroll to them and the one rendering live has left the screen.
       </p>
       <h2>On the photon sphere</h2>
       <Renderer

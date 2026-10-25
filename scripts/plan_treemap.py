@@ -131,7 +131,7 @@ def render(tasks: list[Task], source: Path) -> str:
     pieces = [f'''<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="{svg_height}" viewBox="0 0 1600 {svg_height}" role="img" aria-labelledby="title desc">
 <title id="title">Implementation tasks by estimated AI working time</title>
 <desc id="desc">{len(tasks)} tasks total {time_label(total)}; {len(done)} completed {time_label(done_minutes)}; {len(todo)} remaining {time_label(todo_minutes)}. Rectangle area is proportional to estimated AI time.</desc>
-<rect width="1600" height="1210" fill="#111826"/>
+<rect width="1600" height="{svg_height}" fill="#111826"/>
 <style>
   text {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #f8fafc; }}
   .sub {{ fill: #aab8c9; }} .tile {{ stroke: #111826; stroke-width: 3; }}

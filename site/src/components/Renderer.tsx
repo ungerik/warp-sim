@@ -36,10 +36,8 @@ export type PosterSource = 'oracle' | 'gpu';
 export interface RendererProps {
   /** URL of the scene file. */
   scene: string;
-  /** URL of a still of the same scene; empty when there is none. */
+  /** URL of a still of the same scene (the oracle's); empty when there is none. */
   poster: string;
-  /** Who rendered the poster; the oracle by default. */
-  posterSource?: PosterSource;
   /** The scene's image size, so the figure keeps its shape before the poster loads. */
   width?: number;
   height?: number;
@@ -195,11 +193,13 @@ export function useLiveFigure({
     element.warpSimLoseDevice = () => controller.loseDevice();
     const observer = new IntersectionObserver(
       (entries) => {
-        // Live from a quarter in view, poster again only once out of view:
-        // small scrolls near the line never rebuild the device.
+        // Live from a quarter in view, poster again only once out of view
+        // (small scrolls near the line never rebuild the device), or once
+        // under a quarter when another figure wants the live slot.
         for (const entry of entries) {
           if (!entry.isIntersecting) controller.setVisible(false);
           else if (entry.intersectionRatio >= VISIBLE_RATIO) controller.setVisible(true);
+          else controller.fade();
         }
       },
       { threshold: [0, VISIBLE_RATIO] },
@@ -253,11 +253,14 @@ export function FigureStatus({
   scene,
   poster,
   posterSource = 'oracle',
+  unsupportedNote,
 }: {
   live: LiveFigure;
   scene: string;
   poster: string;
   posterSource?: PosterSource;
+  /** Said after the label of a browser without WebGPU: what the reader misses. */
+  unsupportedNote?: string;
 }) {
   const { snapshot, controller, figure } = live;
   const { state } = snapshot;
@@ -271,7 +274,7 @@ export function FigureStatus({
       {state === 'unsupported' && (
         <p className="warp-label" role="status">
           WebGPU is not available in this browser, {shown(hasPoster, posterSource)}, not the live
-          GPU render.
+          GPU render.{unsupportedNote && ` ${unsupportedNote}`}
         </p>
       )}
       {state === 'failed' && (
@@ -300,7 +303,6 @@ export function FigureStatus({
 export function Renderer({
   scene,
   poster,
-  posterSource,
   width,
   height,
   alt,
@@ -322,7 +324,7 @@ export function Renderer({
     >
       {/* The controller puts each start's canvas in here, over the poster. */}
       <FigureFrame live={live} poster={poster} width={width} height={height} alt={alt} />
-      <FigureStatus live={live} scene={scene} poster={poster} posterSource={posterSource} />
+      <FigureStatus live={live} scene={scene} poster={poster} />
       {caption && <figcaption>{caption}</figcaption>}
     </figure>
   );

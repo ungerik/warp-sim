@@ -34,6 +34,17 @@ pub(crate) struct StagingRing {
     submitted: u64,
 }
 
+impl Drop for StagingRing {
+    /// Frees the staging buffers now: wgpu's WebGPU backend releases
+    /// nothing when a buffer is dropped, and a live view replaces sessions,
+    /// and with them their rings, as the preview size changes.
+    fn drop(&mut self) {
+        for slot in &self.slots {
+            slot.buffer.destroy();
+        }
+    }
+}
+
 fn state(slot: &Slot) -> State {
     *slot.state.lock().unwrap_or_else(|e| e.into_inner())
 }

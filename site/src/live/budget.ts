@@ -1,14 +1,15 @@
 // How many pixels an interactive view's previews hold while the reader
-// steers it: as many as still let a new preview reach the canvas at least
-// TARGET_PICTURES_PER_SECOND times a second on the reader's GPU. Pure, so
-// the policy is unit tested (tests/unit/budget.test.ts).
+// steers it: as many as still let a new preview reach the canvas at the
+// target rate (30, 60 or 120 a second, the reader's choice) on the reader's
+// GPU. Pure, so the policy is unit tested (tests/unit/budget.test.ts).
 //
 //   each BUDGET_WINDOW_MS of steering (the canvas shows a preview):
 //     previews too slow: an edit had to wait for a free preview session
-//     (a stall) and fewer than the target arrived
-//        ──► smaller, in proportion to the shortfall; the size that was too
-//            slow becomes the ceiling
-//     previews kept up (no stall), or more than the target arrived anyway
+//     (a stall) and fewer than SLOW · target arrived
+//        ──► smaller, in proportion to the shortfall (at most by half);
+//            the size that was too slow becomes the ceiling
+//     previews kept up: at least FAST · target arrived, or no edit waited
+//     while at least KEPT_UP · target arrived
 //        ──► larger by GROWTH, at most just under the ceiling; after
 //            CEILING_HOLD_WINDOWS such windows there the ceiling is lifted,
 //            so a scene that got cheaper (the reader flew away from the
@@ -16,13 +17,17 @@
 //            again about where it was before doubles the wait, up to
 //            MAX_HOLD_WINDOWS, so a GPU at its limit is probed ever more
 //            rarely
+//     otherwise (sparse edits, or about at the target)
+//        ──► the size stays
 //
-// A reader who drags slowly sends fewer edits than the target: no stall,
-// so the previews grow, and shrink again once the edits come faster than
-// the GPU traces them.
+// A reader who drags slowly sends fewer edits than the target: that proves
+// nothing about the GPU, so the size stays until the edits come faster.
 
-/** New previews per second the policy aims for while the reader steers. */
-export const TARGET_PICTURES_PER_SECOND = 60;
+/** The rates the reader can choose, new previews per second. */
+export const TARGET_OPTIONS = [30, 60, 120] as const;
+
+/** New previews per second the policy aims for until the reader chooses. */
+export const DEFAULT_TARGET = 60;
 
 /** The smallest preview, about 133×75 for a 16:9 canvas. */
 export const MIN_PREVIEW_PIXELS = 10_000;
@@ -35,6 +40,21 @@ export const BUDGET_WINDOW_MS = 250;
 
 /** How much larger the previews get after a window that kept up. */
 export const GROWTH = 1.25;
+
+/** Shares of the target: below SLOW with a stall is too slow; FAST or more, or KEPT_UP or more without a stall, kept up. */
+export const SLOW = 0.95;
+export const FAST = 1.1;
+export const KEPT_UP = 0.9;
+
+/** The most and the least a window that was too slow shrinks the size by. */
+export const MAX_SHRINK = 0.5;
+export const MIN_SHRINK = 0.85;
+
+/** How far under the ceiling growth stops. */
+export const CEILING_MARGIN = 0.9;
+
+/** A failure at this share of the last failed size or more counts as the same limit. */
+export const SAME_LIMIT = 0.7;
 
 /** Windows that kept up just under the ceiling before it is lifted (2 s). */
 export const CEILING_HOLD_WINDOWS = 8;
@@ -60,14 +80,34 @@ export class PreviewBudget {
 
   /**
    * `max` is the largest preview of this view (its full image's pixels);
-   * `start` the size to begin with.
+   * `start` the size to begin with; `target` the previews per second aimed for.
    */
   constructor(
     private max: number,
     start = START_PREVIEW_PIXELS,
+    private target: number = DEFAULT_TARGET,
   ) {
     this.max = Math.max(MIN_PREVIEW_PIXELS, max);
     this.pixels = clamp(Math.round(start), MIN_PREVIEW_PIXELS, this.max);
+  }
+
+  /** The previews per second aimed for. */
+  get targetRate(): number {
+    return this.target;
+  }
+
+  /**
+   * Aims for another rate from the next window on. What was learned about
+   * sizes at the old rate no longer holds: the ceiling goes, the size stays.
+   */
+  setTarget(target: number): void {
+    if (target === this.target) return;
+    this.target = target;
+    this.ceiling = Infinity;
+    this.failed = Infinity;
+    this.hold = CEILING_HOLD_WINDOWS;
+    this.held = 0;
+    this.window = undefined;
   }
 
   /**
@@ -90,25 +130,29 @@ export class PreviewBudget {
     this.window = { time, pictures, stalls };
     const rate = (1000 * (pictures - window.pictures)) / span;
     const stalled = stalls > window.stalls;
+    const target = this.target;
+    // Growth stops at the same whole number the size is rounded to, so a
+    // size held there is seen as at the ceiling.
+    const cap = Math.round(CEILING_MARGIN * this.ceiling);
     let next = this.pixels;
-    if (stalled && rate < 0.95 * TARGET_PICTURES_PER_SECOND) {
+    if (stalled && rate < SLOW * target) {
       this.hold =
-        this.pixels >= 0.85 * this.failed
+        this.pixels >= SAME_LIMIT * this.failed
           ? Math.min(2 * this.hold, MAX_HOLD_WINDOWS)
           : CEILING_HOLD_WINDOWS;
       this.failed = this.pixels;
       this.ceiling = this.pixels;
       this.held = 0;
-      next = this.pixels * clamp(rate / TARGET_PICTURES_PER_SECOND, 0.5, 0.85);
-    } else if (!stalled || rate >= 1.1 * TARGET_PICTURES_PER_SECOND) {
-      if (this.pixels >= 0.9 * this.ceiling) {
+      next = this.pixels * clamp(rate / target, MAX_SHRINK, MIN_SHRINK);
+    } else if (rate >= FAST * target || (!stalled && rate >= KEPT_UP * target)) {
+      if (this.pixels >= cap) {
         this.held += 1;
         if (this.held >= this.hold) {
           this.ceiling = Infinity;
           this.held = 0;
         }
       }
-      next = Math.min(this.pixels * GROWTH, Math.max(this.pixels, 0.9 * this.ceiling));
+      next = Math.min(this.pixels * GROWTH, Math.max(this.pixels, cap));
     }
     next = clamp(Math.round(next), MIN_PREVIEW_PIXELS, this.max);
     if (next === this.pixels) return undefined;

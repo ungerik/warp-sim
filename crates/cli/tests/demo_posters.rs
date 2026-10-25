@@ -56,12 +56,13 @@ fn every_demo_poster_is_todays_gpu_still() {
         Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"));
     let a = renderer.adapter();
     let here = format!("{} ({}, {})", a.name, a.backend, a.device_type);
-    let mut checked = 0;
+    let (mut scenes, mut checked) = (0, 0);
     for entry in std::fs::read_dir(demo_dir()).expect("site/public/demo") {
         let path = entry.expect("a directory entry").path();
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
+        scenes += 1;
         let png = path.with_extension("png");
         let (pixels, adapter) = poster(&png);
         if adapter != here {
@@ -102,5 +103,6 @@ fn every_demo_poster_is_todays_gpu_still() {
         );
         checked += 1;
     }
-    eprintln!("{checked} demo posters are today's GPU stills on {here}");
+    assert!(scenes > 0, "no demo scene in {}", demo_dir().display());
+    eprintln!("{checked} of {scenes} demo posters are today's GPU stills on {here}");
 }

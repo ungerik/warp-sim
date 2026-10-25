@@ -1406,6 +1406,96 @@ fn a_retrace_between_batches_and_a_refused_one() {
     assert_eq!(session.finish(|_| {}).expect("finish").rgba, fresh(&first));
 }
 
+// Value: protects=the session cells a live view's preview sessions pass through at every edit: a finished session stepped again stays done, a finished one retraced clears and traces the new revision (take_up's hot path), a publish between batches requeues every batch without cancelling, refused retraces and publishes at either point change nothing, and natively a step with every counter readback pending waits for one instead of reporting `waiting`; fails_when=retrace assumes a batch in flight, a refusal leaves state behind, or the native step stops waiting; why_new=state-machines review, second pass (all-traced and between-batches cells, counters-full x step); seam=Session; no_claim=the browser row of counters-full x step (waiting is true only where readbacks map between frames: the WebGPU drag test)
+/// A session's cells between batches and once traced.
+#[test]
+fn session_cells_between_batches_and_once_traced() {
+    let Some(r) = renderer() else { return };
+    let first = gpu_job(&oracle_job(64, 36, 1.0, 1));
+    let edit = GpuJob {
+        camera: CameraRays {
+            tan_half_fov: first.camera.tan_half_fov * 0.5,
+            ..first.camera.clone()
+        },
+        revision: [2; 32],
+        ..first.clone()
+    };
+    let other_size = gpu_job(&oracle_job(32, 18, 1.0, 3));
+    let options = SessionOptions {
+        batch_size: Some(500),
+        read_diagnostics: false,
+        ..Default::default()
+    };
+    let fresh = |job: &GpuJob| r.render(job, options.clone(), |_| {}).expect("render").rgba;
+    let traced = |options: SessionOptions| {
+        let mut s = r.session(&first, options).expect("session");
+        while !s.step().expect("step").done {}
+        s
+    };
+    let between = || {
+        let mut s = r.session(&first, options.clone()).expect("session");
+        while s.traced_fraction() == 0.0 || s.in_flight().is_some() {
+            s.step().expect("step");
+        }
+        s
+    };
+
+    // Traced: another step changes nothing.
+    let mut s = traced(options.clone());
+    let p = s.step().expect("step");
+    assert!(p.done && !p.waiting && p.batches.is_empty());
+    assert_eq!(
+        (s.generation(), s.in_flight(), s.traced_fraction()),
+        (0, None, 1.0)
+    );
+    // Traced, retraced: cleared at once, then the new revision.
+    s.retrace(&edit).expect("retrace");
+    assert_eq!(s.traced_fraction(), 0.0);
+    assert!(
+        s.read_frame().expect("frame").rgba.iter().all(|&b| b == 0),
+        "cleared"
+    );
+    assert_eq!(s.finish(|_| {}).expect("finish").rgba, fresh(&edit));
+
+    // Refused, traced or between batches: nothing changes.
+    for mut s in [traced(options.clone()), between()] {
+        let before = s.traced_fraction();
+        assert!(matches!(s.retrace(&other_size), Err(RenderError::Limit(_))));
+        assert!(matches!(
+            s.publish(&other_size, EditPolicy::Cancel),
+            Err(RenderError::Limit(_))
+        ));
+        assert_eq!(
+            (s.generation(), s.traced_fraction(), s.pinned_revisions()),
+            (0, before, 1)
+        );
+        assert_eq!(s.finish(|_| {}).expect("finish").rgba, fresh(&first));
+    }
+
+    // Between batches, published: every batch again on the new revision,
+    // nothing to cancel, the old revision released.
+    let mut s = between();
+    assert_eq!(s.publish(&edit, EditPolicy::Finish).expect("publish"), 1);
+    assert_eq!((s.pinned_revisions(), s.traced_fraction()), (1, 0.0));
+    assert_eq!(s.finish(|_| {}).expect("finish").rgba, fresh(&edit));
+
+    // Natively a step with every counter readback pending waits for the
+    // oldest and goes on: never `waiting`.
+    let slow = SessionOptions {
+        rhs_budget: 1,
+        rounds_per_submit: 1,
+        ..options.clone()
+    };
+    let mut s = r.session(&first, slow).expect("session");
+    while s.in_flight().is_none() {
+        s.step().expect("step");
+    }
+    for _ in 0..8 {
+        assert!(!s.step().expect("step").waiting);
+    }
+    assert_eq!(s.finish(|_| {}).expect("finish").rgba, fresh(&first));
+}
+
 /// The star sky changes colours, never a ray: every ray ends as on the
 /// numbered grid, captured pixels stay black, and the sky is the same in
 /// every render.
@@ -1449,7 +1539,8 @@ fn mean_luminance(rgba: &[u8]) -> f64 {
 }
 
 /// The star sky is as bright in a live view's preview as in its full image,
-/// so the canvas does not flash when the full image replaces the preview:
+/// at every preview size the site uses, so the canvas does not flash when
+/// the full image replaces the preview:
 /// the sky is exposed for its radiance, so a star's flux is spread over the
 /// sky its disc covers whatever the pixels' size, and the stars too faint
 /// for the preview's pixels are too faint to matter.
@@ -1481,22 +1572,27 @@ fn the_star_sky_is_as_bright_in_a_preview_as_in_full() {
             read_diagnostics: false,
             ..Default::default()
         };
-        let (pw, ph) = render::live::preview_size(1280, 720, 100_000);
         let full = mean_luminance(
             &r.render(&at(1280, 720), options(), |_| {})
                 .expect("full")
                 .rgba,
         );
-        let preview = mean_luminance(
-            &r.render(&at(pw, ph), options(), |_| {})
-                .expect("preview")
-                .rgba,
-        );
-        eprintln!("star sky looking {look:?}: mean luminance {full:.5} full, {preview:.5} preview");
-        assert!(
-            (preview / full - 1.0).abs() < 0.1,
-            "preview {preview} against full {full}"
-        );
+        // The site's previews range from 10 000 pixels to the full image.
+        for budget in [10_000, 100_000, 400_000] {
+            let (pw, ph) = render::live::preview_size(1280, 720, budget);
+            let preview = mean_luminance(
+                &r.render(&at(pw, ph), options(), |_| {})
+                    .expect("preview")
+                    .rgba,
+            );
+            eprintln!(
+                "star sky looking {look:?}: mean luminance {full:.5} full, {preview:.5} at {pw}x{ph}"
+            );
+            assert!(
+                (preview / full - 1.0).abs() < 0.1,
+                "{pw}x{ph}: preview {preview} against full {full}"
+            );
+        }
     }
 }
 

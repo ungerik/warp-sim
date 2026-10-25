@@ -5,12 +5,13 @@
 /** A scene rendering onto a canvas (the wasm `LiveView`). */
 export interface LiveHandle {
   /**
-   * Advances and draws one frame; the share of the newest revision traced
-   * at full resolution (0 while an interactive view shows its preview).
-   * Throws when the GPU fails, or when the canvas gave no texture for about
-   * a second of frames.
+   * Advances and draws one frame at `now` (milliseconds, the clock the rest
+   * before the full image is timed with); the share of the newest revision
+   * traced at full resolution (0 while an interactive view shows its
+   * preview). Throws when the GPU fails, or when the canvas gave no texture
+   * for about a second of frames.
    */
-  frame(): number;
+  frame(now: number): number;
   /**
    * Whether the newest revision has been traced and its complete image
    * presented; false again after `update()`.
@@ -25,30 +26,30 @@ export interface LiveHandle {
   /** Releases the device and its resources. */
   free(): void;
   /**
-   * Renders a new revision of the scene (an interactive view): previewed,
+   * Renders a new revision of the scene: for an interactive view previewed,
    * then traced at full resolution once the edits stop. Returns its
    * revision id; a scene it cannot render throws a `SceneError` and the
    * revision shown stays.
    */
-  update?(sceneJson: string): string;
+  update(sceneJson: string): string;
   /** The revision id of the newest revision. */
-  readonly revision?: string;
+  readonly revision: string;
   /** Whether the canvas shows a reduced-resolution preview. */
-  readonly previewing?: boolean;
+  readonly previewing: boolean;
   /** Pictures completed so far: previews put on the canvas and full images traced. */
-  readonly pictures?: number;
+  readonly pictures: number;
   /**
    * Frames so far in which the newest edit waited because every preview
-   * session was still tracing (an interactive view).
+   * session was still tracing (0 without a preview tier).
    */
-  readonly stalls?: number;
+  readonly stalls: number;
   /** The most pixels the previews of later edits hold (an interactive view). */
-  setPreviewPixels?(pixels: number): void;
+  setPreviewPixels(pixels: number): void;
   /** The full image's size, and the preview's shown (0 without one), in pixels. */
-  readonly width?: number;
-  readonly height?: number;
-  readonly previewWidth?: number;
-  readonly previewHeight?: number;
+  readonly width: number;
+  readonly height: number;
+  readonly previewWidth: number;
+  readonly previewHeight: number;
 }
 
 /** How a live render starts. */
@@ -57,6 +58,8 @@ export interface StartOptions {
   interactive?: boolean;
   /** Preview the scene itself first (its poster shows another camera). */
   previewFirst?: boolean;
+  /** The previews' pixel budget from the start (a size learned before). */
+  previewPixels?: number;
 }
 
 export interface Engine {
@@ -269,7 +272,12 @@ export const wasmEngine: Engine = {
       let started: Promise<LiveHandle>;
       try {
         started = options?.interactive
-          ? LiveView.startInteractive(canvas, sceneJson, options.previewFirst ?? false)
+          ? LiveView.startInteractive(
+              canvas,
+              sceneJson,
+              options.previewFirst ?? false,
+              options.previewPixels,
+            )
           : LiveView.start(canvas, sceneJson);
       } catch (err) {
         off();

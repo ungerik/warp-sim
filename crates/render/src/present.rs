@@ -12,7 +12,6 @@
 //!                   show (the preview, or the poster under the canvas)
 //! ```
 
-use crate::dispatch::Session;
 use crate::live::LiveRender;
 use crate::{RenderError, Renderer};
 
@@ -148,16 +147,6 @@ impl Presenter {
         Ok(())
     }
 
-    /// Draws `session`'s image, as far as it is traced, over `target` (a
-    /// view of this presenter's format), cleared to transparent first.
-    pub fn present(
-        &self,
-        session: &Session,
-        target: &wgpu::TextureView,
-    ) -> Result<(), RenderError> {
-        self.present_layers(&[(session.image(), Filter::Nearest)], target)
-    }
-
     /// Draws `layers` in order, each over the ones before it and stretched
     /// to the target, onto `target` cleared to transparent: an image
     /// texture's untraced (transparent) texels let the layers below show.
@@ -226,7 +215,7 @@ impl Presenter {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::SessionOptions;
+    use crate::{Session, SessionOptions};
 
     /// A renderer for the GPU tests (`WARP_GPU_TESTS=1`), `None` without.
     pub(crate) fn renderer() -> Option<Renderer> {
@@ -240,7 +229,9 @@ pub(crate) mod tests {
     /// texture back as row-major RGBA bytes.
     fn presented(r: &Renderer, presenter: &Presenter, session: &Session) -> Vec<u8> {
         drawn(r, presenter, session.size(), |view| {
-            presenter.present(session, view).expect("present")
+            presenter
+                .present_layers(&[(session.image(), Filter::Nearest)], view)
+                .expect("present")
         })
     }
 

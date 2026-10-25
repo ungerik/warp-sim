@@ -27,6 +27,13 @@ pub fn scene_revision_id(json: &str) -> Result<String, JsError> {
         .map_err(|err| JsError::new(&err.to_string()))
 }
 
+/// The previews' pixel budget of an interactive view until the page sets
+/// one ([`PREVIEW_PIXELS`]): the site's preview policy starts there.
+#[wasm_bindgen]
+pub fn default_preview_pixels() -> f64 {
+    PREVIEW_PIXELS as f64
+}
+
 /// The camera distances from a black hole, in units of its mass, that the
 /// live canvas renders: `[nearest, farthest]`
 /// ([`render::CAMERA_DISTANCE_RANGE`]). The site's camera controls stop

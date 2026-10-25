@@ -157,11 +157,13 @@ pub struct Frame {
     pub probes: Vec<GpuRay>,
 }
 
-/// One published revision's GPU parameters.
+/// One published revision's GPU parameters: its two uniform buffers and
+/// the bind group over them.
 struct Pinned {
     generation: Generation,
     job: GpuJob,
     group: wgpu::BindGroup,
+    buffers: [wgpu::Buffer; 2],
 }
 
 /// The batch in flight.
@@ -188,6 +190,7 @@ pub struct Session {
     rays: wgpu::Buffer,
     batch_params: wgpu::Buffer,
     finished: wgpu::Buffer,
+    probe_list: wgpu::Buffer,
     probe_rays: wgpu::Buffer,
     probe_count: u32,
     frame_group: wgpu::BindGroup,
@@ -446,6 +449,7 @@ impl Session {
             rays,
             batch_params,
             finished,
+            probe_list,
             probe_rays,
             probe_count,
             frame_group,
@@ -557,6 +561,7 @@ impl Session {
             generation,
             job: job.clone(),
             group,
+            buffers: [scene, render],
         });
     }
 
@@ -567,11 +572,19 @@ impl Session {
             .expect("an assigned generation is pinned")
     }
 
-    /// Drops the parameters of revisions nothing traces on any more (wgpu
-    /// keeps them alive until submitted work using them has finished).
+    /// Frees the parameters of revisions nothing traces on any more: work
+    /// already submitted with them still runs (WebGPU destroys a buffer
+    /// once the work queued before the call is done), and nothing is
+    /// submitted with them again.
     fn release(&mut self) {
         let schedule = &self.schedule;
-        self.revisions.retain(|p| schedule.is_pinned(p.generation));
+        self.revisions.retain(|p| {
+            let keep = schedule.is_pinned(p.generation);
+            if !keep {
+                p.buffers.iter().for_each(wgpu::Buffer::destroy);
+            }
+            keep
+        });
     }
 
     /// Publishes a new revision of the scene (same image size). Every batch
@@ -976,6 +989,29 @@ impl Session {
                     row(y, &texels[..unpadded as usize]);
                 }
             })?;
+        }
+    }
+}
+
+impl Drop for Session {
+    /// Frees the session's textures and buffers now. wgpu's WebGPU backend
+    /// releases nothing when they are dropped, and a live view replaces its
+    /// preview sessions whenever the preview size changes; work already
+    /// submitted still finishes.
+    fn drop(&mut self) {
+        self.image.destroy();
+        self.diagnostics.destroy();
+        for buffer in [
+            &self.rays,
+            &self.batch_params,
+            &self.finished,
+            &self.probe_list,
+            &self.probe_rays,
+        ] {
+            buffer.destroy();
+        }
+        for pinned in &self.revisions {
+            pinned.buffers.iter().for_each(wgpu::Buffer::destroy);
         }
     }
 }

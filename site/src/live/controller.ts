@@ -4,8 +4,9 @@
 //   unsupported ◄── WebGPU absent: the poster stays, labelled, for good
 //
 //   poster ──visible──► starting ──LiveView.start──► live ──done──► done
-//     ▲                   │                            │ ◄──update──┤
-//     ├◄── stop: not visible, or another figure took the slot ◄───────┤
+//     │ ▲  (the slot free)  │                            │ ◄──update──┤
+//     │ ├◄── stop: not visible ◄──────────────────────────┴────────────┤
+//     └─┘ visible while another figure holds the slot: waits in line
 //     │                   │                            │              │
 //     │                   │ start failed               │ frame failed │ check failed
 //     │                   │ or timed out               │              │
@@ -17,13 +18,15 @@
 // the new revision is traced; one that arrives while starting is applied
 // as soon as the view exists. A revision the renderer refuses keeps the one
 // shown, with a notice. While the reader steers, the previews' size follows
-// the GPU (budget.ts: as large as still arrives 60 times a second), and the
-// size found carries over to the figure's next start.
+// the GPU (budget.ts: as large as still arrives at the target rate the reader
+// chose, 60 a second until then), and the size found carries over to the
+// figure's next start, unless the GPU failed.
 //
 // A figure holds the page's live slot (one live canvas at a time) from
-// `starting` until it leaves the viewport, the slot is taken by another
-// figure, or it fails; while it holds none it has no GPU device (freeing a
-// LiveView destroys its device). A done figure keeps its device to keep its
+// `starting` until it leaves the viewport or fails; a figure that comes into
+// view meanwhile waits on its poster and starts once the slot is free. While
+// a figure holds no slot it has no GPU device (freeing a LiveView destroys
+// its device). A done figure keeps its device to keep its
 // canvas, and checks it once a second, so a device lost after the render
 // still falls back to the poster. Each start draws on a canvas of its own,
 // so a start that resolves after its figure moved on can only reach a
@@ -42,7 +45,7 @@ import {
   RendererLoadError,
   type StartOptions,
 } from './engine';
-import { PreviewBudget } from './budget';
+import { DEFAULT_TARGET, PreviewBudget } from './budget';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
@@ -68,7 +71,7 @@ export interface Snapshot {
   previewing?: boolean;
   /** Why the last update was refused (the revision shown stays). */
   notice?: string;
-  /** How the live loop ran over the last second (the FPS overlay). */
+  /** How the live loop ran over the last second (the FPS readout). */
   stats?: FrameStats;
   /** The live canvas's image size and its preview's (0 without one), in pixels. */
   sizes?: { width: number; height: number; previewWidth: number; previewHeight: number };
@@ -76,8 +79,8 @@ export interface Snapshot {
 
 /** The live loop over the last second. */
 export interface FrameStats {
-  /** Animation frames drawn per second. */
-  fps: number;
+  /** The page's animation frames per second: the display's refresh, whatever the target. */
+  pageFps: number;
   /** The longest time between two of them, in milliseconds. */
   longestFrameMs: number;
   /** New pictures per second: previews put on the canvas and full images traced. */
@@ -89,7 +92,7 @@ export const STATS_WINDOW_MS = 1000;
 
 /**
  * How often the frame statistics reach the snapshot, in milliseconds: the
- * overlay needs no more, and a snapshot every frame re-renders the figure
+ * readout needs no more, and a snapshot every frame re-renders the figure
  * every frame while the reader drags.
  */
 export const STATS_PUBLISH_MS = 250;
@@ -102,8 +105,8 @@ export interface Scheduler {
   every(ms: number, callback: () => void): () => void;
   /** Runs `callback` once, after `ms` milliseconds; returns a cancel function. */
   after(ms: number, callback: () => void): () => void;
-  /** The time in milliseconds, for the frame statistics; `performance.now()` when absent. */
-  now?(): number;
+  /** The time in milliseconds: the frame statistics, the preview budget, the rest before the full image. */
+  now(): number;
 }
 
 export const browserScheduler: Scheduler = {
@@ -155,10 +158,10 @@ function message(err: unknown): string {
 /** The image and preview sizes `handle` renders now. */
 function sizesOf(handle: LiveHandle): NonNullable<Snapshot['sizes']> {
   return {
-    width: handle.width ?? 0,
-    height: handle.height ?? 0,
-    previewWidth: handle.previewWidth ?? 0,
-    previewHeight: handle.previewHeight ?? 0,
+    width: handle.width,
+    height: handle.height,
+    previewWidth: handle.previewWidth,
+    previewHeight: handle.previewHeight,
   };
 }
 
@@ -181,6 +184,8 @@ export class FigureController {
   private statsAt = -Infinity;
   /** How large the previews are while the reader steers (an interactive view). */
   private budget: PreviewBudget | undefined;
+  /** New previews per second the budget aims for. */
+  private target: number = DEFAULT_TARGET;
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -205,6 +210,11 @@ export class FigureController {
   /** The figure entered or left the viewport. */
   setVisible(visible: boolean): void {
     this.visible = visible;
+    const { slot, id } = this.options;
+    // Out of view, a figure waiting for the slot no longer wants it; back
+    // in view, a holder keeps it.
+    if (visible) slot.fade(id, false);
+    else slot.cancel(id);
     const { state } = this.snapshot;
     if (visible && state === 'poster') {
       void this.start();
@@ -213,11 +223,29 @@ export class FigureController {
     }
   }
 
+  /**
+   * The figure is in view, but under the share that makes it go live: it
+   * keeps its slot (small scrolls never rebuild the device) unless another
+   * figure wants it.
+   */
+  fade(): void {
+    this.options.slot.fade(this.options.id, true);
+  }
+
   /** After a failure: back to the poster, and live again if visible. A crash is not retried. */
   retry(): void {
     if (this.snapshot.state !== 'failed' || this.snapshot.failure === 'crash') return;
     this.set({ state: 'poster', error: undefined, failure: undefined, progress: 0 });
     if (this.visible) void this.start();
+  }
+
+  /**
+   * Aims the previews at `picturesPerSecond` new pictures a second while the
+   * reader steers, from now on and in later starts.
+   */
+  setPreviewTarget(picturesPerSecond: number): void {
+    this.target = picturesPerSecond;
+    this.budget?.setTarget(picturesPerSecond);
   }
 
   /** Destroys the live render's device (the device-lost drill). */
@@ -241,7 +269,7 @@ export class FigureController {
 
   private apply(sceneJson: string): void {
     const handle = this.handle;
-    if (!handle?.update) return;
+    if (!handle) return;
     let revision: string;
     try {
       revision = handle.update(sceneJson);
@@ -283,12 +311,22 @@ export class FigureController {
   }
 
   private async start(): Promise<void> {
-    const run = ++this.run;
     const { slot, id, engine } = this.options;
-    slot.acquire(id, () => {
-      // Another figure took the slot.
-      if (this.run === run) this.stop();
-    });
+    // A figure in view keeps the slot: this one waits on its poster until
+    // the slot is free, then starts if it is still in view.
+    const free = slot.acquire(
+      id,
+      () => {
+        if (this.visible && this.snapshot.state === 'poster') void this.start();
+      },
+      // Mostly scrolled past, and another figure wants the slot.
+      () => {
+        const { state } = this.snapshot;
+        if (state === 'starting' || state === 'live' || state === 'done') this.stop();
+      },
+    );
+    if (!free) return;
+    const run = ++this.run;
     this.set({
       state: 'starting',
       progress: 0,
@@ -306,6 +344,8 @@ export class FigureController {
     const s = START_TIMEOUT_MS / 1000;
     arm(() => new RendererLoadError(`the scene and the renderer did not load within ${s} s`));
     let handle: LiveHandle;
+    /** Whether this start is a view the reader steers, with a preview budget. */
+    let interactive = false;
     try {
       // The renderer loads while the scene file does.
       const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
@@ -320,7 +360,11 @@ export class FigureController {
       arm(() => new Error(`the GPU did not start within ${s} s`));
       const abort = new AbortController();
       this.abandon = () => abort.abort(new Error('the figure gave its start up'));
-      handle = await engine.start(canvas, scene, abort.signal, this.options.startOptions?.());
+      const options = this.options.startOptions?.();
+      interactive = options?.interactive ?? false;
+      // An interactive view starts at the size learned before.
+      const learned = interactive && this.budget ? { previewPixels: this.budget.pixels } : {};
+      handle = await engine.start(canvas, scene, abort.signal, options && { ...options, ...learned });
     } catch (err) {
       if (this.run === run) this.fail(err);
       return;
@@ -336,10 +380,10 @@ export class FigureController {
     this.handle = handle;
     this.samples = [];
     this.statsAt = -Infinity;
-    if (handle.setPreviewPixels) {
+    if (interactive) {
       // The largest preview is the image itself.
-      const max = (handle.width ?? 0) * (handle.height ?? 0);
-      this.budget = new PreviewBudget(max, this.budget?.pixels);
+      const max = handle.width * handle.height;
+      this.budget = new PreviewBudget(max, this.budget?.pixels, this.target);
       handle.setPreviewPixels(this.budget.pixels);
     }
     this.set({
@@ -364,7 +408,7 @@ export class FigureController {
         return;
       }
       try {
-        const progress = this.handle.frame();
+        const progress = this.handle.frame(this.now());
         if (this.handle.done) {
           this.set({ state: 'done', progress: 1, previewing: false });
           this.cancel = this.scheduler.every(CHECK_INTERVAL_MS, () => {
@@ -380,12 +424,12 @@ export class FigureController {
           });
           return;
         }
-        const pictures = this.handle.pictures ?? 0;
+        const pictures = this.handle.pictures;
         const stats = this.measure(pictures);
         const time = this.now();
         const previewing = this.handle.previewing;
-        const pixels = this.budget?.frame(time, pictures, this.handle.stalls ?? 0, previewing ?? false);
-        if (pixels !== undefined) this.handle.setPreviewPixels?.(pixels);
+        const pixels = this.budget?.frame(time, pictures, this.handle.stalls, previewing);
+        if (pixels !== undefined) this.handle.setPreviewPixels(pixels);
         const statsDue = time - this.statsAt >= STATS_PUBLISH_MS;
         // A new snapshot only when something shown changed.
         if (
@@ -409,7 +453,7 @@ export class FigureController {
   }
 
   private now(): number {
-    return this.scheduler.now?.() ?? performance.now();
+    return this.scheduler.now();
   }
 
   /** Records a frame and returns the statistics of the last STATS_WINDOW_MS. */
@@ -427,7 +471,7 @@ export class FigureController {
     }
     const perSecond = (n: number) => (span > 0 ? (1000 * n) / span : 0);
     return {
-      fps: perSecond(this.samples.length - 1),
+      pageFps: perSecond(this.samples.length - 1),
       longestFrameMs,
       picturesPerSecond: perSecond(pictures - first.pictures),
     };
@@ -447,6 +491,7 @@ export class FigureController {
     this.canvas = undefined;
     const handle = this.handle;
     this.handle = undefined;
+    this.options.slot.cancel(this.options.id);
     this.options.slot.release(this.options.id);
     this.free(handle);
   }
@@ -481,6 +526,9 @@ export class FigureController {
             ? 'load'
             : 'gpu';
     if (failure === 'crash') this.options.engine.markCrashed?.();
+    // A size learned on a GPU that then failed (out of memory, a lost
+    // device) is not one to start again with.
+    if (failure === 'gpu') this.budget = undefined;
     this.set({ state: 'failed', progress: 0, error: message(err), failure, notice: undefined });
   }
 }

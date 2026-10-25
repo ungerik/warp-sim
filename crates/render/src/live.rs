@@ -12,8 +12,8 @@
 //!                            browser); an edit with both busy waits (a
 //!                            stall), and the newest edit wins, the ones
 //!                            between are skipped
-//!  REST_FRAMES frames ──────► full session: the shown revision at full
-//!  without an edit           resolution, retraced (rays in flight CANCELLED,
+//!  REST_MS without an edit ──► full session: the shown revision at full
+//!                              resolution, retraced (rays in flight CANCELLED,
 //!                            image cleared) and drawn over the preview as
 //!                            its rays finish
 //!  present: [front preview, smooth] then [full image, nearest], either
@@ -33,20 +33,18 @@
 use crate::present::Filter;
 use crate::{GpuJob, RenderError, Renderer, Session, SessionOptions};
 
-/// Frames without an edit before the full resolution is traced: about 0.1 s
-/// at 60 Hz, so a drag that pauses briefly does not start it.
-pub const REST_FRAMES: u32 = 6;
+/// Milliseconds without an edit before the full resolution is traced, so a
+/// drag that pauses briefly does not start it: a time, not a frame count, so
+/// a 120 Hz display rests as long as a 60 Hz one.
+pub const REST_MS: f64 = 100.0;
+
+/// The frame interval [`LiveRender::frame`] assumes: 60 Hz.
+pub const FRAME_MS: f64 = 1000.0 / 60.0;
 
 /// Preview sessions that trace at once: while one's completion is read back
 /// (the counter maps a frame after the work is submitted, in a browser), the
 /// next edit starts on the other, so a preview can arrive every frame.
 pub const PREVIEW_SESSIONS: usize = 2;
-
-/// Advance dispatches per submission of a preview session: enough that a
-/// preview's rays usually all end within the frame it starts in (the rays
-/// that end early make the remaining dispatches cheap), so the next frame
-/// shows it.
-pub const PREVIEW_ROUNDS_PER_SUBMIT: u32 = 8;
 
 /// The preview's image size for a `width`×`height` image: the image itself
 /// when it holds at most `max_pixels` pixels, otherwise both sides scaled by
@@ -111,7 +109,11 @@ pub struct LiveRender {
     preview: Option<Previews>,
     /// The newest edit; the first revision is edit 0.
     latest: u64,
-    frames_since_edit: u32,
+    /// The time of the latest frame, in milliseconds.
+    now_ms: f64,
+    /// The time of the first frame after the newest edit; `None` until that
+    /// frame.
+    edit_ms: Option<f64>,
     /// Pictures completed: previews shown and full images traced.
     pictures: u64,
     /// Frames in which the newest edit waited for a free preview session.
@@ -142,10 +144,11 @@ impl LiveRender {
                     // preview first it goes to the full image alone.
                     taken: (!preview_first).then_some(0),
                     sessions: Vec::new(),
-                    options: SessionOptions {
-                        rounds_per_submit: PREVIEW_ROUNDS_PER_SUBMIT,
-                        ..options
-                    },
+                    // The caller's options: more advance rounds a submission
+                    // finish a preview sooner but cost every preview the
+                    // rounds its rays no longer need (an M5 Pro's previews
+                    // settled 23% smaller at 8 than at the default 2).
+                    options,
                     front: None,
                 })
             }
@@ -159,7 +162,8 @@ impl LiveRender {
             full_traced: false,
             preview,
             latest: 0,
-            frames_since_edit: 0,
+            now_ms: 0.0,
+            edit_ms: None,
             pictures: 0,
             stalls: 0,
         })
@@ -206,7 +210,7 @@ impl LiveRender {
         }
         self.latest += 1;
         self.job = full.clone();
-        self.frames_since_edit = 0;
+        self.edit_ms = None;
         if self.preview.is_none() {
             self.retrace_full()?;
         }
@@ -220,11 +224,18 @@ impl LiveRender {
         Ok(())
     }
 
-    /// One animation frame's work: at most `steps` session steps (each
-    /// submits bounded work and never waits in a browser), the previews'
-    /// first, in turns, the oldest edit's first.
+    /// [`LiveRender::frame_at`] a frame of [`FRAME_MS`] after the last.
     pub fn frame(&mut self, steps: u32) -> Result<(), RenderError> {
-        self.frames_since_edit = self.frames_since_edit.saturating_add(1);
+        self.frame_at(steps, self.now_ms + FRAME_MS)
+    }
+
+    /// One animation frame's work at `now_ms` (any clock in milliseconds):
+    /// at most `steps` session steps (each submits bounded work and never
+    /// waits in a browser), the previews' first, in turns, the oldest
+    /// edit's first.
+    pub fn frame_at(&mut self, steps: u32, now_ms: f64) -> Result<(), RenderError> {
+        self.now_ms = now_ms;
+        let edit_ms = *self.edit_ms.get_or_insert(now_ms);
         let mut left = steps;
         let latest = self.latest;
         if let Some(tier) = &mut self.preview {
@@ -244,7 +255,8 @@ impl LiveRender {
             }
         }
         let shown = self.shown_edit();
-        let resting = self.frames_since_edit >= REST_FRAMES && shown == Some(latest);
+        // Within a microsecond: frame()'s clock adds up FRAME_MS.
+        let resting = now_ms - edit_ms >= REST_MS - 1e-3 && shown == Some(latest);
         if resting && self.full_edit.is_none_or(|e| e < latest) {
             self.retrace_full()?;
         }
@@ -381,7 +393,9 @@ impl Previews {
     /// Steps the sessions still tracing, one step each in turn, the oldest
     /// edit's first, until they are traced, wait for the GPU, or `left`
     /// runs out; shows each that completes newer than the preview shown.
-    /// Returns how many it showed.
+    /// A session tracing an edit older than the preview shown takes no
+    /// steps: its picture would never be shown, and the next edit takes the
+    /// session over. Returns how many it showed.
     fn step(&mut self, renderer: &Renderer, left: &mut u32) -> Result<u64, RenderError> {
         let mut order: Vec<usize> = (0..self.sessions.len()).collect();
         order.sort_by_key(|&i| self.sessions[i].edit);
@@ -389,8 +403,10 @@ impl Previews {
         loop {
             let mut stepped = false;
             for &i in &order {
+                let shown_edit = self.front.as_ref().map(|(_, e)| *e);
                 let preview = &mut self.sessions[i];
-                if preview.traced || preview.waiting || *left == 0 {
+                let obsolete = shown_edit.is_some_and(|e| preview.edit < e);
+                if preview.traced || preview.waiting || obsolete || *left == 0 {
                     continue;
                 }
                 *left -= 1;
@@ -423,7 +439,12 @@ fn show(
     let (width, height) = session.size();
     let texture = match front.take() {
         Some((texture, _)) if (texture.width(), texture.height()) == (width, height) => texture,
-        _ => renderer.scoped(|| {
+        old => renderer.scoped(|| {
+            // The old size's front: freed now, not when the browser's
+            // garbage collector finds it.
+            if let Some((texture, _)) = old {
+                texture.destroy();
+            }
             // Drawn only once a complete preview has been copied in.
             Ok(renderer.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("warp-sim preview front"),
@@ -594,7 +615,7 @@ mod tests {
         assert_eq!(live.layers().len(), 2, "the full image over its preview");
         rest += until_done(&mut live);
         assert!(
-            frames + rest >= REST_FRAMES,
+            f64::from(frames + rest) * FRAME_MS >= REST_MS - 1e-3,
             "the full image waits for the edits to stop"
         );
         assert!(!live.previewing());
@@ -683,6 +704,13 @@ mod tests {
             LiveRender::new(&r, &job_at(A, FULL, 1), None, false, options()).expect("live render");
         assert_eq!(plain.preview_size(), None);
         until_done(&mut plain);
+        // A refused edit (another size) leaves the plain render as it was.
+        let small = job_at(B, SMALL, 2);
+        assert!(matches!(
+            plain.edit(&small, None),
+            Err(RenderError::Limit(_))
+        ));
+        assert!(plain.edit_number() == 0 && plain.done());
         plain.edit(&b, None).expect("edit");
         assert!(shown(&r, &presenter, &plain).iter().all(|&byte| byte == 0));
         until_done(&mut plain);
@@ -742,10 +770,30 @@ mod tests {
         live.frame(0).expect("frame");
         live.frame(0).expect("frame");
         assert_eq!(live.stalls(), 2, "both sessions busy for two frames");
+        // While it waits, a refused edit changes nothing, and the rest does
+        // not start the full image: the newest edit has no preview yet.
+        let edits = live.edit_number();
+        let small = job_at(C, SMALL, 9);
+        assert!(live.edit(&small, Some(&small)).is_err());
+        assert_eq!(live.edit_number(), edits);
+        for _ in 0..10 {
+            live.frame(0).expect("frame");
+        }
+        const { assert!(10.0 * FRAME_MS > REST_MS) };
+        assert_eq!(live.stalls(), 12, "the newest edit still waits");
+        assert_eq!(
+            live.full_edit,
+            Some(0),
+            "no full image while the newest edit waits"
+        );
         // Steps enough to finish a preview free its session, which takes
         // the edit up in the same frame: no stall.
         live.frame(64).expect("frame");
-        assert_eq!(live.stalls(), 2, "the steps freed a session the same frame");
+        assert_eq!(
+            live.stalls(),
+            12,
+            "the steps freed a session the same frame"
+        );
         until_done(&mut live);
         assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(A, FULL, 4)));
     }
@@ -793,6 +841,220 @@ mod tests {
         }
     }
 
+    /// Batches of 256 rays: a 64×36 preview takes a few dozen steps, one of
+    /// a pixel a handful.
+    fn small_batches() -> SessionOptions {
+        SessionOptions {
+            batch_size: Some(256),
+            ..options()
+        }
+    }
+
+    // Value: protects=a preview that becomes whole after a newer one is on the canvas is never shown (the canvas never goes back), takes no more GPU steps, and its session is the next edit's; fails_when=the shown-edit guard in step or take_up regresses: the older picture replaces the newer, the full image never starts, or the obsolete preview keeps the GPU busy ahead of the newest; why_new=state-machines review, second pass (the older-than-shown cells and the wrong-row finding); seam=small batches make the older preview slow and the newer one quick; no_claim=browser timing
+    /// An older preview that is still tracing when a newer one is shown is
+    /// never shown, takes no more steps, and gives its session to the next
+    /// edit.
+    #[test]
+    fn a_preview_older_than_the_one_shown_is_dropped() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            small_batches(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        // B (edit 1) previews at full size, C (edit 2) at one pixel.
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, FULL, 2)))
+            .expect("edit");
+        live.frame(0).expect("frame");
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, (1, 1), 3)))
+            .expect("edit");
+        live.frame(0).expect("frame");
+        let before = live.pictures();
+        let mut frames = 0;
+        while live.shown_edit() != Some(2) {
+            live.frame(2).expect("frame");
+            assert_ne!(live.shown_edit(), Some(1), "B's preview is never shown");
+            frames += 1;
+            assert!(frames < 1000, "C's preview never arrived");
+        }
+        let b = |live: &LiveRender| {
+            let tier = live.preview.as_ref().expect("a preview tier");
+            let p = tier.sessions.iter().find(|p| p.edit == 1)?;
+            Some((p.traced, p.session.traced_fraction()))
+        };
+        let (traced, fraction) = b(&live).expect("B's session");
+        assert!(!traced, "B's preview was still tracing when C's was shown");
+        for _ in 0..4 {
+            live.frame(2).expect("frame");
+            assert_eq!(
+                b(&live),
+                Some((false, fraction)),
+                "an obsolete preview takes no steps"
+            );
+        }
+        let stalls = live.stalls();
+        live.edit(&job_at(A, FULL, 4), Some(&job_at(A, SMALL, 4)))
+            .expect("edit");
+        live.frame(0).expect("frame");
+        assert_eq!(live.stalls(), stalls, "B's session took the edit");
+        assert!(b(&live).is_none());
+        until_done(&mut live);
+        assert_eq!(
+            live.pictures() - before,
+            3,
+            "C's preview, A's preview, A's full image"
+        );
+        assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(A, FULL, 4)));
+    }
+
+    // Value: protects=the full image is not retraced (cleared) at rest while the newest edit's preview is still tracing, so the canvas keeps the old picture instead of uncovering the poster; fails_when=the rest stops requiring the newest edit's preview on the canvas; why_new=state-machines review, second pass (preview-tracing x rest): every other test previews faster than the rest; seam=small batches at one step a frame make the preview outlast the rest; no_claim=browser timing
+    /// A preview slower than the rest: until it is shown, the old picture
+    /// stays and the full image waits.
+    #[test]
+    fn the_rest_waits_for_the_newest_preview() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            small_batches(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        let old = shown(&r, &presenter, &live);
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, FULL, 2)))
+            .expect("edit");
+        let mut frames = 0u32;
+        while live.shown_edit() != Some(1) {
+            assert_eq!(
+                live.full_edit,
+                Some(0),
+                "frame {frames}: the full image waits"
+            );
+            assert_eq!(
+                shown(&r, &presenter, &live),
+                old,
+                "frame {frames}: the old picture stays"
+            );
+            live.frame(1).expect("frame");
+            frames += 1;
+            assert!(frames < 10_000, "the preview never arrived");
+        }
+        assert!(
+            f64::from(frames) * FRAME_MS > REST_MS,
+            "the preview outlasted the rest"
+        );
+        until_done(&mut live);
+        assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(B, FULL, 2)));
+    }
+
+    // Value: protects=a traced preview session of the same size is retraced in place and the front texture reused, and the canvas then shows the new edit's preview, not the last one; fails_when=take_up reuses a session without retracing it, or show() keeps the old front's pixels when the size matches; why_new=state-machines review, second pass (traced-same-size x take_up, newer-same-size x complete): the other tests check only the final full image; seam=a fresh preview-first render as the reference; no_claim=none
+    /// A reused session and front texture show the new edit's preview, as a
+    /// fresh render's preview of it.
+    #[test]
+    fn a_reused_session_and_front_show_the_new_edit() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let mut fresh = LiveRender::new(
+            &r,
+            &job_at(B, FULL, 2),
+            Some(&job_at(B, SMALL, 2)),
+            true,
+            options(),
+        )
+        .expect("live render");
+        while fresh.shown_edit().is_none() {
+            fresh.frame(8).expect("frame");
+        }
+        assert_eq!(fresh.layers().len(), 1, "the preview alone");
+        let expected = shown(&r, &presenter, &fresh);
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            options(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        // C makes a session and the front at SMALL; B reuses both.
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, SMALL, 3)))
+            .expect("edit");
+        until_done(&mut live);
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
+            .expect("edit");
+        while live.shown_edit() != Some(2) {
+            live.frame(8).expect("frame");
+        }
+        assert_eq!(live.layers().len(), 1, "the preview alone");
+        assert_eq!(shown(&r, &presenter, &live), expected);
+    }
+
+    // Value: protects=a preview session and front texture replaced when the preview size changes are freed at once, not left for the browser's garbage collector, which never sees GPU memory: a drag that resizes the previews would otherwise pile up hundreds of megabytes; fails_when=Session's Drop or show() stop destroying what they replace; why_new=performance review, T14 second pass (critical: wgpu's WebGPU backend frees nothing on drop); seam=natively a destroyed texture fails validation when used; no_claim=the browser's own accounting
+    /// A preview session and front texture replaced by a preview of another
+    /// size are destroyed: using them again fails validation.
+    #[test]
+    fn replaced_preview_resources_are_destroyed() {
+        let Some(r) = renderer() else { return };
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            false,
+            options(),
+        )
+        .expect("live render");
+        until_done(&mut live);
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
+            .expect("edit");
+        until_done(&mut live);
+        let tier = live.preview.as_ref().expect("a preview tier");
+        let image = tier.sessions[0].session.image().clone();
+        let front = tier.front.as_ref().expect("a preview shown").0.clone();
+        live.edit(&job_at(C, FULL, 3), Some(&job_at(C, (16, 9), 3)))
+            .expect("edit");
+        until_done(&mut live);
+        let fails = |use_it: &dyn Fn()| {
+            let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            use_it();
+            pollster::block_on(scope.pop()).is_some()
+        };
+        assert!(
+            fails(&|| {
+                let mut encoder = r.encoder();
+                crate::dispatch::clear_texture(&mut encoder, &image);
+                r.queue.submit([encoder.finish()]);
+            }),
+            "the replaced session's image is destroyed"
+        );
+        assert!(
+            fails(&|| {
+                r.queue.write_texture(
+                    front.as_image_copy(),
+                    &vec![0u8; 8 * (SMALL.0 * SMALL.1) as usize],
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(8 * SMALL.0),
+                        rows_per_image: Some(SMALL.1),
+                    },
+                    front.size(),
+                );
+            }),
+            "the replaced front texture is destroyed"
+        );
+        // The render goes on unharmed.
+        live.edit(&job_at(A, FULL, 4), Some(&job_at(A, SMALL, 4)))
+            .expect("edit");
+        until_done(&mut live);
+    }
+
     /// The stages a live render goes through after an edit, for the edits
     /// that arrive in each.
     #[derive(Clone, Copy, Debug)]
@@ -805,7 +1067,7 @@ mod tests {
         Done,
     }
 
-    // Value: protects=an edit is taken in every stage of a live render, and an edit the render refuses changes nothing in any of them: the picture, the edit number and the final image stay; fails_when=a refused edit leaves state behind (the preview job, the edit counter, frames_since_edit) or an edit in some stage is lost (a busy session, a full image half traced); why_new=state-machines review: the edit and refused-edit cells of each LiveRender stage were untested (D6); seam=none; no_claim=the browser's frame timing
+    // Value: protects=an edit is taken in every stage of a live render, and an edit the render refuses changes nothing in any of them: the picture, the edit number and the final image stay; fails_when=a refused edit leaves state behind (the preview job, the edit counter, the edit's time) or an edit in some stage is lost (a busy session, a full image half traced); why_new=state-machines review: the edit and refused-edit cells of each LiveRender stage were untested (D6); seam=none; no_claim=the browser's frame timing
     /// In every stage, a refused edit (another full size) keeps the edit
     /// number and the picture, and the render ends on its own revision; an
     /// accepted edit ends on the new one.
@@ -852,8 +1114,9 @@ mod tests {
                 } else {
                     1
                 };
+                // At least one frame, so a session has taken the edit up.
                 let mut frames = 0;
-                while !reached(&live) {
+                while frames == 0 || !reached(&live) {
                     live.frame(steps).expect("frame");
                     frames += 1;
                     assert!(frames < 10_000, "{stage:?} never reached");

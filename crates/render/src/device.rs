@@ -756,10 +756,11 @@ mod tests {
     }
 
     // Value: protects=each star reads the density map at its own face and place, so the faint stars crowd into the Milky Way where the map says; fails_when=the lookup reads another face, transposes u and v, or mirrors one of them; why_new=the map is new (decision D1 B of the T14 review), and the map's own test reads it back without the lookup; seam=the density map, overwritten with a pattern on a renderer of the test's own; no_claim=that the map holds the Milky Way (the test above)
-    /// With a density map that is zero everywhere but the half of face +x
-    /// where u > 1/2 (towards +y), a view along +x shows the faint stars
-    /// only in that half, the image's left (its right is −y): the bright
-    /// stars, which ignore the density, are all the other half keeps.
+    /// With a density map that is zero everywhere but the quarter of face +x
+    /// where u > 1/2 (towards +y) and v > 1/2 (towards +z), a view along +x
+    /// shows the faint stars only in that quarter, the image's top left (its
+    /// right is −y, its top +z): the bright stars, which ignore the density,
+    /// are all the other quarters keep.
     #[test]
     fn the_stars_read_the_density_map_where_they_lie() {
         use crate::{CameraRays, GpuJob, GpuSettings, SessionOptions, Sky};
@@ -769,7 +770,7 @@ mod tests {
         };
         let n = DENSITY_MAP_SIZE as usize;
         let mut map = vec![0f32; 6 * n * n];
-        for j in 0..n {
+        for j in n / 2..n {
             for i in n / 2..n {
                 map[j * n + i] = 3.0;
             }
@@ -813,7 +814,9 @@ mod tests {
         // Stars: pixels brighter than their eight neighbours, by green.
         let size = size as usize;
         let green = |x: usize, y: usize| rgba[4 * (y * size + x) + 1];
-        let (mut left, mut right) = (0, 0);
+        // Stars per quarter of the image: top left, top right, bottom left,
+        // bottom right.
+        let mut quarters = [0; 4];
         for y in 1..size - 1 {
             for x in 1..size - 1 {
                 let v = green(x, y);
@@ -821,16 +824,18 @@ mod tests {
                     (0..3).all(|dx| (dx, dy) == (1, 1) || green(x + dx - 1, y + dy - 1) < v)
                 });
                 if peak && v >= 8 {
-                    if x < size / 2 {
-                        left += 1;
-                    } else {
-                        right += 1;
-                    }
+                    quarters[usize::from(x >= size / 2) + 2 * usize::from(y >= size / 2)] += 1;
                 }
             }
         }
-        eprintln!("stars: {left} where the map is dense, {right} where it is zero");
-        assert!(left > 4 * right.max(10), "{left} stars against {right}");
+        eprintln!(
+            "stars per quarter (top left, top right, bottom left, bottom right): {quarters:?}"
+        );
+        let others = quarters[1..].iter().copied().max().unwrap_or(0);
+        assert!(
+            quarters[0] > 4 * others.max(10),
+            "{quarters:?}: the dense quarter is the top left"
+        );
     }
 
     // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration

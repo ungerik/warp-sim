@@ -611,20 +611,22 @@ every star near a pixel needs, is a cube map the GPU fills once per
 renderer; computing it star by star took 65 ms and 259 ms.
 
 While the reader steers, each new view is traced first as a preview and at
-full resolution once the view rests. Two preview sessions take turns, so a
-new preview can start while the last one's completion is read back, and
-the page sizes the previews to the GPU: larger while one arrives every
-frame, smaller when the views have to wait (`site/src/live/budget.ts`). In
-Chrome on the M5 Pro, on a 1496×842 canvas, a drag kept the page at 60
-frames per second with no frame longer than 17 ms and put 60 new pictures
-a second on the canvas, the previews settling at 1000×570 to 1240×700
-pixels, about half to two thirds of the canvas, at the opening view, the
-photon sphere, the innermost stable orbit and 100 M alike; the picture rate
-dips to about 53 for a quarter of a second when the page tries a larger
-size (the demo's FPS overlay, measured on 2026-10-25). On a laptop GPU 2.7
-to 5.1 times slower, the same rule would settle at about a third to a fifth
-of those sizes, roughly 450×250 to 720×400 on that canvas: an estimate
-from the benchmark ratios above, not a measurement.
+full resolution once no edit has come for 100 ms. Two preview sessions take
+turns, so a new preview can start while the last one's completion is read
+back, and the page sizes the previews to the GPU: larger while they arrive
+at the target rate the reader chose (30, 60 or 120 a second, 60 at first),
+smaller when the views have to wait (`site/src/live/budget.ts`). In Chrome
+on the M5 Pro, on a 1496×842 canvas at the 60 target, a drag kept the page
+at 60 frames per second with no frame longer than 17 ms and put 59 to 60
+new pictures a second on the canvas, the previews settling at about a
+million pixels, four fifths of the canvas, and reaching the full image when
+the page tries a larger size, at the opening view and the innermost stable
+orbit alike; the picture rate dips to about 53 for a quarter of a second
+during such a try (the demo's FPS readout, 20 s of dragging each, measured
+on 2026-10-25). On a laptop GPU 2.7 to 5.1 times slower, the same rule would
+settle at about a third to a fifth of that size, roughly 200 000 to 370 000
+pixels on that canvas: an estimate from the benchmark ratios above, not a
+measurement.
 
 ## Regenerating this page
 

@@ -11,7 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { canvasSize, formatDistance, fpsLines, OrbitView } from '../../src/components/OrbitView';
+import {
+  canvasSize,
+  formatDistance,
+  fpsLines,
+  OrbitView,
+  OWN_VIEW,
+} from '../../src/components/OrbitView';
 import { SceneError } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
 import { type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
@@ -168,7 +174,11 @@ describe('OrbitView', () => {
     expect(screen.queryByText(/^This view cannot be rendered live/)).toBeNull();
     // Nothing the reader did was taken: the poster's camera starts at full
     // resolution over the poster, not previewed first.
-    expect(engine.options.at(-1)).toEqual({ interactive: true, previewFirst: false });
+    expect(engine.options.at(-1)).toEqual({
+      interactive: true,
+      previewFirst: false,
+      previewPixels: 100_000,
+    });
   });
 
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
@@ -189,24 +199,25 @@ describe('OrbitView', () => {
     [1, 2, 3].forEach(() => act(() => scheduler.tick()));
     await act(async () => intersect(figure, false));
     expect(figure.dataset.state).toBe('poster');
-    expect((screen.getByRole('group') as HTMLFieldSetElement).disabled).toBe(true);
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
     await act(async () => {
       intersect(figure, true);
       await settle();
     });
-    expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true });
+    expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
     expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(6, 9);
   });
 
-  // Value: protects=the controls take their place before the figure is live, disabled, so the caption below does not jump when the scene file arrives; fails_when=the controls render only once the view exists (the old layout); why_new=design review (D3): the caption moved down by the controls' height at every page load; seam=none; no_claim=the layout's pixel heights (no layout in jsdom)
+  // Value: protects=the controls and the FPS switches take their place before the figure is live, disabled, so the caption below does not jump when the scene file arrives; fails_when=the controls render only once the view exists (the old layout); why_new=design review (D3): the caption moved down by the controls' height at every page load; seam=none; no_claim=the layout's pixel heights (no layout in jsdom)
   it('keeps the controls\' place, disabled, before the figure is live', async () => {
     const engine = new FakeEngine();
     engine.hold = true;
     render(
       <OrbitView scene="demo/black-hole.json" poster="demo/black-hole.png" width={1280} height={720} alt="x" engine={engine} slot={new LiveSlot()} scheduler={new ManualScheduler()} />,
     );
-    const group = screen.getByRole('group') as HTMLFieldSetElement;
-    expect(group.disabled).toBe(true);
+    for (const name of ['Camera', 'Frame rate']) {
+      expect((screen.getByRole('group', { name }) as HTMLFieldSetElement).disabled).toBe(true);
+    }
     expect(screen.getByRole('button', { name: 'Photon sphere' })).toBeTruthy();
     expect(screen.getByText('r = … M')).toBeTruthy();
     expect(screen.getByText(/^Drag to orbit, Shift-drag to look around/)).toBeTruthy();
@@ -223,28 +234,32 @@ describe('OrbitView', () => {
     expect([formatDistance(2.001), formatDistance(20), formatDistance(5000)]).toEqual(['2.001', '20.0', '5000']);
   });
 
-  it('shows the FPS overlay over the picture when asked, without a new revision', async () => {
-    const { engine, figure, scheduler } = await mount();
+  it('shows the FPS readout below the picture when asked, without a new revision', async () => {
+    const { engine, figure, frame, scheduler } = await mount();
     expect(figure.querySelector('.warp-fps')).toBeNull();
-    await act(async () => fireEvent.click(screen.getByLabelText('FPS overlay')));
-    const overlay = figure.querySelector('.warp-fps')!;
-    expect(overlay.closest('.warp-frame')).not.toBeNull();
-    expect(overlay.textContent).toContain('measuring…');
+    await act(async () => fireEvent.click(screen.getByLabelText('FPS')));
+    const readout = figure.querySelector('.warp-fps')!;
+    // Below the picture, not over it: the frame holds only the poster and the canvas.
+    expect(readout.closest('.warp-frame')).toBeNull();
+    expect(frame.nextElementSibling).toBe(readout.closest('.warp-fps-bar'));
+    expect(readout.textContent).toContain('measuring…');
     expect(engine.handles[0].updates).toEqual([]);
     // A third of a second of frames that never finish the picture: the
-    // statistics reach the overlay a few times a second.
+    // statistics reach the readout a few times a second, no new picture
+    // among them while the page draws every frame.
     await act(async () => {
       for (let i = 0; i < 20; i++) {
         engine.handles[0].update('{"camera": "steered elsewhere"}');
         scheduler.tick();
       }
     });
-    expect(overlay.textContent).toMatch(/^60 fps · longest frame 16\.7 ms/);
-    expect(overlay.textContent).toContain('full 1280×720');
+    expect(readout.textContent).toMatch(/^0\.0 fps · target 60/);
+    expect(readout.textContent).toContain('page 60 Hz · longest frame 16.7 ms');
+    expect(readout.textContent).toContain('full 1280×720');
     await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
     expect(figure.dataset.state).toBe('done');
-    expect(overlay.textContent).toContain('idle: the picture is complete');
-    await act(async () => fireEvent.click(screen.getByLabelText('FPS overlay')));
+    expect(readout.textContent).toContain('idle: the picture is complete');
+    await act(async () => fireEvent.click(screen.getByLabelText('FPS')));
     expect(figure.querySelector('.warp-fps')).toBeNull();
   });
 
@@ -326,6 +341,17 @@ describe('OrbitView', () => {
     }
   });
 
+  // Value: protects=a live picture says it can be dragged until the reader first steers, below the picture (no pixel of the image is covered), and not while the figure is still the poster; fails_when=the hint shows before the view is live, covers the picture, or never goes; why_new=Codex design review, T14 second pass (decision D14); seam=none; no_claim=what a reader notices
+  it('says the picture can be dragged until the reader first steers', async () => {
+    const { figure, frame } = await mount();
+    const hint = () => screen.queryByText('Drag the picture to fly around');
+    expect(hint()).toBeTruthy();
+    expect(hint()!.closest('.warp-frame')).toBeNull();
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(hint()).toBeNull();
+    expect(figure.dataset.state).toBe('live');
+  });
+
   it('names the preset chosen, until the reader steers away', async () => {
     const { frame } = await mount();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Innermost orbit' })));
@@ -333,17 +359,52 @@ describe('OrbitView', () => {
     expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('true');
     await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
     expect(screen.queryByText(/innermost stable circular orbit/)).toBeNull();
+    // The note's line stays, so nothing below it moves.
+    expect(screen.getByText(OWN_VIEW)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('false');
     await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
     expect(screen.getByText('Back to the view the figure opened with.')).toBeTruthy();
   });
 
-  it('names the preview in the FPS overlay', () => {
+  // The rate the target governs comes first and is the one called fps: the
+  // page's own frame rate is the display's whatever the target.
+  it('names the preview in the FPS readout, the renderer\'s rate first', () => {
     const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
-    const stats = { fps: 59.6, longestFrameMs: 16.8, picturesPerSecond: 21.25 };
-    expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes })).toEqual([
-      '60 fps · longest frame 16.8 ms',
-      '21.3 pictures/s · preview 352×198 of 1408×792',
+    const stats = { pageFps: 119.6, longestFrameMs: 8.4, picturesPerSecond: 61.25 };
+    expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes }, 60)).toEqual([
+      '61.3 fps · target 60',
+      'page 120 Hz · longest frame 8.4 ms',
+      'preview 352×198 of 1408×792',
     ]);
+  });
+
+  // Value: protects=the reader's target rate reaches the controller's preview budget, and the switches below the picture do not steer it (a click on them neither orbits nor zooms); fails_when=the select is not wired to setPreviewTarget, or the switches move back into the frame, whose handlers take their events and steer; why_new=the target rate and its switches are new (the owner's request, T14 second review pass), and moved below the picture; seam=FakeHandle.previewBudgets via the controller; no_claim=the budget's policy (budget.test.ts)
+  it('takes the target rate below the picture, and its switches do not steer', async () => {
+    const { engine, frame, scheduler } = await mount();
+    const select = screen.getByLabelText('Target') as HTMLSelectElement;
+    expect(select.closest('.warp-frame')).toBeNull();
+    expect([...select.options].map((o) => o.value)).toEqual(['30', '60', '120']);
+    expect(select.value).toBe('60');
+    const handle = engine.handles[0];
+    await act(async () => {
+      fireEvent.pointerDown(select, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 90, clientY: 10, buttons: 1 });
+      fireEvent.keyDown(select, { key: 'ArrowRight' });
+      fireEvent.wheel(select, { deltaY: -100 });
+    });
+    expect(handle.updates).toEqual([]);
+    await act(async () => fireEvent.change(select, { target: { value: '120' } }));
+    expect(select.value).toBe('120');
+    // Steering now aims at 120 previews a second: a drag whose previews
+    // arrive every frame at 60 Hz is no longer enough to grow them.
+    handle.previewing = true;
+    await act(async () => {
+      for (let i = 0; i < 40; i++) {
+        handle.update(`{"camera": ${i}}`);
+        handle.pictures += 1;
+        scheduler.tick();
+      }
+    });
+    expect(handle.previewBudgets).toEqual([100_000]);
   });
 });

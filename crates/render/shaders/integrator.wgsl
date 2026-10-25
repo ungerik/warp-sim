@@ -578,6 +578,10 @@ const STAR_REFERENCE_PIXEL: f32 = 1.5e-3;
 // Share of the cells of a class that hold a star, before the Milky Way's
 // density.
 const STAR_CELL_SHARE: f32 = 0.35;
+// The magnitudes over which stars go from ignoring the Milky Way (bright,
+// near) to following its density (faint, far).
+const STAR_CROWDING_FROM: f32 = 3.0;
+const STAR_CROWDING_FULL: f32 = 7.0;
 // The Milky Way: its pole and its centre, unit vectors in the scene's
 // coordinates, and the third axis of that frame (pole × centre). The band
 // passes behind the hole of the demo's default view, its bulge just beside.
@@ -771,8 +775,9 @@ fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec
     // Bright stars are near and lie anywhere; faint ones follow the Milky
     // Way (its density at the star, so a star is whole or absent).
     var crowding = 1.0;
-    if (m > 3.0) {
-        crowding = mix(1.0, galaxy_density(face, (cell + at) / n), smoothstep(3.0, 7.0, m));
+    if (m > STAR_CROWDING_FROM) {
+        let follows = smoothstep(STAR_CROWDING_FROM, STAR_CROWDING_FULL, m);
+        crowding = mix(1.0, galaxy_density(face, (cell + at) / n), follows);
     }
     if (unit_float(h) >= share * crowding) {
         return vec3f(0.0);

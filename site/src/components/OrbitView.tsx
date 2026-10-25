@@ -10,17 +10,22 @@
 //   Shift-drag,     look around             [ and ]               field of view
 //   right-drag                              arrows (Shift: look)  orbit in 5° steps
 //
+//   FPS               directly below the picture: the readout's switch, the
+//                     target rate (30, 60 or 120 new pictures a second while
+//                     the reader steers) and the readout
 //   presets           the views, and what the one chosen shows
 //   view              field of view (whole degrees), flat space, the distance
-//   keys              a one-line legend of the controls above
-//   diagnostics       the numbered grid sky of the validation figures, an
-//                     FPS overlay and the revision id, smaller and grey
+//   keys              a legend of the controls above
+//   diagnostics       the numbered grid sky of the validation figures and
+//                     the revision id, smaller and grey
 //
-// The FPS overlay shows the page's frame rate, its longest frame, how many
-// new pictures (complete previews, full images) the renderer puts on the
-// canvas per second, and the preview's size, which follows the GPU. It is
-// HTML over the canvas, not pixels of the image, off by default, and no
-// part of the scene: toggling it is no new revision. The controls take
+// The FPS readout leads with the rate the target governs: how many new
+// pictures (complete previews, full images) the renderer puts on the canvas
+// per second. Then the page's own frame rate, the display's (120 Hz on a
+// ProMotion screen) whatever the target, and its longest frame, and the
+// preview's size, which follows the GPU. The readout and its switches are
+// below the picture, not over it (every pixel is evidence), and no part of
+// the scene: changing them is no new revision. They and the controls take
 // their place before the figure is live (disabled until it is), so the
 // caption does not move when they arrive.
 //
@@ -30,7 +35,9 @@
 // scrolled back into view) previews the reader's view first, and the
 // complete preview, opaque, covers the poster.
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+
+import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
 import type { FrameStats, Scheduler, Snapshot } from '../live/controller';
 import { type Engine, SceneError } from '../live/engine';
@@ -39,6 +46,7 @@ import {
   applyPreset,
   clampView,
   DEFAULT_R_SKY,
+  FOV_RANGE,
   limitsFor,
   limitsForScene,
   look,
@@ -57,7 +65,7 @@ import { FigureFrame, FigureStatus, fetchScene, useLiveFigure } from './Renderer
 import './orbit.css';
 
 export interface OrbitViewProps {
-  /** URL of the scene file: a black hole at the origin, mass 1. */
+  /** URL of the scene file: a black hole at the origin (any mass: the controls work in units of it). */
   scene: string;
   /** URL of the still of the scene file's camera (the CLI's GPU column). */
   poster: string;
@@ -107,8 +115,12 @@ export function formatDistance(distance: number): string {
   return distance.toPrecision(distance < 10 ? 4 : 3);
 }
 
-/** The FPS overlay's lines for a figure in `snapshot`'s state. */
-export function fpsLines(snapshot: Snapshot): string[] {
+/**
+ * The FPS readout's lines for a figure in `snapshot`'s state aiming at
+ * `target` new pictures a second: the renderer's pictures, the page's
+ * refresh, the resolution drawn.
+ */
+export function fpsLines(snapshot: Snapshot, target: number): string[] {
   const sizes = snapshot.sizes ?? { width: 0, height: 0, previewWidth: 0, previewHeight: 0 };
   const size = (w: number, h: number) => `${w}×${h}`;
   const resolution = snapshot.previewing
@@ -116,12 +128,20 @@ export function fpsLines(snapshot: Snapshot): string[] {
     : `full ${size(sizes.width, sizes.height)}`;
   if (snapshot.state === 'done') return ['idle: the picture is complete', resolution];
   const s: FrameStats | undefined = snapshot.stats;
-  if (!s || s.fps === 0) return ['measuring…', resolution];
+  if (!s || s.pageFps === 0) return ['measuring…', resolution];
   return [
-    `${s.fps.toFixed(0)} fps · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
-    `${s.picturesPerSecond.toFixed(1)} pictures/s · ${resolution}`,
+    `${s.picturesPerSecond.toFixed(1)} fps · target ${target}`,
+    `page ${s.pageFps.toFixed(0)} Hz · longest frame ${s.longestFrameMs.toFixed(1)} ms`,
+    resolution,
   ];
 }
+
+/** The preset note when no preset applies: the line keeps its place. */
+export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset above.';
+
+/** The controls, for the frame's accessible name and the visible legend. */
+export const KEY_LEGEND =
+  'Drag to orbit, Shift-drag to look around, scroll or pinch to move closer. Keys, once you click the picture: arrows orbit (Shift: look around), + and − move closer and farther, [ and ] change the field of view, Home resets.';
 
 /** What the controls show before the scene file is loaded: their place, disabled. */
 const PLACEHOLDER: View = {
@@ -158,7 +178,12 @@ export function OrbitView({
   const sent = useRef<string | undefined>(undefined);
   /** The reader has changed the scene: the poster shows another one. */
   const edited = useRef(false);
-  const [fpsOverlay, setFpsOverlay] = useState(false);
+  const [showFps, setShowFps] = useState(false);
+  /** The reader has steered once: the hint below the picture goes. */
+  const [steered, setSteered] = useState(false);
+  /** New previews per second aimed for while the reader steers. */
+  const [target, setTarget] = useState<number>(DEFAULT_TARGET);
+  const fovId = useId();
   /** The preset the view was last moved to, until the reader steers away. */
   const [preset, setPreset] = useState<Preset | undefined>(undefined);
   /** The frame's width in CSS pixels. */
@@ -213,6 +238,8 @@ export function OrbitView({
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
   const active = snapshot.state === 'live' || snapshot.state === 'done';
+  // The figure's controller aims its previews at the reader's rate.
+  useEffect(() => controller.setPreviewTarget(target), [controller, target]);
   const limits = useMemo(
     () => (start ? limitsForScene(start.file) : limitsFor(DEFAULT_R_SKY)),
     [start],
@@ -236,6 +263,7 @@ export function OrbitView({
       viewRef.current = moved;
       setView(moved);
       setPreset(chosen);
+      setSteered(true);
       const json = sceneFor(base.current, moved, ...size.current);
       if (json === sent.current) return;
       const before = {
@@ -358,7 +386,7 @@ export function OrbitView({
         className="warp-orbit-frame"
         role="application"
         aria-roledescription="black hole view"
-        aria-label="Drag to orbit the black hole, Shift-drag to look around, scroll or pinch to move closer; arrow keys (Shift: look around), + and −, [ and ] for the field of view, Home to reset."
+        aria-label={KEY_LEGEND}
         tabIndex={active ? 0 : -1}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -366,16 +394,46 @@ export function OrbitView({
         onPointerCancel={onPointerUp}
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
-      >
-        {fpsOverlay && active && (
-          <div className="warp-fps" aria-live="off">
-            {fpsLines(snapshot).map((line, i) => (
-              <div key={i}>{line}</div>
-            ))}
-          </div>
-        )}
-      </FigureFrame>
-      <FigureStatus live={live} scene={scene} poster={poster} posterSource="gpu" />
+      />
+      {controls && (
+        <fieldset className="warp-fps-bar" disabled={!active}>
+          <legend className="warp-visually-hidden">Frame rate</legend>
+          <label>
+            <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
+            FPS
+          </label>
+          <label>
+            Target
+            <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+              {TARGET_OPTIONS.map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate} fps
+                </option>
+              ))}
+            </select>
+          </label>
+          {active && !steered && (
+            // The frame's accessible name says it already.
+            <span className="warp-hint" aria-hidden="true">
+              Drag the picture to fly around
+            </span>
+          )}
+          {showFps && active && (
+            <div className="warp-fps" aria-live="off">
+              {fpsLines(snapshot, target).map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          )}
+        </fieldset>
+      )}
+      <FigureStatus
+        live={live}
+        scene={scene}
+        poster={poster}
+        posterSource="gpu"
+        unsupportedNote="In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it."
+      />
       {controls && (
         <fieldset className="warp-controls" disabled={!active}>
           <legend className="warp-visually-hidden">Camera</legend>
@@ -391,20 +449,24 @@ export function OrbitView({
               </button>
             ))}
           </div>
-          {preset && <p className="warp-preset-note">{preset.description}</p>}
+          <p className="warp-preset-note" aria-live="polite">
+            {preset ? preset.description : OWN_VIEW}
+          </p>
           <div className="warp-view-controls">
-            <label className="warp-fov">
-              Field of view
+            <span className="warp-fov">
+              <label htmlFor={fovId}>Field of view</label>
               <input
+                id={fovId}
                 type="range"
-                min={limits.fovMin}
-                max={limits.fovMax}
+                min={FOV_RANGE[0]}
+                max={FOV_RANGE[1]}
                 step={1}
                 value={Math.round(shownView.fovDeg)}
+                aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
                 onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
               />
-              <output>{Math.round(shownView.fovDeg)}°</output>
-            </label>
+              <output htmlFor={fovId}>{Math.round(shownView.fovDeg)}°</output>
+            </span>
             <label className="warp-check">
               <input
                 type="checkbox"
@@ -413,14 +475,11 @@ export function OrbitView({
               />
               Flat space (no black hole)
             </label>
-            <span className="warp-readout">
+            <output className="warp-readout">
               {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
-            </span>
+            </output>
           </div>
-          <p className="warp-keys">
-            Drag to orbit, Shift-drag to look around, scroll or pinch to move closer; arrow keys,
-            + and −, [ and ] for the field of view, Home to reset.
-          </p>
+          <p className="warp-keys">{KEY_LEGEND}</p>
           <div className="warp-diagnostics">
             <label className="warp-check">
               <input
@@ -429,14 +488,6 @@ export function OrbitView({
                 onChange={(e) => steer((v) => clampView({ ...v, gridSky: e.target.checked }, limits))}
               />
               Numbered grid sky (as in the validation figures)
-            </label>
-            <label className="warp-check">
-              <input
-                type="checkbox"
-                checked={fpsOverlay}
-                onChange={(e) => setFpsOverlay(e.target.checked)}
-              />
-              FPS overlay
             </label>
             {snapshot.revision && (
               <span title={snapshot.revision}>revision {snapshot.revision.slice(0, 8)}</span>

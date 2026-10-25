@@ -13,6 +13,7 @@ import {
   applyPreset,
   CAMERA_DISTANCE_RANGE,
   clampView,
+  FOV_RANGE,
   limitsFor,
   limitsForScene,
   look,
@@ -75,7 +76,7 @@ describe('view', () => {
     const start = viewOfScene(demo);
     expect(limits.near).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 6);
     expect(limits.far).toBeCloseTo(5000, 3);
-    expect([limits.fovMin, limits.fovMax]).toEqual([30, 150]);
+    expect(FOV_RANGE).toEqual([30, 150]);
     expect(limitsFor(1e9).far).toBeCloseTo(CAMERA_DISTANCE_RANGE[1], 3);
 
     // Zooming multiplies the height above the horizon: it slows down near
