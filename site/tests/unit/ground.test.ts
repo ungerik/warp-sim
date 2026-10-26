@@ -1,0 +1,240 @@
+// Demo 6's camera model (src/live/ground.ts): the scene file's own view
+// comes back unchanged, walking keeps the eye on the ground the GPU draws
+// and out of the open hangar, the dials reach the scene, and the presets
+// keep the reader's dials.
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { NO_WORLD, type World } from '../../src/live/camera';
+import {
+  clampView,
+  EYE_HEIGHT,
+  formatHour,
+  HANGAR_OPENING,
+  hourOf,
+  HOVER_RANGE,
+  outsideHangar,
+  outsideHull,
+  presetsFor,
+  sceneFor,
+  sunAt,
+  turn,
+  viewOfScene,
+  walk,
+  WALK_RADIUS,
+} from '../../src/live/ground';
+import type { SceneFile } from '../../src/live/view';
+import { groundOpeningNote } from '../../src/components/ground';
+
+const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const base: SceneFile = JSON.parse(readFileSync(join(site, 'public/demo/s4/papoose.json'), 'utf8'));
+
+/** A world whose ground rises 1 m per 10 m east. */
+const slope: World = { terrainHeight: (x) => x / 10 };
+
+type Parsed = { camera: SceneFile['camera']; entities: Record<string, unknown>[] };
+const parsed = (json: string) => JSON.parse(json) as Parsed;
+
+describe('the S4 camera', () => {
+  // Value: protects=the note under the presets describes where the scene file's camera stands, so the poster's caption cannot drift from the file (it once named another preset's place); fails_when=groundOpeningNote reads the heading instead of the bearing from the craft, or rounds the compass point wrongly; why_new=review finding (the note said "50 m south", the file's camera stands about 58 m west-south-west); seam=none; no_claim=the wording of the presets
+  it("says where the file's camera stands", () => {
+    expect(groundOpeningNote(viewOfScene(base))).toBe('The view the figure opens with: 58 m west-south-west of the craft.');
+    expect(groundOpeningNote(undefined)).toBe('The view the figure opens with.');
+  });
+
+  // Value: protects=the live canvas opens on the poster's scene exactly (its camera, sun and craft), so the first live picture is the poster's revision; fails_when=viewOfScene or sceneFor rounds, recomputes the sun from the hour or the aim from the heading, or puts the eye on the ground before the reader walks; why_new=the ground model is new (T20); seam=none; no_claim=the renderer
+  it('gives back the scene file it opened, before the reader moves', () => {
+    const view = viewOfScene(base);
+    const scene = parsed(sceneFor(base, view, base.camera.width, base.camera.height, slope));
+    expect(scene.camera).toEqual(base.camera);
+    expect(scene.entities).toEqual(base.entities);
+    // Turning gives up the file's aim for the view's own.
+    const turned = parsed(sceneFor(base, turn(view, 0.5, 0), 64, 36, slope));
+    expect(turned.camera.look_at).not.toEqual(base.camera.look_at);
+  });
+
+  // Value: protects=a walk puts the eye EYE_HEIGHT above the ground the GPU draws at the new place, and the walker stays within the near terrain grid; fails_when=the eye keeps the file's height, uses another ground, or walks off the grid; why_new=the ground mode is new (T20, D11 B); seam=a World with a known ground; no_claim=the GPU's ground (render's env_probe test)
+  it('walks with the eye on the ground', () => {
+    const start = viewOfScene(base);
+    const moved = walk(turn(start, 90 - start.headingDeg, 0), 20);
+    const scene = parsed(sceneFor(base, moved, 64, 36, slope));
+    const [x, , z] = scene.camera.position;
+    expect(x).toBeCloseTo(start.x + 20, 6);
+    expect(z).toBeCloseTo(x / 10 + EYE_HEIGHT, 3);
+    const far = walk(moved, 10 * WALK_RADIUS);
+    expect(Math.hypot(far.x, far.y)).toBeLessThanOrEqual(WALK_RADIUS + 1e-6);
+  });
+
+  // Value: protects=with the hangar door open the walker stops on its door plane instead of walking into the air the ground does not know of (decision R11), while a walker on the hill above the hangar walks on; fails_when=outsideHangar's frame is off, the stop ignores the bay's span or the face's depth (it once covered a band across the whole hill), a long step through the door is let through, or walking with the doors closed is stopped too; why_new=the open hangar is new (T20); seam=none; no_claim=the renderer's hangar (HANGAR_OPENING's WASM check)
+  it('stops at the open hangar door', () => {
+    const [sx, sy, ax, ay, length, from, to, face] = HANGAR_OPENING;
+    const [ix, iy] = [ay, -ax];
+    const middle = length - (from + to) / 2;
+    const at = (u: number, v: number): [number, number] => [sx + u * ax + v * ix, sy + u * ay + v * iy];
+    // On the face in front of the bay, past the plane: back onto it, half a
+    // metre out.
+    const [x, y] = outsideHangar(...at(middle, 3));
+    const v = (x - sx) * ix + (y - sy) * iy;
+    expect(v).toBeCloseTo(-0.5, 9);
+    // In front of it, or beside the bay: free.
+    expect(outsideHangar(...at(middle, -3))).toEqual(at(middle, -3));
+    expect(outsideHangar(...at(middle - 40, 3))).toEqual(at(middle - 40, 3));
+    // On the hill above the hangar, walking on there: free; stepping through
+    // the door from the yard, however far: stopped.
+    expect(outsideHangar(...at(middle, 20), ...at(middle, 15))).toEqual(at(middle, 20));
+    expect(outsideHangar(...at(middle, 500), ...at(middle, 490))).toEqual(at(middle, 500));
+    expect(face).toBeCloseTo(9.2 / Math.tan(Math.PI / 3), 9);
+    const [tx, ty] = outsideHangar(...at(middle, face + 3), ...at(middle, -1));
+    expect((tx - sx) * ix + (ty - sy) * iy).toBeCloseTo(-0.5, 9);
+    // Walking east into it from the yard: open, it stops; closed, it climbs.
+    const [yx, yy] = at(middle, -10);
+    const facing = { ...viewOfScene(base), x: yx, y: yy, headingDeg: 90 - Math.atan2(iy, ix) * (180 / Math.PI) };
+    const open = walk({ ...facing, doorsOpen: true }, 30);
+    expect((open.x - sx) * ix + (open.y - sy) * iy).toBeCloseTo(-0.5, 6);
+    const closed = walk({ ...facing, doorsOpen: false }, 30);
+    expect((closed.x - sx) * ix + (closed.y - sy) * iy).toBeCloseTo(20, 6);
+    // Standing on the closed bay's face, then opening the door: back onto
+    // the door plane.
+    const onFace = walk({ ...facing, doorsOpen: false }, 13);
+    const opened = clampView({ ...onFace, doorsOpen: true });
+    expect((opened.x - sx) * ix + (opened.y - sy) * iy).toBeCloseTo(-0.5, 6);
+  });
+
+  // Value: protects=the dials reach the scene: the hour moves the sun (once moved, the file's sun gives way), hover sets the craft's height, tilt its angle, the door toggle and the site the environment; fails_when=a dial is dropped from sceneFor or reaches the wrong entity; why_new=the dials are new (T20); seam=none; no_claim=what they look like
+  it('puts the dials into the scene', () => {
+    const view = { ...viewOfScene(base), hour: 9, sun: undefined, hover: 7.5, tiltDeg: -8, doorsOpen: true };
+    const scene = parsed(sceneFor(base, view, 64, 36, NO_WORLD));
+    const environment = scene.entities.find((e) => e.kind === 'environment')!;
+    const hull = scene.entities.find((e) => e.kind === 'hull')!;
+    const sun = sunAt(9);
+    expect(environment.sun).toEqual({
+      elevation_deg: Number(sun.elevationDeg.toFixed(2)),
+      azimuth_deg: Number(sun.azimuthDeg.toFixed(2)),
+    });
+    expect(environment.doors).toBe('open');
+    expect((hull.position as number[])[2]).toBe(7.5);
+    expect(hull.tilt_deg).toBe(-8);
+    const arizona = parsed(sceneFor(base, { ...view, site: 'arizona' }, 64, 36, NO_WORLD));
+    const desert = arizona.entities.find((e) => e.kind === 'environment')!;
+    expect([desert.site, desert.terrain, desert.doors]).toEqual(['arizona', [], 'closed']);
+  });
+
+  // Value: protects=the time of day is the sun's course at the site: low in the east in the morning, highest due south at noon, low in the west in the evening, and the opening hour is the one whose sun is the file's; fails_when=the hour angle's sign, the azimuth's origin or the latitude is wrong; why_new=the time-of-day dial is new (T20); seam=none; no_claim=the date (early May)
+  it('moves the sun along its course', () => {
+    const morning = sunAt(7);
+    const noon = sunAt(12);
+    const evening = sunAt(18);
+    expect(morning.azimuthDeg).toBeGreaterThan(60);
+    expect(morning.azimuthDeg).toBeLessThan(120);
+    expect(noon.azimuthDeg).toBeCloseTo(180, 6);
+    expect(noon.elevationDeg).toBeCloseTo(90 - 37.1 + 16, 6);
+    expect(evening.azimuthDeg).toBeGreaterThan(240);
+    expect(evening.elevationDeg).toBeLessThan(noon.elevationDeg);
+    expect(hourOf(sunAt(15.5).elevationDeg, sunAt(15.5).azimuthDeg)).toBeCloseTo(15.5, 6);
+    expect(formatHour(15.25)).toBe('15:15');
+  });
+
+  // Value: protects=a preset moves the camera only, the reader's dials stay, and Reset gives back the opening view; fails_when=presets overwrite the hour, hover, tilt, site or doors, or Reset keeps the eye on the ground; why_new=the presets are new (T20); seam=none; no_claim=what each preset shows
+  it('keeps the dials through the presets', () => {
+    const start = viewOfScene(base);
+    const dialled = { ...start, hour: 8, sun: undefined, hover: 12, tiltDeg: 5, doorsOpen: true };
+    const [reset, ...others] = presetsFor(start);
+    for (const preset of others) {
+      const moved = preset.apply(dialled, base);
+      expect([moved.hour, moved.hover, moved.tiltDeg, moved.doorsOpen], preset.name).toEqual([8, 12, 5, true]);
+    }
+    const back = reset.apply(walk(start, 30), base);
+    expect([back.x, back.y, back.z, back.grounded]).toEqual([start.x, start.y, start.z, false]);
+  });
+
+  // Value: protects=on the Arizona site the presets leave out the views of Papoose's hangar and hill, whose places and words mean nothing there; fails_when=presetsFor ignores the view's site, or drops the presets every site shares; why_new=review finding (the text did not follow the Desert choice); seam=none; no_claim=the views themselves
+  it('offers the hangar views at Papoose only', () => {
+    const start = viewOfScene(base);
+    const names = (site: 'papoose' | 'arizona') => presetsFor(start, { ...start, site }).map((p) => p.name);
+    expect(names('papoose')).toEqual([
+      'Reset',
+      'Outside the hangar',
+      'Under the craft',
+      'Side view',
+      'From the ridge',
+      'Circle at 40 m',
+    ]);
+    expect(names('arizona')).toEqual(['Reset', 'Under the craft', 'Circle at 40 m']);
+  });
+
+  // Value: protects=a walker never stands with the eye inside the hull (the canvas would turn flat grey): an eye within the hull's reach, in the hull's tilted and scaled frame, is moved out past its rim, while under a craft that clears the eye, or above the craft, it stays put; fails_when=outsideHull ignores the eye height, the hover, which side the tilt lowers or the hull's scale, or pushes the walker to the wrong side; why_new=red-team finding ('Under the craft' at hover 0.5 m put the camera inside the hull); seam=a World with a known ground; no_claim=the hull's exact profile (render's env_probe test)
+  it('keeps the eye out of the hull', () => {
+    const craft: [number, number, number] = [0, 0, 1];
+    // Eye at 1.7 m, the belly at 1 m: inside, so out past the rim (8.04 m and half a metre).
+    const [x, y] = outsideHull(1.5, -2.5, 1.7, craft, 0);
+    expect(Math.hypot(x, y)).toBeCloseTo(8.54, 6);
+    expect(Math.atan2(y, x)).toBeCloseTo(Math.atan2(-2.5, 1.5), 6);
+    // Under a craft hovering at 3 m the eye at 1.7 m is clear, tilted 10°
+    // or −20° too; tilted 20° its side over the walker comes down to it.
+    expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 0)).toEqual([1.5, -2.5]);
+    expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 10)).toEqual([1.5, -2.5]);
+    expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], -20)).toEqual([1.5, -2.5]);
+    // Pushed out, the eye itself lies on the rim and clearance in the
+    // hull's frame (where the rim of a tilted hull hangs lower).
+    const local = (p: [number, number], z: number, hover: number, tilt: number) => {
+      const t = (tilt * Math.PI) / 180;
+      const [ry, rz] = [p[1], z - hover];
+      return Math.hypot(p[0], Math.cos(t) * ry + Math.sin(t) * rz);
+    };
+    expect(local(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 20), 1.7, 3, 20)).toBeCloseTo(8.54, 6);
+    expect(local(outsideHull(0, -1, 1.7, [0, 0, 2.5], 17), 1.7, 2.5, 17)).toBeCloseTo(8.54, 6);
+    // A hull at half size is half as wide (the clearance stays half a metre);
+    // at twice the size it clears the eye.
+    expect(Math.hypot(...outsideHull(1.5, -2.5, 1.7, craft, 0, 0.5))).toBeCloseTo(0.5 * 8.04 + 0.5, 6);
+    expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 0, 2)).toEqual([1.5, -2.5]);
+    // Beside it, or on the hill above it: free.
+    expect(outsideHull(20, 0, 1.7, craft, 0)).toEqual([20, 0]);
+    expect(outsideHull(0, 0, 30, craft, 0)).toEqual([0, 0]);
+    // 'Under the craft' at the lowest hover: the camera the scene gets stands
+    // outside the hull, on the ground there.
+    const under = presetsFor(viewOfScene(base)).find((p) => p.name === 'Under the craft')!;
+    const view = { ...under.apply(viewOfScene(base), base), hover: HOVER_RANGE[0] };
+    const flat: World = { terrainHeight: () => 0 };
+    const [cx, cy, cz] = parsed(sceneFor(base, view, 64, 36, flat)).camera.position;
+    expect(Math.hypot(cx, cy)).toBeCloseTo(8.54, 3);
+    expect(cz).toBeCloseTo(EYE_HEIGHT, 6);
+  });
+
+  // Value: protects=orbiting circles the craft's middle (2.44 m above its lowest point, at the dialled hover) at the set distance, turning moves it around and the wheel nearer within ORBIT_RANGE, and the camera never goes below a metre above the ground the GPU draws; fails_when=poseOf's orbit drops the ground floor (a low orbit puts the eye inside the hill), aims at the craft's foot or the file's hover, turn or walk move the wrong value in orbit mode, or the distance is not clamped; why_new=only the walking mode had tests; seam=a World with a known ground; no_claim=the hull's own size against the 12 m nearest orbit
+  it('orbits the craft, never under the ground', () => {
+    const start = viewOfScene(base);
+    const orbit = presetsFor(start).find((p) => p.name === 'Circle at 40 m')!;
+    const view = { ...orbit.apply(start, base), hover: 7.5 };
+    const middle = [0, 0, 7.5 + 2.44];
+    const camera = (v: typeof view, world: World) => parsed(sceneFor(base, v, 64, 36, world)).camera;
+    const offset = (c: SceneFile['camera']) => c.position.map((p, i) => p - middle[i]);
+    const bearing = (c: SceneFile['camera']) => (Math.atan2(offset(c)[0], offset(c)[1]) * 180) / Math.PI;
+    const around = camera(view, NO_WORLD);
+    expect(around.look_at).toEqual(middle);
+    expect(Math.hypot(...offset(around))).toBeCloseTo(40, 2);
+    expect(bearing(around) + 360).toBeCloseTo(230, 1);
+    expect(offset(around)[2]).toBeCloseTo(40 * Math.sin((8 * Math.PI) / 180), 2);
+    // Turning flies around it at the same distance.
+    const turned = camera(turn(view, 40, 0), NO_WORLD);
+    expect(bearing(turned) + 360).toBeCloseTo(270, 1);
+    expect(Math.hypot(...offset(turned))).toBeCloseTo(40, 2);
+    // The wheel comes nearer, never nearer than ORBIT_RANGE[0] nor farther
+    // than ORBIT_RANGE[1].
+    expect(walk(view, 30).distance).toBe(12);
+    expect(walk(view, -1e4).distance).toBe(600);
+    expect(walk(view, 10).distance).toBe(30);
+    // Flown down to the lowest elevation, the orbit would pass 4 m below
+    // the ground at 7 m: the camera stays a metre above it.
+    const hill: World = { terrainHeight: () => 7 };
+    const low = turn(view, 0, -90);
+    expect(low.elevationDeg).toBe(-10);
+    expect(camera(low, hill).position[2]).toBe(8);
+    expect(camera(low, NO_WORLD).position[2]).toBeCloseTo(middle[2] - 40 * Math.sin(Math.PI / 18), 2);
+    // Higher up, the ground does not move it.
+    expect(camera(view, hill).position).toEqual(around.position);
+  });
+});

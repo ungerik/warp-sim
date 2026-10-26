@@ -34,6 +34,8 @@ export class FakeHandle implements LiveHandle {
   get edits(): number {
     return this.updates.length;
   }
+  /** The ground's height, for a scene with one (LiveView.terrainHeight). */
+  terrainHeight?: (x: number, y: number) => number;
   /** The preview budgets setPreviewPixels() was given, in order. */
   previewBudgets: number[] = [];
   readonly width = 1280;

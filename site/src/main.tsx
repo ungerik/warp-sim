@@ -13,7 +13,9 @@ import './page.css';
 function Page() {
   return (
     <main>
-      <p className="product">warp-sim</p>
+      <p className="product">
+        warp-sim <span aria-hidden="true">·</span> <a href="s4.html">Next: the S4 hover test</a>
+      </p>
       <h1>Fly around a black hole</h1>
       <p>
         Every pixel below is a light ray traced backwards from the camera through the curved
@@ -43,6 +45,10 @@ function Page() {
         allowed, 2.001 M, is where the GPU's single precision still traces every ray to the sky
         or into the hole; the farthest, 5000 M, is half the radius of the sphere the sky is
         painted on.
+      </p>
+      <p>
+        Next door: <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake
+        as Bob Lazar describes it, and soon the warp bubble around it.
       </p>
       <h2>How we know the picture is right</h2>
       <p>

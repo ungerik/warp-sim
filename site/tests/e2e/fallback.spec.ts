@@ -6,9 +6,12 @@
 // not activated until scrolled to, Demo 1's controls wait for the GPU, an
 // invalid or missing scene file is reported as the scene's fault before any
 // GPU is requested, and the single-figure route takes only the site's own
-// files.
+// files. Demo 6's page (s4.html) shows its poster first and keeps it,
+// labelled, when a terrain asset is missing.
 
 import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { expect, type Page, test } from '@playwright/test';
 
@@ -226,10 +229,52 @@ test("a scene larger than 4K is refused as the scene's, before any GPU request",
 test('the build ships the demo files byte for byte', () => {
   const pub = new URL('../../public/demo/', import.meta.url);
   const dist = new URL('../../dist/demo/', import.meta.url);
-  const names = readdirSync(pub);
-  expect(names.length).toBeGreaterThan(0);
+  // Demo 6 keeps its scene, poster and height assets in folders.
+  const names = readdirSync(pub, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(fileURLToPath(pub), join(entry.parentPath, entry.name)));
+  expect(names).toContain('s4/papoose.json');
   for (const name of names) {
     expect(readFileSync(new URL(name, dist)).equals(readFileSync(new URL(name, pub))), name).toBe(true);
+  }
+});
+
+/** Demo 6's figure on s4.html. */
+const desert = (page: Page) => page.locator('figure.warp-orbit');
+
+// Value: protects=Demo 6's page shows its GPU still at once, labelled, and its controls wait for the GPU; fails_when=s4.html is not built, its poster path or size drifts, or the model's controls show before the scene is live; why_new=the page is new (T20, decision R5); seam=none; no_claim=the live render (webgpu.spec.ts)
+test('Demo 6: the poster is there before anything else', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.goto('/s4.html');
+  const poster = desert(page).locator('img.warp-poster');
+  await expect(poster).toBeVisible();
+  await expect(poster).toHaveAttribute('src', 'demo/s4/papoose.png');
+  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+  await expect(desert(page).locator('.warp-source')).toHaveText('f32 GPU still');
+  await expect(desert(page)).toHaveAttribute('data-state', 'unsupported');
+  await expect(desert(page).getByRole('status')).toContainText('you can walk around the craft');
+});
+
+// Value: protects=a terrain asset the server does not have, or answers with its web page (vite's fallback for a missing file is index.html), keeps Demo 6's poster with "terrain missing" and requests no GPU adapter (decision R3: "a missing asset keeps the figure's poster with a 'terrain missing' label"); fails_when=fetchAssets drops the status or content-type check (the renderer would then get HTML as a PNG), or the figure asks for an adapter before its assets arrive; why_new=the asset path is new (T20); seam=page.route answers the assets; no_claim=a stale asset (a hash mismatch, the renderer's scene error, crates/render)
+test('Demo 6: a missing terrain asset keeps the poster, labelled, before any GPU request', async ({
+  page,
+}) => {
+  await adapterlessWebGpu(page);
+  for (const [answer, reason] of [
+    [{ status: 404 }, '(HTTP 404)'],
+    [{ status: 200, contentType: 'text/html', body: '<!doctype html>' }, 'the server sent text/html, not a PNG'],
+  ] as const) {
+    await page.unrouteAll();
+    await page.route('**/demo/s4/assets/*.png', (route) => route.fulfill(answer));
+    await page.goto('/s4.html');
+    const figure = desert(page);
+    await expect(figure).toHaveAttribute('data-state', 'failed');
+    await expect(figure.getByRole('alert')).toContainText('cannot be rendered live (terrain missing');
+    await expect(figure.getByRole('alert')).toContainText(reason);
+    await expect(figure.locator('img.warp-poster')).toBeVisible();
+    expect(await adapterRequests(page)).toBe(0);
   }
 });
 

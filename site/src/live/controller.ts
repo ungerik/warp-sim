@@ -289,6 +289,18 @@ export class FigureController {
     this.budget?.setTarget(picturesPerSecond);
   }
 
+  /**
+   * The ground's height at (x, y) as the live view draws it, NaN before the
+   * figure is live or for a scene without ground.
+   */
+  terrainHeight(x: number, y: number): number {
+    try {
+      return this.handle?.terrainHeight?.(x, y) ?? Number.NaN;
+    } catch {
+      return Number.NaN;
+    }
+  }
+
   /** Destroys the live render's device (the device-lost drill). */
   loseDevice(): void {
     this.handle?.loseDevice();

@@ -58,12 +58,21 @@ function stillName(poster: boolean, source: PosterSource): string {
   return source === 'oracle' ? 'f64 oracle still' : 'f32 GPU still';
 }
 
-/** The source label: which renderer the reader is looking at (no still is claimed without a poster). */
-export function sourceLabel(s: Snapshot, poster = true, source: PosterSource = 'oracle'): string {
+/**
+ * The source label: which renderer the reader is looking at (no still is
+ * claimed without a poster); `startingNote` says what a start waits for
+ * instead of the GPU.
+ */
+export function sourceLabel(
+  s: Snapshot,
+  poster = true,
+  source: PosterSource = 'oracle',
+  startingNote?: string,
+): string {
   const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
-      return `${still} · starting the GPU`;
+      return `${still} · ${startingNote ?? 'starting the GPU'}`;
     case 'live':
       return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
@@ -266,6 +275,7 @@ export function FigureStatus({
   poster,
   posterSource = 'oracle',
   unsupportedNote,
+  startingNote,
 }: {
   live: LiveFigure;
   scene: string;
@@ -273,6 +283,8 @@ export function FigureStatus({
   posterSource?: PosterSource;
   /** Said after the label of a browser without WebGPU: what the reader misses. */
   unsupportedNote?: string;
+  /** What the start waits for now, in place of "starting the GPU". */
+  startingNote?: string;
 }) {
   const { snapshot, controller, figure } = live;
   const { state } = snapshot;
@@ -281,7 +293,7 @@ export function FigureStatus({
     <>
       {/* Below the image, not over it: every pixel is evidence. */}
       <p className="warp-source" title={snapshot.adapter}>
-        {sourceLabel(snapshot, hasPoster, posterSource)}
+        {sourceLabel(snapshot, hasPoster, posterSource, startingNote)}
       </p>
       {state === 'unsupported' && (
         <p className="warp-label" role="status">

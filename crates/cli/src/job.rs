@@ -18,10 +18,12 @@ pub struct Loaded<S> {
     pub source: S,
 }
 
-/// Reads and validates the scene file at `path` and builds its tile source
-/// with `build`: the checks `validate` and `render` share, so `validate`
-/// never accepts a scene `render` rejects. Every rejection is an invalid
-/// scene (exit 2) naming the file.
+/// Reads and validates the scene file at `path`, loads the terrain assets
+/// its environment names from `assets/` beside it, and builds its tile
+/// source with `build`: the checks `validate` and `render` share, so
+/// `validate` never accepts a scene `render` rejects. Every rejection, a
+/// missing or wrong asset included, is an invalid scene (exit 2) naming the
+/// file.
 pub fn load<S>(
     path: &Path,
     build: impl FnOnce(&JobInputs, RevisionId) -> Result<S, Vec<scene::Issue>>,
@@ -33,7 +35,11 @@ pub fn load<S>(
     };
     let (scene, revision) =
         scene::parse_with_revision(&text).map_err(|err| invalid(err.issues().to_vec()))?;
-    let inputs = inputs(&scene);
+    let mut inputs = inputs(&scene);
+    if let Some(desert) = &inputs.desert {
+        let assets = files::read_assets(&files::assets_dir(path), &desert.grids)?;
+        diff::columns::load_terrain(&mut inputs, &assets).map_err(invalid)?;
+    }
     let source = build(&inputs, revision).map_err(invalid)?;
     Ok(Loaded {
         revision,

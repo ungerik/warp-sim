@@ -4,7 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -28,6 +28,60 @@ pub fn read_scene(path: &Path) -> Result<String, CliError> {
         text.drain(..'\u{FEFF}'.len_utf8());
     }
     Ok(text)
+}
+
+/// The folder of a scene file's assets: `assets/` beside it
+/// (`docs/designs/s4-demo.md`, decision R3).
+pub fn assets_dir(scene: &Path) -> PathBuf {
+    parent_dir(scene).join("assets")
+}
+
+/// The height assets `grids` name, read from `dir` as `<hash>.png`. An
+/// absent asset is left out, so the terrain reports it missing (an invalid
+/// scene); one that is not a regular file (a symbolic link, a FIFO that
+/// would block the open, a folder), is larger than a 16-bit PNG of its grid
+/// can be, or cannot be read is an I/O failure (exit 1), read no further
+/// than that size.
+pub fn read_assets(
+    dir: &Path,
+    grids: &[render::environment::GridSpec],
+) -> Result<render::environment::AssetBytes, CliError> {
+    let mut assets = render::environment::AssetBytes::new();
+    for grid in grids {
+        let path = dir.join(format!("{}.png", grid.asset));
+        let fail = |err: &dyn std::fmt::Display| CliError::io("reading", &path, err);
+        // Looked at before it is opened, without following a link.
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Err(fail(&"not a regular file")),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(fail(&err)),
+        }
+        let file = fs::File::open(&path).map_err(|err| fail(&err))?;
+        let most = largest_png(grid.samples);
+        let mut bytes = Vec::new();
+        file.take(most + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| fail(&err))?;
+        if bytes.len() as u64 > most {
+            return Err(fail(&format_args!(
+                "larger than a {0}x{0} height asset can be ({most} bytes)",
+                grid.samples
+            )));
+        }
+        assets.insert(grid.asset.clone(), bytes);
+    }
+    Ok(assets)
+}
+
+/// The most bytes a `samples` × `samples` 16-bit greyscale PNG takes: its
+/// rows uncompressed (two bytes a sample and a filter byte), the deflate and
+/// chunk framing (well under 1/64 of that), and 64 KiB for the headers and
+/// any text chunks.
+fn largest_png(samples: u32) -> u64 {
+    let s = u64::from(samples);
+    let raw = s * (2 * s + 1);
+    raw + raw / 64 + 65_536
 }
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over

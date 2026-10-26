@@ -50,11 +50,35 @@
 
 .warp-presets,
 .warp-view-controls,
+.warp-scene-controls,
 .warp-diagnostics {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 1.25rem;
+}
+
+/* The scene's own dials (Demo 6's site and craft): a group of their own, on
+   a row of their own under the camera's. */
+.warp-scene-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.warp-scene-controls select {
+  padding: 0.1rem 0.3rem;
+}
+
+.warp-site-note {
+  color: #555;
+}
+
+/* A switch the scene does not have (the hangar door in Arizona) is dimmed
+   as the controls are before the figure is live. */
+.warp-check:has(input:disabled) {
+  opacity: 0.55;
 }
 
 .warp-presets {
@@ -67,9 +91,10 @@
   padding: 0 0.75rem;
 }
 
-/* The presets and the Min FPS select: one control style. */
+/* The presets and the selects: one control style. */
 .warp-presets button,
-.warp-fps-bar select {
+.warp-fps-bar select,
+.warp-scene-controls select {
   border: 1px solid #8c959f;
   border-radius: 0.25rem;
   color: #1a1a1a;
@@ -79,12 +104,14 @@
 }
 
 .warp-presets button:enabled:hover,
-.warp-fps-bar select:enabled:hover {
+.warp-fps-bar select:enabled:hover,
+.warp-scene-controls select:enabled:hover {
   background: #eaeef2;
 }
 
 .warp-presets button:focus-visible,
-.warp-fps-bar select:focus-visible {
+.warp-fps-bar select:focus-visible,
+.warp-scene-controls select:focus-visible {
   outline: 2px solid #1a1a1a;
   outline-offset: 2px;
 }
@@ -245,7 +272,8 @@
 }
 
 @media (pointer: coarse) {
-  .warp-fps-bar select {
+  .warp-fps-bar select,
+  .warp-scene-controls select {
     min-height: 2.75rem;
   }
 }

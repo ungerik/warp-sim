@@ -34,7 +34,7 @@ main > figure.warp-orbit {
 }
 
 /* The text under the wider picture keeps the column's measure. */
-main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label) {
+main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label, .warp-preset-note) {
   max-width: var(--column);
 }
 
@@ -50,6 +50,15 @@ main > p {
   font: 600 0.85rem/1.2 system-ui, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* Its links in its own grey, with a 44 px touch target that moves nothing. */
+.product a {
+  display: inline-block;
+  margin: -0.7rem 0;
+  padding: 0.7rem 0;
+  color: inherit;
+  text-underline-offset: 0.2em;
 }
 
 h1 {

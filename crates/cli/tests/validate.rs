@@ -137,6 +137,122 @@ fn help_and_version_exit_0() {
     }
 }
 
+/// Showcase Demo 6's scene file, its height assets in `assets/` beside it.
+fn s4_scene() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/public/demo/s4/papoose.json")
+}
+
+// Value: protects=the CLI reads a desert scene's height assets from assets/ beside the scene file, and a missing asset, or one edited under its old name, is an invalid scene (exit 2) naming the file and the grid (decision R3), while a folder or an oversized file under an asset's name is an I/O failure (exit 1) read no further than the grid's PNG can be; fails_when=read_assets looks elsewhere, reads whatever it finds, load skips the terrain or lets a stale asset through, or load_terrain loses the grid index in the issue path; why_new=no CLI test ran a desert scene: demo_posters.rs and demo_files.rs read the assets with helpers of their own; seam=none; no_claim=the rendered pixels (demo_posters.rs, GPU)
+#[test]
+fn a_desert_scene_validates_on_the_assets_beside_it_and_names_a_missing_or_stale_one() {
+    let scene = s4_scene();
+    let text = std::fs::read_to_string(&scene).expect("the S4 scene");
+    let output = run(warp_sim().arg("validate").arg(&scene));
+    assert_exit(&output, 0);
+    let revision = scene::revision_id(&text)
+        .expect("a valid scene")
+        .to_string();
+    assert_eq!(stdout(&output).trim_end(), revision);
+
+    // The same scene in a folder without its assets: the first grid's is
+    // missing.
+    let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let names: Vec<String> = value["entities"][0]["terrain"]
+        .as_array()
+        .expect("terrain grids")
+        .iter()
+        .map(|grid| grid["asset"].as_str().expect("an asset name").to_owned())
+        .collect();
+    assert_eq!(names.len(), 3);
+    let dir = TempDir::new("validate-assets");
+    let copy = dir.path().join("papoose.json");
+    std::fs::write(&copy, &text).unwrap();
+    let output = run(warp_sim().arg("validate").arg(&copy));
+    assert_exit(&output, 2);
+    let err = stderr(&output);
+    assert!(
+        err.contains("invalid scene") && err.contains("papoose.json"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!(
+            "entities[0] (site).terrain[0].asset: asset {} is missing",
+            names[0]
+        )),
+        "{err}"
+    );
+
+    // Every asset beside the copy, the middle grid's edited under its old
+    // name: refused at that grid.
+    let assets = dir.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    for name in &names {
+        let file = format!("{name}.png");
+        std::fs::copy(
+            scene.with_file_name("assets").join(&file),
+            assets.join(&file),
+        )
+        .expect("copy an asset");
+    }
+    let stale = assets.join(format!("{}.png", names[1]));
+    let original = std::fs::read(&stale).unwrap();
+    let mut edited = original.clone();
+    *edited.last_mut().unwrap() ^= 1;
+    std::fs::write(&stale, &edited).unwrap();
+    let output = run(warp_sim().arg("validate").arg(&copy));
+    assert_exit(&output, 2);
+    let err = stderr(&output);
+    assert!(
+        err.contains(&format!(
+            "entities[0] (site).terrain[1].asset: asset {}: its BLAKE3 hash is ",
+            names[1]
+        )),
+        "{err}"
+    );
+
+    // Something else under the asset's name: a folder, or a file larger
+    // than the middle grid's 800 × 800 PNG can be.
+    std::fs::remove_file(&stale).unwrap();
+    std::fs::create_dir(&stale).unwrap();
+    let output = run(warp_sim().arg("validate").arg(&copy));
+    assert_exit(&output, 1);
+    assert!(
+        stderr(&output).contains("not a regular file"),
+        "{}",
+        stderr(&output)
+    );
+    std::fs::remove_dir(&stale).unwrap();
+    // A link, even to the asset itself, is not read.
+    #[cfg(unix)]
+    {
+        let elsewhere = dir.path().join("elsewhere.png");
+        std::fs::write(&elsewhere, &original).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &stale).unwrap();
+        let output = run(warp_sim().arg("validate").arg(&copy));
+        assert_exit(&output, 1);
+        assert!(
+            stderr(&output).contains("not a regular file"),
+            "{}",
+            stderr(&output)
+        );
+        std::fs::remove_file(&stale).unwrap();
+    }
+    std::fs::write(&stale, vec![0u8; 1_500_000]).unwrap();
+    let output = run(warp_sim().arg("validate").arg(&copy));
+    assert_exit(&output, 1);
+    assert!(
+        stderr(&output).contains("larger than a 800x800 height asset can be"),
+        "{}",
+        stderr(&output)
+    );
+
+    // Restored, the copy validates as the original does.
+    std::fs::write(&stale, &original).unwrap();
+    let output = run(warp_sim().arg("validate").arg(&copy));
+    assert_exit(&output, 0);
+    assert_eq!(stdout(&output).trim_end(), revision);
+}
+
 /// A closed stdout is reported as a runtime error (exit 1, or 0 when the
 /// revision id still fit into the pipe before it closed), never a panic.
 #[test]

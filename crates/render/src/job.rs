@@ -4,6 +4,7 @@
 use metric::wgsl::SceneParams;
 use metric::{Analytic, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
 
+use crate::environment::Desert;
 use crate::layout::RenderParams;
 
 /// The camera's backward pixel rays: the event and the orthonormal tetrad of
@@ -76,7 +77,7 @@ pub enum Sky {
     #[default]
     NumberedGrid,
     /// The showcase's procedural star field and Milky Way
-    /// (`shaders/integrator.wgsl`, `star_sky`), shaded on the GPU only.
+    /// (`shaders/env_stars.wgsl`, `star_sky`), shaded on the GPU only.
     Stars,
 }
 
@@ -97,8 +98,11 @@ pub struct GpuJob {
     pub camera: CameraRays,
     /// Sky sphere radius; rays crossing it outward terminate SKY.
     pub r_sky: f64,
-    /// What the sky sphere shows.
+    /// What the sky sphere shows, in the stars environment.
     pub sky: Sky,
+    /// The desert environment (ground, hull, sun and its sky), if the scene
+    /// has one; without it the stars environment renders.
+    pub desert: Option<Desert>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -217,6 +221,14 @@ impl GpuJob {
         }
         positive_f32("camera.tan_half_fov", c.tan_half_fov)?;
         positive_f32("camera.aspect", c.aspect)?;
+        if let Some(desert) = &self.desert {
+            if self.metric != Analytic::Minkowski {
+                return invalid("desert", "a desert needs flat spacetime");
+            }
+            desert
+                .check()
+                .or_else(|message| invalid("desert", message))?;
+        }
         Ok(())
     }
 
@@ -293,6 +305,7 @@ pub(crate) mod tests {
             },
             r_sky: 1e4,
             sky: Sky::NumberedGrid,
+            desert: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),

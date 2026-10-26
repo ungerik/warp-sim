@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "s4-arizona",
+  "entities": [
+    {
+      "kind": "environment",
+      "id": "site",
+      "site": "arizona",
+      "elevation_origin": 800.0,
+      "sun": { "elevation_deg": 35.0, "azimuth_deg": 220.0 }
+    },
+    {
+      "kind": "hull",
+      "id": "craft",
+      "shape": "sport_model",
+      "position": [0.0, 0.0, 3.0],
+      "tilt_deg": 0.0,
+      "scale": 1.0
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [-55.0, -18.0, 1.7],
+    "look_at": [0.0, 0.0, 5.0],
+    "up": [0.0, 0.0, 1.0],
+    "vertical_fov_deg": 50.0,
+    "width": 64,
+    "height": 36
+  },
+  "sky": { "r_sky": 200000.0, "pattern": "stars" }
+}

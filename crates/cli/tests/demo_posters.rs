@@ -18,6 +18,40 @@ fn demo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/public/demo")
 }
 
+/// The demo scene files: in `site/public/demo` and its folders.
+fn demo_scenes() -> Vec<PathBuf> {
+    let mut scenes = Vec::new();
+    let mut dirs = vec![demo_dir()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a demo directory") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() && path.file_name().is_some_and(|n| n != "assets") {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                scenes.push(path);
+            }
+        }
+    }
+    scenes.sort();
+    scenes
+}
+
+/// The height assets beside a scene file, as the CLI reads them.
+fn assets_beside(scene: &Path) -> render::environment::AssetBytes {
+    let dir = scene.with_file_name("assets");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Default::default();
+    };
+    entries
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "png"))
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).expect("an asset"))
+        })
+        .collect()
+}
+
 /// A poster's RGBA pixels and its `warp-sim:adapter` chunk.
 fn poster(path: &Path) -> (Vec<u8>, String) {
     let file = std::fs::File::open(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
@@ -57,11 +91,7 @@ fn every_demo_poster_is_todays_gpu_still() {
     let a = renderer.adapter();
     let here = format!("{} ({}, {})", a.name, a.backend, a.device_type);
     let (mut scenes, mut checked) = (0, 0);
-    for entry in std::fs::read_dir(demo_dir()).expect("site/public/demo") {
-        let path = entry.expect("a directory entry").path();
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
+    for path in demo_scenes() {
         scenes += 1;
         let png = path.with_extension("png");
         let (pixels, adapter) = poster(&png);
@@ -75,7 +105,9 @@ fn every_demo_poster_is_todays_gpu_still() {
         let json = std::fs::read_to_string(&path).expect("a scene file");
         let (scene, revision) = scene::parse_with_revision(&json)
             .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-        let inputs = diff::columns::inputs(&scene);
+        let mut inputs = diff::columns::inputs(&scene);
+        diff::columns::load_terrain(&mut inputs, &assets_beside(&path))
+            .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
         let settings = diff::tolerance::choose(&diff::columns::geometry(&inputs)).settings();
         let job = diff::columns::gpu_job(&inputs, revision, settings)
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));

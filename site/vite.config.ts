@@ -63,6 +63,15 @@ export default defineConfig({
   base: './',
   plugins: [react(), secondPublicDir(fileURLToPath(new URL('./public', import.meta.url)))],
   publicDir: '../docs/validation',
+  // The front page and Showcase Demo 6's page (docs/designs/s4-demo.md, R5).
+  build: {
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        s4: fileURLToPath(new URL('./s4.html', import.meta.url)),
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     include: ['tests/unit/**/*.test.{ts,tsx}'],

@@ -1364,6 +1364,7 @@ dependencies = [
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "bytemuck",
  "diff",
  "geodesic",
@@ -1371,6 +1372,7 @@ dependencies = [
  "metric",
  "naga",
  "oracle",
+ "png",
  "pollster",
  "serde",
  "thiserror",
@@ -1791,6 +1793,7 @@ dependencies = [
 name = "web"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "diff",
  "js-sys",
  "metric",
@@ -1798,6 +1801,7 @@ dependencies = [
  "render",
  "scene",
  "serde_json",
+ "sha2",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",

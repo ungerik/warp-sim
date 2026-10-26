@@ -26,7 +26,17 @@ fn validated(source: &str) -> Module {
 }
 
 fn integrator() -> Module {
-    validated(&shader::integrator_source(METRIC_WGSL))
+    validated(&shader::integrator_source(
+        METRIC_WGSL,
+        shader::ENV_STARS_WGSL,
+    ))
+}
+
+fn desert() -> Module {
+    validated(&shader::integrator_source(
+        METRIC_WGSL,
+        &shader::desert_environment(),
+    ))
 }
 
 fn probe() -> Module {
@@ -127,6 +137,9 @@ fn render_and_batch_params_layouts_match_rust() {
             ("count", offset_of!(BatchParams, count)),
             ("rhs_budget", offset_of!(BatchParams, rhs_budget)),
             ("probe_count", offset_of!(BatchParams, probe_count)),
+            ("base", offset_of!(BatchParams, base)),
+            ("sample", offset_of!(BatchParams, sample)),
+            ("_pad", offset_of!(BatchParams, _pad)),
         ],
     );
 }
@@ -178,6 +191,19 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     .collect();
     want.sort();
     assert_eq!(got, want);
+    let mut desert = entry_points(&desert());
+    desert.sort();
+    let mut want: Vec<_> = [
+        shader::ADVANCE,
+        shader::CANCEL,
+        shader::GATHER_PROBES,
+        shader::INIT_RAYS,
+    ]
+    .iter()
+    .map(|n| (n.to_string(), wg))
+    .collect();
+    want.sort();
+    assert_eq!(desert, want);
     assert_eq!(
         entry_points(&probe()),
         vec![(shader::PROBE_METRIC.to_string(), wg)]
@@ -222,6 +248,29 @@ fn bindings_match_the_bind_group_layouts() {
             ("render", 1, 1),
         ])
     );
+    // The desert reads no density map and adds its own group.
+    assert_eq!(
+        bindings(&desert()),
+        named(&[
+            ("rays", 0, 0),
+            ("image", 0, 1),
+            ("diagnostics", 0, 2),
+            ("batch", 0, 3),
+            ("finished", 0, 4),
+            ("probe_pixels", 0, 5),
+            ("probe_rays", 0, 6),
+            ("scene", 1, 0),
+            ("render", 1, 1),
+            ("desert", 2, 0),
+            ("terrain_heights", 2, 1),
+            ("terrain_max", 2, 2),
+            ("accumulated", 2, 3),
+            ("atmo_transmittance", 2, 4),
+            ("atmo_multi", 2, 5),
+            ("sky_view", 2, 6),
+            ("atmo_sampler", 2, 7),
+        ])
+    );
     assert_eq!(
         bindings(&probe()),
         named(&[("probe_in", 0, 0), ("probe_out", 0, 1), ("scene", 1, 0)])
@@ -237,6 +286,18 @@ fn u32_constant(module: &Module, name: &str) -> u32 {
     match module.global_expressions[constant.init] {
         naga::Expression::Literal(naga::Literal::U32(v)) => v,
         ref other => panic!("const {name} is not a u32 literal: {other:?}"),
+    }
+}
+
+fn f32_constant(module: &Module, name: &str) -> f32 {
+    let (_, constant) = module
+        .constants
+        .iter()
+        .find(|(_, c)| c.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("const {name} not found"));
+    match module.global_expressions[constant.init] {
+        naga::Expression::Literal(naga::Literal::F32(v)) => v,
+        ref other => panic!("const {name} is not an f32 literal: {other:?}"),
     }
 }
 
@@ -281,6 +342,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
         (TerminationClass::Cancelled, "CLASS_CANCELLED"),
+        (TerminationClass::Ground, "CLASS_GROUND"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
     for (class, name) in names {
@@ -307,6 +369,7 @@ fn shader_flag_colours_match_the_oracle_palette() {
         ),
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
+        (TerminationClass::Ground, "CLASS_GROUND"),
     ];
     for (class, name) in classes {
         let case = format!("case {name}: {{ return vec3f(");
@@ -410,7 +473,15 @@ fn aliased_pointer_calls(source: &str) -> Vec<(usize, String)> {
 #[test]
 fn no_call_passes_aliased_pointers() {
     for (name, source) in [
-        ("integrator", shader::integrator_source(METRIC_WGSL)),
+        (
+            "integrator",
+            shader::integrator_source(METRIC_WGSL, shader::ENV_STARS_WGSL),
+        ),
+        (
+            "integrator (desert)",
+            shader::integrator_source(METRIC_WGSL, &shader::desert_environment()),
+        ),
+        ("atmosphere tables", shader::atmosphere_luts_source()),
         ("probe", shader::probe_source(METRIC_WGSL)),
         ("present", render::PRESENT_WGSL.to_owned()),
     ] {
@@ -427,4 +498,152 @@ fn no_call_passes_aliased_pointers() {
         .map(|(_, c)| c)
         .collect();
     assert_eq!(found, ["f(&r, &r.k)", "f(&r.k, &r.m)", "f(&v[1], &v)"]);
+}
+
+// Value: protects=the desert's per-revision parameters reach the shader field by field (terrain layers, sun and sky light, the hull's frame, the door row, flags, exposure); fails_when=a field is added, moved or resized on one side only, which would scramble the terrain's geometry or the lighting with no error; why_new=the desert environment is new (T20); seam=naga's layout of the assembled desert module; no_claim=the values Desert::params computes
+#[test]
+fn desert_params_layout_matches_rust() {
+    use render::layout::{DesertParams, TerrainLayer};
+    let m = desert();
+    assert_layout(
+        &m,
+        "TerrainLayer",
+        size_of::<TerrainLayer>(),
+        &[
+            ("west", offset_of!(TerrainLayer, west)),
+            ("north", offset_of!(TerrainLayer, north)),
+            ("cell", offset_of!(TerrainLayer, cell)),
+            ("band", offset_of!(TerrainLayer, band)),
+            ("columns", offset_of!(TerrainLayer, columns)),
+            ("rows", offset_of!(TerrainLayer, rows)),
+            ("levels", offset_of!(TerrainLayer, levels)),
+            ("_pad", offset_of!(TerrainLayer, _pad)),
+        ],
+    );
+    assert_layout(
+        &m,
+        "DesertParams",
+        size_of::<DesertParams>(),
+        &[
+            ("layers", offset_of!(DesertParams, layers)),
+            ("sun", offset_of!(DesertParams, sun)),
+            ("sun_light", offset_of!(DesertParams, sun_light)),
+            ("sky_light", offset_of!(DesertParams, sky_light)),
+            ("hull_origin", offset_of!(DesertParams, hull_origin)),
+            ("hull_x", offset_of!(DesertParams, hull_x)),
+            ("hull_y", offset_of!(DesertParams, hull_y)),
+            ("hull_z", offset_of!(DesertParams, hull_z)),
+            ("door_start", offset_of!(DesertParams, door_start)),
+            ("door_axes", offset_of!(DesertParams, door_axes)),
+            ("door_size", offset_of!(DesertParams, door_size)),
+            ("layer_count", offset_of!(DesertParams, layer_count)),
+            ("site", offset_of!(DesertParams, site)),
+            ("seed", offset_of!(DesertParams, seed)),
+            ("flags", offset_of!(DesertParams, flags)),
+            ("base", offset_of!(DesertParams, base)),
+            ("top", offset_of!(DesertParams, top)),
+            ("altitude", offset_of!(DesertParams, altitude)),
+            ("exposure", offset_of!(DesertParams, exposure)),
+        ],
+    );
+    assert_eq!(
+        u32_constant(&m, "SITE_PAPOOSE"),
+        render::environment::Site::Papoose.code()
+    );
+    assert_eq!(
+        u32_constant(&m, "SITE_ARIZONA"),
+        render::environment::Site::Arizona.code()
+    );
+    assert_eq!(
+        u32_constant(&m, "MAX_LAYERS") as usize,
+        render::environment::MAX_LAYERS
+    );
+    assert_eq!(
+        f64::from(f32_constant(&m, "PLANET_RADIUS")),
+        render::environment::PLANET_RADIUS
+    );
+    for (name, flag) in [
+        ("DESERT_HULL", render::environment::FLAG_HULL),
+        ("DESERT_DOORS_OPEN", render::environment::FLAG_DOORS_OPEN),
+        ("DESERT_DOORS", render::environment::FLAG_DOORS),
+    ] {
+        assert_eq!(u32_constant(&m, name), flag, "{name}");
+    }
+    // The door row's bays: the shader draws them from its own copies.
+    use render::environment::doors::{BAY, BAYS, BIG_BAY, PIER};
+    for (name, value) in [
+        ("DOOR_BIG_BAY", BIG_BAY),
+        ("DOOR_BAY", BAY),
+        ("DOOR_PIER", PIER),
+        ("DOOR_BAYS", f64::from(BAYS)),
+    ] {
+        assert_eq!(f64::from(f32_constant(&m, name)), value, "{name}");
+    }
+}
+
+// Value: protects=the sky's table passes validate, have the entry points the renderer names, bind what their layout provides, and their table sizes and sky-view parameters match the Rust side; fails_when=an entry point, binding, size or field is renamed or moved on one side only; why_new=Hillaire's tables are new (T20, D7 A); seam=naga; no_claim=the tables' values (env_probe's sky test)
+#[test]
+fn the_sky_table_passes_match_their_pipelines() {
+    use render::environment::atmosphere::{
+        MULTI_SCATTERING_SIZE, SKY_VIEW_SIZE, TRANSMITTANCE_SIZE,
+    };
+    let m = validated(&shader::atmosphere_luts_source());
+    assert_eq!(
+        f64::from(f32_constant(&m, "ATMO_BOTTOM")),
+        render::environment::atmosphere::ATMO_BOTTOM_KM
+    );
+    let wg = [8, 8, 1];
+    let mut got = entry_points(&m);
+    got.sort();
+    let mut want: Vec<_> = [
+        shader::MULTI_SCATTERING_LUT,
+        shader::SKY_VIEW_LUT,
+        shader::TRANSMITTANCE_LUT,
+    ]
+    .iter()
+    .map(|n| (n.to_string(), wg))
+    .collect();
+    want.sort();
+    assert_eq!(got, want);
+    let named = |list: &[(&str, u32, u32)]| -> Vec<(String, u32, u32)> {
+        list.iter()
+            .map(|(n, g, b)| (n.to_string(), *g, *b))
+            .collect()
+    };
+    assert_eq!(
+        bindings(&m),
+        named(&[
+            ("lut_out", 0, 0),
+            ("atmo_transmittance", 0, 1),
+            ("atmo_multi", 0, 2),
+            ("atmo_sampler", 0, 3),
+            ("view_params", 0, 4),
+        ])
+    );
+    assert_eq!(
+        u32_constant(&m, "MULTI_SCATTERING_SIZE"),
+        MULTI_SCATTERING_SIZE
+    );
+    let vec2 = |name: &str| -> [u32; 2] {
+        let (_, constant) = m
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("const {name} not found"));
+        let naga::Expression::Compose { ref components, .. } = m.global_expressions[constant.init]
+        else {
+            panic!("{name} is not a vector");
+        };
+        components
+            .iter()
+            .map(|c| match m.global_expressions[*c] {
+                naga::Expression::Literal(naga::Literal::U32(v)) => v,
+                ref other => panic!("{name}: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("two components")
+    };
+    assert_eq!(vec2("TRANSMITTANCE_SIZE"), TRANSMITTANCE_SIZE);
+    assert_eq!(vec2("SKY_VIEW_SIZE"), SKY_VIEW_SIZE);
 }

@@ -6,8 +6,10 @@
 //! advances every active ray by at most a fixed budget of right-hand-side
 //! evaluations, so dispatch time is bounded whatever the scene (decision
 //! D10, Codex #6). The shader is the metric module (`metric.wgsl`, the
-//! provider interface of decision D8) followed by `shaders/integrator.wgsl`,
-//! a hand-written f32 port of the oracle's integrator that also re-projects
+//! provider interface of decision D8), then an environment module (the star
+//! sky, or the S4 desert's ground, hull and sky; [`shader`]), then
+//! `shaders/integrator.wgsl`, a hand-written f32 port of the oracle's
+//! integrator that also re-projects
 //! the momentum onto the light cone after every accepted step (f32 cannot
 //! hold the constraint near a horizon otherwise); its drift from the oracle
 //! is what the `diff` ladder measures. Scene parameters are pinned per
@@ -27,6 +29,7 @@
 
 mod device;
 mod dispatch;
+pub mod environment;
 mod job;
 pub mod layout;
 pub mod live;

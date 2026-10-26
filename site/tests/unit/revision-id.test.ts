@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { START_PREVIEW_PIXELS } from '../../src/live/budget';
+import { HANGAR_OPENING } from '../../src/live/ground';
 import { CAMERA_DISTANCE_RANGE } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -43,13 +44,26 @@ describe('camera_distance_range', () => {
   });
 });
 
-// Value: protects=the preview policy starts at the size the renderer uses until it is told one, and the live view takes the frame's time and the start's preview size (a missing argument there stops the full image or the learned size without a type error, as the bindings take optional and numeric arguments); fails_when=web::PREVIEW_PIXELS and START_PREVIEW_PIXELS drift, frame stops taking the time, or startInteractive the preview size; why_new=testing, maintainability and API-contract review, T14 second and third passes (typecheck already fails on a renamed member); seam=the built bindings; no_claim=what the members do (the WebGPU tests)
+// Value: protects=the preview policy starts at the size the renderer uses until it is told one, and the live view takes the frame's time and the start's preview size (a missing argument there stops the full image or the learned size without a type error, as the bindings take optional and numeric arguments); fails_when=web::PREVIEW_PIXELS and START_PREVIEW_PIXELS drift, frame stops taking the time, startInteractive the preview size or the height assets, or terrainHeight its point; why_new=testing, maintainability and API-contract review, T14 second and third passes (typecheck already fails on a renamed member); seam=the built bindings; no_claim=what the members do (the WebGPU tests)
 describe('the live view the controller drives', () => {
   it('starts the previews where the preview policy does, and has what the controller reads', async () => {
     const bindings = await import('../../src/wasm/warp_sim.js');
     bindings.initSync({ module: readFileSync(wasm) });
     expect(bindings.default_preview_pixels()).toBe(START_PREVIEW_PIXELS);
     expect(bindings.LiveView.prototype.frame.length).toBe(1);
-    expect(bindings.LiveView.startInteractive.length).toBe(4);
+    // canvas, scene, preview first, preview size, height assets.
+    expect(bindings.LiveView.startInteractive.length).toBe(5);
+    expect(bindings.LiveView.prototype.terrainHeight.length).toBe(2);
+  });
+});
+
+// Value: protects=the walking camera stops at the open hangar's door plane where the renderer draws it; fails_when=the door row moves in render::environment::doors and HANGAR_OPENING does not follow (the walker would stop in the yard or climb onto the hill above the hangar); why_new=the open hangar is new (T20, decision R11); seam=the built bindings; no_claim=what the walker sees
+describe('hangar_opening', () => {
+  it("is the door plane the renderer's hangar opens in", async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    const got = [...bindings.hangar_opening()];
+    expect(got.length).toBe(HANGAR_OPENING.length);
+    got.forEach((v, i) => expect(v, String(i)).toBeCloseTo(HANGAR_OPENING[i], 12));
   });
 });

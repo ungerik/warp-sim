@@ -9,7 +9,9 @@ mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
 
-pub use jobs::{LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs};
+pub use jobs::{
+    GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs,
+};
 #[cfg(target_arch = "wasm32")]
 pub use live::{LiveView, STEPS_PER_FRAME};
 use wasm_bindgen::prelude::*;
@@ -42,4 +44,27 @@ pub fn default_preview_pixels() -> f64 {
 pub fn camera_distance_range() -> Vec<f64> {
     let (near, far) = render::CAMERA_DISTANCE_RANGE;
     vec![near, far]
+}
+
+/// The open hangar's door plane at the Papoose site, for the walking camera,
+/// which stops there (`docs/designs/s4-demo.md`, decision R11): the door
+/// row's south end (x, y), its direction (x, y) and length, the big bay's
+/// span along it from the row's north end, and how far the face rises into
+/// the hill above the door and its header (beyond it the walker is on the
+/// hill above the hangar), in metres
+/// ([`render::environment::DoorRow::papoose`]).
+#[wasm_bindgen]
+pub fn hangar_opening() -> Vec<f64> {
+    use render::environment::doors::{BIG_BAY, DoorRow, PIER};
+    let row = DoorRow::papoose();
+    vec![
+        row.start[0],
+        row.start[1],
+        row.along[0],
+        row.along[1],
+        row.length,
+        PIER,
+        PIER + BIG_BAY,
+        (row.height + row.header) / row.angle_deg.to_radians().tan(),
+    ]
 }

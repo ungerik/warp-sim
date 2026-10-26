@@ -313,7 +313,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         "scene {}, revision {revision}, {width}x{height} pixels",
         scene::Escaped(&scene_name),
     ));
-    if inputs.sky == render::Sky::Stars {
+    if inputs.desert.is_some() {
+        reporter.line(
+            "environment: the ground, the hull and the sky, painted by the GPU column only; the oracle traces flat space to its validation sky, the numbered grid",
+        );
+    } else if inputs.sky == render::Sky::Stars {
         reporter.line(
             "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
         );
@@ -1142,6 +1146,31 @@ mod tests {
         let grid = TempDir::new("cmd-grid");
         let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
         assert!(!log.contains("sky:"), "{log}");
+    }
+
+    /// A desert scene says that only the GPU column paints its ground, hull
+    /// and sky, so an oracle-only still of plain sky is no surprise.
+    #[test]
+    fn a_desert_is_noted_as_the_gpu_columns() {
+        let dir = TempDir::new("cmd-desert");
+        let desert = tiny_scene(dir.path(), |v| {
+            v["entities"] = serde_json::json!([{
+                "kind": "environment",
+                "site": "arizona",
+                "sun": { "elevation_deg": 35.0, "azimuth_deg": 220.0 },
+            }]);
+            v["sky"]["pattern"] = "stars".into();
+            // Beyond the procedural ground's reach.
+            v["sky"]["r_sky"] = 2e5.into();
+        });
+        let log = run(&args(dir.path(), desert), &env());
+        assert!(
+            log.contains(
+                "environment: the ground, the hull and the sky, painted by the GPU column only"
+            ),
+            "{log}"
+        );
+        assert!(!log.contains("sky: stars"), "{log}");
     }
 
     #[test]

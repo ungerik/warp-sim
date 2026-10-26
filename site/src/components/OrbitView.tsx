@@ -1,10 +1,15 @@
-// The interactive figure of the showcase's Demo 1: a black hole the reader
-// flies around. It is the live figure of Renderer.tsx (poster first, live
-// once in view, the same fallbacks and labels) with a camera the reader
-// steers, and every change of the camera, the field of view or a toggle is
-// a new revision of the scene (view.ts makes the scene file; the renderer
-// previews it at reduced resolution and traces it at full resolution once
-// the reader stops).
+// The interactive figure of the showcase: a scene the reader steers. It is
+// the live figure of Renderer.tsx (poster first, live once in view, the
+// same fallbacks and labels) with a camera the reader steers, and every
+// change of the camera, the field of view or a toggle is a new revision of
+// the scene (the camera model makes the scene file; the renderer previews
+// it at reduced resolution and traces it at full resolution once the
+// reader stops). The camera model (camera.ts) says what the camera is and
+// how the controls move it: Demo 1's black hole by default (`blackHole`
+// below, over view.ts), Demo 6's desert (ground.tsx).
+//
+// Demo 1's controls (each model's legend says what its own do; Demo 6's
+// walk and look around, ground.tsx):
 //
 //   drag            orbit the hole          wheel, pinch, + / −   closer, farther
 //   Shift-drag,     look around             [ and ]               field of view
@@ -19,10 +24,12 @@
 //                     pictures a second while the reader steers)
 //   caption           what the picture shows, before the controls
 //   presets           the views, and what the one chosen shows
-//   view              field of view (whole degrees), flat space, the distance
+//   view              field of view (whole degrees), then the model's own
+//                     controls (Demo 1: flat space, the distance; Demo 6:
+//                     the desert, the hangar door, the time of day, the craft)
 //   keys              a legend of the controls above
-//   diagnostics       the numbered grid sky of the validation figures and
-//                     the revision id, smaller and grey
+//   diagnostics       the revision id (and Demo 1's numbered grid sky of
+//                     the validation figures), smaller and grey
 //
 // The FPS readout leads with the rate Min FPS governs: how many new
 // pictures (complete previews, full images) the renderer puts on the canvas
@@ -46,20 +53,18 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 
 import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
+import { type CameraModel, type CameraPreset, type ControlProps, WHEEL_ZOOM, type World } from '../live/camera';
 import type { FrameStats, Scheduler, Snapshot } from '../live/controller';
-import { type Engine, SceneError } from '../live/engine';
+import { type Engine, SceneError, type StartOptions } from '../live/engine';
 import type { LiveSlot } from '../live/slot';
 import {
   applyPreset,
   clampView,
-  DEFAULT_R_SKY,
   FOV_RANGE,
-  limitsFor,
   limitsForScene,
   look,
   orbit,
   poseOf,
-  type Preset,
   presetsFor,
   type SceneFile,
   sceneFor,
@@ -71,9 +76,22 @@ import {
 import { FigureFrame, FigureStatus, fetchScene, useLiveFigure } from './Renderer';
 import './orbit.css';
 
-export interface OrbitViewProps {
-  /** URL of the scene file: a black hole at the origin (any mass: the controls work in units of it). */
+export interface OrbitViewProps<V extends { fovDeg: number } = View> {
+  /**
+   * URL of the scene file: for the default model a black hole at the origin
+   * (any mass: the controls work in units of it).
+   */
   scene: string;
+  /** The camera model: Demo 1's black hole when absent. */
+  model?: CameraModel<V>;
+  /**
+   * Prepares a start once the scene file is loaded: the height assets a
+   * desert stands on (`fetchAssets`); `again` after a start that failed
+   * (a Retry), so nothing cached from it is reused.
+   */
+  prepareStart?: (sceneUrl: string, sceneJson: string, again: boolean) => Promise<Partial<StartOptions>>;
+  /** The source line while prepareStart runs ("loading the terrain"). */
+  preparingNote?: string;
   /** URL of the still of the scene file's camera (the CLI's GPU column). */
   poster: string;
   /** The scene file's image size. */
@@ -103,9 +121,6 @@ export function canvasSize(
 
 /** Degrees of orbit per CSS pixel dragged across a frame `width` wide: the full width turns half a circle. */
 const orbitPerPixel = (width: number) => 180 / Math.max(width, 1);
-
-/** Distance zoomed per wheel delta (pixels): a notch of 100 is about 14 %. */
-const WHEEL_ZOOM = 0.0015;
 
 /** Steps of the keyboard controls. */
 const KEY_ORBIT_DEG = 5;
@@ -179,8 +194,84 @@ const PLACEHOLDER: View = {
   gridSky: false,
 };
 
-export function OrbitView({
+/** Demo 1's camera: a black hole the reader flies around (view.ts). */
+export const blackHole: CameraModel<View> = {
+  roleDescription: 'black hole view',
+  legend: KEY_LEGEND,
+  hint: 'Drag the picture to fly around',
+  unsupportedNote: 'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it.',
+  placeholder: PLACEHOLDER,
+  fovRange: FOV_RANGE,
+  viewOf(file) {
+    const view = viewOfScene(file);
+    if (!Object.values(poseOf(view)).flat().every(Number.isFinite)) {
+      throw new Error('the camera has no position, look_at or up to steer from');
+    }
+    return view;
+  },
+  sceneFor: (base, view, width, height) => sceneFor(base, view, width, height),
+  drag(view, dx, dy, alt, size, file) {
+    const limits = limitsForScene(file);
+    if (alt) {
+      // Grab the sky: it follows the pointer.
+      const perPixel = view.fovDeg / Math.max(size.height, 1);
+      return look(view, -dx * perPixel, dy * perPixel, limits);
+    }
+    const perPixel = orbitPerPixel(size.width);
+    return orbit(view, -dx * perPixel, dy * perPixel, limits);
+  },
+  zoom: (view, factor, file) => zoom(view, factor, limitsForScene(file)),
+  arrow: (view, dx, dy, alt, file) =>
+    alt ? look(view, dx, dy, limitsForScene(file)) : orbit(view, dx, dy, limitsForScene(file)),
+  withFov: (view, fovDeg, file) => withFov(view, fovDeg, limitsForScene(file)),
+  presets: (start) =>
+    presetsFor(start).map((p) => ({
+      name: p.name,
+      description: p.description,
+      apply: (view, file) => applyPreset(view, p, limitsForScene(file)),
+    })),
+  openingNote,
+  controls: ({ view, file, steer }: ControlProps<View>) => (
+    <>
+      <label className="warp-check">
+        <input
+          type="checkbox"
+          checked={view.flat}
+          onChange={(e) =>
+            file && steer((v) => clampView({ ...v, flat: e.target.checked }, limitsForScene(file)))
+          }
+        />
+        Flat space (no black hole)
+      </label>
+      {/* Not a live region: a wheel or a drag changes it many times a second.
+          It keeps the width of its widest text, so it never moves to a line of
+          its own as the distance changes. */}
+      <span className="warp-readout" data-widest={READOUT_WIDEST}>
+        <span>
+          {file ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
+        </span>
+      </span>
+    </>
+  ),
+  diagnostics: ({ view, file, steer }: ControlProps<View>) => (
+    <label className="warp-check">
+      <input
+        type="checkbox"
+        checked={view.gridSky}
+        onChange={(e) =>
+          file && steer((v) => clampView({ ...v, gridSky: e.target.checked }, limitsForScene(file)))
+        }
+      />
+      Numbered grid sky (as in the validation figures)
+    </label>
+  ),
+};
+
+export function OrbitView<V extends { fovDeg: number } = View>({
   scene,
+  model: given,
+  prepareStart,
+  preparingNote,
   poster,
   width,
   height,
@@ -189,15 +280,18 @@ export function OrbitView({
   engine,
   slot,
   scheduler,
-}: OrbitViewProps) {
+}: OrbitViewProps<V>) {
+  const model = (given ?? blackHole) as unknown as CameraModel<V>;
   // The scene file and the canvas size of the current start, and the view
   // the reader steers; the view survives the figure stopping and starting.
   const base = useRef<SceneFile | undefined>(undefined);
   const size = useRef<[number, number]>([width, height]);
   /** The scene file as first loaded and its view: the presets and the limits. */
-  const [start, setStart] = useState<{ file: SceneFile; view: View } | undefined>(undefined);
-  const [view, setView] = useState<View | undefined>(undefined);
-  const viewRef = useRef<View | undefined>(undefined);
+  const [start, setStart] = useState<{ file: SceneFile; view: V } | undefined>(undefined);
+  const [view, setView] = useState<V | undefined>(undefined);
+  const viewRef = useRef<V | undefined>(undefined);
+  /** What the next start passes the renderer besides the scene. */
+  const prepared = useRef<Partial<StartOptions>>({});
   /** The scene last sent to the renderer: the same scene twice is one revision, not two. */
   const sent = useRef<string | undefined>(undefined);
   /** The reader has changed the scene: the poster shows another one. */
@@ -207,37 +301,52 @@ export function OrbitView({
   const [steered, setSteered] = useState(false);
   /** New previews per second aimed for while the reader steers. */
   const [target, setTarget] = useState<number>(DEFAULT_TARGET);
+  /** The live view's ground, for a model that walks on it. */
+  const world = useRef<World>({ terrainHeight: () => Number.NaN });
   const fovId = useId();
   const captionId = useId();
   /** The preset the view was last moved to, until the reader steers away. */
-  const [preset, setPreset] = useState<Preset | undefined>(undefined);
+  const [preset, setPreset] = useState<CameraPreset<V> | undefined>(undefined);
   /** The frame's width in CSS pixels. */
   const frameWidth = useRef<() => number>(() => 0);
+  /** The last start failed: the next one prepares afresh. */
+  const failedBefore = useRef(false);
+  /** prepareStart is running. */
+  const [preparing, setPreparing] = useState(false);
 
   const loadScene = useCallback(async () => {
     const text = await fetchScene(scene);
     // Anything the view cannot make of the file (no JSON, no camera, a
     // camera without its vectors) is the scene's fault, not the GPU's.
     let file: SceneFile;
-    let view: View;
+    let view: V;
     let json: string;
     let canvas: [number, number];
     try {
       file = JSON.parse(text) as SceneFile;
       if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
-      view = viewRef.current ?? viewOfScene(file);
-      if (!Object.values(poseOf(view)).flat().every(Number.isFinite)) {
-        throw new Error('the camera has no position, look_at or up to steer from');
-      }
+      view = viewRef.current ?? model.viewOf(file);
       canvas = canvasSize(
         frameWidth.current(),
         globalThis.devicePixelRatio || 1,
         file.camera.width,
         file.camera.height,
       );
-      json = sceneFor(file, view, ...canvas);
+      json = model.sceneFor(file, view, ...canvas, world.current);
     } catch (err) {
       throw new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (prepareStart) {
+      const again = failedBefore.current;
+      failedBefore.current = false;
+      setPreparing(true);
+      try {
+        prepared.current = await prepareStart(scene, text, again);
+      } finally {
+        setPreparing(false);
+      }
+    } else {
+      prepared.current = {};
     }
     base.current = file;
     size.current = canvas;
@@ -248,51 +357,75 @@ export function OrbitView({
     }
     sent.current = json;
     return json;
-  }, [scene]);
+  }, [scene, model, prepareStart]);
 
   const live = useLiveFigure({
     scene,
     loadScene,
     // The poster shows the scene file's camera: once the reader has changed
     // the scene, the preview of their view comes first and covers it.
-    startOptions: () => ({ interactive: true, previewFirst: edited.current }),
+    startOptions: () => ({ ...prepared.current, interactive: true, previewFirst: edited.current }),
     engine,
     slot,
     scheduler,
   });
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
+  world.current = { terrainHeight: (x, y) => controller.terrainHeight(x, y) };
   const active = snapshot.state === 'live' || snapshot.state === 'done';
+  useEffect(() => {
+    if (snapshot.state === 'failed') failedBefore.current = true;
+  }, [snapshot.state]);
   // The figure's controller aims its previews at the reader's rate.
   useEffect(() => controller.setPreviewTarget(target), [controller, target]);
-  const limits = useMemo(
-    () => (start ? limitsForScene(start.file) : limitsFor(DEFAULT_R_SKY)),
-    [start],
-  );
-  const presets = useMemo(() => presetsFor(start?.view ?? PLACEHOLDER), [start]);
+  const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
   const longestNote = useMemo(
     () =>
-      [OWN_VIEW, openingNote(start?.view), ...presets.map((p) => p.description)].reduce((a, b) =>
-        b.length > a.length ? b : a,
+      [OWN_VIEW, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
+        (a, b) => (b.length > a.length ? b : a),
       ),
-    [presets, start],
+    [model, presets, start],
   );
   // The controls' place is kept from the start on; without WebGPU, or when
   // the scene never loaded, there are none.
-  const shownView = view ?? PLACEHOLDER;
+  const shownView = view ?? model.placeholder;
   const controls =
     snapshot.state !== 'unsupported' && (view !== undefined || snapshot.state !== 'failed');
+
+  /**
+   * Sends the view again where the ground the renderer stands on now puts
+   * it: a walker placed before that ground was known (a start, or a switch
+   * of site, whose ground the renderer takes with the edit). Nothing is
+   * sent when the scene stays the same.
+   */
+  const reground = useCallback(() => {
+    const current = viewRef.current;
+    if (!current || !base.current) return;
+    const json = model.sceneFor(base.current, current, ...size.current, world.current);
+    if (json === sent.current) return;
+    const before = { json: sent.current, revision: controller.current.revision };
+    sent.current = json;
+    controller.update(json);
+    // Refused (its notice says why): the scene shown stays the one sent.
+    if (controller.current.notice && controller.current.revision === before.revision) {
+      sent.current = before.json;
+    }
+  }, [controller, model]);
+  // Live on a new start: its ground is known now.
+  useEffect(() => {
+    if (snapshot.state === 'live') reground();
+  }, [snapshot.state, reground]);
 
   /**
    * Moves to `next` and renders it, if it is another scene; `chosen` names
    * the preset it came from (any other move leaves the preset).
    */
   const steer = useCallback(
-    (next: (v: View) => View, chosen?: Preset) => {
+    (next: (v: V) => V, chosen?: CameraPreset<V>) => {
       const current = viewRef.current;
       if (!current || !base.current) return;
       const moved = next(current);
-      const json = sceneFor(base.current, moved, ...size.current);
+      const json = model.sceneFor(base.current, moved, ...size.current, world.current);
       // A move that changes nothing (a key or the wheel at a limit) leaves
       // the preset pressed and the hint shown.
       if (json === sent.current && !chosen) return;
@@ -317,10 +450,15 @@ export function OrbitView({
         setView(before.view);
         sent.current = before.json;
         edited.current = before.edited;
+        return;
       }
+      reground();
     },
-    [controller],
+    [controller, model, reground],
   );
+  /** The scene file the moves are bounded by. */
+  const fileOf = () => start?.file ?? base.current;
+
 
   // Dragging: one pointer orbits (Shift or the right button looks around),
   // two pinch to zoom. The middle button keeps the browser's autoscroll.
@@ -346,23 +484,20 @@ export function OrbitView({
     if (pointers.current.size >= 2) {
       const [a, b] = [...pointers.current.values()];
       const spread = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch.current !== undefined && spread > 0) {
+      const file = fileOf();
+      if (pinch.current !== undefined && spread > 0 && file) {
         const factor = pinch.current / spread;
-        steer((v) => zoom(v, factor, limits));
+        steer((v) => model.zoom(v, factor, file));
       }
       // Fingers at one point give no baseline: the next spread starts one.
       pinch.current = spread > 0 ? spread : undefined;
       return;
     }
     const [dx, dy] = [now.x - last.x, now.y - last.y];
-    if (e.shiftKey || (e.buttons & 2) !== 0) {
-      // Grab the sky: it follows the pointer.
-      const perPixel = (viewRef.current?.fovDeg ?? 60) / Math.max(e.currentTarget.clientHeight, 1);
-      steer((v) => look(v, -dx * perPixel, dy * perPixel, limits));
-    } else {
-      const perPixel = orbitPerPixel(e.currentTarget.clientWidth);
-      steer((v) => orbit(v, -dx * perPixel, dy * perPixel, limits));
-    }
+    const alt = e.shiftKey || (e.buttons & 2) !== 0;
+    const frameSize = { width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight };
+    const file = fileOf();
+    if (file) steer((v) => model.drag(v, dx, dy, alt, frameSize, file));
   };
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     pointers.current.delete(e.pointerId);
@@ -374,6 +509,8 @@ export function OrbitView({
   const frameElement = live.frame;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const startFile = useRef<SceneFile | undefined>(undefined);
+  startFile.current = fileOf();
   useEffect(() => {
     const element = frameElement.current;
     if (!element) return;
@@ -381,11 +518,12 @@ export function OrbitView({
       if (!activeRef.current || !viewRef.current) return;
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
-      steer((v) => zoom(v, Math.exp(delta * WHEEL_ZOOM), limits));
+      const file = startFile.current;
+      if (file) steer((v) => model.zoom(v, Math.exp(delta * WHEEL_ZOOM), file));
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [frameElement, steer, limits]);
+  }, [frameElement, steer, model]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     // Browser shortcuts (Cmd or Alt with an arrow or Home, Ctrl or Cmd with
@@ -394,22 +532,23 @@ export function OrbitView({
     const browserKey = e.key.startsWith('Arrow') || e.key === 'Home';
     const typed = e.getModifierState('AltGraph') && !browserKey;
     const shortcut = e.metaKey || (e.ctrlKey && !typed) || (e.altKey && browserKey);
-    if (!active || shortcut) return;
-    const turn = (dx: number, dy: number) =>
-      steer((v) => (e.shiftKey ? look(v, dx, dy, limits) : orbit(v, dx, dy, limits)));
+    const file = fileOf();
+    if (!active || shortcut || !file) return;
+    const turn = (dx: number, dy: number) => steer((v) => model.arrow(v, dx, dy, e.shiftKey, file));
     const keys: Record<string, () => void> = {
       ArrowLeft: () => turn(-KEY_ORBIT_DEG, 0),
       ArrowRight: () => turn(KEY_ORBIT_DEG, 0),
       ArrowUp: () => turn(0, KEY_ORBIT_DEG),
       ArrowDown: () => turn(0, -KEY_ORBIT_DEG),
-      '+': () => steer((v) => zoom(v, KEY_ZOOM, limits)),
-      '=': () => steer((v) => zoom(v, KEY_ZOOM, limits)),
-      '-': () => steer((v) => zoom(v, 1 / KEY_ZOOM, limits)),
-      '[': () => steer((v) => withFov(v, v.fovDeg / KEY_FOV, limits)),
-      ']': () => steer((v) => withFov(v, v.fovDeg * KEY_FOV, limits)),
-      Home: () => presets[0] && steer((v) => applyPreset(v, presets[0], limits), presets[0]),
+      '+': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
+      '=': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
+      '-': () => steer((v) => model.zoom(v, 1 / KEY_ZOOM, file)),
+      '[': () => steer((v) => model.withFov(v, v.fovDeg / KEY_FOV, file)),
+      ']': () => steer((v) => model.withFov(v, v.fovDeg * KEY_FOV, file)),
+      Home: () => presets[0] && steer((v) => presets[0].apply(v, file), presets[0]),
     };
-    const action = keys[e.key];
+    const own = model.key && viewRef.current ? model.key(viewRef.current, e.key.toLowerCase(), file) : undefined;
+    const action = keys[e.key] ?? (own ? () => steer(() => own) : undefined);
     if (action) {
       e.preventDefault();
       action();
@@ -434,8 +573,8 @@ export function OrbitView({
         alt={alt}
         className="warp-orbit-frame"
         role="application"
-        aria-roledescription="black hole view"
-        aria-label={KEY_LEGEND}
+        aria-roledescription={model.roleDescription}
+        aria-label={model.legend}
         tabIndex={active ? 0 : -1}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -462,7 +601,8 @@ export function OrbitView({
         scene={scene}
         poster={poster}
         posterSource="gpu"
-        unsupportedNote="In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it."
+        unsupportedNote={model.unsupportedNote}
+        startingNote={preparing ? preparingNote : undefined}
       />
       {controls && (
         <fieldset className="warp-fps-bar" disabled={!active}>
@@ -485,7 +625,7 @@ export function OrbitView({
               moves when it comes or goes; the frame's accessible name says
               it already. */}
           <span className="warp-hint" aria-hidden="true" data-shown={active && !steered}>
-            Drag the picture to fly around
+            {model.hint}
           </span>
         </fieldset>
       )}
@@ -499,14 +639,17 @@ export function OrbitView({
       )}
       {controls && (
         <fieldset className="warp-controls" disabled={!active}>
-          <legend className="warp-visually-hidden">Camera</legend>
+          <legend className="warp-visually-hidden">{model.sceneControls ? 'Camera and scene' : 'Camera'}</legend>
           <div className="warp-presets">
             {presets.map((p) => (
               <button
                 key={p.name}
                 type="button"
-                aria-pressed={preset === p}
-                onClick={() => steer((v) => applyPreset(v, p, limits), p)}
+                aria-pressed={preset?.name === p.name}
+                onClick={() => {
+                  const file = fileOf();
+                  if (file) steer((v) => p.apply(v, file), p);
+                }}
               >
                 {p.name}
               </button>
@@ -516,7 +659,7 @@ export function OrbitView({
               line's height at every width. */}
           <p className="warp-preset-note" data-longest={longestNote}>
             <span aria-live="polite">
-              {preset ? preset.description : steered ? OWN_VIEW : openingNote(start?.view)}
+              {preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
             </span>
           </p>
           <div className="warp-view-controls">
@@ -527,12 +670,15 @@ export function OrbitView({
                 <input
                   id={fovId}
                   type="range"
-                  min={FOV_RANGE[0]}
-                  max={FOV_RANGE[1]}
+                  min={model.fovRange[0]}
+                  max={model.fovRange[1]}
                   step={1}
                   value={Math.round(shownView.fovDeg)}
                   aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
-                  onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
+                  onChange={(e) => {
+                    const file = fileOf();
+                    if (file) steer((v) => model.withFov(v, Number(e.target.value), file));
+                  }}
                 />
                 {/* Not a live region: the slider announces its value. */}
                 <span className="warp-fov-value" aria-hidden="true">
@@ -540,33 +686,17 @@ export function OrbitView({
                 </span>
               </span>
             </span>
-            <label className="warp-check">
-              <input
-                type="checkbox"
-                checked={shownView.flat}
-                onChange={(e) => steer((v) => clampView({ ...v, flat: e.target.checked }, limits))}
-              />
-              Flat space (no black hole)
-            </label>
-            {/* Not a live region: a wheel or a drag changes it many times a second.
-                It keeps the width of its widest text, so it never moves to a line of
-                its own as the distance changes. */}
-            <span className="warp-readout" data-widest={READOUT_WIDEST}>
-              <span>
-                {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
-              </span>
-            </span>
+            {model.controls?.({ view: shownView, file: start?.file, steer })}
           </div>
-          <p className="warp-keys">{KEY_LEGEND}</p>
+          {model.sceneControls && (
+            <fieldset className="warp-scene-controls">
+              <legend className="warp-visually-hidden">{model.sceneLegend}</legend>
+              {model.sceneControls({ view: shownView, file: start?.file, steer })}
+            </fieldset>
+          )}
+          <p className="warp-keys">{model.legend}</p>
           <div className="warp-diagnostics">
-            <label className="warp-check">
-              <input
-                type="checkbox"
-                checked={shownView.gridSky}
-                onChange={(e) => steer((v) => clampView({ ...v, gridSky: e.target.checked }, limits))}
-              />
-              Numbered grid sky (as in the validation figures)
-            </label>
+            {model.diagnostics?.({ view: shownView, file: start?.file, steer })}
             {/* The live picture's revision, in a place kept from the start
                 (hidden while the poster shows), so nothing below moves. */}
             <span
