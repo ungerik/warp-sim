@@ -22,7 +22,7 @@ import {
 } from '../live/ground';
 
 export const GROUND_LEGEND =
-  'Drag to look around (orbiting: to fly around the craft), scroll or pinch to walk. Keys, once you click the picture: W, A, S, D or the arrows walk and turn (Shift with the arrows: look up and down), + and − walk, [ and ] change the field of view, Home resets.';
+  'Drag to fly around the craft, scroll or pinch to come closer; with Orbit the craft off, drag to look around and scroll to walk. Keys, once you click the picture: the arrows fly around it (walking: W, A, S, D or the arrows walk and turn, Shift with the arrows looks up and down), + and − come closer, [ and ] change the field of view, Home resets.';
 
 /** Metres walked per wheel notch (a delta of 100). */
 const WHEEL_METRES = 8;
@@ -61,7 +61,7 @@ export function groundOpeningNote(start?: GroundView): string {
 
 /** What the controls show before the scene file is loaded. */
 const PLACEHOLDER: GroundView = {
-  mode: 'walk',
+  mode: 'orbit',
   x: 0,
   y: -50,
   z: 1.7,
@@ -208,9 +208,9 @@ function SceneControls({ view, steer }: ControlProps<GroundView>) {
 export const ground: CameraModel<GroundView> = {
   roleDescription: 'desert view',
   legend: GROUND_LEGEND,
-  hint: 'Drag the picture to look around',
+  hint: 'Drag the picture to fly around the craft',
   unsupportedNote:
-    'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can walk around the craft.',
+    'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around the craft and walk under it.',
   placeholder: PLACEHOLDER,
   fovRange: FOV_RANGE,
   viewOf: viewOfScene,

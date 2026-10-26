@@ -46,20 +46,28 @@ describe('the S4 camera', () => {
     expect(groundOpeningNote(undefined)).toBe('The view the figure opens with.');
   });
 
-  // Value: protects=the live canvas opens on the poster's scene exactly (its camera, sun and craft), so the first live picture is the poster's revision; fails_when=viewOfScene or sceneFor rounds, recomputes the sun from the hour or the aim from the heading, or puts the eye on the ground before the reader walks; why_new=the ground model is new (T20); seam=none; no_claim=the renderer
-  it('gives back the scene file it opened, before the reader moves', () => {
+  // Value: protects=the live canvas opens orbiting the craft on the poster's scene exactly (its camera, sun and craft), so the first live picture is the poster's revision, and switching to walking there keeps that camera; fails_when=viewOfScene opens walking, or sceneFor rounds, recomputes the sun from the hour or the aim from the heading or the orbit, or puts the eye on the ground before the reader walks; why_new=the ground model is new (T20), orbiting the default since the owner asked; seam=none; no_claim=the renderer
+  it('opens orbiting on the scene file it opened, before the reader moves', () => {
     const view = viewOfScene(base);
-    const scene = parsed(sceneFor(base, view, base.camera.width, base.camera.height, slope));
-    expect(scene.camera).toEqual(base.camera);
-    expect(scene.entities).toEqual(base.entities);
-    // Turning gives up the file's aim for the view's own.
-    const turned = parsed(sceneFor(base, turn(view, 0.5, 0), 64, 36, slope));
+    expect(view.mode).toBe('orbit');
+    for (const mode of ['orbit', 'walk'] as const) {
+      const scene = parsed(sceneFor(base, { ...view, mode }, base.camera.width, base.camera.height, slope));
+      expect(scene.camera, mode).toEqual(base.camera);
+      expect(scene.entities, mode).toEqual(base.entities);
+    }
+    // Orbiting gives up the file's camera for the orbit's own, at the same
+    // distance from the craft's middle; so does turning on foot.
+    const middle = [0, 0, 5.44];
+    const orbited = parsed(sceneFor(base, turn(view, 0.5, 0), 64, 36, slope)).camera;
+    expect(orbited.look_at).toEqual(middle);
+    expect(Math.hypot(...orbited.position.map((p, i) => p - middle[i]))).toBeCloseTo(view.distance, 2);
+    const turned = parsed(sceneFor(base, turn({ ...view, mode: 'walk' }, 0.5, 0), 64, 36, slope));
     expect(turned.camera.look_at).not.toEqual(base.camera.look_at);
   });
 
   // Value: protects=a walk puts the eye EYE_HEIGHT above the ground the GPU draws at the new place, and the walker stays within the near terrain grid; fails_when=the eye keeps the file's height, uses another ground, or walks off the grid; why_new=the ground mode is new (T20, D11 B); seam=a World with a known ground; no_claim=the GPU's ground (render's env_probe test)
   it('walks with the eye on the ground', () => {
-    const start = viewOfScene(base);
+    const start = { ...viewOfScene(base), mode: 'walk' as const };
     const moved = walk(turn(start, 90 - start.headingDeg, 0), 20);
     const scene = parsed(sceneFor(base, moved, 64, 36, slope));
     const [x, , z] = scene.camera.position;
@@ -92,7 +100,13 @@ describe('the S4 camera', () => {
     expect((tx - sx) * ix + (ty - sy) * iy).toBeCloseTo(-0.5, 9);
     // Walking east into it from the yard: open, it stops; closed, it climbs.
     const [yx, yy] = at(middle, -10);
-    const facing = { ...viewOfScene(base), x: yx, y: yy, headingDeg: 90 - Math.atan2(iy, ix) * (180 / Math.PI) };
+    const facing = {
+      ...viewOfScene(base),
+      mode: 'walk' as const,
+      x: yx,
+      y: yy,
+      headingDeg: 90 - Math.atan2(iy, ix) * (180 / Math.PI),
+    };
     const open = walk({ ...facing, doorsOpen: true }, 30);
     expect((open.x - sx) * ix + (open.y - sy) * iy).toBeCloseTo(-0.5, 6);
     const closed = walk({ ...facing, doorsOpen: false }, 30);
@@ -138,7 +152,7 @@ describe('the S4 camera', () => {
     expect(formatHour(15.25)).toBe('15:15');
   });
 
-  // Value: protects=a preset moves the camera only, the reader's dials stay, and Reset gives back the opening view; fails_when=presets overwrite the hour, hover, tilt, site or doors, or Reset keeps the eye on the ground; why_new=the presets are new (T20); seam=none; no_claim=what each preset shows
+  // Value: protects=a preset moves the camera only, the reader's dials stay, and Reset gives back the opening view, orbiting from the file's camera; fails_when=presets overwrite the hour, hover, tilt, site or doors, or Reset keeps walking or the eye on the ground; why_new=the presets are new (T20); seam=none; no_claim=what each preset shows
   it('keeps the dials through the presets', () => {
     const start = viewOfScene(base);
     const dialled = { ...start, hour: 8, sun: undefined, hover: 12, tiltDeg: 5, doorsOpen: true };
@@ -147,8 +161,15 @@ describe('the S4 camera', () => {
       const moved = preset.apply(dialled, base);
       expect([moved.hour, moved.hover, moved.tiltDeg, moved.doorsOpen], preset.name).toEqual([8, 12, 5, true]);
     }
-    const back = reset.apply(walk(start, 30), base);
-    expect([back.x, back.y, back.z, back.grounded]).toEqual([start.x, start.y, start.z, false]);
+    const back = reset.apply(walk({ ...start, mode: 'walk' }, 30), base);
+    expect([back.mode, back.x, back.y, back.z, back.grounded, back.aim]).toEqual([
+      'orbit',
+      start.x,
+      start.y,
+      start.z,
+      false,
+      start.aim,
+    ]);
   });
 
   // Value: protects=on the Arizona site the presets leave out the views of Papoose's hangar and hill, whose places and words mean nothing there; fails_when=presetsFor ignores the view's site, or drops the presets every site shares; why_new=review finding (the text did not follow the Desert choice); seam=none; no_claim=the views themselves

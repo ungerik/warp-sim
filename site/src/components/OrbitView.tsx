@@ -427,8 +427,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       const moved = next(current);
       const json = model.sceneFor(base.current, moved, ...size.current, world.current);
       // A move that changes nothing (a key or the wheel at a limit) leaves
-      // the preset pressed and the hint shown.
-      if (json === sent.current && !chosen) return;
+      // the preset pressed and the hint shown; one that changes the view but
+      // not the scene (walking or orbiting from the same camera) is kept.
+      if (json === sent.current && !chosen && JSON.stringify(moved) === JSON.stringify(current)) return;
       viewRef.current = moved;
       setView(moved);
       setPreset(chosen);

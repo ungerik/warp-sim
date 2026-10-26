@@ -4,11 +4,12 @@
 // hovers and how it tilts. Pure functions, so every control is unit tested
 // (tests/unit/ground.test.ts); the figure's controls are ground.tsx.
 //
+//   orbit   around the craft's middle at a distance, the mode the figure
+//           opens in (from the scene file's own camera); drag to orbit,
+//           wheel to come closer, never below the ground
 //   walk    the eye EYE_HEIGHT above the ground the GPU draws (the live
 //           view's terrainHeight); drag to look, wheel, arrows or WASD
 //           to walk, Shift with the arrows to look
-//   orbit   around the craft's middle at a distance; drag to orbit, wheel
-//           to come closer, never below the ground
 //
 //   sceneFor(base, view, size, world) ──► scene JSON: the camera, the sun
 //   from the hour, the hull's height above the ground and its tilt
@@ -54,7 +55,7 @@ const ARIZONA = { site: 'arizona', terrain: [], elevation_origin: 800, doors: 'c
 
 export interface GroundView {
   mode: Mode;
-  /** Walking: where the reader stands; orbiting: unused. */
+  /** Walking: where the reader stands; orbiting: the scene file's camera until the reader moves. */
   x: number;
   y: number;
   /**
@@ -66,7 +67,7 @@ export interface GroundView {
   /** Walking: where the reader looks. */
   headingDeg: number;
   pitchDeg: number;
-  /** The scene file's look_at, until the reader turns or walks. */
+  /** The scene file's look_at, until the reader turns, walks or orbits. */
   aim?: Vec3;
   /** Orbiting: the camera around the craft's middle. */
   distance: number;
@@ -167,6 +168,7 @@ export function turn(view: GroundView, dHeadingDeg: number, dPitchDeg: number): 
       ...view,
       azimuthDeg: view.azimuthDeg + dHeadingDeg,
       elevationDeg: view.elevationDeg + dPitchDeg,
+      aim: undefined,
     });
   }
   return clampView({
@@ -179,7 +181,11 @@ export function turn(view: GroundView, dHeadingDeg: number, dPitchDeg: number): 
 
 /** Walks `forward` and `right` metres on the ground, or (orbiting) comes `forward` metres closer. */
 export function walk(view: GroundView, forward: number, right = 0): GroundView {
-  if (view.mode === 'orbit') return clampView({ ...view, distance: view.distance - forward });
+  if (view.mode === 'orbit') {
+    // Sideways means nothing to an orbit.
+    if (forward === 0) return view;
+    return clampView({ ...view, distance: view.distance - forward, aim: undefined });
+  }
   const h = rad(view.headingDeg);
   let x = view.x + forward * Math.sin(h) + right * Math.cos(h);
   let y = view.y + forward * Math.cos(h) - right * Math.sin(h);
@@ -267,7 +273,7 @@ export function hourOf(elevationDeg: number, azimuthDeg: number): number {
   return best;
 }
 
-/** The view a scene file opens with: walking from its camera, its sun and its craft. */
+/** The view a scene file opens with: orbiting the craft from its camera, its sun and its craft. */
 export function viewOfScene(scene: SceneFile): GroundView {
   const c = scene.camera;
   const forward = [0, 1, 2].map((i) => c.look_at[i] - c.position[i]) as Vec3;
@@ -289,7 +295,7 @@ export function viewOfScene(scene: SceneFile): GroundView {
   );
   const toCraft = [c.position[0] - craft[0], c.position[1] - craft[1], c.position[2] - craft[2] - CRAFT_MIDDLE];
   return clampView({
-    mode: 'walk',
+    mode: 'orbit',
     x: c.position[0],
     y: c.position[1],
     z: c.position[2],
@@ -316,6 +322,10 @@ const tidy = (v: number) => round(v, 3);
 /** The camera of `view`, standing on `world`'s ground, out of a hull scaled by `scale`. */
 export function poseOf(view: GroundView, craft: Vec3, world: World, scale = 1): CameraPose {
   if (view.mode === 'orbit') {
+    // The scene file's own camera (the poster's), until the reader moves.
+    if (view.aim) {
+      return { position: [view.x, view.y, view.z].map(tidy) as Vec3, look_at: view.aim, up: [0, 0, 1] };
+    }
     const middle: Vec3 = [craft[0], craft[1], craft[2] + CRAFT_MIDDLE];
     const at = direction(view.azimuthDeg, view.elevationDeg);
     const position: Vec3 = [
@@ -399,11 +409,11 @@ function preset(name: string, description: string, camera: Partial<GroundView>):
  * site (`view`'s) the views of Papoose's hangar and hill are left out.
  */
 export function presetsFor(start: GroundView, view?: GroundView): CameraPreset<GroundView>[] {
-  const { x, y, z, grounded, aim, headingDeg, pitchDeg, fovDeg } = start;
+  const { mode, x, y, z, grounded, aim, headingDeg, pitchDeg, distance, azimuthDeg, elevationDeg, fovDeg } = start;
   const papoose = (view ?? start).site === 'papoose';
   const all: (CameraPreset<GroundView> & { papooseOnly?: boolean })[] = [
     preset('Reset', 'Back to the view the figure opened with.', {
-      mode: 'walk',
+      mode,
       x,
       y,
       z,
@@ -411,6 +421,9 @@ export function presetsFor(start: GroundView, view?: GroundView): CameraPreset<G
       aim,
       headingDeg,
       pitchDeg,
+      distance,
+      azimuthDeg,
+      elevationDeg,
       fovDeg,
     }),
     {

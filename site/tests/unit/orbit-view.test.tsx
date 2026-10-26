@@ -691,7 +691,7 @@ describe('OrbitView with the desert model', () => {
   };
   const turned = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 
-  // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, and its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
+  // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
   it("starts on the fetched assets and walks and turns the reader as Demo 6's legend says", async () => {
     vi.stubGlobal(
       'fetch',
@@ -726,6 +726,14 @@ describe('OrbitView with the desert model', () => {
     const application = figure.querySelector('[role="application"]')!;
     expect(application.getAttribute('aria-roledescription')).toBe('desert view');
     expect(application.getAttribute('aria-label')).toBe(GROUND_LEGEND);
+
+    // It opens orbiting the craft. Turning orbiting off at the opening
+    // camera keeps it (no new scene), and the walking keys below follow.
+    const orbit = screen.getByRole('checkbox', { name: 'Orbit the craft' }) as HTMLInputElement;
+    expect(orbit.checked).toBe(true);
+    await act(async () => fireEvent.click(orbit));
+    expect(orbit.checked).toBe(false);
+    expect(engine.handles[0].updates).toHaveLength(0);
 
     const camera = () => lastCamera(engine).camera;
     const press = async (init: { key: string; shiftKey?: boolean }) => {

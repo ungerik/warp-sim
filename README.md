@@ -50,9 +50,10 @@ around; it goes live once it scrolls into view, and only one figure on a
 page renders live at a time. Demo 6, the S4 hover test, is at
 http://localhost:5173/s4.html: Bob Lazar's "Sport Model" over the desert in
 front of the S4 hangar doors at Papoose Lake, on the real USGS elevation, to
-walk around (drag to look, the wheel, the arrows or W, A, S, D to walk) or to
-orbit, with the time of day, the craft's height and tilt, the hangar door
-and a second, made-up Arizona desert as dials.
+orbit (it opens orbiting: drag to fly around the craft, the wheel to come
+closer) or to walk around (Orbit the craft off: drag to look, the wheel, the
+arrows or W, A, S, D to walk), with the time of day, the craft's height and
+tilt, the hangar door and a second, made-up Arizona desert as dials.
 
 | Input | Does |
 |---|---|

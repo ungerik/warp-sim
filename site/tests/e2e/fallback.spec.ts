@@ -254,7 +254,7 @@ test('Demo 6: the poster is there before anything else', async ({ page }) => {
   expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
   await expect(desert(page).locator('.warp-source')).toHaveText('f32 GPU still');
   await expect(desert(page)).toHaveAttribute('data-state', 'unsupported');
-  await expect(desert(page).getByRole('status')).toContainText('you can walk around the craft');
+  await expect(desert(page).getByRole('status')).toContainText('you can fly around the craft');
 });
 
 // Value: protects=a terrain asset the server does not have, or answers with its web page (vite's fallback for a missing file is index.html), keeps Demo 6's poster with "terrain missing" and requests no GPU adapter (decision R3: "a missing asset keeps the figure's poster with a 'terrain missing' label"); fails_when=fetchAssets drops the status or content-type check (the renderer would then get HTML as a PNG), or the figure asks for an adapter before its assets arrive; why_new=the asset path is new (T20); seam=page.route answers the assets; no_claim=a stale asset (a hash mismatch, the renderer's scene error, crates/render)

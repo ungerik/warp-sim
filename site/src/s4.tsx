@@ -32,8 +32,8 @@ function Page() {
         Lazar describes the site he calls S4, and the disc he calls the Sport Model, 16 m across,
         hovering a few metres above the ground. No public source confirms the site or the craft:
         this is his account, rendered. Every pixel is a light ray traced backwards from the camera
-        until it reaches the sky, the ground, a plant or the hull. Walk around, stand under the
-        craft, and drag the sun through the day.
+        until it reaches the sky, the ground, a plant or the hull. Fly around the craft, walk up
+        to it and stand under it, and drag the sun through the day.
       </p>
       <OrbitView
         scene="demo/s4/papoose.json"
