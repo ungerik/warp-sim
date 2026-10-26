@@ -72,6 +72,8 @@ revision rules of an edit mid-flight and of a live view's retrace,
 near-horizon cameras, that no ray ends in a failure class anywhere in the
 live canvas's camera range, that the star sky changes no ray and a preview
 shows the same stars as the full image, as bright and in the same places,
+Demo 6's ground, hull, plants and sky tables against analytic answers and
+the Rust terrain (`env_probe`, `crates/render/src/environment/probe.rs`),
 that the demo posters are today's GPU stills, and the GPU image and the
 CLI's GPU probe dump against the oracle. Run them before
 merging any change to `crates/render`, `crates/metric/shaders` or the
@@ -101,11 +103,11 @@ cd site
 npm ci
 npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Rust/WASM id parity
+npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera and terrain fetch, Rust/WASM id parity
 npm run dev           # http://localhost:5173/
 npm run build         # dist/, the static site
 npx playwright install chromium
-npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation, the demo files, Demo 1's layout
+npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation, the demo files, Demo 1's layout, Demo 6's poster and its "terrain missing" fallback
 ```
 
 How to use the demos once `npm run dev` runs (browsers, controls): the
@@ -125,6 +127,19 @@ cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/
 cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
 
+Demo 6's poster is rendered the same way from `site/public/demo/s4/papoose.json`,
+after editing that scene, the desert's shaders (`env_desert.wgsl`,
+`atmosphere.wgsl`, `atmosphere_luts.wgsl`) or its terrain; the CLI reads the
+height assets from `assets/` beside the scene file:
+
+```sh
+cargo run --release -p cli -- render site/public/demo/s4/papoose.json -o target/demo/s4/papoose.png
+cp target/demo/s4/papoose.gpu.png site/public/demo/s4/papoose.png
+```
+
+The terrain comes from `scripts/fetch_papoose_terrain.py` (Python with
+numpy); its docstring lists the steps that put a new fetch on the site.
+
 The WebGPU cases run locally only (decision D7 B), in Google Chrome, which
 Playwright drives with `channel: 'chrome'`:
 
@@ -138,7 +153,12 @@ fallback and its Retry, that the page keeps painting while a full-HD and
 a 4K frame render (the batch size and dispatch budget on the browser), and,
 for Demo 1, that every change of the view is a new revision, the same camera
 gives the same frame, and the page keeps painting while the reader drags,
-with more than 45 new pictures a second.
+with more than 45 new pictures a second. For Demo 6 they check that the
+desert renders live on its terrain, that every preset, the other site and
+the open hangar door are new revisions while the same view gives the same
+frame byte for byte, and that the page keeps painting (no frame longer than
+50 ms) while the reader looks along the ground, with more than 30 new
+pictures a second.
 
 ## Releases
 

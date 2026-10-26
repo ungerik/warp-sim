@@ -25,7 +25,8 @@ Compiled 2026-10-18 from web-accessible transcripts and compilations. Quotes mar
 | Dream-2019 | "Dreamland: An Autobiography" | Oct 2019 | primary book; full text not web-accessible. Only search-engine snippets and publisher blurb |
 | JRE-1315 | Joe Rogan Experience #1315 (Lazar and Corbell) | 20 Jun 2019 | primary; transcript at singjupost.com |
 | AMA-2019 | Reddit AMA | 2019 | NOT LOCATED. reddit.com blocks the crawler, mirrors returned bot-protection pages, and no third-party page references a Lazar AMA. Treat as unverified that it exists |
-| Debrief-2026 | "Debriefed" ep. 83 (Corbell/Knapp) | 10 Apr 2026 | primary, late retelling; transcript at singjupost.com |
+| Debrief-2026 | "Debriefed" ep. 83 (host Chris Ramsay; listed as Corbell/Knapp until 2026-10-26) | 10 Apr 2026 | primary, late retelling; transcript at singjupost.com |
+| Film-2026 | "S4: The Bob Lazar Story" (Luigi Vendittelli and Christopher Matteau; Motivo, Prime Video) | 3 Apr 2026 | primary film, partly archival audio; summarised in `docs/research/s4-site-and-scene.md` |
 
 ## Claims table
 
@@ -86,7 +87,9 @@ Tags: [optical-distortion] [visibility-from-angle] [glow/plasma/corona] [sound] 
 |---|---|---|---|---|
 | D1 | "Sport Model" size: 52 ft 9 in diameter, 16 ft tall | [interior-geometry] | Gross; JRE-1315 | verbatim JRE: "we came up with 52 feet in diameter. Really small." |
 | D2 | Alternative sizes he gave: "approximately 30-35 ... About 15 feet tall" (Nov 1989); "about 16 feet tall and 40 feet in diameter" (Lazar Tape); "over 35 feet" (Hines) | [interior-geometry] | KVEG-Nov89; Tape-1991; Hines-BBS | verbatim as given |
-| D3 | Exterior: dull unpolished-stainless/aluminum finish, same color inside; "slim, thin disk with ridges"; sits on its belly, tripod legs that retract into the bottom; 2019: "dark pewter color", cold to the touch, not sure if metal or ceramic | [interior-geometry] | KVEG-Nov89; Gross; JRE-1315 | verbatim KVEG: "just a dull aluminum finish" / "it was on tripod legs" |
+| D3 | Exterior: dull unpolished-stainless/aluminum finish, same color inside; "slim, thin disk with ridges"; 2019: "dark pewter color", cold to the touch, not sure if metal or ceramic | [interior-geometry] | KVEG-Nov89; Gross; JRE-1315 | verbatim KVEG: "just a dull aluminum finish" |
+| D3a | Resting gear, 1989: on tripod legs resting on the bottom of the disk | [interior-geometry] | KVEG-Nov89 | verbatim KVEG: "it was on tripod legs" |
+| D3b | Resting gear, 1991 and 2026: it sits on its belly when not energised, not on tripod legs (contradicts D3a; see contradiction 12) | [interior-geometry] | Tape-1991 (archival audio in Film-2026); Film-2026 | paraphrase; Film-2026: "sits on its belly" |
 | D4 | Hatch on upper half, bottom of the door wraps around the central lip; 2019: layered honeycomb hatch, push a corner in to open | [interior-geometry] | Gross; JRE-1315 | paraphrase |
 | D5 | Three levels: lower = three amplifiers + waveguides; center = reactor centered above the amplifiers, consoles and small seats, walls divided into archways; upper = no access, "porthole-like" areas that are not portholes | [interior-geometry] | Tape-1991; Gross | verbatim Tape: "The lower level is where the three gravity amplifiers and amplifier guides are located." / "The center level of this disc also houses the control consoles and seats" / "I was never given access to the upper level" |
 | D6 | Seats are child-sized; 2019: three seats, no control panels, no right angles, one color, cannot stand upright except at center; occupants about half his height | [interior-geometry] | KLAS-Nov89; JRE-1315 | verbatim KLAS: "it had really small chairs". JRE: "There were three seats." / "There's no control panels" / "there are no right angles anywhere" / "you can't really stand up till you get to the very center of it" |
@@ -137,6 +140,7 @@ Tags: [optical-distortion] [visibility-from-angle] [glow/plasma/corona] [sound] 
 9. Test-flight glow color: "blue" (1989, 2019) vs "bluish-purple" (2026).
 10. The Corbell film (2018) omits the light-bending claim entirely per Yahoo/Vice coverage; JRE (2019) is where it re-emerged.
 11. Hines-BBS states occupants feel no G forces and that waves "bend space around the disc" as amplitude rises; Lazar's own 1989 remarks say only that the apparent sharp turns are optical. Hines is secondary and should not be attributed to Lazar verbatim.
+12. Resting gear: tripod legs (KVEG-Nov89, D3a) vs sitting on its belly with no tripod legs (Tape-1991 and Film-2026, D3b). Demo 6 follows the later telling.
 
 ## Scene-scale parameters for the simulation
 
