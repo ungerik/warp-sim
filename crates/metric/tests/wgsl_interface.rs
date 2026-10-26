@@ -77,6 +77,17 @@ fn is_bool(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
     matches!(m.types[ty].inner, TypeInner::Scalar(s) if s.kind == ScalarKind::Bool)
 }
 
+fn is_vec3f(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
+    matches!(
+        m.types[ty].inner,
+        TypeInner::Vector { size: VectorSize::Tri, scalar } if scalar.kind == ScalarKind::Float && scalar.width == 4
+    )
+}
+
+fn is_f32(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
+    matches!(m.types[ty].inner, TypeInner::Scalar(s) if s.kind == ScalarKind::Float && s.width == 4)
+}
+
 #[test]
 fn fixed_function_set_has_the_contracted_signatures() {
     let m = module();
@@ -99,12 +110,32 @@ fn fixed_function_set_has_the_contracted_signatures() {
     assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec4f(&m, f.arguments[1].ty));
     assert!(is_vec4f(&m, f.result.as_ref().unwrap().ty));
 
-    for name in ["metric_valid", "metric_in_domain", "metric_inside_horizon"] {
+    for name in [
+        "metric_valid",
+        "metric_in_domain",
+        "metric_inside_horizon",
+        "metric_in_trap_region",
+    ] {
         let f = find(name);
         assert_eq!(f.arguments.len(), 1, "{name}");
         assert!(is_vec4f(&m, f.arguments[0].ty), "{name}");
         assert!(is_bool(&m, f.result.as_ref().unwrap().ty), "{name}");
     }
+
+    let f = find("metric_step_cap");
+    assert_eq!(f.arguments.len(), 2);
+    assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec3f(&m, f.arguments[1].ty));
+    assert!(is_f32(&m, f.result.as_ref().unwrap().ty));
+
+    let f = find("metric_trap_budget");
+    assert!(f.arguments.is_empty());
+    assert!(is_f32(&m, f.result.as_ref().unwrap().ty));
+
+    let f = find("metric_trapped_at_horizon");
+    assert_eq!(f.arguments.len(), 3);
+    assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec4f(&m, f.arguments[1].ty));
+    assert!(is_f32(&m, f.arguments[2].ty));
+    assert!(is_bool(&m, f.result.as_ref().unwrap().ty));
 
     let scene = m
         .global_variables
@@ -210,16 +241,28 @@ fn entity_constants_match_rust() {
     );
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 
-    // The bubble profile's cutoff, which the shader applies itself.
-    let (_, cutoff) = m
-        .constants
-        .iter()
-        .find(|(_, c)| c.name.as_deref() == Some("PROFILE_CUTOFF"))
-        .expect("const PROFILE_CUTOFF");
-    match m.global_expressions[cutoff.init] {
-        naga::Expression::Literal(naga::Literal::F32(v)) => {
-            assert_eq!(f64::from(v), metric::flat_slice::PROFILE_CUTOFF);
+    // The bubble profile's cutoff, which the shader applies itself, and the
+    // constants of its step caps and trap rule.
+    use metric::flat_slice::{
+        PROFILE_CUTOFF, TRAP_BLUESHIFT, TRAP_CROSSINGS, WALL_CHORD, WALL_SHELL,
+    };
+    for (name, rust) in [
+        ("PROFILE_CUTOFF", PROFILE_CUTOFF),
+        ("WALL_SHELL", WALL_SHELL),
+        ("WALL_CHORD", WALL_CHORD),
+        ("TRAP_CROSSINGS", TRAP_CROSSINGS),
+        ("TRAP_BLUESHIFT", TRAP_BLUESHIFT),
+    ] {
+        let (_, constant) = m
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("const {name} not found"));
+        match m.global_expressions[constant.init] {
+            naga::Expression::Literal(naga::Literal::F32(v)) => {
+                assert_eq!(f64::from(v), rust, "{name}");
+            }
+            ref other => panic!("{name} is not an f32 literal: {other:?}"),
         }
-        ref other => panic!("PROFILE_CUTOFF is not an f32 literal: {other:?}"),
     }
 }

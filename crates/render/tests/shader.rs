@@ -97,6 +97,10 @@ fn ray_layout_matches_rust() {
             ("rhs", offset_of!(GpuRay, rhs)),
             ("status", offset_of!(GpuRay, status)),
             ("revision", offset_of!(GpuRay, revision)),
+            ("trapped", offset_of!(GpuRay, trapped)),
+            ("energy", offset_of!(GpuRay, energy)),
+            ("_pad0", offset_of!(GpuRay, _pad)),
+            ("_pad1", offset_of!(GpuRay, _pad) + 4),
         ],
     );
 }

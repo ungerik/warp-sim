@@ -1,24 +1,33 @@
 // Showcase Demo 6's camera model for OrbitView: walk across the desert at
 // eye height or orbit the craft, with the scene's dials, the time of day,
-// how high the craft hovers and how it tilts (ground.ts has the rules).
+// how high the craft hovers and how it tilts, and the warp bubble around it
+// with its presets and five dials (ground.ts has the rules).
 
 import { useId } from 'react';
 
 import { type CameraModel, type ControlProps, WHEEL_ZOOM } from '../live/camera';
 import {
+  type Bubble,
+  BUBBLE_PRESETS,
+  CLOCK_RANGE,
   clampView,
+  FLOW_RANGE,
   formatHour,
   FOV_RANGE,
   type GroundView,
   HOUR_RANGE,
   HOVER_RANGE,
+  movedOutOfFlow,
   presetsFor,
+  RADIUS_RANGE,
   sceneFor,
   type Site,
+  SPEED_RANGE,
   TILT_RANGE,
   turn,
   viewOfScene,
   walk,
+  WALL_RANGE,
 } from '../live/ground';
 
 export const GROUND_LEGEND =
@@ -123,6 +132,136 @@ function Dial({
   );
 }
 
+/** Steps of a dial on a logarithmic scale. */
+const LOG_STEPS = 1000;
+
+/** A Dial whose slider moves `value` along a logarithmic scale from `range[0]` to `range[1]`. */
+function LogDial({
+  range,
+  value,
+  onChange,
+  ...dial
+}: Omit<Parameters<typeof Dial>[0], 'min' | 'max' | 'step' | 'value' | 'onChange'> & {
+  range: readonly [number, number];
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [lo, hi] = range;
+  const at = (u: number) => lo * (hi / lo) ** (u / LOG_STEPS);
+  const u = Math.round((LOG_STEPS * Math.log(value / lo)) / Math.log(hi / lo));
+  return <Dial {...dial} min={0} max={LOG_STEPS} step={1} value={u} onChange={(t) => onChange(at(t))} />;
+}
+
+/** The preset `bubble` is (Off for none). */
+function presetOf(bubble: Bubble | undefined) {
+  return BUBBLE_PRESETS.find((p) =>
+    p.bubble && bubble
+      ? (Object.keys(p.bubble) as (keyof Bubble)[]).every((k) => Math.abs(p.bubble![k] - bubble[k]) < 1e-9)
+      : p.bubble === bubble,
+  );
+}
+
+/** The flow's direction in words. */
+function formatFlow(flowDeg: number): string {
+  const d = Math.round(flowDeg);
+  return d === 0 ? 'down' : d === 90 ? 'sideways' : `${d}° from down`;
+}
+
+/**
+ * The warp bubble: its presets, its five dials (dimmed while it is off,
+ * showing Hover's values), the preview label (its metric passed the SymPy
+ * check, not yet the validation ladder) and a note when the camera stands
+ * outside the flow because no one could stand still in it.
+ */
+function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) {
+  const shown = view.bubble ?? BUBBLE_PRESETS[1].bubble!;
+  const off = !view.bubble;
+  const set = (patch: Partial<Bubble>) =>
+    steer((v) => clampView({ ...v, bubble: { ...(v.bubble ?? shown), ...patch } }));
+  const chosen = presetOf(view.bubble);
+  const moved = file ? movedOutOfFlow(file, view, world) : false;
+  return (
+    <div className="warp-bubble">
+      <div className="warp-presets" role="group" aria-label="Warp bubble">
+        <span className="warp-bubble-name">Warp bubble</span>
+        {BUBBLE_PRESETS.map((p) => (
+          <button
+            key={p.name}
+            type="button"
+            aria-pressed={chosen?.name === p.name}
+            onClick={() => steer((v) => clampView({ ...v, bubble: p.bubble && { ...p.bubble } }))}
+          >
+            {p.name}
+          </button>
+        ))}
+        <span
+          className="warp-preview-label"
+          title="The bubble's spacetime passes its SymPy check; the validation ladder that checks the renderer pixel by pixel has not run on it yet."
+        >
+          preview
+        </span>
+      </div>
+      <span className="warp-site-note warp-bubble-note">
+        {chosen ? chosen.description : 'Your own bubble.'}
+      </span>
+      <span className="warp-bubble-dials" data-off={off}>
+        <Dial
+          label="Radius"
+          value={shown.radius}
+          min={RADIUS_RANGE[0]}
+          max={RADIUS_RANGE[1]}
+          step={0.5}
+          text={`${shown.radius.toFixed(1)} m`}
+          widest="40.0 m"
+          onChange={(radius) => set({ radius })}
+        />
+        <LogDial
+          label="Wall"
+          range={WALL_RANGE}
+          value={shown.wall}
+          text={`${shown.wall < 1 ? shown.wall.toFixed(2) : shown.wall.toFixed(1)} m`}
+          widest="0.20 m"
+          onChange={(wall) => set({ wall })}
+        />
+        <Dial
+          label="Flow"
+          value={shown.speed}
+          min={SPEED_RANGE[0]}
+          max={SPEED_RANGE[1]}
+          step={0.01}
+          text={`${shown.speed.toFixed(2)}c`}
+          widest="2.00c"
+          onChange={(speed) => set({ speed })}
+        />
+        <Dial
+          label="Flow direction"
+          value={shown.flowDeg}
+          min={FLOW_RANGE[0]}
+          max={FLOW_RANGE[1]}
+          step={1}
+          text={formatFlow(shown.flowDeg)}
+          widest="45° from down"
+          onChange={(flowDeg) => set({ flowDeg })}
+        />
+        <LogDial
+          label="Clock rate"
+          range={CLOCK_RANGE}
+          value={shown.clockRate}
+          text={`×${shown.clockRate < 0.1 ? shown.clockRate.toFixed(3) : shown.clockRate.toFixed(2)}`}
+          widest="×0.020"
+          onChange={(clockRate) => set({ clockRate })}
+        />
+      </span>
+      {moved && (
+        <span className="warp-site-note" role="status">
+          Space streams faster than light where you stood, and no one can stand still there: the camera
+          stands just outside that flow.
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Degrees with a true minus sign. */
 export function formatDegrees(deg: number): string {
   const d = Math.round(deg);
@@ -143,8 +282,9 @@ function CameraControls({ view, steer }: ControlProps<GroundView>) {
   );
 }
 
-/** The scene's dials: the site, the hangar door, the sun and the craft. */
-function SceneControls({ view, steer }: ControlProps<GroundView>) {
+/** The scene's dials: the site, the hangar door, the sun, the craft and its bubble. */
+function SceneControls(props: ControlProps<GroundView>) {
+  const { view, steer } = props;
   const siteId = useId();
   const papoose = view.site === 'papoose';
   return (
@@ -201,6 +341,7 @@ function SceneControls({ view, steer }: ControlProps<GroundView>) {
         widest="−20°"
         onChange={(tiltDeg) => steer((v) => clampView({ ...v, tiltDeg }))}
       />
+      <BubbleControls {...props} />
     </>
   );
 }
@@ -239,5 +380,5 @@ export const ground: CameraModel<GroundView> = {
   openingNote: groundOpeningNote,
   controls: (props) => <CameraControls {...props} />,
   sceneControls: (props) => <SceneControls {...props} />,
-  sceneLegend: 'The site and the craft',
+  sceneLegend: 'The site, the craft and its warp bubble',
 };

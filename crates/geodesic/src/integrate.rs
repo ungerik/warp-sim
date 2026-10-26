@@ -194,6 +194,13 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
         .max_by(|p, q| p.abs().total_cmp(&q.abs()))
 }
 
+/// The Killing energy k_t = g_tμ k^μ of a state, which a ray conserves in
+/// a static metric.
+fn killing_energy<M: MetricProvider + ?Sized>(metric: &M, state: &RayState) -> f64 {
+    let g = metric.metric(&state.x);
+    (0..4).map(|nu| g[0][nu] * state.k[nu]).sum()
+}
+
 /// The position x^μ of a packed state.
 fn position(y: &State) -> Vec4 {
     [y[0], y[1], y[2], y[3]]
@@ -251,9 +258,10 @@ fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
 /// error norm depends on the absolute start time.
 ///
 /// A provider with a trap rule ends the ray TRAPPED once the coordinate time
-/// of its accepted steps that start or end in the trap region exceeds
+/// of its accepted steps that start and end in the trap region exceeds
 /// [`MetricProvider::trap_budget`], or once an accepted state hugs a horizon
-/// ([`MetricProvider::trapped_at_horizon`]).
+/// ([`MetricProvider::trapped_at_horizon`], with the Killing energy k_t of
+/// the start state).
 pub fn integrate<M, F>(
     metric: &M,
     start: RayState,
@@ -333,6 +341,7 @@ where
     let mut controller = Controller::default();
     let trap_budget = metric.trap_budget();
     let mut trapped_time = 0.0;
+    let energy = killing_energy(metric, &start);
 
     loop {
         if trace.steps >= limits.max_steps {
@@ -405,8 +414,8 @@ where
         };
         trace.min_radius = trace.min_radius.min(segment_min);
         if trap_budget.is_some()
-            && (metric.in_trap_region(&position(&absolute(&y)))
-                || metric.in_trap_region(&position(&absolute(&y1))))
+            && metric.in_trap_region(&position(&absolute(&y)))
+            && metric.in_trap_region(&position(&absolute(&y1)))
         {
             trapped_time += h_taken.abs();
         }
@@ -435,7 +444,7 @@ where
             break;
         }
         if trap_budget.is_some_and(|budget| trapped_time > budget)
-            || metric.trapped_at_horizon(&state.x, &state.k)
+            || metric.trapped_at_horizon(&state.x, &state.k, energy)
         {
             trace.class = TerminationClass::Trapped;
             break;

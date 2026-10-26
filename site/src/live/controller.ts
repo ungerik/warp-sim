@@ -301,6 +301,24 @@ export class FigureController {
     }
   }
 
+  /**
+   * Where a camera at `point` stands once out of a warp bubble's flow
+   * faster than light, along `direction` (the live view's `staticPoint`);
+   * undefined before the figure is live.
+   */
+  staticPoint(
+    bubbles: readonly number[],
+    point: [number, number, number],
+    direction: [number, number, number],
+  ): [number, number, number] | undefined {
+    try {
+      const out = this.handle?.staticPoint?.(Float64Array.from(bubbles), ...point, ...direction);
+      return out && out.length === 3 ? [out[0], out[1], out[2]] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Destroys the live render's device (the device-lost drill). */
   loseDevice(): void {
     this.handle?.loseDevice();

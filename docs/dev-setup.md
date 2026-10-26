@@ -74,8 +74,14 @@ live canvas's camera range, that the star sky changes no ray and a preview
 shows the same stars as the full image, as bright and in the same places,
 Demo 6's ground, hull, plants and sky tables against analytic answers and
 the Rust terrain (`env_probe`, `crates/render/src/environment/probe.rs`),
-that the demo posters are today's GPU stills, and the GPU image and the
-CLI's GPU probe dump against the oracle. Run them before
+curved steps that find the hull's rim and a trunk their chords miss, the
+WGSL warp bubbles and their horizon rule against f64, the extreme bubbles
+ending every ray SKY or TRAPPED within 2,000 steps from near and far, rays
+through bubble walls against the oracle
+(`crates/render/tests/gpu_flat_slice.rs`), the null bubble and bubbles
+around the craft in the desert (`crates/cli/tests/bubble_scenes.rs`), that
+the demo posters are today's GPU stills, and the GPU image and the CLI's
+GPU probe dump against the oracle. Run them before
 merging any change to `crates/render`, `crates/metric/shaders` or the
 camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with naga.
@@ -103,7 +109,7 @@ cd site
 npm ci
 npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera and terrain fetch, Rust/WASM id parity
+npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera, bubble dials and terrain fetch, Rust/WASM id parity
 npm run dev           # http://localhost:5173/
 npm run build         # dist/, the static site
 npx playwright install chromium
@@ -156,9 +162,10 @@ gives the same frame, and the page keeps painting while the reader drags,
 with more than 45 new pictures a second. For Demo 6 they check that the
 desert renders live on its terrain, that every preset, the other site and
 the open hangar door are new revisions while the same view gives the same
-frame byte for byte, and that the page keeps painting (no frame longer than
+frame byte for byte, that the page keeps painting (no frame longer than
 50 ms) while the reader looks along the ground, with more than 30 new
-pictures a second.
+pictures a second, and that a flow past the horizon renders black without
+stalling the page while a camera standing in it is moved out of the flow.
 
 ## Releases
 

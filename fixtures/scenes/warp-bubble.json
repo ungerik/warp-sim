@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "warp-bubble",
+  "entities": [
+    {
+      "kind": "warp_bubble",
+      "id": "bubble",
+      "centre": [0.0, 0.0, 0.0],
+      "radius": 20.0,
+      "wall": 1.0,
+      "speed": 0.3,
+      "direction": [0.0, 0.0, -1.0],
+      "clock_rate": 0.5
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [0.0, -120.0, 0.0],
+    "look_at": [0.0, 0.0, 0.0],
+    "up": [0.0, 0.0, 1.0],
+    "vertical_fov_deg": 40.0,
+    "width": 64,
+    "height": 36
+  },
+  "sky": { "r_sky": 10000.0, "pattern": "stars" }
+}

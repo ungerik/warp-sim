@@ -14,6 +14,8 @@
 //                                        a ray travelling along d
 //   fn env_max_step(x, v) -> f32         the longest chord a step from x
 //                                        moving along v may take
+//   fn env_sag() -> f32                  how far a chord env_hit tests may
+//                                        stray from a curved step's path
 //   fn env_pixel(px, py: u32) -> vec2f   where in the pixel the ray goes
 //   fn env_resolve(p, code, c) -> vec3f  the mean of the pixel's samples
 //
@@ -1054,6 +1056,13 @@ fn env_max_step(x: vec3f, v: vec3f) -> f32 {
         return 3.0e38;
     }
     return ENV_MAX_STEP;
+}
+
+// Five millimetres, a pixel's width at 10 m in the narrowest view (20° over
+// 720 rows): a curved step's sub-chords keep within it of the step's path
+// (decision R10).
+fn env_sag() -> f32 {
+    return 0.005;
 }
 
 fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {

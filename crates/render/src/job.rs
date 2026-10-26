@@ -59,10 +59,12 @@ impl Default for GpuSettings {
 /// both sides (`tests/gpu.rs`, `the_camera_range_ends_no_ray_in_a_failure_class`).
 /// Closer to the horizon, f32 cannot hold the light cone: a camera at
 /// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
-/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. Farther out, the step floor
-/// grows with the time since the camera event and ends shadow rays
-/// STEP_UNDERFLOW from about 7 × 10⁴ M (TODO "A GPU step floor for distant
-/// cameras").
+/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. The far end was where the
+/// step floor, which grew with the time since the camera event, ended
+/// shadow rays STEP_UNDERFLOW (from about 7 × 10⁴ M); since T21 the floor
+/// is a multiple of the length unit, and cameras out to 10⁶ M end no ray in
+/// a failure class, but the range keeps its far end until the error atlas
+/// has measured beyond it (TODO "A GPU step floor for distant cameras").
 pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
@@ -200,13 +202,22 @@ impl GpuJob {
                     format!("Schwarzschild mass {mass} must be at least {MIN_LENGTH:e}"),
                 );
             }
-            // The f32 integrator has no wall caps or trap rule yet (T21's
-            // render part); without them its steps would jump thin walls.
-            Analytic::FlatSlice(_) => {
-                return invalid(
-                    "metric",
-                    "the GPU integrator does not trace warp bubbles yet",
-                );
+            // FlatSlice::new validated the bubbles; their f32 packing must
+            // stay finite, and their lengths normal.
+            Analytic::FlatSlice(bubbles) => {
+                for (i, [p0, p1, p2]) in bubbles.entity_params().enumerate() {
+                    let packed = p0.iter().chain(&p1).chain(&p2);
+                    if !packed.clone().all(|v| (*v as f32).is_finite())
+                        || ![p0[3], p1[3], p2[3]]
+                            .iter()
+                            .all(|v| (*v as f32).is_normal())
+                    {
+                        return invalid(
+                            "metric",
+                            format!("warp bubble {i} has parameters without a finite f32 value"),
+                        );
+                    }
+                }
             }
             Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
         }
@@ -230,8 +241,11 @@ impl GpuJob {
         positive_f32("camera.tan_half_fov", c.tan_half_fov)?;
         positive_f32("camera.aspect", c.aspect)?;
         if let Some(desert) = &self.desert {
-            if self.metric != Analytic::Minkowski {
-                return invalid("desert", "a desert needs flat spacetime");
+            if matches!(self.metric, Analytic::Schwarzschild { .. }) {
+                return invalid(
+                    "desert",
+                    "a desert needs flat spacetime, or warp bubbles on it",
+                );
             }
             desert
                 .check()

@@ -75,6 +75,48 @@
   color: #555;
 }
 
+/* The warp bubble (Demo 6): its presets, a note on the one chosen and its
+   five dials, on rows of their own under the site's and the craft's. */
+.warp-bubble {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.25rem;
+}
+
+.warp-bubble > .warp-presets,
+.warp-bubble-note {
+  flex-basis: 100%;
+}
+
+.warp-bubble-name {
+  font-weight: 600;
+}
+
+.warp-bubble-dials {
+  display: contents;
+}
+
+/* While the bubble is off its dials show Hover's values, dimmed; moving one
+   turns the bubble on. */
+.warp-bubble-dials[data-off='true'] .warp-fov {
+  opacity: 0.55;
+}
+
+/* "preview": the bubble's metric passed its SymPy check, not yet the
+   validation ladder (premise 11). */
+.warp-preview-label {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid #8a6d00;
+  border-radius: 0.25rem;
+  color: #6b5400;
+  background: #fff8db;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  cursor: help;
+}
+
 /* A switch the scene does not have (the hangar door in Arizona) is dimmed
    as the controls are before the figure is live. */
 .warp-check:has(input:disabled) {

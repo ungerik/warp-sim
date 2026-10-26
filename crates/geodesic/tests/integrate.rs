@@ -669,7 +669,7 @@ fn camera_ray(a: f64, b: f64) -> RayState {
     }
 }
 
-// Value: protects=decision D20 A's proof, the wall-shell step caps and both parts of the trap rule ending every ray of the extreme bubble TRAPPED or SKY within 2,000 accepted steps; fails_when=a cap is dropped or skips a wall (rays end NULL_DRIFT_EXCEEDED with drift 1/α₀²), the horizon rule is dropped (rays blueshift to STEP_UNDERFLOW after 24,000 steps) or the wall cap applies across the whole support sphere; why_new=the bubble metric and its caps are new (T21); seam=none; no_claim=the GPU integrator (T21's render part) or tolerances looser than the oracle's
+// Value: protects=decision D20 A's proof, the wall-shell step caps and both parts of the trap rule ending every ray of the extreme bubble TRAPPED or SKY within 2,000 accepted steps; fails_when=a cap is dropped or skips a wall (rays end NULL_DRIFT_EXCEEDED with drift 1/α₀²), the horizon rule is dropped (rays blueshift to STEP_UNDERFLOW after 24,000 steps) or the wall cap applies across the whole support sphere; why_new=the bubble metric and its caps are new (T21); seam=none; no_claim=the GPU integrator (render's tests/gpu_flat_slice.rs) or tolerances looser than the oracle's
 /// Decision D20 A's proof in the f64 integrator: rays from a camera 120 m
 /// away, over the bubble and past its edge, through R = 40 m, a 0.2 m wall,
 /// flow 2c and a clock rate of 0.02 (and each extreme alone) end TRAPPED or
@@ -742,8 +742,8 @@ impl MetricProvider for FineSteps {
     fn in_trap_region(&self, x: &Vec4) -> bool {
         self.0.in_trap_region(x)
     }
-    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4) -> bool {
-        self.0.trapped_at_horizon(x, k)
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        self.0.trapped_at_horizon(x, k, energy)
     }
 }
 
@@ -866,7 +866,7 @@ fn trapped_rays_end_by_time_in_a_slow_core_and_by_blueshift_at_a_horizon() {
         Kind::Null,
         &bubble_limits(),
         |s| {
-            assert!(!slow.trapped_at_horizon(&s.x, &s.k));
+            assert!(!slow.trapped_at_horizon(&s.x, &s.k, 1.0));
             let ginv = slow.inverse_metric(&s.x);
             let k_t: f64 = (0..4).map(|nu| slow.metric(&s.x)[0][nu] * s.k[nu]).sum();
             max_ratio = max_ratio.max((-1.0 / ginv[0][0]).sqrt() * s.k[0].abs() / k_t.abs());
@@ -889,5 +889,5 @@ fn trapped_rays_end_by_time_in_a_slow_core_and_by_blueshift_at_a_horizon() {
     let trace = integrate(&fast, ray, Kind::Null, &bubble_limits(), |_| {});
     assert_eq!(trace.class, TerminationClass::Trapped);
     assert!(-trace.elapsed < 0.1 * budget, "{}", trace.elapsed);
-    assert!(fast.trapped_at_horizon(&trace.state.x, &trace.state.k));
+    assert!(fast.trapped_at_horizon(&trace.state.x, &trace.state.k, 1.0));
 }

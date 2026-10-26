@@ -62,6 +62,13 @@ export interface LiveHandle {
    * keeps its eye above it.
    */
   terrainHeight?(x: number, y: number): number;
+  /**
+   * Where a camera at (x, y, z) stands once out of a warp bubble's flow
+   * faster than light, moving along the unit vector (dx, dy, dz): the point
+   * itself when it is out already (`web::static_point`). `bubbles` holds
+   * ten numbers per bubble: centre, radius, wall, speed, direction, clock rate.
+   */
+  staticPoint?(bubbles: Float64Array, x: number, y: number, z: number, dx: number, dy: number, dz: number): Float64Array;
   /** The full image's size, and the preview's shown (0 without one), in pixels. */
   readonly width: number;
   readonly height: number;

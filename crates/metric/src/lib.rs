@@ -131,7 +131,10 @@ pub trait MetricProvider {
     /// provider's trap region ([`MetricProvider::in_trap_region`]) before it
     /// ends TRAPPED, so rays caught in a region they leave only after a very
     /// long time (a warp bubble's slow-clock core) end in a few hundred
-    /// steps. `None` when the provider has no trap region.
+    /// steps. The integrators count the steps that start and end in the
+    /// region: the step that enters it and the one that leaves it may be
+    /// long, from a distant camera or towards the sky. `None` when the
+    /// provider has no trap region.
     fn trap_budget(&self) -> Option<f64> {
         None
     }
@@ -145,7 +148,11 @@ pub trait MetricProvider {
     /// a horizon it never crosses and ends TRAPPED now. Traced towards such
     /// a horizon a ray creeps ever closer while its momentum grows without
     /// bound, so it would overflow long before part one's budget is spent.
-    fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4) -> bool {
+    /// `energy` is the ray's Killing energy k_t = g_tμ k^μ at its start,
+    /// which it conserves in a static metric: the integrators pass that
+    /// rather than the value at `x`, which f32 rounding of a momentum grown
+    /// a millionfold swamps near a horizon.
+    fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4, _energy: f64) -> bool {
         false
     }
 }
@@ -245,8 +252,8 @@ impl MetricProvider for AnalyticProvider {
     fn in_trap_region(&self, x: &Vec4) -> bool {
         dispatch!(self, p => p.in_trap_region(x))
     }
-    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4) -> bool {
-        dispatch!(self, p => p.trapped_at_horizon(x, k))
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
     }
 }
 

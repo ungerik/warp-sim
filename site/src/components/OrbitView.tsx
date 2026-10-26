@@ -371,7 +371,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   });
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
-  world.current = { terrainHeight: (x, y) => controller.terrainHeight(x, y) };
+  world.current = {
+    terrainHeight: (x, y) => controller.terrainHeight(x, y),
+    staticPoint: (bubbles, point, direction) => controller.staticPoint(bubbles, point, direction),
+  };
   const active = snapshot.state === 'live' || snapshot.state === 'done';
   useEffect(() => {
     if (snapshot.state === 'failed') failedBefore.current = true;
@@ -687,17 +690,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                 </span>
               </span>
             </span>
-            {model.controls?.({ view: shownView, file: start?.file, steer })}
+            {model.controls?.({ view: shownView, file: start?.file, steer, world: world.current })}
           </div>
           {model.sceneControls && (
             <fieldset className="warp-scene-controls">
               <legend className="warp-visually-hidden">{model.sceneLegend}</legend>
-              {model.sceneControls({ view: shownView, file: start?.file, steer })}
+              {model.sceneControls({ view: shownView, file: start?.file, steer, world: world.current })}
             </fieldset>
           )}
           <p className="warp-keys">{model.legend}</p>
           <div className="warp-diagnostics">
-            {model.diagnostics?.({ view: shownView, file: start?.file, steer })}
+            {model.diagnostics?.({ view: shownView, file: start?.file, steer, world: world.current })}
             {/* The live picture's revision, in a place kept from the start
                 (hidden while the poster shows), so nothing below moves. */}
             <span

@@ -62,13 +62,15 @@ impl DesertInputs {
 
 /// Maps a validated scene onto the oracle's inputs: a black hole becomes
 /// Schwarzschild of its mass (spin 0 and the origin are guaranteed by
-/// validation), no entity is Minkowski; the camera event is (time,
-/// position) and its forward vector `look_at − position`; the sky pattern
-/// is the GPU column's sky.
+/// validation), warp bubbles a flat slice (validation built it once), no
+/// metric entity is Minkowski; the camera event is (time, position) and its
+/// forward vector `look_at − position`; the sky pattern is the GPU column's
+/// sky.
 pub fn inputs(scene: &Scene) -> JobInputs {
-    let metric = match scene.black_hole() {
-        Some(bh) => Analytic::Schwarzschild { mass: bh.mass },
-        None => Analytic::Minkowski,
+    let metric = match (scene.black_hole(), scene.flat_slice()) {
+        (Some(bh), _) => Analytic::Schwarzschild { mass: bh.mass },
+        (None, Some(bubbles)) => Analytic::FlatSlice(bubbles),
+        (None, None) => Analytic::Minkowski,
     };
     let c = &scene.camera;
     let camera = Camera {

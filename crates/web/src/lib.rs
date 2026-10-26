@@ -5,10 +5,12 @@
 //! The embeddable component and the explainer pages live in `site/` (task
 //! T8); `site/scripts/wasm.mjs` builds this crate with wasm-bindgen for them.
 
+mod flow;
 mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
 
+pub use flow::{BUBBLE_FIELDS, STATIC_MARGIN, static_point};
 pub use jobs::{
     GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs,
 };

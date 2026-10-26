@@ -1205,7 +1205,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: R16; `docs/designs/s4-demo.md` (D1, D5–D7, D11, D13–D19, D22, D24, D26)
   - Files: crates/scene/src/, crates/render/shaders/, crates/render/src/, crates/web/src/, crates/cli/, site/, scripts/, docs/validation.md
   - Verify: as listed in `docs/designs/s4-demo.md`, Implementation Tasks; Demo 1's regression contract (D17 C)
-- [ ] **T21 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — metric + geodesic + render + site — Showcase Demo 6, part 2, the bubble: flat-slice ADM provider (f64 and WGSL) for up to eight `warp_bubble` entities with SymPy fixtures, support-sphere and wall-shell step caps, chord tests padded for curved steps, TRAPPED (10) in both integrators, camera safety on every edit, the five dials and presets, "preview" label
+- [x] **T21 (P1, human: ~1.5 weeks / CC: ~1.5 h)** — metric + geodesic + render + site — Showcase Demo 6, part 2, the bubble: flat-slice ADM provider (f64 and WGSL) for up to eight `warp_bubble` entities with SymPy fixtures, support-sphere and wall-shell step caps, chord tests padded for curved steps, TRAPPED (10) in both integrators, camera safety on every edit, the five dials and presets, "preview" label
   - Surfaced by: R16; `docs/designs/s4-demo.md` (D2–D4, D10, D12, D20, D21, D25)
   - Files: crates/metric/, referee/, crates/geodesic/src/, crates/render/shaders/integrator.wgsl, crates/render/tests/gpu.rs, crates/web/src/, site/src/
   - Verify: as listed in `docs/designs/s4-demo.md`, Implementation Tasks

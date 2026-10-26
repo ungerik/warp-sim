@@ -26,9 +26,9 @@ pub struct Scene {
     pub schema_version: u32,
     /// Free-form label; empty when the file omits it.
     pub name: String,
-    /// Bodies in the scene: a black hole, or (Showcase Demo 6) a hull and
-    /// the environment around it; an empty list is flat (Minkowski)
-    /// spacetime under the sky.
+    /// Bodies in the scene: a black hole, or (Showcase Demo 6) warp
+    /// bubbles, a hull and the environment around them; an empty list is
+    /// flat (Minkowski) spacetime under the sky.
     pub entities: Vec<Entity>,
     /// The camera the still is rendered from.
     pub camera: Camera,
@@ -62,6 +62,23 @@ impl Scene {
             _ => None,
         })
     }
+
+    /// The scene's warp bubbles, in file order.
+    pub fn warp_bubbles(&self) -> impl Iterator<Item = &WarpBubble> {
+        self.entities.iter().filter_map(|entity| match entity {
+            Entity::WarpBubble(bubble) => Some(bubble),
+            _ => None,
+        })
+    }
+
+    /// The spacetime of the scene's warp bubbles, if it has any. Validation
+    /// has built it once already, so it cannot fail here.
+    pub fn flat_slice(&self) -> Option<metric::FlatSlice> {
+        let bubbles: Vec<metric::WarpBubble> =
+            self.warp_bubbles().map(WarpBubble::metric).collect();
+        (!bubbles.is_empty())
+            .then(|| metric::FlatSlice::new(&bubbles).expect("the validator built these bubbles"))
+    }
 }
 
 /// A body in the scene, tagged by `kind` in JSON.
@@ -78,11 +95,14 @@ pub enum Entity {
     /// decision R4). Not a body: it holds the scene's surroundings, so
     /// adding it needed no schema version.
     Environment(Environment),
+    /// `"kind": "warp_bubble"`: a warp bubble on flat spacetime (Showcase
+    /// Demo 6, `docs/designs/s4-demo.md`, The bubble).
+    WarpBubble(WarpBubble),
 }
 
 impl Entity {
     /// Every `kind` value this build knows, in documentation order.
-    pub const KINDS: &[&str] = &["black_hole", "hull", "environment"];
+    pub const KINDS: &[&str] = &["black_hole", "hull", "environment", "warp_bubble"];
 
     /// The optional, scene-unique `id`.
     pub fn id(&self) -> Option<&str> {
@@ -90,6 +110,48 @@ impl Entity {
             Self::BlackHole(bh) => bh.id.as_deref(),
             Self::Hull(hull) => hull.id.as_deref(),
             Self::Environment(environment) => environment.id.as_deref(),
+            Self::WarpBubble(bubble) => bubble.id.as_deref(),
+        }
+    }
+}
+
+/// A warp bubble on flat spacetime: Alcubierre's top hat of radius R and
+/// wall thickness 1/σ around a fixed centre, through which space streams
+/// at speed v along ê and in which clocks run at the rate α₀
+/// ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013);
+/// `metric::FlatSlice`). With no flow and a clock rate of 1 it is flat
+/// space. Lengths in the scene's unit, metres for the Showcase Demo 6
+/// scenes; speeds in units of c.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WarpBubble {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The bubble's fixed centre.
+    pub centre: [f64; 3],
+    /// Radius R of the top hat.
+    pub radius: f64,
+    /// The wall's thickness 1/σ.
+    pub wall: f64,
+    /// Speed v at which space streams through the core, at least 0.
+    pub speed: f64,
+    /// The flow's direction ê; need not be a unit vector, must not be zero.
+    pub direction: [f64; 3],
+    /// How fast clocks in the core run against clocks far away, α₀ > 0.
+    pub clock_rate: f64,
+}
+
+impl WarpBubble {
+    /// The metric's parameters of this bubble.
+    pub fn metric(&self) -> metric::WarpBubble {
+        metric::WarpBubble {
+            centre: self.centre,
+            radius: self.radius,
+            sigma: 1.0 / self.wall,
+            speed: self.speed,
+            direction: self.direction,
+            lapse: self.clock_rate,
         }
     }
 }

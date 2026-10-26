@@ -16,6 +16,8 @@
 //                                        bounded by the module's caps)
 //   fn env_max_step(x, v: vec3f) -> f32  the longest chord a step from x
 //                                        moving along v may take
+//   fn env_sag() -> f32                  how far a chord env_hit tests may
+//                                        stray from a curved step's path
 //   fn env_pixel(px, py: u32) -> vec2f   where in pixel (px, py) its ray
 //                                        goes, (0.5, 0.5) its centre
 //   fn env_resolve(p, code: u32,         the texel colour of pixel p (row-
@@ -487,6 +489,11 @@ fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
 }
 
 fn env_max_step(x: vec3f, v: vec3f) -> f32 {
+    return 3.0e38;
+}
+
+// Nothing to miss: a curved step is tested as one chord.
+fn env_sag() -> f32 {
     return 3.0e38;
 }
 

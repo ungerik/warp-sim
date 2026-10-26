@@ -52,6 +52,18 @@
 //! `doors` (default `closed`) may be omitted. Each terrain grid names a
 //! 16-bit greyscale PNG of heights in steps of [`TERRAIN_HEIGHT_STEP`]
 //! metres, `assets/<hash>.png` beside the scene file, by its BLAKE3 hash.
+//!
+//! Its third kind bends the light: up to eight warp bubbles, on flat
+//! spacetime (no black hole beside them), traced by both columns, with or
+//! without an environment. Their flows add and their clock deficits add
+//! where they overlap, and the camera needs a static observer, outside
+//! wherever space streams faster than light:
+//!
+//! ```json
+//! { "kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 5.44],
+//!   "radius": 20.0, "wall": 1.0, "speed": 0.6, "direction": [0.0, 0.0, -1.0],
+//!   "clock_rate": 1.0 }
+//! ```
 
 mod canonical;
 mod error;
@@ -65,12 +77,14 @@ pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     BlackHole, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape, OracleSettings,
     SCHEMA_VERSION, Scene, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid,
+    WarpBubble,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
 pub use validate::{
-    ARIZONA_GRIDS, MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_SKY_RADIUS,
-    MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
+    ARIZONA_GRIDS, CLOCK_RATE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED, MAX_BUBBLES,
+    MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES,
+    MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
 };
 
 /// Parses and validates a scene, filling in defaults.

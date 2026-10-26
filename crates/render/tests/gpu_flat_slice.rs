@@ -4,6 +4,7 @@
 
 use std::sync::OnceLock;
 
+use geodesic::TerminationClass;
 use metric::wgsl::SceneParams;
 use metric::{Analytic, FlatSlice, MetricProvider, TracingDirection, WarpBubble};
 use render::Renderer;
@@ -68,7 +69,7 @@ fn bubble(centre: [f64; 3], radius: f64, wall: f64, speed: f64, lapse: f64) -> W
     }
 }
 
-// Value: protects=the WGSL bubble branch (profile, fields, g, g⁻¹ and the closed-form acceleration) mirrors flat_slice.rs, so T21's render part starts from a verified metric module; fails_when=a sign, an index of the shift's Jacobian, the cutoff's lowering or the series for sinh(u)/u differs from the Rust copy, or the branch leaks into Schwarzschild scenes; why_new=the bubble branch is new (T21); seam=the probe harness; no_claim=the GPU integrator's caps and trap rule (T21's render part)
+// Value: protects=the WGSL bubble branch (profile, fields, g, g⁻¹ and the closed-form acceleration) mirrors flat_slice.rs, so T21's render part starts from a verified metric module; fails_when=a sign, an index of the shift's Jacobian, the cutoff's lowering or the series for sinh(u)/u differs from the Rust copy, or the branch leaks into Schwarzschild scenes; why_new=the bubble branch is new (T21); seam=the probe harness; no_claim=the GPU integrator's caps and trap rule (the tests below)
 /// The WGSL bubble branch (metric_at, geodesic_accel, metric_valid)
 /// agrees with the f64 provider evaluated at the same f32 inputs, in the
 /// walls, the cores, next to and at the centres and in the tails, for flow
@@ -166,4 +167,249 @@ fn wgsl_bubbles_match_the_f64_bubbles() {
         }
     }
     eprintln!("worst error over its bound: {worst:.3}");
+}
+
+/// A bubble at the origin flowing along −z, as the f64 integrator's tests
+/// (`crates/geodesic/tests/integrate.rs`) have it.
+fn bubble_at_origin(radius: f64, wall: f64, speed: f64, lapse: f64) -> FlatSlice {
+    FlatSlice::new(&[WarpBubble {
+        centre: [0.0; 3],
+        radius,
+        sigma: 1.0 / wall,
+        speed,
+        direction: [0.0, 0.0, -1.0],
+        lapse,
+    }])
+    .expect("valid bubble")
+}
+
+/// The oracle's job for `metric` seen from `distance` along −y looking along
+/// +y, +z up, `fov` degrees square, with the oracle's default tolerances and
+/// a sky at 10 km.
+fn bubble_job(metric: FlatSlice, distance: f64, side: u32, fov: f64) -> oracle::Job {
+    oracle::Job::new(
+        Analytic::FlatSlice(metric),
+        oracle::Camera {
+            position: [0.0, 0.0, -distance, 0.0],
+            forward: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: fov,
+            width: side,
+            height: side,
+        },
+        oracle::Settings {
+            r_sky: 1e4,
+            ..Default::default()
+        },
+        [3; 32],
+    )
+    .expect("valid job")
+}
+
+/// Every pixel's final GPU ray for the oracle job's scene, at the f32
+/// integrator's default settings.
+fn gpu_rays(r: &Renderer, job: &oracle::Job) -> Vec<render::GpuRay> {
+    let gpu = gpu_job_for(job);
+    let mut rays = vec![render::GpuRay::default(); gpu.pixel_count() as usize];
+    r.render(
+        &gpu,
+        render::SessionOptions {
+            read_back_rays: true,
+            ..Default::default()
+        },
+        |batch: render::BatchReadback| {
+            for (i, ray) in batch.rays.into_iter().enumerate() {
+                rays[batch.offset as usize + i] = ray;
+            }
+        },
+    )
+    .expect("render");
+    rays
+}
+
+/// The GPU job of an oracle job: its tetrad, sky and length unit.
+fn gpu_job_for(job: &oracle::Job) -> render::GpuJob {
+    let t = job.camera_tetrad();
+    render::GpuJob {
+        metric: *job.metric(),
+        camera: render::CameraRays {
+            position: t.position,
+            u: t.u,
+            forward: t.forward,
+            right: t.right,
+            up: t.up,
+            tan_half_fov: t.tan_half_fov,
+            aspect: t.aspect,
+            width: job.camera().width,
+            height: job.camera().height,
+        },
+        r_sky: job.settings().r_sky,
+        sky: render::Sky::NumberedGrid,
+        desert: None,
+        capture_delta: job.settings().capture_delta,
+        length_unit: job.length_unit(),
+        revision: job.revision(),
+        settings: render::GpuSettings::default(),
+    }
+}
+
+// Value: protects=decision D20 A's proof in the f32 integrator: the wall-shell caps and both parts of the trap rule end every ray of the extreme bubble TRAPPED or SKY within 2,000 accepted steps, from near and far, and rays caught at the horizon pair end TRAPPED; fails_when=the WGSL caps, the trap clock or the horizon rule are dropped or skip a wall (rays end MAX_STEPS or NULL_DRIFT_EXCEEDED), the horizon rule's threshold rises (rays settling onto the horizon end STEP_UNDERFLOW), the step floor grows with τ again (600 m: STEP_UNDERFLOW), the drift allowance loses its flow factor (NULL_DRIFT_EXCEEDED in the slow core) or the entering step counts as time in the bubble (2.5 km: slow-core rays TRAPPED); why_new=the GPU integrator traces bubbles from T21's render part on; seam=none; no_claim=the oracle's agreement (the next test)
+/// Decision D20 A's proof on the GPU, as the f64 integrator's
+/// `extreme_bubble_rays_end_trapped_or_sky_within_2000_steps`: over the
+/// bubble and past its edge (the support sphere's ±20.3° from 120 m, with
+/// a margin), R = 40 m, a 0.2 m wall, flow 2c and a clock rate of 0.02, and
+/// each extreme alone, from 120 m, 600 m (the farthest orbit) and 2.5 km
+/// (the farthest walk). The slow core alone keeps a ray about 3,970 m of the
+/// budget's 4,080: on that edge a few central rays may end TRAPPED, at most
+/// one in a hundred.
+#[test]
+fn extreme_bubbles_end_every_gpu_ray_trapped_or_sky_within_2000_steps() {
+    let Some(r) = renderer() else { return };
+    for distance in [120.0, 600.0, 2500.0] {
+        for (speed, lapse) in [(2.0, 0.02), (2.0, 1.0), (0.0, 0.02)] {
+            let metric = bubble_at_origin(40.0, 0.2, speed, lapse);
+            let job = bubble_job(metric, distance, 61, 50.0 * 120.0 / distance);
+            let rays = gpu_rays(r, &job);
+            let mut classes = std::collections::BTreeMap::new();
+            let mut most_steps = 0;
+            for (i, ray) in rays.iter().enumerate() {
+                let class = ray.class().expect("a known class");
+                assert!(
+                    matches!(class, TerminationClass::Sky | TerminationClass::Trapped)
+                        && ray.steps <= 2000,
+                    "{distance} m, v = {speed}, α₀ = {lapse}, pixel {i}: {class:?} after {} \
+                     steps at {:?}, k = {:?}",
+                    ray.steps,
+                    ray.x,
+                    ray.k
+                );
+                *classes.entry(format!("{class:?}")).or_insert(0) += 1;
+                most_steps = most_steps.max(ray.steps);
+            }
+            eprintln!(
+                "{distance} m, v = {speed}, α₀ = {lapse}: {classes:?}, at most {most_steps} steps"
+            );
+            let trapped = classes.get("Trapped").copied().unwrap_or(0);
+            if speed > 1.0 {
+                assert!(trapped > 100, "{classes:?}");
+            } else {
+                assert!(trapped * 100 <= rays.len(), "{classes:?}");
+            }
+        }
+    }
+}
+
+// Value: protects=the support-sphere and wall-shell caps never let a GPU step skip a wall or the profile's tail beside it: rays bent through thin and thick walls, by flow, by slow clocks and both, leave in the exit direction of the oracle's ray through the same pixel to a twentieth of a pixel of start direction, and the same pixels end SKY; fails_when=a WGSL cap is lost where a step lands on a sphere (the ray crosses the wall unbent: off by the whole bend), the gap cap beside the shell is dropped (0.14 px of start direction where rays skirt the shell), the caps' f32 sphere crossing rounds outwards, or the curved-chord cut moves a ray off its path; why_new=the GPU integrator traces bubbles from T21's render part on (the ladder's D20 A guard: probe rays aimed through the wall agree with the oracle); seam=none; no_claim=rays at a horizon, where both integrators end TRAPPED by a rule, not by geometry
+/// Rays through bubble walls against the oracle, from 120 m: no pixel ends
+/// SKY in one column and otherwise in the other, and every GPU exit
+/// direction is the oracle's for a start direction within a twentieth of a
+/// pixel (the acceptance line is half a pixel):
+/// its angle from the oracle's, in pixels, divided by the oracle's local
+/// magnification (how many pixels the exit direction moves per pixel of
+/// start, from the neighbouring pixels, at least 1). Rays the wall guides
+/// along itself leave where the magnification is high, as rays near the
+/// photon sphere do. No bubble here has a horizon (v f < α everywhere), so
+/// every ray ends SKY.
+#[test]
+fn gpu_rays_through_bubble_walls_agree_with_the_oracle() {
+    let Some(r) = renderer() else { return };
+    let side = 101u32;
+    // The support spheres from 120 m: ±10.7° (R = 20 m, wall 0.2 m and
+    // 0.5 m) and ±14.4° (wall 1 m, which reaches 28 m).
+    let fov = 32.0;
+    for (radius, wall, speed, lapse) in [
+        (20.0, 0.2, 0.3, 0.5),
+        (20.0, 1.0, 0.0, 0.3),
+        (20.0, 0.5, 0.8, 1.0),
+    ] {
+        let job = bubble_job(
+            bubble_at_origin(radius, wall, speed, lapse),
+            120.0,
+            side,
+            fov,
+        );
+        let rays = gpu_rays(r, &job);
+        let pixel_angle = (fov.to_radians() / 2.0).tan() * 2.0 / f64::from(side);
+        let references: Vec<oracle::PixelRecord> = (0..side * side)
+            .map(|i| oracle::trace_pixel(&job, i % side, i / side))
+            .collect();
+        let angle = |a: [f64; 3], b: [f64; 3]| {
+            (a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+                .clamp(-1.0, 1.0)
+                .acos()
+        };
+        let (mut worst, mut worst_raw, mut flips, mut bent) = (0.0_f64, 0.0_f64, 0, 0);
+        for (i, (ray, reference)) in rays.iter().zip(&references).enumerate() {
+            assert_eq!(reference.class, TerminationClass::Sky, "oracle pixel {i}");
+            if ray.class() != Some(reference.class) {
+                flips += 1;
+                continue;
+            }
+            let (px, py) = (i as u32 % side, i as u32 / side);
+            let neighbours = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                .into_iter()
+                .map(|(dx, dy)| (px as i32 + dx, py as i32 + dy))
+                .filter(|&(x, y)| x >= 0 && y >= 0 && x < side as i32 && y < side as i32)
+                .map(|(x, y)| &references[(y as u32 * side + x as u32) as usize]);
+            let magnification = neighbours
+                .map(|n| angle(n.exit_direction, reference.exit_direction) / pixel_angle)
+                .fold(1.0_f64, f64::max);
+            let off = angle(ray.direction(), reference.exit_direction) / pixel_angle;
+            worst_raw = worst_raw.max(off);
+            worst = worst.max(off / magnification);
+            if magnification > 1.5 {
+                bent += 1;
+            }
+        }
+        eprintln!(
+            "R = {radius}, wall {wall}, v = {speed}, α₀ = {lapse}: {bent} pixels magnified, \
+             worst {worst:.3e} px of start ({worst_raw:.3e} px of exit), {flips} class flips"
+        );
+        assert!(bent > 100, "the bubble magnifies too few pixels: {bent}");
+        assert_eq!(flips, 0);
+        // Measured 0.011 at worst; without the cap on the gap beside the
+        // shell 0.14.
+        assert!(
+            worst < 0.05,
+            "{worst} px of start direction off the oracle's ray"
+        );
+    }
+}
+
+// Value: protects=the WGSL horizon rule compares a ray's blueshift with the Killing energy it started with, not one recomputed from its f32 state, which near a horizon is mostly rounding (a ray there never reached the threshold and ran to STEP_UNDERFLOW); and it fires only for rays that are blueshifted, as the f64 rule does; fails_when=metric_trapped_at_horizon ignores its energy argument or the threshold differs from TRAP_BLUESHIFT; why_new=the start energy is new (T21's render part); seam=the probe harness's fourth flag; no_claim=where in a scene such momenta arise (the extreme-bubble test)
+/// The horizon rule on the GPU against the f64 one, for a ray of energy 1,
+/// far from the bubble (α = 1): a momentum grown more than a thousandfold
+/// is trapped, a camera's is not, nor one grown 500-fold.
+#[test]
+fn the_wgsl_horizon_rule_reads_the_energy_the_ray_started_with() {
+    let Some(r) = renderer() else { return };
+    let metric = FlatSlice::new(&[bubble([0.0; 3], 10.0, 1.0, 2.0, 0.02)]).unwrap();
+    let params = SceneParams::new(
+        &Analytic::FlatSlice(metric),
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    let far = [0.0f32, 0.0, 30.0, 0.0];
+    let points = [
+        // Far from the bubble, k_t from the state would be 10⁶: not trapped
+        // against that, trapped against the start's 1.
+        (far, [-1e6f32, 0.0, 1e6, 0.0]),
+        (far, [-2e3, 0.0, 2e3, 0.0]),
+        (far, [-1.0, 0.0, 1.0, 0.0]),
+        (far, [-500.0, 0.0, 500.0, 0.0]),
+    ];
+    let samples = r.probe_metric(&params, &points).expect("probe");
+    for ((x, k), s) in points.iter().zip(&samples) {
+        let expected = metric.trapped_at_horizon(&x.map(f64::from), &k.map(f64::from), 1.0);
+        assert_eq!(s.trapped_at_horizon, expected, "at {x:?} with k = {k:?}");
+    }
+    assert_eq!(
+        samples
+            .iter()
+            .map(|s| s.trapped_at_horizon)
+            .collect::<Vec<_>>(),
+        [true, true, false, false]
+    );
 }

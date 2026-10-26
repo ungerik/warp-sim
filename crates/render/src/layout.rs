@@ -10,11 +10,11 @@ pub const STATUS_CLASS_MASK: u32 = 0xff;
 /// `Ray.status`: the controller's "last trial was rejected" flag.
 pub const STATUS_REJECTED: u32 = 0x100;
 
-/// One ray of the persistent ray-state buffer, mirroring WGSL `Ray` (96
+/// One ray of the persistent ray-state buffer, mirroring WGSL `Ray` (112
 /// bytes). The state survives dispatch boundaries whole: position, momentum,
-/// the FSAL derivative, the next step size and the step controller, so how
-/// many right-hand-side evaluations a dispatch may spend does not change the
-/// result.
+/// the FSAL derivative, the next step size, the step controller and the
+/// trap rule's clock, so how many right-hand-side evaluations a dispatch may
+/// spend does not change the result.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct GpuRay {
@@ -45,6 +45,14 @@ pub struct GpuRay {
     pub status: u32,
     /// First word of the revision id the ray was started on.
     pub revision: u32,
+    /// Coordinate time of the accepted steps that start and end in the
+    /// metric's trap region (`metric::MetricProvider::in_trap_region`):
+    /// the ray ends TRAPPED once it exceeds the trap budget.
+    pub trapped: f32,
+    /// The Killing energy k_t at the camera, which the ray conserves in a
+    /// static metric (`metric::MetricProvider::trapped_at_horizon`).
+    pub energy: f32,
+    pub _pad: [f32; 2],
 }
 
 impl GpuRay {
@@ -174,7 +182,8 @@ pub struct ProbeOut {
     pub g: [[f32; 4]; 4],
     pub g_inv: [[f32; 4]; 4],
     pub accel: [f32; 4],
-    /// metric_valid, metric_in_domain, metric_inside_horizon as 0 or 1.
+    /// metric_valid, metric_in_domain, metric_inside_horizon and
+    /// metric_trapped_at_horizon (for a ray of Killing energy 1) as 0 or 1.
     pub flags: [u32; 4],
 }
 
@@ -184,7 +193,7 @@ mod tests {
 
     #[test]
     fn sizes_are_multiples_of_sixteen() {
-        assert_eq!(size_of::<GpuRay>(), 96);
+        assert_eq!(size_of::<GpuRay>(), 112);
         assert_eq!(size_of::<RenderParams>(), 128);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);

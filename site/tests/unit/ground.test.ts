@@ -11,12 +11,15 @@ import { describe, expect, it } from 'vitest';
 
 import { NO_WORLD, type World } from '../../src/live/camera';
 import {
+  BUBBLE_PRESETS,
+  CLOCK_RANGE,
   clampView,
   EYE_HEIGHT,
   formatHour,
   HANGAR_OPENING,
   hourOf,
   HOVER_RANGE,
+  movedOutOfFlow,
   outsideHangar,
   outsideHull,
   presetsFor,
@@ -257,5 +260,71 @@ describe('the S4 camera', () => {
     expect(camera(low, NO_WORLD).position[2]).toBeCloseTo(middle[2] - 40 * Math.sin(Math.PI / 18), 2);
     // Higher up, the ground does not move it.
     expect(camera(view, hill).position).toEqual(around.position);
+  });
+
+  // Value: protects=the bubble's dials reach the scene as the warp_bubble entity the validator checks: centred on the craft's middle at the dialled hover and tilt, its wall, flow and clock rate as set, the flow's direction tilted from down towards the west, and Off removes it; fails_when=a dial is dropped or reaches the wrong field, the centre stays at the file's hover, the direction's angle is off, or Off leaves the file's bubble in; why_new=the bubble's dials are new (T21); seam=none; no_claim=what the bubble looks like
+  it('puts the bubble around the craft', () => {
+    const start = viewOfScene(base);
+    expect(start.bubble).toEqual(BUBBLE_PRESETS.find((p) => p.name === 'Time distortion')!.bubble);
+    const view = clampView({
+      ...start,
+      hover: 7.5,
+      tiltDeg: 10,
+      bubble: { radius: 25, wall: 0.4, speed: 1.2, flowDeg: 30, clockRate: 0.05 },
+    });
+    const bubble = parsed(sceneFor(base, view, 64, 36, NO_WORLD)).entities.find((e) => e.kind === 'warp_bubble')!;
+    const t = (10 * Math.PI) / 180;
+    expect(bubble.centre).toEqual([0, Number((-2.44 * Math.sin(t)).toFixed(3)), Number((7.5 + 2.44 * Math.cos(t)).toFixed(3))]);
+    expect([bubble.radius, bubble.wall, bubble.speed, bubble.clock_rate]).toEqual([25, 0.4, 1.2, 0.05]);
+    expect(bubble.direction).toEqual([-0.5, 0, Number((-Math.cos(Math.PI / 6)).toFixed(6))]);
+    // Off: no bubble at all; the dials stop at their ranges.
+    const off = parsed(sceneFor(base, { ...view, bubble: undefined }, 64, 36, NO_WORLD));
+    expect(off.entities.some((e) => e.kind === 'warp_bubble')).toBe(false);
+    const wild = clampView({ ...view, bubble: { radius: 1, wall: 50, speed: 9, flowDeg: -5, clockRate: 0 } });
+    expect(wild.bubble).toEqual({ radius: 5, wall: 10, speed: 2, flowDeg: 0, clockRate: CLOCK_RANGE[0] });
+  });
+
+  // Value: protects=decision R14 on the page: every scene the view makes asks the live view where a camera in a flow faster than light may stand and puts it there, along the line from the bubble's centre in orbit and level on the ground for a walker, and says so; a camera out of the flow, or a scene without a bubble, is left as it was and the live view is not asked about it; fails_when=sceneFor skips the helper, sends the wrong bubble numbers or direction, a walker is lifted off the ground or pushed through it, or the note shows when nothing moved; why_new=the camera helper is new (T21); seam=a World whose staticPoint moves any point within 30 m of the bubble's centre out to 30 m; no_claim=the helper's own search (web crate)
+  it('keeps the camera out of a flow faster than light', () => {
+    const calls: { bubbles: readonly number[]; point: number[]; direction: number[] }[] = [];
+    const flowing: World = {
+      terrainHeight: () => 0,
+      staticPoint(bubbles, point, direction) {
+        calls.push({ bubbles, point, direction });
+        const centre = bubbles.slice(0, 3);
+        const r = Math.hypot(...point.map((p, i) => p - centre[i]));
+        if (r >= 30) return point;
+        // Out along the direction to 30 m from the centre.
+        const along = point.map((p, i) => p - centre[i]);
+        const b = along.reduce((sum, a, i) => sum + a * direction[i], 0);
+        const s = -b + Math.sqrt(b * b - (r * r - 900));
+        return point.map((p, i) => p + s * direction[i]) as [number, number, number];
+      },
+    };
+    const fast = { radius: 20, wall: 1, speed: 2, flowDeg: 0, clockRate: 1 };
+    const start = { ...viewOfScene(base), bubble: fast };
+    // Orbiting 20 m from the craft's middle: out to 30 m along the same line.
+    const orbit = presetsFor(start).find((p) => p.name === 'Circle at 40 m')!.apply(start, base);
+    const near = { ...orbit, distance: 20 };
+    const camera = parsed(sceneFor(base, near, 64, 36, flowing)).camera;
+    const middle = [0, 0, 5.44];
+    expect(Math.hypot(...camera.position.map((p, i) => p - middle[i]))).toBeCloseTo(30, 2);
+    expect(camera.look_at).toEqual(middle);
+    expect(calls.at(-1)!.bubbles).toEqual([0, 0, 5.44, 20, 1, 2, 0, 0, -1, 1]);
+    expect(movedOutOfFlow(base, near, flowing)).toBe(true);
+    // Walking under the craft: out along the ground, the eye on it there.
+    const under = presetsFor(start).find((p) => p.name === 'Under the craft')!.apply(start, base);
+    const walker = parsed(sceneFor(base, under, 64, 36, flowing)).camera;
+    expect(walker.position[2]).toBeCloseTo(EYE_HEIGHT, 6);
+    expect(calls.at(-1)!.direction[2]).toBe(0);
+    expect(Math.hypot(walker.position[0], walker.position[1], walker.position[2] - 5.44)).toBeGreaterThanOrEqual(30 - 1e-3);
+    expect(Math.atan2(walker.position[1], walker.position[0])).toBeCloseTo(Math.atan2(under.y, under.x), 3);
+    // Far enough away nothing moves; without a bubble nothing is asked.
+    expect(movedOutOfFlow(base, { ...orbit, distance: 100 }, flowing)).toBe(false);
+    const asked = calls.length;
+    expect(parsed(sceneFor(base, { ...near, bubble: undefined }, 64, 36, flowing)).camera.position).toEqual(
+      parsed(sceneFor(base, { ...near, bubble: undefined }, 64, 36, NO_WORLD)).camera.position,
+    );
+    expect(calls.length).toBe(asked);
   });
 });

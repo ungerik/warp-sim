@@ -13,7 +13,8 @@ workspace = true
 
 [dependencies]
 blake3.workspace = true
-# The length bounds and the radius expression the oracle and the GPU share.
+# The length bounds and the radius expression the oracle and the GPU share,
+# and the warp bubbles' spacetime, whose rules the validator applies.
 metric.workspace = true
 # The canonical float format (shortest round-trip digits, ties to even, ryu
 # layout); pinned here rather than through serde_json, whose formatter moved

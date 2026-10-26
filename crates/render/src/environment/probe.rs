@@ -29,6 +29,27 @@ fn probe_hit(@builtin(global_invocation_id) gid: vec3u) {
     probe_out[2u * gid.x + 1u] = vec4f(h.normal, f32(h.work));
 }
 
+// A step of size 1 from a.xyz to b.xyz bent by B = (a.w, 0, b.w): its
+// Hermite interpolant is the chord plus 4s(1 − s)B (a = 4B, b = −4B in
+// chord_pieces' terms), through the integrator's own chord_pieces and
+// step_hit, as a curved step in a warp bubble is tested.
+@compute @workgroup_size(1)
+fn probe_step(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let delta = c.b.xyz - c.a.xyz;
+    let bend = vec3f(c.a.w, 0.0, c.b.w);
+    let k = vec4f(-1.0, normalize(delta));
+    let y0 = Y(vec4f(0.0, c.a.xyz), k);
+    let y1 = Y(vec4f(1.0, c.b.xyz), k);
+    let f0 = Y(vec4f(1.0, delta + 4.0 * bend), vec4f(0.0));
+    let f1 = Y(vec4f(1.0, delta - 4.0 * bend), vec4f(0.0));
+    let pieces = chord_pieces(y0, f0, y1, f1, 1.0);
+    var chord: vec3f;
+    let h = step_hit(y0, f0, y1, f1, 1.0, pieces, &chord);
+    probe_out[2u * gid.x] = vec4f(h.s, f32(h.status), f32(h.code), f32(pieces));
+    probe_out[2u * gid.x + 1u] = vec4f(h.normal, f32(h.work));
+}
+
 @compute @workgroup_size(1)
 fn probe_height(@builtin(global_invocation_id) gid: vec3u) {
     let c = probe_cases[gid.x];
@@ -569,6 +590,124 @@ fn a_seeded_plant_stands_in_its_cell_and_rays_meet_it() {
         (29.6..30.0).contains(&distance),
         "the trunk at {distance} m"
     );
+}
+
+/// A step from `a` to `b` bent by `bend` = (x, 0, z): the point at `s` of
+/// its interpolant, the chord plus 4s(1 − s) times the bend.
+fn bent_point(a: [f64; 3], b: [f64; 3], bend: [f64; 2], s: f64) -> [f64; 3] {
+    let bulge = 4.0 * s * (1.0 - s);
+    [
+        a[0] + s * (b[0] - a[0]) + bulge * bend[0],
+        a[1] + s * (b[1] - a[1]),
+        a[2] + s * (b[2] - a[2]) + bulge * bend[1],
+    ]
+}
+
+impl Probe {
+    /// `step_hit` on bent steps: the hit and how many sub-chords it tested.
+    fn steps(&self, steps: &[([f64; 3], [f64; 3], [f64; 2])]) -> Vec<(Hit, u32)> {
+        let cases: Vec<[[f32; 4]; 2]> = steps
+            .iter()
+            .map(|(a, b, bend)| {
+                let (mut a4, mut b4) = (v4(*a), v4(*b));
+                a4[3] = bend[0] as f32;
+                b4[3] = bend[1] as f32;
+                [a4, b4]
+            })
+            .collect();
+        self.run("probe_step", &cases)
+            .into_iter()
+            .map(|[a, b]| {
+                let hit = Hit {
+                    s: f64::from(a[0]),
+                    status: a[1] as u32,
+                    code: a[2] as u32,
+                    material: 0,
+                    normal: [b[0], b[1], b[2]].map(f64::from),
+                    work: b[3] as u32,
+                };
+                (hit, a[3] as u32)
+            })
+            .collect()
+    }
+}
+
+// Value: protects=decision R10: a curved step (in a warp bubble) finds the hull's rim and a Joshua tree's trunk that its straight chord misses, on sub-chords that keep within env_sag() of its path, and a straight step is still tested as one chord; fails_when=chord_pieces' bound is dropped or too loose, step_hit tests the chord alone, or the hit's fraction is not mapped back from its sub-chord; why_new=curved steps are new (T21's render part); seam=env_probe's probe_step over the integrator's own functions; no_claim=the bound's tightness for real geodesics (the GPU bubble tests)
+#[test]
+fn curved_steps_find_the_rim_and_a_trunk_their_chords_miss() {
+    let deep = Terrain::new(vec![layer(9, 50.0, |_, _| -100.0)], -100.0);
+    let pose = HullPose {
+        position: [0.0, 0.0, 0.0],
+        tilt_deg: 0.0,
+        scale: 1.0,
+    };
+    let Some(p) = probe(desert(deep, Some(pose)), [8.3, -20.0, 1.59]) else {
+        return;
+    };
+    // Along y past the rim (8.04 m and its 3 cm rounding) at 8.3 m, at the
+    // rim's height: straight, the chord misses; bent 0.5 m towards the
+    // axis, the path cuts the rim.
+    let (a, b) = ([8.3, -20.0, 1.59], [8.3, 20.0, 1.59]);
+    let found = p.steps(&[(a, b, [0.0, 0.0]), (a, b, [-0.5, 0.0])]);
+    let (straight, pieces) = &found[0];
+    assert_eq!((straight.status, *pieces), (0, 1), "{straight:?}");
+    let (bent, pieces) = &found[1];
+    assert_eq!((bent.status, bent.code), (SURFACE, HULL), "{bent:?}");
+    // M = 8|B| = 4: ten sub-chords keep within 5 mm of the path.
+    assert_eq!(*pieces, 10);
+    let rim = 8.04 + 0.03;
+    let at = bent_point(a, b, [-0.5, 0.0], bent.s);
+    let rho = at[0].hypot(at[1]);
+    assert!(
+        (rho - rim).abs() < 0.01,
+        "the path meets the rim at ρ = {rho}"
+    );
+    // Before the hit the path stays outside the rim but for the sub-chords'
+    // 5 mm (it meets the rim at a grazing angle, so the hit may lie a
+    // centimetre or two along the path from the first contact), by steps
+    // of 1 mm along it.
+    let deepest = (0..40_000)
+        .map(|k| f64::from(k) / 40_000.0)
+        .take_while(|&s| s < bent.s)
+        .map(|s| {
+            let q = bent_point(a, b, [-0.5, 0.0], s);
+            rim - q[0].hypot(q[1])
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        deepest < 0.006,
+        "the path ran {deepest} m inside the rim first"
+    );
+
+    // A Joshua tree's trunk, at 1 m (below its fork): a chord level with it
+    // 1 m to the side misses; bent back 1 m at the middle it goes through.
+    let flat = Terrain::new(vec![layer(129, 10.0, |_, _| 0.0)], 0.0);
+    let Some(p) = probe(desert(flat, None), [0.0, 0.0, 1.0]) else {
+        return;
+    };
+    let cells: Vec<[i32; 2]> = (-6..6).flat_map(|i| (-6..6).map(move |j| [i, j])).collect();
+    let cases: Vec<[[f32; 4]; 2]> = cells
+        .iter()
+        .map(|&[i, j]| [[i as f32, j as f32, 1.0, 0.0], [0.0; 4]])
+        .collect();
+    let [base, _] = p
+        .run("probe_plant", &cases)
+        .iter()
+        .find(|out| out[0][2] > -1.0)
+        .copied()
+        .expect("a tree within 84 m of the origin");
+    let centre = [f64::from(base[0]), f64::from(base[1])];
+    // South to north, 1 m east of the trunk; the bend is along x.
+    let a = [centre[0] + 1.0, centre[1] - 30.0, 1.0];
+    let b = [centre[0] + 1.0, centre[1] + 30.0, 1.0];
+    let found = p.steps(&[(a, b, [0.0, 0.0]), (a, b, [-1.0, 0.0])]);
+    assert_eq!(found[0].0.status, 0, "{:?}", found[0].0);
+    let (bent, pieces) = &found[1];
+    assert_eq!((bent.status, bent.code), (SURFACE, GROUND), "{bent:?}");
+    assert!(*pieces > 1);
+    let at = bent_point(a, b, [-1.0, 0.0], bent.s);
+    let off_axis = (at[0] - centre[0]).hypot(at[1] - centre[1]);
+    assert!(off_axis < 0.25, "{off_axis} m from the trunk's axis");
 }
 
 // Value: protects=the sky is light by day and follows the sun (brighter towards it than away), is finite everywhere, and goes dark once the sun has set; fails_when=a coefficient, the phase functions or the sun's direction is wrong, or a sun below the horizon still lights it; why_new=the desert's sky is new (T20: Hillaire's tables); seam=env_probe's sky_radiance; no_claim=its colours against a reference

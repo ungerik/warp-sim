@@ -828,7 +828,7 @@ describe('OrbitView with the desert model', () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
-    expect(screen.getByRole('group', { name: 'The site and the craft' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'The site, the craft and its warp bubble' })).toBeTruthy();
     const eye = () => lastCamera(engine).camera.position[2];
     // Opening at the file's own camera: nothing to send again.
     expect(engine.handles[0].updates).toHaveLength(0);

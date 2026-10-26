@@ -64,12 +64,15 @@ pub const TRAP_CROSSINGS: f64 = 50.0;
 
 /// The trap rule at a flow horizon: a ray ends TRAPPED once the frequency
 /// the slice's normal observer measures, α kᵗ, exceeds this multiple of its
-/// Killing energy |k_t|, which the ray conserves. For a null ray moving in
-/// direction n̂ the ratio is 1/(α + β·n̂): at most 1/(α − |β|) where a static
-/// observer exists (50 in a core with α₀ = 0.02 and no flow), unbounded only
-/// as a ray settles onto a horizon, where |β| = α and it moves against the
-/// flow.
-pub const TRAP_BLUESHIFT: f64 = 1e4;
+/// Killing energy |k_t|, which the ray conserves (the integrators take it
+/// at the ray's start). For a null ray moving in direction n̂ the ratio is
+/// 1/(α + β·n̂): at most 1/(α − |β|) where a static observer exists (100 in
+/// a core with α₀ = 0.01 and no flow), unbounded only as a ray settles onto
+/// a horizon, where |β| = α and it moves against the flow. A thousand, not
+/// more: on the f32 GPU a ray settling onto a horizon has its steps cut by
+/// rounding in the step control as its momentum grows, and from about 2,000
+/// they no longer advance it (`crates/render/tests/gpu_flat_slice.rs`).
+pub const TRAP_BLUESHIFT: f64 = 1e3;
 
 /// One warp bubble's parameters, the five dials of the design and the
 /// bubble's centre. Lengths in the scene's unit (metres in the Showcase
@@ -212,9 +215,10 @@ impl Lobe {
     }
 
     /// This bubble's step cap (see [`FlatSlice`]'s `step_cap`): the time to
-    /// the next sphere of its rule along the straight line, at least the
-    /// time a WALL_CHORD/σ chord takes; `None` when it does not limit the
-    /// step.
+    /// the next sphere of its rule along the straight line and, inside the
+    /// support sphere, at most the time to cover the gap to the shell, at
+    /// least the time a WALL_CHORD/σ chord takes; `None` when it does not
+    /// limit the step.
     fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
         let d = self.offset(x);
         let r = dot(&d, &d).sqrt();
@@ -230,7 +234,17 @@ impl Lobe {
         } else {
             (self.radius - w, true)
         };
-        time_to_sphere(&d, motion, sphere, inside).map(|t| t.max(chord_time))
+        let line = time_to_sphere(&d, motion, sphere, inside);
+        // A ray that passes the shell never meets it on its line, but the
+        // profile's tail beside the shell still bends it: there no step is
+        // longer than its gap to the shell. Beyond the support sphere
+        // spacetime is flat and the line exact.
+        let gap = (r < self.support).then(|| (r - sphere).abs() / speed);
+        let t = match (line, gap) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b)?,
+        };
+        Some(t.max(chord_time))
     }
 }
 
@@ -382,11 +396,11 @@ impl FlatSlice {
         self.count == 0
     }
 
-    /// The bubbles' f32 entity parameters for the WGSL module, in order:
-    /// `p0` = (centre, R), `p1` = (v ê, σ), `p2` = (1 − α₀, q, (1 + q)², the
-    /// support radius). The shader lowers and rescales the top hat by its own
-    /// copy of [`PROFILE_CUTOFF`].
-    pub(crate) fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 3]> + '_ {
+    /// The bubbles' entity parameters for the WGSL module, in order, before
+    /// their conversion to f32: `p0` = (centre, R), `p1` = (v ê, σ), `p2` =
+    /// (1 − α₀, q, (1 + q)², the support radius). The shader lowers and
+    /// rescales the top hat by its own copy of [`PROFILE_CUTOFF`].
+    pub fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 3]> + '_ {
         self.lobes().iter().map(|l| {
             [
                 [l.centre[0], l.centre[1], l.centre[2], l.radius],
@@ -517,7 +531,9 @@ impl MetricProvider for FlatSlice {
 
     /// Per bubble: outside its support sphere a step may go at most to that
     /// sphere; in its wall shell, |r − R| < WALL_SHELL/σ, at most a chord of
-    /// WALL_CHORD/σ; elsewhere inside the sphere at most to the shell. A
+    /// WALL_CHORD/σ; elsewhere inside the sphere at most to the shell, and
+    /// no farther than its gap to the shell, so a ray passing beside the
+    /// shell resolves the profile's tail there. A
     /// distance becomes a time with the ray's coordinate speed, so where a
     /// ray barely moves (at a flow horizon) its steps race ahead in time and
     /// the trap rule ends it soon (decision D20 A). The sphere a ray heads
@@ -555,12 +571,10 @@ impl MetricProvider for FlatSlice {
         })
     }
 
-    /// α|kᵗ| > TRAP_BLUESHIFT |k_t| with k_t = (|β|² − α²) kᵗ − β·k⃗.
-    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4) -> bool {
-        let Fields { alpha, beta, .. } = self.fields(x);
-        let kv = [k[1], k[2], k[3]];
-        let k_t = (dot(&beta, &beta) - alpha * alpha) * k[0] - dot(&beta, &kv);
-        alpha * k[0].abs() > TRAP_BLUESHIFT * k_t.abs()
+    /// α|kᵗ| > TRAP_BLUESHIFT |k_t|, the energy k_t = (|β|² − α²) kᵗ − β·k⃗
+    /// taken at the ray's start.
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        self.fields(x).alpha * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
     }
 }
 
@@ -922,9 +936,18 @@ mod tests {
         // Between the shell and the support sphere: to the shell.
         let t = cap([13.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
         assert!((t - 1.0).abs() < 1e-12, "{t}");
-        // In the core: to the inner face of the shell, either direction.
+        // In the core: to the inner face of the shell, but no farther than
+        // the gap to it (6 m at speed 0.5, less than the line's 15.5 m);
+        // heading inwards from 1 m inside the face, the gap's 1 m.
         let t = cap([2.0, 0.0, 0.0], [0.0, 0.0, 0.5]);
-        assert!((t - (64.0f64 - 4.0).sqrt() / 0.5).abs() < 1e-12, "{t}");
+        assert!((t - 6.0 / 0.5).abs() < 1e-12, "{t}");
+        let t = cap([7.0, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+        assert!((t - 1.0 / 0.5).abs() < 1e-12, "{t}");
+        // Passing beside the shell's outer face 0.5 m off: no meeting on the
+        // line, steps of the gap.
+        let t = cap([12.5, -3.0, 0.0], [0.0, 1.0, 0.0]);
+        let gap = (12.5f64 * 12.5 + 9.0).sqrt() - 12.0;
+        assert!((t - gap).abs() < 1e-12, "{t}");
         // Never below the chord's time next to a sphere.
         let t = cap([7.999_999, 0.0, 0.0], [1.0, 0.0, 0.0]);
         assert!((t - 0.125).abs() < 1e-15, "{t}");
@@ -947,6 +970,12 @@ mod tests {
                 beta[2] + alpha * n[2],
             ]
         };
+        // The rule with the ray's own energy at x (it conserves it).
+        let trapped = |metric: &FlatSlice, x: Vec4, k: Vec4| {
+            let g = metric.metric(&x);
+            let energy: f64 = (0..4).map(|nu| g[0][nu] * k[nu]).sum();
+            metric.trapped_at_horizon(&x, &k, energy)
+        };
         let slow = slice(&[WarpBubble {
             lapse: 0.02,
             ..bubble(10.0, 2.0)
@@ -954,10 +983,7 @@ mod tests {
         for x in [[0.0, 50.0, 0.0, 0.0], [0.0; 4], [0.0, 9.9, 0.0, 0.0]] {
             for n in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]] {
                 let k = null(&slow, x, n);
-                assert!(
-                    !slow.trapped_at_horizon(&x, &k)
-                        && !slow.trapped_at_horizon(&x, &k.map(|c| -c))
-                );
+                assert!(!trapped(&slow, x, k) && !trapped(&slow, x, k.map(|c| -c)));
             }
         }
         // Flow 2 along +z: the horizon where v f = α = 1, f = ½, at r = R.
@@ -967,13 +993,20 @@ mod tests {
         }]);
         let at_horizon = [0.0, 10.0, 0.0, 0.0];
         let k = null(&fast, at_horizon, [0.0, 0.0, -1.0]);
-        assert!(fast.trapped_at_horizon(&at_horizon, &k));
-        assert!(
-            fast.trapped_at_horizon(&at_horizon, &k.map(|c| -c)),
-            "past-directed"
-        );
-        assert!(!fast.trapped_at_horizon(&at_horizon, &null(&fast, at_horizon, [0.0, 0.0, 1.0])));
-        assert!(!fast.trapped_at_horizon(&[0.0, 0.0, 30.0, 0.0], &[1.0, 0.0, 0.0, 1.0]));
+        assert!(trapped(&fast, at_horizon, k));
+        assert!(trapped(&fast, at_horizon, k.map(|c| -c)), "past-directed");
+        assert!(!trapped(
+            &fast,
+            at_horizon,
+            null(&fast, at_horizon, [0.0, 0.0, 1.0])
+        ));
+        assert!(!trapped(&fast, [0.0, 0.0, 30.0, 0.0], [1.0, 0.0, 0.0, 1.0]));
+        // The energy the ray started with, not a value rounding swamped:
+        // a ray far from any horizon with a millionfold momentum is
+        // trapped against an energy of 1.
+        let far = [0.0, 0.0, 30.0, 0.0];
+        assert!(fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1.0));
+        assert!(!fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1e6));
     }
 
     #[test]
