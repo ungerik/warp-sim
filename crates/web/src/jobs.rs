@@ -14,6 +14,8 @@
 //!                                                 budget, its own tolerance
 //! ```
 
+use diff::columns::{DesertInputs, JobInputs};
+use render::environment::{AssetBytes, Terrain};
 use render::{CAMERA_DISTANCE_RANGE, GpuJob};
 use scene::{RevisionId, Scene};
 
@@ -51,16 +53,89 @@ pub struct LiveJobs {
     pub full: GpuJob,
     /// The same revision at the preview's size, when asked for.
     pub preview: Option<GpuJob>,
+    /// The scene's desert with its terrain, for [`Grounds::commit`] once
+    /// the canvas renders the revision.
+    pub ground: Option<DesertInputs>,
+}
+
+/// The ground a live canvas's scenes stand on: the height assets the page
+/// fetched for them (`docs/designs/s4-demo.md`, decision R3) and the
+/// terrains built from them so far, so an edit that keeps a scene's terrain
+/// (a camera move, the sun, the hull) does not decode it again.
+#[derive(Default)]
+pub struct Grounds {
+    assets: AssetBytes,
+    /// The desert inputs of the last terrains built, at most
+    /// [`GROUNDS_KEPT`], their terrain loaded.
+    built: Vec<DesertInputs>,
+    /// The terrain of the newest scene mapped.
+    current: Option<std::sync::Arc<Terrain>>,
+}
+
+/// Terrains a live view keeps built: the two desert sites a page switches
+/// between.
+pub const GROUNDS_KEPT: usize = 2;
+
+impl Grounds {
+    pub fn new(assets: AssetBytes) -> Self {
+        Self {
+            assets,
+            built: Vec::new(),
+            current: None,
+        }
+    }
+
+    /// Loads the terrain of `inputs`' desert, if it has one, from a terrain
+    /// built before when it is the same. Nothing changes here until
+    /// [`Grounds::commit`]: a scene the canvas refuses leaves the walker on
+    /// the ground it shows.
+    fn attach(&self, inputs: &mut JobInputs) -> Result<(), String> {
+        let Some(desert) = &mut inputs.desert else {
+            return Ok(());
+        };
+        if let Some(built) = self.built.iter().find(|b| b.same_terrain(desert)) {
+            desert.terrain = built.terrain.clone();
+            return Ok(());
+        }
+        diff::columns::load_terrain(inputs, &self.assets).map_err(|issues| {
+            let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
+            lines.join("\n")
+        })
+    }
+
+    /// The canvas renders `jobs`' revision now: its ground is the walker's,
+    /// and kept built (at most [`GROUNDS_KEPT`]).
+    pub fn commit(&mut self, jobs: &LiveJobs) {
+        let Some(desert) = &jobs.ground else {
+            self.current = None;
+            return;
+        };
+        self.current = desert.terrain.clone();
+        if !self.built.iter().any(|b| b.same_terrain(desert)) {
+            if self.built.len() >= GROUNDS_KEPT {
+                self.built.remove(0);
+            }
+            self.built.push(desert.clone());
+        }
+    }
+
+    /// The terrain of the newest scene the canvas renders, for the walking
+    /// camera.
+    pub fn terrain(&self) -> Option<&Terrain> {
+        self.current.as_deref()
+    }
 }
 
 /// Maps `json` onto the live canvas's jobs, with a preview job of at most
-/// `preview` pixels when asked for ([`render::live::preview_size`]). A scene
-/// the canvas cannot render gives every issue as `path: message`, one per
-/// line.
-pub fn live_jobs(json: &str, preview: Option<u64>) -> Result<LiveJobs, String> {
+/// `preview` pixels when asked for ([`render::live::preview_size`]), on
+/// `grounds` (a scene with a desert environment needs its height assets
+/// there). A scene the canvas cannot render gives every issue as
+/// `path: message`, one per line.
+pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<LiveJobs, String> {
     let (scene, revision) = scene::parse_with_revision(json).map_err(|err| err.to_string())?;
     live_checks(&scene)?;
-    let inputs = diff::columns::inputs(&scene);
+    let mut inputs = diff::columns::inputs(&scene);
+    grounds.attach(&mut inputs)?;
     let full = job(&inputs, revision)?;
     let preview = match preview {
         Some(pixels) => {
@@ -74,6 +149,11 @@ pub fn live_jobs(json: &str, preview: Option<u64>) -> Result<LiveJobs, String> {
             // pixels, so its own aspect would widen or narrow the view by up
             // to a pixel's worth, and the full image would shift over it.
             preview.camera.aspect = full.camera.aspect;
+            // A preview is one sample; the full image refines while the
+            // view rests.
+            if let Some(desert) = &mut preview.desert {
+                desert.samples = 1;
+            }
             Some(preview)
         }
         None => None,
@@ -82,6 +162,7 @@ pub fn live_jobs(json: &str, preview: Option<u64>) -> Result<LiveJobs, String> {
         revision,
         full,
         preview,
+        ground: inputs.desert,
     })
 }
 
@@ -133,6 +214,36 @@ mod tests {
         value.to_string()
     }
 
+    /// Showcase Demo 6's scene file, edited.
+    fn s4(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../site/public/demo/s4/papoose.json"
+        );
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        edit(&mut value);
+        value.to_string()
+    }
+
+    /// The height assets beside Demo 6's scene file, by name, as the page
+    /// fetches them.
+    fn s4_assets() -> AssetBytes {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../site/public/demo/s4/assets"
+        );
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "png"))
+            .map(|path| {
+                let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read(&path).unwrap())
+            })
+            .collect()
+    }
+
     // Value: protects=a budget from JavaScript becomes a pixel count the live canvas can use: NaN the default, Infinity the full image, anything under one pixel one; fails_when=the conversion panics, wraps, or turns Infinity back into the default; why_new=testing review, T14 third pass (the function lived in the wasm32-only module, untested); seam=none; no_claim=the page's choice of budget
     #[test]
     fn preview_budgets_from_javascript() {
@@ -154,7 +265,7 @@ mod tests {
             v["camera"]["vertical_fov_deg"] = 10.into();
             v["sky"]["pattern"] = "stars".into();
         });
-        let jobs = live_jobs(&json, Some(PREVIEW_PIXELS)).unwrap();
+        let jobs = live_jobs(&json, Some(PREVIEW_PIXELS), &Grounds::default()).unwrap();
         assert_eq!(jobs.revision, scene::revision_id(&json).unwrap());
         let preview = jobs.preview.expect("a preview job");
         assert_eq!(
@@ -170,10 +281,102 @@ mod tests {
         assert_eq!(preview.camera.tan_half_fov, jobs.full.camera.tan_half_fov);
         assert_eq!((preview.sky, jobs.full.sky), (Sky::Stars, Sky::Stars));
         assert!(preview.settings.rtol > jobs.full.settings.rtol);
-        assert!(live_jobs(&json, None).unwrap().preview.is_none());
+        assert!(
+            live_jobs(&json, None, &Grounds::default())
+                .unwrap()
+                .preview
+                .is_none()
+        );
         // Another budget, another size, the same shape.
-        let larger = live_jobs(&json, Some(400_000)).unwrap().preview.unwrap();
+        let larger = live_jobs(&json, Some(400_000), &Grounds::default())
+            .unwrap()
+            .preview
+            .unwrap();
         assert_eq!((larger.camera.width, larger.camera.height), (843, 474));
+
+        // Value: protects=a desert's preview is one anti-aliasing sample on the full image's ground, while the full image takes all of them (decision R7: done is 16 samples; a preview keeps the interactive rate); fails_when=the preview keeps every sample (each preview traced 16 times over), the full image is cut to one with it, or the preview gets a ground of its own; why_new=the desert's samples are new (T20) and only the local WebGPU tests ran a desert preview; seam=none; no_claim=the samples' pixels (GPU tests)
+        let grounds = Grounds::new(s4_assets());
+        let desert = live_jobs(&s4(|_| {}), Some(PREVIEW_PIXELS), &grounds).unwrap();
+        let full = desert.full.desert.as_ref().expect("a desert");
+        let small = desert.preview.as_ref().expect("a preview job");
+        let small = small.desert.as_ref().expect("a desert preview");
+        assert_eq!(
+            (full.samples, small.samples),
+            (render::environment::SAMPLES, 1)
+        );
+        assert!(std::sync::Arc::ptr_eq(&full.terrain, &small.terrain));
+    }
+
+    // Value: protects=an edit that keeps a desert's terrain (the camera, the sun) reuses the ground built for it, a switch of site builds the other one, a switch back finds the first again, and the walking camera's ground (terrainHeight) is always the newest scene the canvas renders, never one it refused; fails_when=same_terrain ignores the grids or the seed, a reused terrain is not made the current one (the walker would stand on the other site's ground), building a scene's ground moves the walker before the canvas accepts it, or a scene without ground keeps the old one; why_new=Grounds is new (T20) and no test edits a desert scene; seam=none; no_claim=the GPU's copy of the ground (render's env_probe tests)
+    #[test]
+    fn a_desert_keeps_its_ground_across_edits_and_the_walker_stands_on_the_newest() {
+        use std::sync::Arc;
+
+        let mut grounds = Grounds::new(s4_assets());
+        let ground = |json: &str, grounds: &mut Grounds| {
+            let jobs = live_jobs(json, None, grounds).unwrap();
+            grounds.commit(&jobs);
+            jobs.full.desert.expect("a desert").terrain
+        };
+        let walker = |grounds: &Grounds| grounds.terrain().map(|t| t as *const Terrain);
+        let papoose = ground(&s4(|_| {}), &mut grounds);
+        assert_eq!(walker(&grounds), Some(Arc::as_ptr(&papoose)));
+
+        // Another camera and another sun stand on the same ground.
+        let moved = s4(|v| {
+            v["camera"]["position"] = serde_json::json!([-40.0, -10.0, 1.7]);
+            v["entities"][0]["sun"]["elevation_deg"] = serde_json::json!(60.0);
+        });
+        assert!(Arc::ptr_eq(&ground(&moved, &mut grounds), &papoose));
+
+        // The Arizona site, as the page's Desert menu writes it: its own
+        // ground, from the scene's seed, and the walker on it.
+        let arizona_of = |seed: u32| {
+            s4(|v| {
+                let site = &mut v["entities"][0];
+                site["site"] = serde_json::json!("arizona");
+                site["terrain"] = serde_json::json!([]);
+                site["elevation_origin"] = serde_json::json!(800.0);
+                site["seed"] = serde_json::json!(seed);
+            })
+        };
+        let arizona = ground(&arizona_of(1), &mut grounds);
+        assert!(!Arc::ptr_eq(&arizona, &papoose));
+        assert_eq!(walker(&grounds), Some(Arc::as_ptr(&arizona)));
+        let (x, y) = (300.0, -200.0);
+        let curvature = (x * x + y * y) / (2.0 * render::environment::PLANET_RADIUS);
+        let field = render::environment::arizona::height(1, x, y);
+        assert!(
+            (grounds.terrain().unwrap().height(x, y) + curvature - field).abs() < 0.5,
+            "the walker's ground is Arizona's of seed 1"
+        );
+
+        // An edit the canvas refuses (built, never committed) leaves the
+        // walker on the ground it shows.
+        let refused = live_jobs(&s4(|_| {}), None, &grounds).unwrap();
+        assert!(Arc::ptr_eq(
+            &refused.full.desert.expect("a desert").terrain,
+            &papoose
+        ));
+        assert_eq!(walker(&grounds), Some(Arc::as_ptr(&arizona)));
+
+        // Back to Papoose: the ground built first, and the walker back on it.
+        assert!(Arc::ptr_eq(&ground(&s4(|_| {}), &mut grounds), &papoose));
+        assert_eq!(walker(&grounds), Some(Arc::as_ptr(&papoose)));
+
+        // Another seed is another Arizona.
+        let reseeded = ground(&arizona_of(2), &mut grounds);
+        assert!(!Arc::ptr_eq(&reseeded, &arizona));
+        assert_eq!(walker(&grounds), Some(Arc::as_ptr(&reseeded)));
+
+        // A scene without an environment has no ground to walk on.
+        let flat = scene(|v| {
+            v["entities"] = serde_json::json!([]);
+            v["camera"]["position"] = serde_json::json!([0.0, -1.0, 0.0]);
+        });
+        let jobs = live_jobs(&flat, None, &grounds).unwrap();
+        grounds.commit(&jobs);
+        assert!(grounds.terrain().is_none());
     }
 
     /// Cameras outside the range the GPU column renders cleanly are the
@@ -189,10 +392,10 @@ mod tests {
             })
         };
         for mass in [1.0, 2.5] {
-            assert!(live_jobs(&at(near * 1.000_001, mass), None).is_ok());
-            assert!(live_jobs(&at(far * 0.999_999, mass), None).is_ok());
+            assert!(live_jobs(&at(near * 1.000_001, mass), None, &Grounds::default()).is_ok());
+            assert!(live_jobs(&at(far * 0.999_999, mass), None, &Grounds::default()).is_ok());
             for distance in [near * 0.9999, far * 1.0001] {
-                let err = live_jobs(&at(distance, mass), None).unwrap_err();
+                let err = live_jobs(&at(distance, mass), None, &Grounds::default()).unwrap_err();
                 assert!(err.starts_with("camera.position: "), "{err}");
                 assert!(err.contains("outside the live canvas's range"), "{err}");
             }
@@ -201,7 +404,7 @@ mod tests {
             v["entities"] = serde_json::json!([]);
             v["camera"]["position"] = serde_json::json!([0.0, -1.0, 0.0]);
         });
-        assert!(live_jobs(&flat, None).is_ok());
+        assert!(live_jobs(&flat, None, &Grounds::default()).is_ok());
     }
 
     /// Each side is capped, not only the area; an invalid scene keeps the
@@ -213,12 +416,23 @@ mod tests {
                 v["camera"]["width"] = width.into();
                 v["camera"]["height"] = height.into();
             });
-            let err = live_jobs(&json, None).unwrap_err();
+            let err = live_jobs(&json, None, &Grounds::default()).unwrap_err();
             assert!(err.contains("larger than the live canvas renders"), "{err}");
         }
-        assert!(live_jobs(&scene(|v| v["camera"]["width"] = 2160.into()), None).is_ok());
-        let err =
-            live_jobs(&scene(|v| v["entities"][0]["mass"] = (-1.0).into()), None).unwrap_err();
+        assert!(
+            live_jobs(
+                &scene(|v| v["camera"]["width"] = 2160.into()),
+                None,
+                &Grounds::default()
+            )
+            .is_ok()
+        );
+        let err = live_jobs(
+            &scene(|v| v["entities"][0]["mass"] = (-1.0).into()),
+            None,
+            &Grounds::default(),
+        )
+        .unwrap_err();
         assert!(
             err.contains("entities[0] (bh).mass: must be finite and > 0"),
             "{err}"

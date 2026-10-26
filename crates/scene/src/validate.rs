@@ -16,7 +16,7 @@ pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
 
 use crate::error::Issue;
 use crate::format_f64;
-use crate::model::{BlackHole, Entity};
+use crate::model::{BlackHole, Doors, Entity, Environment, Hull, Site};
 use crate::parse::{Draft, LocatedEntity};
 
 type Rule = fn(&Draft, &mut Vec<Issue>);
@@ -26,6 +26,9 @@ const RULES: &[Rule] = &[
     entity_ids,
     black_hole_count,
     black_hole_parameters,
+    environment_entities,
+    environment_parameters,
+    hull_parameters,
     camera_view,
     camera_image,
     camera_placement,
@@ -120,6 +123,249 @@ fn black_hole_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
                 format!(
                     "must be the origin [0, 0, 0] in milestone 1, got {}",
                     format_vec(&bh.position)
+                ),
+            ));
+        }
+    }
+}
+
+/// Showcase Demo 6 renders one hull in one environment, on flat spacetime:
+/// at most one of each, a hull only in an environment, and no black hole
+/// beside them.
+fn environment_entities(draft: &Draft, issues: &mut Vec<Issue>) {
+    for (kind, mut found) in [
+        (
+            "hull",
+            hulls(draft).map(|(l, _)| l.path()).collect::<Vec<_>>(),
+        ),
+        (
+            "environment",
+            environments(draft)
+                .map(|(l, _)| l.path())
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        if found.len() > 1 {
+            let first = found.remove(0);
+            for path in found {
+                issues.push(Issue::new(
+                    path,
+                    format!("at most one {kind} per scene, already have {first}"),
+                ));
+            }
+        }
+    }
+    if environments(draft).next().is_none() {
+        for (located, _) in hulls(draft) {
+            issues.push(Issue::new(
+                located.path(),
+                "a hull renders only in an environment: add an entity of kind \"environment\"",
+            ));
+        }
+    }
+    if let Some((bh, _)) = black_holes(draft).next() {
+        for (located, _) in hulls(draft)
+            .map(|(l, _)| (l, ()))
+            .chain(environments(draft).map(|(l, _)| (l, ())))
+        {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with a black hole (a hull and an environment need flat spacetime), have {}",
+                    bh.path()
+                ),
+            ));
+        }
+    }
+}
+
+/// Largest side of a terrain grid in samples: three grids and the door
+/// patch at this size take about 150 MB on the GPU (Papoose's largest has
+/// 890).
+pub const MAX_TERRAIN_SAMPLES: u32 = 2048;
+
+/// The procedural arizona site's grids, (cell in metres, samples a side),
+/// finest first: `render::environment::arizona::GRIDS`, which the `diff`
+/// crate's tests keep equal.
+pub const ARIZONA_GRIDS: [(f64, u32); 3] = [(10.0, 600), (30.0, 800), (90.0, 890)];
+
+/// Highest elevation of an environment's origin above the planet's surface,
+/// metres (the atmosphere's tables start at its surface).
+pub const MAX_ELEVATION: f64 = 9000.0;
+
+/// Largest distance of a hull from the origin on any axis, metres (the GPU
+/// packs positions as f32).
+pub const MAX_HULL_OFFSET: f64 = 1e5;
+
+fn environment_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
+    for (located, environment) in environments(draft) {
+        let path = located.path();
+        let sun = &environment.sun;
+        if !(sun.elevation_deg >= -90.0 && sun.elevation_deg <= 90.0) {
+            issues.push(Issue::new(
+                format!("{path}.sun.elevation_deg"),
+                format!(
+                    "must be in [−90, 90] degrees, got {}",
+                    format_f64(sun.elevation_deg)
+                ),
+            ));
+        }
+        if !(sun.azimuth_deg >= 0.0 && sun.azimuth_deg < 360.0) {
+            issues.push(Issue::new(
+                format!("{path}.sun.azimuth_deg"),
+                format!(
+                    "must be in [0, 360) degrees, got {}",
+                    format_f64(sun.azimuth_deg)
+                ),
+            ));
+        }
+        if !(environment.elevation_origin >= 0.0 && environment.elevation_origin <= MAX_ELEVATION) {
+            issues.push(Issue::new(
+                format!("{path}.elevation_origin"),
+                format!(
+                    "must be in [0, {MAX_ELEVATION}] metres above the planet's surface, got {}",
+                    format_f64(environment.elevation_origin)
+                ),
+            ));
+        }
+        match environment.site {
+            Site::Papoose => {
+                if !(1..=3).contains(&environment.terrain.len()) {
+                    issues.push(Issue::new(
+                        format!("{path}.terrain"),
+                        format!(
+                            "the papoose site needs 1 to 3 elevation grids, got {}",
+                            environment.terrain.len()
+                        ),
+                    ));
+                }
+            }
+            Site::Arizona => {
+                if !environment.terrain.is_empty() {
+                    issues.push(Issue::new(
+                        format!("{path}.terrain"),
+                        "must be empty for the procedural arizona site",
+                    ));
+                }
+                if environment.doors != Doors::Closed {
+                    issues.push(Issue::new(
+                        format!("{path}.doors"),
+                        "the arizona site has no hangar doors; omit doors or use \"closed\"",
+                    ));
+                }
+            }
+        }
+        let mut previous: Option<(f64, u32)> = None;
+        for (k, grid) in environment.terrain.iter().enumerate() {
+            let at = format!("{path}.terrain[{k}]");
+            let hex = grid.asset.len() == 64
+                && grid
+                    .asset
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            if !hex {
+                issues.push(Issue::new(
+                    format!("{at}.asset"),
+                    "must be a BLAKE3 hash: 64 lowercase hexadecimal digits",
+                ));
+            }
+            if !(grid.cell.is_finite() && grid.cell > 0.0) {
+                issues.push(Issue::new(
+                    format!("{at}.cell"),
+                    format!(
+                        "must be finite and > 0 metres, got {}",
+                        format_f64(grid.cell)
+                    ),
+                ));
+            } else if let Some((finer, _)) = previous
+                && !(grid.cell > finer)
+            {
+                issues.push(Issue::new(
+                    format!("{at}.cell"),
+                    format!(
+                        "grids are nested finest first: must exceed the previous grid's {} m, got {}",
+                        format_f64(finer),
+                        format_f64(grid.cell)
+                    ),
+                ));
+            }
+            if !(2..=MAX_TERRAIN_SAMPLES).contains(&grid.samples) {
+                issues.push(Issue::new(
+                    format!("{at}.samples"),
+                    format!("must be in 2..={MAX_TERRAIN_SAMPLES}, got {}", grid.samples),
+                ));
+            }
+            // From the origin to the outermost samples; the finer grid's
+            // heights blend into this one's across two of its cells
+            // (docs/designs/s4-demo.md, decision R15), which must lie
+            // inside it.
+            let half = |cell: f64, samples: u32| cell * (f64::from(samples) - 1.0) / 2.0;
+            let reach = half(grid.cell, grid.samples);
+            if let Some((finer_cell, finer_samples)) = previous
+                && grid.cell > finer_cell
+                && !(half(finer_cell, finer_samples) + 2.0 * grid.cell <= reach)
+            {
+                issues.push(Issue::new(
+                    format!("{at}.samples"),
+                    format!(
+                        "must reach at least two cells beyond the previous grid, {} m from the origin, got {} m",
+                        format_f64(half(finer_cell, finer_samples) + 2.0 * grid.cell),
+                        format_f64(reach)
+                    ),
+                ));
+            }
+            if grid.cell.is_finite() && grid.cell > 0.0 {
+                previous = Some((grid.cell, grid.samples));
+            }
+        }
+        if let Some(sky) = &draft.sky {
+            // The scene's grids, or the procedural site's own.
+            let grids: Vec<(f64, u32)> = match environment.site {
+                Site::Papoose => environment
+                    .terrain
+                    .iter()
+                    .map(|g| (g.cell, g.samples))
+                    .collect(),
+                Site::Arizona => ARIZONA_GRIDS.to_vec(),
+            };
+            let reach = grids
+                .iter()
+                .map(|&(cell, samples)| cell * f64::from(samples) * std::f64::consts::FRAC_1_SQRT_2)
+                .fold(0.0, f64::max);
+            if !(reach < sky.r_sky) {
+                issues.push(Issue::new(
+                    "sky.r_sky",
+                    format!(
+                        "must exceed the terrain's reach from the origin, {} m",
+                        format_f64(reach)
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+fn hull_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
+    for (located, hull) in hulls(draft) {
+        let path = located.path();
+        if !hull.position.iter().all(|c| c.abs() <= MAX_HULL_OFFSET) {
+            issues.push(Issue::new(
+                format!("{path}.position"),
+                format!("must lie within {MAX_HULL_OFFSET} m of the origin on every axis"),
+            ));
+        }
+        if !(hull.scale >= 0.01 && hull.scale <= 10.0) {
+            issues.push(Issue::new(
+                format!("{path}.scale"),
+                format!("must be in [0.01, 10], got {}", format_f64(hull.scale)),
+            ));
+        }
+        if !(hull.tilt_deg >= -90.0 && hull.tilt_deg <= 90.0) {
+            issues.push(Issue::new(
+                format!("{path}.tilt_deg"),
+                format!(
+                    "must be in [−90, 90] degrees, got {}",
+                    format_f64(hull.tilt_deg)
                 ),
             ));
         }
@@ -311,9 +557,33 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
 }
 
 fn black_holes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &BlackHole)> {
-    draft.entities.iter().map(|located| match &located.entity {
-        Entity::BlackHole(bh) => (located, bh),
-    })
+    draft
+        .entities
+        .iter()
+        .filter_map(|located| match &located.entity {
+            Entity::BlackHole(bh) => Some((located, bh)),
+            _ => None,
+        })
+}
+
+fn hulls(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Hull)> {
+    draft
+        .entities
+        .iter()
+        .filter_map(|located| match &located.entity {
+            Entity::Hull(hull) => Some((located, hull)),
+            _ => None,
+        })
+}
+
+fn environments(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Environment)> {
+    draft
+        .entities
+        .iter()
+        .filter_map(|located| match &located.entity {
+            Entity::Environment(environment) => Some((located, environment)),
+            _ => None,
+        })
 }
 
 /// The horizon radius 2M of the scene's black hole, 0 for flat spacetime;

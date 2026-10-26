@@ -3,7 +3,9 @@
 //! pinning, progressive output and non-blocking readback.
 //!
 //! ```text
-//! GpuJob (revision R) ──► params[R]: SceneParams + RenderParams, one bind group
+//! GpuJob (revision R) ──► params[R]: SceneParams + RenderParams, one bind group,
+//!                         and a desert's @group(2) (its parameters, terrain,
+//!                         sky tables and sample means)
 //!                         (pinned while R is the latest or its batch is in flight)
 //!                                   │
 //!  batch b of pixels ──► init_rays: camera ray, start checks, FSAL stage,
@@ -14,14 +16,17 @@
 //!         │   step cap, step floor, PI control, sky crossing,                  │
 //!         │   state checks with null re-projection, FSAL refresh               │
 //!         ▼                                                                    │
-//!   class ∈ {SKY, CAPTURED, MAX_STEPS, STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED,     │
-//!            OUT_OF_DOMAIN, INVALID_METRIC}?                                   │
+//!   class ∈ {SKY, CAPTURED, HULL, GROUND, MAX_STEPS, STEP_UNDERFLOW,            │
+//!            NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN, INVALID_METRIC}?              │
 //!         │ yes: image + diagnostics texel (class, steps, rhs, rev),           │ no: ACTIVE,
 //!         │      finished += 1                                                 │ state kept
 //!         └────────────────────────────────────────────────────────────────────┘
 //!   after each submission: finished ──copy──► counter ring ──map──► CPU
-//!   finished == batch size ──► copy rays ──► ray ring (optional), gather probes,
-//!                              next batch
+//!   finished − base == batch size ──► copy rays ──► ray ring (optional), gather
+//!     (the counter counts up        probes, next batch; each batch's parameters
+//!      across the session)          are written once, at its creation
+//!   every batch done on sample k < samples ──► all queued again on sample k + 1
+//!     (anti-aliasing: a desert traces 16 samples a pixel, a running mean)
 //!   publish(R') ──► params[R'], every batch queued again on R';
 //!                   batch in flight finishes on R (Finish) or is CANCELLED (Cancel)
 //!   validation / out-of-memory error ──► RenderError::Device from the call that
@@ -33,7 +38,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use crate::device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT};
+use crate::device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, Integrator};
 use crate::layout::{BatchParams, GpuRay};
 use crate::schedule::{self, Assignment, EditPolicy, Generation, Schedule};
 use crate::shader::WORKGROUP_SIZE;
@@ -74,8 +79,9 @@ pub struct SessionOptions {
     /// dispatches a finished batch no longer needs (measured on a 4K still:
     /// 84 ms at 2, 88 ms at 4). 1 to [`MAX_ROUNDS_PER_SUBMIT`].
     pub rounds_per_submit: u32,
-    /// Read every finished batch's rays back ([`Progress::batches`]). It
-    /// waits for the staging ring, so a browser session refuses it
+    /// Read every finished batch's rays back ([`Progress::batches`]): the
+    /// first anti-aliasing sample's, through the pixels' centres. It waits
+    /// for the staging ring, so a browser session refuses it
     /// ([`RenderError::Unsupported`]).
     pub read_back_rays: bool,
     /// Keep the diagnostics texture (16 bytes per pixel) and read it back
@@ -157,13 +163,27 @@ pub struct Frame {
     pub probes: Vec<GpuRay>,
 }
 
-/// One published revision's GPU parameters: its two uniform buffers and
-/// the bind group over them.
+/// One published revision's GPU parameters: its uniform buffers, the bind
+/// groups over them and the integrator over its environment.
 struct Pinned {
     generation: Generation,
     job: GpuJob,
     group: wgpu::BindGroup,
-    buffers: [wgpu::Buffer; 2],
+    /// `@group(2)` of a desert.
+    environment: Option<wgpu::BindGroup>,
+    integrator: Integrator,
+    buffers: Vec<wgpu::Buffer>,
+    /// A desert's sky-view table.
+    textures: Vec<wgpu::Texture>,
+}
+
+/// An entry point of the integrator.
+#[derive(Clone, Copy)]
+enum Entry {
+    Init,
+    Advance,
+    Cancel,
+    Gather,
 }
 
 /// The batch in flight.
@@ -175,6 +195,14 @@ struct InFlight {
     serial: u64,
     /// The finished-ray count of the latest counter readback.
     finished: u32,
+    /// The session's finished counter when the batch began.
+    base: u32,
+    /// The anti-aliasing sample it traces.
+    sample: u32,
+    /// Its parameters, written once when it began, and the frame bind
+    /// group over them.
+    params: wgpu::Buffer,
+    frame_group: wgpu::BindGroup,
 }
 
 /// One image being rendered, possibly across several revisions. It owns a
@@ -188,12 +216,19 @@ pub struct Session {
     image: wgpu::Texture,
     diagnostics: wgpu::Texture,
     rays: wgpu::Buffer,
-    batch_params: wgpu::Buffer,
+    /// Rays finished in the session so far, counted up across batches and
+    /// never cleared (wrapping): a batch is done when the count has grown by
+    /// its size since it began. Nothing between two batches rewrites a
+    /// buffer the GPU may still be reading.
     finished: wgpu::Buffer,
+    /// What the session's finished counter stands at once every batch begun
+    /// so far is done.
+    counted: u32,
     probe_list: wgpu::Buffer,
     probe_rays: wgpu::Buffer,
     probe_count: u32,
-    frame_group: wgpu::BindGroup,
+    image_view: wgpu::TextureView,
+    diagnostics_view: wgpu::TextureView,
     revisions: Vec<Pinned>,
     schedule: Schedule,
     in_flight: Option<InFlight>,
@@ -205,6 +240,11 @@ pub struct Session {
     /// Readbacks collected while waiting for a free ray slot, for the next
     /// step's progress.
     held: Vec<BatchReadback>,
+    /// The anti-aliasing sample the latest revision is being traced with.
+    sample: u32,
+    /// A desert's running mean of each pixel's anti-aliasing samples, made
+    /// when the first desert revision is pinned.
+    means: Option<wgpu::Buffer>,
 }
 
 const COUNTER_SLOTS: usize = 3;
@@ -275,6 +315,21 @@ impl Renderer {
     ) -> Result<Frame, RenderError> {
         self.session(job, options)?.finish(visit)
     }
+}
+
+/// Refuses a desert whose running means of the samples (8 bytes a pixel,
+/// in one binding) would not fit the device's binding limit.
+fn check_means(limits: &wgpu::Limits, width: u32, height: u32) -> Result<(), RenderError> {
+    let means = 8 * u64::from(width) * u64::from(height);
+    let most = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    if means > most {
+        return Err(RenderError::Limit(format!(
+            "a desert of {width}x{height} pixels needs {means} bytes of sample means, over the device's {most}-byte binding limit"
+        )));
+    }
+    Ok(())
 }
 
 impl Session {
@@ -374,11 +429,6 @@ impl Session {
             u64::from(batch_size) * ray_bytes,
             U::STORAGE | U::COPY_SRC,
         );
-        let batch_params = buffer(
-            "warp-sim batch",
-            size_of::<BatchParams>() as u64,
-            U::UNIFORM | U::COPY_DST,
-        );
         let finished = buffer(
             "warp-sim finished",
             4,
@@ -399,44 +449,6 @@ impl Session {
         );
         let image_view = image.create_view(&Default::default());
         let diagnostics_view = diagnostics.create_view(&Default::default());
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("warp-sim frame"),
-            layout: &renderer.pipelines.frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: rays.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&image_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&diagnostics_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: batch_params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: finished.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: probe_list.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: probe_rays.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&renderer.density_map),
-                },
-            ],
-        });
         let batches = schedule::batches(pixels, batch_size);
         let mut session = Self {
             renderer: renderer.clone(),
@@ -447,12 +459,13 @@ impl Session {
             image,
             diagnostics,
             rays,
-            batch_params,
             finished,
+            counted: 0,
             probe_list,
             probe_rays,
             probe_count,
-            frame_group,
+            image_view,
+            diagnostics_view,
             revisions: Vec::new(),
             in_flight: None,
             serial: 0,
@@ -467,8 +480,13 @@ impl Session {
             }),
             readbacks: VecDeque::new(),
             held: Vec::new(),
+            sample: 0,
+            means: None,
             options,
         };
+        if job.desert.is_some() {
+            check_means(&limits, width, height)?;
+        }
         session.pin(0, job);
         renderer.check()?;
         Ok(session)
@@ -495,9 +513,32 @@ impl Session {
         (self.width, self.height)
     }
 
+    /// Anti-aliasing samples the latest revision takes.
+    fn samples(&self) -> u32 {
+        let latest = self.schedule.latest();
+        self.revisions
+            .iter()
+            .find(|p| p.generation == latest)
+            .and_then(|p| p.job.desert.as_ref())
+            .map_or(1, |d| d.samples)
+    }
+
+    /// Whether the latest revision has samples left to trace once this
+    /// pass is done.
+    fn more_samples(&self) -> bool {
+        self.sample + 1 < self.samples()
+    }
+
     /// The share of the image traced on the latest revision, from the
-    /// finished-ray counts read back so far: 1 when every batch is done.
+    /// finished-ray counts read back so far, all its anti-aliasing samples
+    /// counted: 1 when every batch is done with the last.
     pub fn traced_fraction(&self) -> f64 {
+        let samples = self.samples();
+        (f64::from(self.sample) + self.pass_fraction()) / f64::from(samples)
+    }
+
+    /// The share of the image the current pass has traced.
+    fn pass_fraction(&self) -> f64 {
         let latest = self.schedule.latest();
         let mut traced: u64 = 0;
         for (batch, range) in self.batches.iter().enumerate() {
@@ -557,11 +598,85 @@ impl Session {
                 },
             ],
         });
+        let mut buffers = vec![scene, render];
+        let mut textures = Vec::new();
+        let (width, height) = (self.width, self.height);
+        let (integrator, environment) = match &job.desert {
+            Some(desert) => {
+                let integrator = self.renderer.desert_integrator().clone();
+                let terrain = self.renderer.terrain(&desert.terrain);
+                let atmosphere = self.renderer.atmosphere();
+                let (sky_table, sky_view) = atmosphere.sky_view(
+                    device,
+                    &self.renderer.queue,
+                    desert.sun,
+                    desert.camera_r(job.camera.position[3]),
+                );
+                let means = self.means.get_or_insert_with(|| {
+                    // Each pixel's mean: four 16-bit channels.
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("warp-sim sample means"),
+                        size: 8 * u64::from(width) * u64::from(height),
+                        usage: wgpu::BufferUsages::STORAGE,
+                        mapped_at_creation: false,
+                    })
+                });
+                let params = uniform(
+                    "warp-sim desert params",
+                    bytemuck::bytes_of(&desert.params()),
+                );
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("warp-sim desert"),
+                    layout: &self.renderer.pipelines.desert_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: params.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&terrain.heights),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&terrain.pyramid),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: means.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::TextureView(&atmosphere.transmittance),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&atmosphere.multi),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(&sky_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: wgpu::BindingResource::Sampler(&atmosphere.sampler),
+                        },
+                    ],
+                });
+                buffers.push(params);
+                textures.push(sky_table);
+                (integrator, Some(group))
+            }
+            None => (self.renderer.pipelines.stars.clone(), None),
+        };
         self.revisions.push(Pinned {
             generation,
             job: job.clone(),
             group,
-            buffers: [scene, render],
+            environment,
+            integrator,
+            buffers,
+            textures,
         });
     }
 
@@ -572,16 +687,17 @@ impl Session {
             .expect("an assigned generation is pinned")
     }
 
-    /// Frees the parameters of revisions nothing traces on any more: work
-    /// already submitted with them still runs (WebGPU destroys a buffer
-    /// once the work queued before the call is done), and nothing is
-    /// submitted with them again.
+    /// Frees the parameters and sky-view tables of revisions nothing traces
+    /// on any more: work already submitted with them still runs (WebGPU
+    /// destroys a resource once the work queued before the call is done),
+    /// and nothing is submitted with them again.
     fn release(&mut self) {
         let schedule = &self.schedule;
         self.revisions.retain(|p| {
             let keep = schedule.is_pinned(p.generation);
             if !keep {
                 p.buffers.iter().for_each(wgpu::Buffer::destroy);
+                p.textures.iter().for_each(wgpu::Texture::destroy);
             }
             keep
         });
@@ -607,7 +723,11 @@ impl Session {
                 self.width, self.height, job.camera.width, job.camera.height
             )));
         }
+        if job.desert.is_some() {
+            check_means(&self.renderer.limits(), self.width, self.height)?;
+        }
         let (generation, cancelled) = self.schedule.publish(policy);
+        self.sample = 0;
         self.pin(generation, job);
         if let Some(assignment) = cancelled {
             let flight = self
@@ -618,7 +738,8 @@ impl Session {
             let mut encoder = self.renderer.encoder();
             self.pass(
                 &mut encoder,
-                &self.renderer.pipelines.cancel,
+                &flight.frame_group,
+                Entry::Cancel,
                 assignment.generation,
                 flight.range.end - flight.range.start,
                 1,
@@ -646,20 +767,32 @@ impl Session {
         })
     }
 
-    /// Encodes one compute pass of `pipeline` on revision `generation`:
-    /// `rounds` dispatches over `invocations` threads.
+    /// Encodes one compute pass of `entry` on revision `generation`, in its
+    /// environment: `rounds` dispatches over `invocations` threads.
     fn pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        pipeline: &wgpu::ComputePipeline,
+        frame_group: &wgpu::BindGroup,
+        entry: Entry,
         generation: Generation,
         invocations: u32,
         rounds: u32,
     ) {
+        let pinned = self.pinned(generation);
+        let i = &pinned.integrator;
+        let pipeline = match entry {
+            Entry::Init => &i.init,
+            Entry::Advance => &i.advance,
+            Entry::Cancel => &i.cancel,
+            Entry::Gather => &i.gather,
+        };
         let mut compute = encoder.begin_compute_pass(&Default::default());
         compute.set_pipeline(pipeline);
-        compute.set_bind_group(0, &self.frame_group, &[]);
-        compute.set_bind_group(1, &self.pinned(generation).group, &[]);
+        compute.set_bind_group(0, frame_group, &[]);
+        compute.set_bind_group(1, &pinned.group, &[]);
+        if let Some(environment) = &pinned.environment {
+            compute.set_bind_group(2, environment, &[]);
+        }
         for _ in 0..rounds {
             compute.dispatch_workgroups(workgroups(invocations), 1, 1);
         }
@@ -679,7 +812,14 @@ impl Session {
         self.collect(&mut progress)?;
         match &self.in_flight {
             None => {
-                if let Some(assignment) = self.schedule.start_next() {
+                let mut next = self.schedule.start_next();
+                if next.is_none() && self.more_samples() {
+                    // Every batch has this sample: on to the next one.
+                    self.sample += 1;
+                    self.schedule.requeue();
+                    next = self.schedule.start_next();
+                }
+                if let Some(assignment) = next {
                     self.begin_batch(assignment);
                 }
             }
@@ -701,6 +841,7 @@ impl Session {
             }
         }
         progress.done = self.schedule.is_done()
+            && !self.more_samples()
             && self.in_flight.is_none()
             && self.readbacks.is_empty()
             && self.held.is_empty();
@@ -709,23 +850,38 @@ impl Session {
     }
 
     fn begin_batch(&mut self, assignment: Assignment) {
+        use wgpu::util::DeviceExt;
+
         let range = self.batches[assignment.batch].clone();
         let count = range.end - range.start;
         self.serial += 1;
+        let base = self.counted;
+        self.counted = base.wrapping_add(count);
         let params = BatchParams {
             offset: range.start,
             count,
             rhs_budget: self.options.rhs_budget,
             probe_count: self.probe_count,
+            base,
+            sample: self.sample,
+            _pad: [0; 2],
         };
-        self.renderer
-            .queue
-            .write_buffer(&self.batch_params, 0, bytemuck::bytes_of(&params));
+        // Written at creation: no queue write the GPU could still race.
+        let params = self
+            .renderer
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("warp-sim batch"),
+                contents: bytemuck::bytes_of(&params),
+                // COPY_SRC: the resource test reads it to see it alive.
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+            });
+        let frame_group = self.frame_group(&params);
         let mut encoder = self.renderer.encoder();
-        encoder.clear_buffer(&self.finished, 0, None);
         self.pass(
             &mut encoder,
-            &self.renderer.pipelines.init,
+            &frame_group,
+            Entry::Init,
             assignment.generation,
             count,
             1,
@@ -736,7 +892,56 @@ impl Session {
             range,
             serial: self.serial,
             finished: 0,
+            base,
+            sample: self.sample,
+            params,
+            frame_group,
         });
+    }
+
+    /// The frame bind group of a batch with parameters `params`.
+    fn frame_group(&self, params: &wgpu::Buffer) -> wgpu::BindGroup {
+        let renderer = &self.renderer;
+        renderer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("warp-sim frame"),
+                layout: &renderer.pipelines.frame_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.rays.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.image_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.diagnostics_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.finished.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: self.probe_list.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: self.probe_rays.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&renderer.density_map),
+                    },
+                ],
+            })
     }
 
     fn submit_rounds(&mut self) {
@@ -747,7 +952,8 @@ impl Session {
         let mut encoder = self.renderer.encoder();
         self.pass(
             &mut encoder,
-            &self.renderer.pipelines.advance,
+            &flight.frame_group,
+            Entry::Advance,
             flight.assignment.generation,
             flight.range.end - flight.range.start,
             self.options.rounds_per_submit,
@@ -758,12 +964,16 @@ impl Session {
     }
 
     /// Reads the batch's rays back (if asked), gathers its probe rays and
-    /// frees the ray-state buffer for the next batch.
+    /// frees the ray-state buffer for the next batch. Rays and probes are
+    /// the first anti-aliasing sample's, through the pixels' centres, where
+    /// the oracle's probe dump puts them; the later samples only refine the
+    /// image.
     fn end_batch(&mut self, flight: InFlight) -> Result<(), RenderError> {
         let count = flight.range.end - flight.range.start;
         let bytes = u64::from(count) * size_of::<GpuRay>() as u64;
+        let centres = flight.sample == 0;
         let mut slot = None;
-        if self.ray_ring.is_some() {
+        if self.ray_ring.is_some() && centres {
             loop {
                 let ring = self.ray_ring.as_mut().expect("checked above");
                 if let Some(s) = ring.acquire() {
@@ -783,10 +993,11 @@ impl Session {
         if let (Some(ring), Some(s)) = (&self.ray_ring, slot) {
             encoder.copy_buffer_to_buffer(&self.rays, 0, ring.buffer(s), 0, bytes);
         }
-        if self.probe_count > 0 {
+        if self.probe_count > 0 && centres {
             self.pass(
                 &mut encoder,
-                &self.renderer.pipelines.gather,
+                &flight.frame_group,
+                Entry::Gather,
                 flight.assignment.generation,
                 self.probe_count,
                 1,
@@ -805,6 +1016,8 @@ impl Session {
                 count,
             ));
         }
+        // Its parameters go once the work queued with them is done.
+        flight.params.destroy();
         Ok(())
     }
 
@@ -816,7 +1029,10 @@ impl Session {
             if let Some(flight) = in_flight
                 && flight.serial == serial
             {
-                let count = u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+                // Rays this batch finished: the session's count since the
+                // batch began (wrapping; it never exceeds the batch's size).
+                let total = u32::from_le_bytes(bytes[..4].try_into().expect("four bytes"));
+                let count = total.wrapping_sub(flight.base);
                 flight.finished = flight.finished.max(count);
             }
         })?;
@@ -853,7 +1069,7 @@ impl Session {
             if progress.done {
                 break;
             }
-            if self.schedule.is_done() && self.in_flight.is_none() {
+            if self.schedule.is_done() && !self.more_samples() && self.in_flight.is_none() {
                 // Only readbacks are left: wait for them instead of spinning.
                 let oldest = self.ray_ring.as_ref().and_then(|r| r.oldest_pending());
                 self.renderer.wait(oldest.map(|(_, s)| s))?;
@@ -1003,15 +1219,19 @@ impl Drop for Session {
         self.diagnostics.destroy();
         for buffer in [
             &self.rays,
-            &self.batch_params,
             &self.finished,
             &self.probe_list,
             &self.probe_rays,
-        ] {
+        ]
+        .into_iter()
+        .chain(self.in_flight.as_ref().map(|f| &f.params))
+        .chain(&self.means)
+        {
             buffer.destroy();
         }
         for pinned in &self.revisions {
             pinned.buffers.iter().for_each(wgpu::Buffer::destroy);
+            pinned.textures.iter().for_each(wgpu::Texture::destroy);
         }
     }
 }
@@ -1073,8 +1293,12 @@ mod tests {
                 s.traced_fraction() < 1.0,
                 "{what}: the session is still tracing"
             );
-            let read = [s.rays.clone(), s.finished.clone(), s.probe_rays.clone()];
-            let written: Vec<wgpu::Buffer> = [s.batch_params.clone(), s.probe_list.clone()]
+            let read: Vec<wgpu::Buffer> =
+                [s.rays.clone(), s.finished.clone(), s.probe_rays.clone()]
+                    .into_iter()
+                    .chain(s.in_flight.as_ref().map(|f| f.params.clone()))
+                    .collect();
+            let written: Vec<wgpu::Buffer> = [s.probe_list.clone()]
                 .into_iter()
                 .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
                 .collect();
@@ -1167,6 +1391,109 @@ mod tests {
             );
         }
         assert!(SessionOptions::default().check().is_ok());
+    }
+
+    // Value: protects=a desert session traces every anti-aliasing sample before it is done (its traced fraction rising to 1 only on the last), and a publish part way through starts the samples again on the new revision, ending in the image a session with no edit gives, under either edit policy; fails_when=Schedule::requeue or Session::sample stop advancing or resetting, done arrives after the first sample, or a publish keeps the old samples' mean; why_new=review finding (no session-level test of the anti-aliasing passes; the poster test compares the code with itself); seam=none (a flat desert seen from above, every ray on the ground); no_claim=how the samples are placed (env_desert.wgsl's R2 sequence)
+    #[test]
+    fn a_desert_traces_every_sample_and_starts_them_again_on_a_publish() {
+        use std::sync::Arc;
+
+        use crate::CameraRays;
+        use crate::environment::{Desert, Layer, Site, Terrain, sun_direction};
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let layer = Layer {
+            west: -500.0,
+            north: 500.0,
+            cell: 1000.0,
+            columns: 2,
+            rows: 2,
+            heights: vec![0.0; 4],
+        };
+        let samples = 4;
+        let base = crate::job::tests::job();
+        // Ten metres up, looking down at 53°: every ray meets the ground.
+        let job = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0, 0.0, -30.0, 10.0],
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: [0.0, 0.0, 0.6, -0.8],
+                right: [0.0, 1.0, 0.0, 0.0],
+                up: [0.0, 0.0, 0.8, 0.6],
+                ..base.camera
+            },
+            desert: Some(Desert {
+                site: Site::Papoose,
+                terrain: Arc::new(Terrain::new(vec![layer], 0.0)),
+                sun: sun_direction(35.0, 220.0),
+                hull: None,
+                seed: 1,
+                doors: None,
+                doors_open: false,
+                altitude: 1000.0,
+                samples,
+            }),
+            ..base
+        };
+        let options = SessionOptions {
+            batch_size: Some(64),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let alone = r.render(&job, options.clone(), |_| {}).expect("render");
+
+        // Each pass raises the traced fraction; done comes with the last.
+        let mut s = r.session(&job, options.clone()).expect("session");
+        let mut last = 0.0;
+        loop {
+            let progress = s.step().expect("step");
+            let traced = s.traced_fraction();
+            assert!(traced >= last, "{traced} after {last}");
+            last = traced;
+            if traced == 1.0 {
+                assert_eq!(s.sample, samples - 1, "whole only on the last sample");
+            }
+            if progress.done {
+                assert_eq!((s.sample, traced), (samples - 1, 1.0));
+                break;
+            }
+        }
+
+        // A publish part way through starts the samples again.
+        for policy in [EditPolicy::Cancel, EditPolicy::Finish] {
+            let mut s = r.session(&job, options.clone()).expect("session");
+            while s.sample < 2 {
+                s.step().expect("step");
+            }
+            let edited = GpuJob {
+                revision: [42; 32],
+                ..job.clone()
+            };
+            s.publish(&edited, policy).expect("publish");
+            assert_eq!(s.sample, 0, "{policy:?}");
+            let frame = s.finish(|_| {}).expect("finish");
+            assert!(
+                frame.rgba == alone.rgba,
+                "{policy:?}: the image differs from an unedited session's"
+            );
+        }
+    }
+
+    // Value: protects=the size rule for a desert's sample means: 8 bytes a pixel against the smaller of the binding and buffer limits, refused as RenderError::Limit; fails_when=check_means compares the wrong size or limit; why_new=review finding (the first revision skipped the check, now called from Session::new and publish_scoped); seam=check_means on chosen limits; no_claim=that both paths call it (no GPU with small limits here), the device's actual limits
+    #[test]
+    fn oversized_sample_means_are_a_limit_error() {
+        let limits = wgpu::Limits {
+            max_storage_buffer_binding_size: 1024,
+            ..Default::default()
+        };
+        assert!(matches!(
+            check_means(&limits, 16, 16),
+            Err(RenderError::Limit(_))
+        ));
+        assert!(check_means(&limits, 8, 16).is_ok());
     }
 
     #[test]

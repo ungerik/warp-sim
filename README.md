@@ -47,7 +47,13 @@ npm run dev      # serves the site at http://localhost:5173/
 
 Open http://localhost:5173/. The first figure is Demo 1, a black hole to fly
 around; it goes live once it scrolls into view, and only one figure on a
-page renders live at a time.
+page renders live at a time. Demo 6, the S4 hover test, is at
+http://localhost:5173/s4.html: Bob Lazar's "Sport Model" over the desert in
+front of the S4 hangar doors at Papoose Lake, on the real USGS elevation, to
+orbit (it opens orbiting: drag to fly around the craft, the wheel to come
+closer) or to walk around (Orbit the craft off: drag to look, the wheel, the
+arrows or W, A, S, D to walk), with the time of day, the craft's height and
+tilt, the hangar door and a second, made-up Arizona desert as dials.
 
 | Input | Does |
 |---|---|
@@ -105,6 +111,22 @@ file), painted by the GPU column only:
 The still is the GPU column of `site/public/demo/black-hole.json`, rendered
 by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`;
 `crates/cli/tests/demo_posters.rs` checks it against today's shader).
+
+Demo 6 (`site/s4.html`, task T20 of `docs/designs/warp-sim.md`, planned in
+`docs/designs/s4-demo.md`) is the stage for a warp bubble: so far the
+spacetime is flat, and the desert is drawn by the same renderer through a
+second environment module, nested grids of USGS 3DEP elevation with the
+doors cut into them, the lakebed's and the hill's colours after Sentinel-2
+imagery of the site (contains modified Copernicus Sentinel data 2026),
+plants as hashed instances, Hillaire's sky
+([doi:10.1111/cgf.14050](https://doi.org/10.1111/cgf.14050)) and 16
+anti-aliasing samples while the view rests:
+
+![A metal disc hovering a few metres above a desert floor with low shrubs and Joshua trees, a row of hangar doors cut into a hill behind it on the right](site/public/demo/s4/papoose.png)
+
+The scene file names its terrain by the BLAKE3 hash of each height asset in
+`site/public/demo/s4/assets/` (fetched by `scripts/fetch_papoose_terrain.py`,
+with its provenance file there).
 
 How we know the pictures are right, with the test images, the referees
 and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)

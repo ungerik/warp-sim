@@ -56,6 +56,12 @@ export interface LiveHandle {
   readonly edits: number;
   /** The most pixels the previews of later edits hold (an interactive view). */
   setPreviewPixels(pixels: number): void;
+  /**
+   * The ground's height at (x, y) in the newest scene with a desert
+   * environment, as the GPU draws it (NaN without one): the walking camera
+   * keeps its eye above it.
+   */
+  terrainHeight?(x: number, y: number): number;
   /** The full image's size, and the preview's shown (0 without one), in pixels. */
   readonly width: number;
   readonly height: number;
@@ -71,6 +77,13 @@ export interface StartOptions {
   previewFirst?: boolean;
   /** The previews' pixel budget from the start (a size learned before). */
   previewPixels?: number;
+  /**
+   * The height assets the scene names, by their BLAKE3 hash (`fetchAssets`):
+   * a scene with a desert environment renders on them. Only an interactive
+   * start passes them on (`LiveView.startInteractive`); `LiveView.start`
+   * takes none, so a measured site renders only in an interactive figure.
+   */
+  assets?: Map<string, Uint8Array>;
 }
 
 export interface Engine {
@@ -288,6 +301,7 @@ export const wasmEngine: Engine = {
               sceneJson,
               options.previewFirst ?? false,
               options.previewPixels,
+              options.assets,
             )
           : LiveView.start(canvas, sceneJson);
       } catch (err) {

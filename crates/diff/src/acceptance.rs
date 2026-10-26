@@ -110,11 +110,15 @@ pub enum Outcome {
 }
 
 /// Whether a ray ended where the scene put it (the sky, the horizon, a
-/// hull) rather than in a failure of the integration or unfinished.
+/// hull, the ground) rather than in a failure of the integration or
+/// unfinished.
 pub fn settled(class: TerminationClass) -> bool {
     matches!(
         class,
-        TerminationClass::Sky | TerminationClass::Captured | TerminationClass::Hull
+        TerminationClass::Sky
+            | TerminationClass::Captured
+            | TerminationClass::Hull
+            | TerminationClass::Ground
     )
 }
 

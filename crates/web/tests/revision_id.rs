@@ -20,6 +20,10 @@ const FIXTURES: &[(&str, &str)] = &[
         include_str!("../../../fixtures/scenes/minkowski.json"),
     ),
     (
+        "s4-arizona.json",
+        include_str!("../../../fixtures/scenes/s4-arizona.json"),
+    ),
+    (
         "schwarzschild-default.json",
         include_str!("../../../fixtures/scenes/schwarzschild-default.json"),
     ),

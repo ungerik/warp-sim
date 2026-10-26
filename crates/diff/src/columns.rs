@@ -5,15 +5,21 @@
 //! claim "every scene file renders on its own with `warp-sim render`" true
 //! only by hand.
 
+use std::sync::Arc;
+
 use metric::Analytic;
 use oracle::{Camera, Job, JobError, PixelRecord, Settings};
+use render::environment::{
+    AssetBytes, Desert, DoorRow, GridSpec, HullPose, Site, Terrain, TerrainError, arizona,
+    papoose_terrain, sun_direction,
+};
 use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky};
-use scene::{RevisionId, Scene, SkyPattern};
+use scene::{Doors, RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
 
 /// Everything `oracle::Job::new` takes besides the revision, and what the
-/// GPU column paints on the sky.
+/// GPU column paints on the sky and the ground.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobInputs {
     pub metric: Analytic,
@@ -21,6 +27,37 @@ pub struct JobInputs {
     pub settings: Settings,
     /// The GPU column's sky; the oracle always paints the numbered grid.
     pub sky: Sky,
+    /// The scene's environment and hull, which only the GPU column renders
+    /// (`docs/designs/s4-demo.md`, decision D10 A: the oracle knows no
+    /// surfaces).
+    pub desert: Option<DesertInputs>,
+}
+
+/// A scene's desert environment as the GPU column renders it, its terrain
+/// loaded by [`load_terrain`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesertInputs {
+    /// The environment entity's path, for errors (`entities[i] (id)`).
+    pub path: String,
+    pub site: Site,
+    /// The measured site's grids (empty for a procedural one).
+    pub grids: Vec<GridSpec>,
+    pub elevation_origin: f64,
+    pub sun: [f64; 3],
+    pub hull: Option<HullPose>,
+    pub seed: u32,
+    pub doors_open: bool,
+    /// The ground, once loaded.
+    pub terrain: Option<Arc<Terrain>>,
+}
+
+impl DesertInputs {
+    /// Whether `other` is built from the same terrain as this one: then a
+    /// loaded terrain serves both.
+    pub fn same_terrain(&self, other: &Self) -> bool {
+        (self.site, &self.grids, self.elevation_origin, self.seed)
+            == (other.site, &other.grids, other.elevation_origin, other.seed)
+    }
 }
 
 /// Maps a validated scene onto the oracle's inputs: a black hole becomes
@@ -64,7 +101,70 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         camera,
         settings,
         sky,
+        desert: desert_inputs(scene),
     }
+}
+
+/// The environment entity and the hull (validation allows a hull only
+/// beside an environment).
+fn desert_inputs(scene: &Scene) -> Option<DesertInputs> {
+    let (index, environment) = scene
+        .entities
+        .iter()
+        .enumerate()
+        .find_map(|(i, e)| match e {
+            scene::Entity::Environment(environment) => Some((i, environment)),
+            _ => None,
+        })?;
+    let hull = scene.hull().map(|hull| HullPose {
+        position: hull.position,
+        tilt_deg: hull.tilt_deg,
+        scale: hull.scale,
+    });
+    Some(DesertInputs {
+        path: scene::entity_path(index, environment.id.as_deref()),
+        site: match environment.site {
+            scene::Site::Papoose => Site::Papoose,
+            scene::Site::Arizona => Site::Arizona,
+        },
+        grids: environment
+            .terrain
+            .iter()
+            .map(|g| GridSpec {
+                asset: g.asset.clone(),
+                cell: g.cell,
+                samples: g.samples,
+            })
+            .collect(),
+        elevation_origin: environment.elevation_origin,
+        sun: sun_direction(environment.sun.elevation_deg, environment.sun.azimuth_deg),
+        hull,
+        seed: environment.seed,
+        doors_open: environment.doors == Doors::Open,
+        terrain: None,
+    })
+}
+
+/// Builds the ground of the inputs' desert, if they have one: from the
+/// height assets of a measured site, or from the seed of a procedural one.
+/// An asset that is missing, does not hash to its name or does not decode
+/// is a scene error at its grid.
+pub fn load_terrain(inputs: &mut JobInputs, assets: &AssetBytes) -> Result<(), Vec<scene::Issue>> {
+    let Some(desert) = &mut inputs.desert else {
+        return Ok(());
+    };
+    let terrain = match desert.site {
+        Site::Papoose => papoose_terrain(&desert.grids, desert.elevation_origin, assets),
+        Site::Arizona => Ok(arizona::terrain(desert.seed)),
+    }
+    .map_err(|TerrainError { grid, error }| {
+        vec![scene::Issue {
+            path: format!("{}.terrain[{grid}].asset", desert.path),
+            message: error.to_string(),
+        }]
+    })?;
+    desert.terrain = Some(Arc::new(terrain));
+    Ok(())
 }
 
 /// Builds the oracle job. A `JobError` means the scene validator let
@@ -91,8 +191,31 @@ pub fn gpu_job(
     settings: GpuSettings,
 ) -> Result<GpuJob, Vec<scene::Issue>> {
     let job = oracle_job(inputs, revision)?;
+    let desert = match &inputs.desert {
+        Some(d) => {
+            let terrain = d.terrain.clone().ok_or_else(|| {
+                vec![scene::Issue {
+                    path: format!("{}.terrain", d.path),
+                    message: "the terrain was not loaded".to_owned(),
+                }]
+            })?;
+            Some(Desert {
+                site: d.site,
+                terrain,
+                sun: d.sun,
+                hull: d.hull.clone(),
+                seed: d.seed,
+                doors: (d.site == Site::Papoose).then(DoorRow::papoose),
+                doors_open: d.doors_open,
+                altitude: d.elevation_origin,
+                samples: render::environment::SAMPLES,
+            })
+        }
+        None => None,
+    };
     Ok(GpuJob {
         sky: inputs.sky,
+        desert,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -117,6 +240,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         camera,
         r_sky: job.settings().r_sky,
         sky: Sky::NumberedGrid,
+        desert: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -476,5 +600,83 @@ mod tests {
             let issues = oracle_job(&inputs, RevisionId([0; 32])).unwrap_err();
             assert_eq!(issues[0].path, path, "{issues:?}");
         }
+    }
+
+    // Value: protects=the renderer decodes a terrain asset in the height step the scene format defines, so a scene's heights mean what its documentation says; fails_when=either constant changes alone (render does not depend on scene, so nothing else ties them); why_new=the terrain assets are new (T20, decision R3); seam=none; no_claim=the fetch script's copy (scripts/fetch_papoose_terrain.py)
+    #[test]
+    fn the_renderer_reads_heights_in_the_scene_formats_step() {
+        assert_eq!(
+            scene::TERRAIN_HEIGHT_STEP,
+            render::environment::terrain::HEIGHT_STEP
+        );
+    }
+
+    // Value: protects=the scene validator measures the procedural arizona site's reach (the sky must lie beyond it) from the grids the renderer builds; fails_when=either list changes alone (scene does not depend on render); why_new=review finding (Arizona scenes skipped the rule); seam=none; no_claim=the grids' heights
+    #[test]
+    fn the_validator_knows_the_arizona_grids() {
+        assert_eq!(scene::ARIZONA_GRIDS, render::environment::arizona::GRIDS);
+    }
+
+    // Value: protects=a scene's environment and hull reach the GPU job as written: the door row only at Papoose, the open door, the altitude from elevation_origin, the hull's pose with its scale and tilt, the sun, the seed and every anti-aliasing sample; and the arizona site gets its procedural ground from the seed and no doors; fails_when=desert_inputs or gpu_job drops or swaps a field (a dropped doors_open would close the hangar; a door row on Arizona would cut its hill); why_new=review finding (no test mapped a scene's desert onto the job; the env_probe tests build Desert by hand); seam=none; no_claim=the pixels (demo_posters.rs, GPU)
+    #[test]
+    fn a_scene_desert_reaches_the_gpu_job() {
+        use render::environment::{DoorRow, HullPose, SAMPLES, Site, sun_direction};
+
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/public/demo/s4");
+        let text = std::fs::read_to_string(dir.join("papoose.json")).expect("the S4 scene");
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["entities"][0]["doors"] = "open".into();
+        v["entities"][1]["scale"] = 2.0.into();
+        v["entities"][1]["tilt_deg"] = 5.0.into();
+        let (scene, revision) = scene::parse_with_revision(&v.to_string()).unwrap();
+        let mut inputs = inputs(&scene);
+        let grids = inputs.desert.as_ref().expect("a desert").grids.clone();
+        let assets: AssetBytes = grids
+            .iter()
+            .map(|g| {
+                let bytes =
+                    std::fs::read(dir.join("assets").join(format!("{}.png", g.asset))).unwrap();
+                (g.asset.clone(), bytes)
+            })
+            .collect();
+        load_terrain(&mut inputs, &assets).unwrap();
+        let d = gpu_job(&inputs, revision, GpuSettings::default())
+            .unwrap()
+            .desert
+            .expect("a desert");
+        assert_eq!(d.site, Site::Papoose);
+        assert!(d.doors_open);
+        assert_eq!(d.doors, Some(DoorRow::papoose()));
+        assert_eq!(d.altitude, 1388.5);
+        assert_eq!(d.seed, 1);
+        assert_eq!(d.samples, SAMPLES);
+        assert_eq!(d.sun, sun_direction(35.0, 220.0));
+        assert_eq!(
+            d.hull,
+            Some(HullPose {
+                position: [0.0, 0.0, 3.0],
+                tilt_deg: 5.0,
+                scale: 2.0,
+            })
+        );
+
+        // The procedural site: its ground from the seed, no door row.
+        v["entities"][0]["site"] = "arizona".into();
+        v["entities"][0]["terrain"] = serde_json::json!([]);
+        v["entities"][0]["doors"] = "closed".into();
+        v["entities"][0]["seed"] = 7.into();
+        let (scene, revision) = scene::parse_with_revision(&v.to_string()).unwrap();
+        let mut arizona = super::inputs(&scene);
+        load_terrain(&mut arizona, &AssetBytes::new()).unwrap();
+        let d = gpu_job(&arizona, revision, GpuSettings::default())
+            .unwrap()
+            .desert
+            .expect("a desert");
+        assert_eq!(
+            (d.site, d.seed, d.doors.clone(), d.doors_open),
+            (Site::Arizona, 7, None, false)
+        );
+        assert_eq!(*d.terrain, render::environment::arizona::terrain(7));
     }
 }

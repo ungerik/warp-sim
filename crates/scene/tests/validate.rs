@@ -476,3 +476,294 @@ fn entity_count_is_capped() {
         ),
     );
 }
+
+// ---- Showcase Demo 6: hull and environment (docs/designs/s4-demo.md, R4) ----
+
+/// A valid S4 scene: the Papoose environment with three grids, the Sport
+/// Model hovering 3 m up, a camera at eye height 60 m away.
+fn s4_value() -> serde_json::Value {
+    json!({
+        "schema_version": 1,
+        "name": "s4",
+        "entities": [
+            {
+                "kind": "environment",
+                "id": "site",
+                "site": "papoose",
+                "terrain": [
+                    { "asset": "0".repeat(64), "cell": 10.0, "samples": 600 },
+                    { "asset": "1".repeat(64), "cell": 30.0, "samples": 800 },
+                    { "asset": "2".repeat(64), "cell": 90.0, "samples": 890 }
+                ],
+                "elevation_origin": 1388.5,
+                "seed": 1,
+                "sun": { "elevation_deg": 35.0, "azimuth_deg": 120.0 },
+                "doors": "closed"
+            },
+            {
+                "kind": "hull",
+                "id": "craft",
+                "shape": "sport_model",
+                "position": [0.0, 0.0, 3.0],
+                "tilt_deg": 0.0,
+                "scale": 1.0
+            }
+        ],
+        "camera": {
+            "model": "pinhole",
+            "time": 0.0,
+            "position": [0.0, -60.0, 1.7],
+            "look_at": [0.0, 0.0, 5.0],
+            "up": [0.0, 0.0, 1.0],
+            "vertical_fov_deg": 60.0,
+            "width": 320,
+            "height": 180
+        },
+        "sky": { "r_sky": 100000.0, "pattern": "stars" }
+    })
+}
+
+fn s4_with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut value = s4_value();
+    edit(&mut value);
+    serde_json::to_string(&value).expect("serialisable")
+}
+
+// Value: protects=a Demo 6 scene with a papoose environment and a hull parses, and its accessors find both; fails_when=a kind is not dispatched or an accessor misses its variant; why_new=the kinds are new (T20); seam=none; no_claim=rendering (render crate)
+#[test]
+fn s4_scene_parses_with_its_hull_and_environment() {
+    let scene = scene::parse(&s4_with(|_| {})).expect("valid S4 scene");
+    let environment = scene.environment().expect("environment");
+    assert_eq!(environment.site, scene::Site::Papoose);
+    assert_eq!(environment.terrain.len(), 3);
+    assert_eq!(
+        scene.hull().expect("hull").shape,
+        scene::HullShape::SportModel
+    );
+    assert!(scene.black_hole().is_none());
+}
+
+// Value: protects=omitted defaults (seed, elevation_origin, doors) give the same revision id as written-out defaults; fails_when=a default is skipped in the canonical form or differs between parse paths; why_new=the environment has the first defaulted entity fields; seam=none; no_claim=ids of other kinds
+#[test]
+fn environment_defaults_do_not_change_the_revision_id() {
+    let explicit = s4_with(|v| {
+        v["entities"][0]["seed"] = json!(0);
+        v["entities"][0]["elevation_origin"] = json!(0.0);
+    });
+    let omitted = s4_with(|v| {
+        let site = v["entities"][0].as_object_mut().unwrap();
+        site.remove("seed");
+        site.remove("elevation_origin");
+        site.remove("doors");
+    });
+    assert_eq!(
+        scene::revision_id(&explicit).unwrap(),
+        scene::revision_id(&omitted).unwrap()
+    );
+}
+
+#[test]
+fn at_most_one_hull_and_one_environment() {
+    let json = s4_with(|v| {
+        let entities = v["entities"].as_array_mut().unwrap();
+        let mut site = entities[0].clone();
+        site["id"] = json!("site2");
+        let mut craft = entities[1].clone();
+        craft["id"] = json!("craft2");
+        entities.push(site);
+        entities.push(craft);
+    });
+    assert_has_issue(
+        &json,
+        "entities[2] (site2)",
+        "at most one environment per scene, already have entities[0] (site)",
+    );
+    assert_has_issue(
+        &json,
+        "entities[3] (craft2)",
+        "at most one hull per scene, already have entities[1] (craft)",
+    );
+}
+
+#[test]
+fn environment_and_hull_need_flat_spacetime() {
+    let json = s4_with(|v| {
+        v["entities"].as_array_mut().unwrap().push(
+            json!({ "kind": "black_hole", "id": "bh", "mass": 1.0, "spin": 0.0, "position": [0.0, 0.0, 0.0] }),
+        );
+    });
+    assert_has_issue(
+        &json,
+        "entities[0] (site)",
+        "cannot share a scene with a black hole",
+    );
+    assert_has_issue(
+        &json,
+        "entities[1] (craft)",
+        "cannot share a scene with a black hole",
+    );
+}
+
+#[test]
+fn sun_must_stand_in_range() {
+    assert_only_issue(
+        &s4_with(|v| v["entities"][0]["sun"]["elevation_deg"] = json!(91.0)),
+        "entities[0] (site).sun.elevation_deg",
+        "must be in [−90, 90] degrees",
+    );
+    assert_only_issue(
+        &s4_with(|v| v["entities"][0]["sun"]["azimuth_deg"] = json!(360.0)),
+        "entities[0] (site).sun.azimuth_deg",
+        "must be in [0, 360) degrees",
+    );
+    assert!(
+        scene::parse(&s4_with(
+            |v| v["entities"][0]["sun"] = json!({ "elevation_deg": -90.0, "azimuth_deg": 0.0 })
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn papoose_needs_one_to_three_grids() {
+    assert_has_issue(
+        &s4_with(|v| v["entities"][0]["terrain"] = json!([])),
+        "entities[0] (site).terrain",
+        "the papoose site needs 1 to 3 elevation grids, got 0",
+    );
+}
+
+#[test]
+fn arizona_has_no_grids_and_no_doors() {
+    let json = s4_with(|v| {
+        v["entities"][0]["site"] = json!("arizona");
+        v["entities"][0]["doors"] = json!("open");
+    });
+    assert_has_issue(&json, "entities[0] (site).terrain", "must be empty");
+    assert_has_issue(&json, "entities[0] (site).doors", "has no hangar doors");
+    let procedural = s4_with(|v| {
+        v["entities"][0]["site"] = json!("arizona");
+        v["entities"][0]["terrain"] = json!([]);
+    });
+    assert!(scene::parse(&procedural).is_ok());
+}
+
+#[test]
+fn terrain_assets_are_blake3_hashes() {
+    for bad in ["0".repeat(63), "A".repeat(64), "g".repeat(64)] {
+        assert_only_issue(
+            &s4_with(|v| v["entities"][0]["terrain"][1]["asset"] = json!(bad)),
+            "entities[0] (site).terrain[1].asset",
+            "64 lowercase hexadecimal digits",
+        );
+    }
+}
+
+#[test]
+fn terrain_grids_nest_finest_first() {
+    assert_only_issue(
+        &s4_with(|v| v["entities"][0]["terrain"][2]["cell"] = json!(30.0)),
+        "entities[0] (site).terrain[2].cell",
+        "must exceed the previous grid's 30.0 m",
+    );
+    assert_only_issue(
+        &s4_with(|v| v["entities"][0]["terrain"][0]["samples"] = json!(1)),
+        "entities[0] (site).terrain[0].samples",
+        "must be in 2..=2048",
+    );
+}
+
+// Value: protects=each finer grid lies inside the next coarser one with room for the band its heights blend across (two coarse cells, decision R15), so the ground has no seam and the march's nested intervals hold; fails_when=the margin is measured in the finer grid's cells or from the grid's edge instead of its outermost samples; why_new=the blend band is new (T20); seam=none; no_claim=the blend itself (render::environment)
+#[test]
+fn terrain_grids_leave_room_for_the_blend_band() {
+    // The mid grid's samples reach 399.5 × 30 m; the near grid's 299.5 ×
+    // 10 m plus two 30 m cells need 3,055 m.
+    assert_only_issue(
+        &s4_with(|v| v["entities"][0]["terrain"][1]["samples"] = json!(204)),
+        "entities[0] (site).terrain[1].samples",
+        "must reach at least two cells beyond the previous grid, 3055.0 m from the origin, got 3045.0 m",
+    );
+    scene::parse(&s4_with(|v| {
+        v["entities"][0]["terrain"][1]["samples"] = json!(205)
+    }))
+    .expect("3,060 m is enough");
+}
+
+// Value: protects=a hull is refused where nothing would draw it (only an environment module renders surfaces); fails_when=the rule is dropped; why_new=the hull kind is new (T20); seam=none; no_claim=none
+#[test]
+fn a_hull_needs_an_environment() {
+    assert_only_issue(
+        &s4_with(|v| {
+            v["entities"].as_array_mut().unwrap().remove(0);
+        }),
+        "entities[0] (craft)",
+        "a hull renders only in an environment",
+    );
+}
+
+#[test]
+fn sky_must_lie_beyond_the_terrain() {
+    // The far grid reaches 90 m × 890 / √2 ≈ 56.6 km from the origin.
+    assert_only_issue(
+        &s4_with(|v| v["sky"]["r_sky"] = json!(50000.0)),
+        "sky.r_sky",
+        "must exceed the terrain's reach from the origin",
+    );
+    // The procedural site lists no grids but builds the same ones.
+    assert_only_issue(
+        &s4_with(|v| {
+            v["entities"][0]["site"] = json!("arizona");
+            v["entities"][0]["terrain"] = json!([]);
+            v["sky"]["r_sky"] = json!(5000.0);
+        }),
+        "sky.r_sky",
+        "must exceed the terrain's reach from the origin",
+    );
+}
+
+// Value: protects=every environment and hull number the GPU packs as f32 stays finite there (no infinity from a huge origin, offset or a tiny scale's 1/scale), and the origin lies on or above the planet's surface the sky's tables start from; fails_when=a rule checks only that the f64 is finite, or the elevation may be negative; why_new=review finding (both Codex passes: finite f64 values overflowed f32); seam=none; no_claim=the renderer's own guards (Desert::check)
+#[test]
+fn environment_and_hull_numbers_fit_the_gpu() {
+    for (elevation, ok) in [
+        (1e300, false),
+        (-1.0, false),
+        (0.0, true),
+        (9000.0, true),
+        (9001.0, false),
+    ] {
+        let json = s4_with(|v| v["entities"][0]["elevation_origin"] = json!(elevation));
+        if ok {
+            assert!(scene::parse(&json).is_ok(), "elevation {elevation}");
+        } else {
+            assert_only_issue(
+                &json,
+                "entities[0] (site).elevation_origin",
+                "must be in [0, 9000] metres",
+            );
+        }
+    }
+    assert_only_issue(
+        &s4_with(|v| v["entities"][1]["position"] = json!([0.0, 1e300, 3.0])),
+        "entities[1] (craft).position",
+        "must lie within 100000 m of the origin",
+    );
+    assert_only_issue(
+        &s4_with(|v| v["entities"][1]["scale"] = json!(1e-300)),
+        "entities[1] (craft).scale",
+        "must be in [0.01, 10]",
+    );
+}
+
+#[test]
+fn hull_scale_and_tilt_in_range() {
+    assert_only_issue(
+        &s4_with(|v| v["entities"][1]["scale"] = json!(0.0)),
+        "entities[1] (craft).scale",
+        "must be in [0.01, 10]",
+    );
+    assert_only_issue(
+        &s4_with(|v| v["entities"][1]["tilt_deg"] = json!(-91.0)),
+        "entities[1] (craft).tilt_deg",
+        "must be in [−90, 90] degrees",
+    );
+}

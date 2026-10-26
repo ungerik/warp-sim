@@ -22,10 +22,11 @@ import {
   openingNote,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
+import { GROUND_LEGEND, ground } from '../../src/components/ground';
 import { SceneError } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
-import { FakeEngine, ManualScheduler, settle } from './fakes';
+import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -661,5 +662,235 @@ describe('OrbitView', () => {
       }
     });
     expect(handle.previewBudgets).toEqual([100_000]);
+  });
+});
+
+// Demo 6's figure (s4.tsx): the same OrbitView with the desert's camera
+// model (components/ground.tsx) and the height assets fetched before the
+// renderer starts.
+describe('OrbitView with the desert model', () => {
+  const s4Text = readFileSync(join(site, 'public/demo/s4/papoose.json'), 'utf8');
+  const s4 = JSON.parse(s4Text) as SceneFile;
+
+  type Camera = SceneFile['camera'];
+  /** Degrees clockwise from north, and up from level, the camera looks. */
+  const heading = (c: Camera) =>
+    (Math.atan2(c.look_at[0] - c.position[0], c.look_at[1] - c.position[1]) * 180) / Math.PI;
+  const pitch = (c: Camera) => {
+    const d = [0, 1, 2].map((i) => c.look_at[i] - c.position[i]);
+    return (Math.asin(d[2] / Math.hypot(...d)) * 180) / Math.PI;
+  };
+  /** Where `c` stands after `metres` along `headingDeg` (clockwise from north). */
+  const along = (c: Camera, headingDeg: number, metres: number) => {
+    const h = (headingDeg * Math.PI) / 180;
+    return [c.position[0] + metres * Math.sin(h), c.position[1] + metres * Math.cos(h)];
+  };
+  const expectAt = (c: Camera, xy: number[], what: string) => {
+    expect(c.position[0], what).toBeCloseTo(xy[0], 2);
+    expect(c.position[1], what).toBeCloseTo(xy[1], 2);
+  };
+  const turned = (a: number, b: number) => ((a - b + 540) % 360) - 180;
+
+  // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
+  it("starts on the fetched assets and walks and turns the reader as Demo 6's legend says", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const assets = new Map([['a'.repeat(64), new Uint8Array([1, 2, 3])]]);
+    const prepareStart = vi.fn(async () => ({ assets }));
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={prepareStart}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(prepareStart).toHaveBeenCalledWith('demo/s4/papoose.json', s4Text, false);
+    expect(engine.options).toEqual([{ assets, interactive: true, previewFirst: false }]);
+    expect(JSON.parse(engine.scenes[0]).camera).toEqual(s4.camera);
+    const application = figure.querySelector('[role="application"]')!;
+    expect(application.getAttribute('aria-roledescription')).toBe('desert view');
+    expect(application.getAttribute('aria-label')).toBe(GROUND_LEGEND);
+
+    // It opens orbiting the craft. Turning orbiting off at the opening
+    // camera keeps it (no new scene), and the walking keys below follow.
+    const orbit = screen.getByRole('checkbox', { name: 'Orbit the craft' }) as HTMLInputElement;
+    expect(orbit.checked).toBe(true);
+    await act(async () => fireEvent.click(orbit));
+    expect(orbit.checked).toBe(false);
+    expect(engine.handles[0].updates).toHaveLength(0);
+
+    const camera = () => lastCamera(engine).camera;
+    const press = async (init: { key: string; shiftKey?: boolean }) => {
+      await act(async () => fireEvent.keyDown(frame, init));
+      return camera();
+    };
+    const start = camera();
+    const h = heading(start);
+    // W: two metres forward, at the file's eye height while the live view
+    // knows no ground.
+    const w = await press({ key: 'w' });
+    expectAt(w, along(start, h, 2), 'W');
+    expect(w.position[2]).toBe(start.position[2]);
+    // A capital D (Shift or Caps Lock) steps right, A left, S back.
+    const d = await press({ key: 'D', shiftKey: true });
+    expectAt(d, along(w, h + 90, 2), 'D');
+    const a = await press({ key: 'a' });
+    expectAt(a, along(d, h - 90, 2), 'A');
+    const s = await press({ key: 's' });
+    expectAt(s, along(a, h + 180, 2), 'S');
+    // The up arrow walks; the side arrows turn on the spot; Shift and an
+    // arrow look up.
+    const up = await press({ key: 'ArrowUp' });
+    expectAt(up, along(s, h, 2), 'ArrowUp');
+    const left = await press({ key: 'ArrowLeft' });
+    expectAt(left, [up.position[0], up.position[1]], 'ArrowLeft');
+    expect(turned(heading(left), heading(up))).toBeCloseTo(-5, 1);
+    const looked = await press({ key: 'ArrowUp', shiftKey: true });
+    expectAt(looked, [left.position[0], left.position[1]], 'Shift+ArrowUp');
+    expect(pitch(looked) - pitch(left)).toBeCloseTo(5, 1);
+    expect(heading(looked)).toBeCloseTo(heading(left), 1);
+    // A key the model does not know is left to the page.
+    const updates = engine.handles[0].updates.length;
+    expect(fireEvent.keyDown(frame, { key: 'q' })).toBe(true);
+    expect(engine.handles[0].updates).toHaveLength(updates);
+
+    // A wheel notch towards the picture walks eight metres forward.
+    await act(async () => fireEvent.wheel(frame, { deltaY: -100 }));
+    const wheeled = camera();
+    expectAt(wheeled, along(looked, heading(looked), 8), 'wheel');
+    // A drag to the right turns the walker left: the scene follows the
+    // pointer (jsdom lays nothing out, so a pixel turns a whole field of
+    // view).
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 11, clientY: 10, buttons: 1 });
+      fireEvent.pointerUp(frame, { pointerId: 1 });
+    });
+    const dragged = camera();
+    expectAt(dragged, [wheeled.position[0], wheeled.position[1]], 'drag');
+    expect(turned(heading(dragged), heading(wheeled))).toBeCloseTo(-dragged.vertical_fov_deg, 1);
+  });
+
+  // Value: protects=a walking reader stands on the ground the renderer stands on: after a switch of site the scene is sent again on the new site's ground, and after the figure restarts (scrolled away and back) on the ground the new start knows, instead of the eye at the file's height inside a hill or tens of metres over the other site; the scene controls form a group of their own; fails_when=OrbitView never re-places the view once the renderer's ground changes (reground), or sends it again when nothing moves; why_new=review finding (five reviewers: a stale eye height after a site switch or a restart); seam=a FakeHandle whose terrainHeight follows the last scene it took; no_claim=the WASM view's own ground (crates/web's Grounds tests)
+  it('stands the walker on the ground the renderer stands on, after a site switch and a restart', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const prepareStart = vi.fn(async () => ({}));
+    const engine = new FakeEngine();
+    /** A view whose ground is Papoose's 55 m knob or Arizona's flat, as its last scene says. */
+    const groundHandle = () => {
+      const handle = new FakeHandle();
+      const siteOf = (json: string) =>
+        (JSON.parse(json) as SceneFile).entities.find((e) => (e as { kind?: string }).kind === 'environment') as {
+          site: string;
+        };
+      handle.terrainHeight = () => {
+        const json = handle.updates.at(-1) ?? engine.scenes.at(-1)!;
+        return siteOf(json).site === 'arizona' ? 0 : 55;
+      };
+      return handle;
+    };
+    engine.next = groundHandle();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={prepareStart}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(screen.getByRole('group', { name: 'The site and the craft' })).toBeTruthy();
+    const eye = () => lastCamera(engine).camera.position[2];
+    // Opening at the file's own camera: nothing to send again.
+    expect(engine.handles[0].updates).toHaveLength(0);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'From the ridge' })));
+    expect(eye()).toBeCloseTo(55 + 1.7, 6);
+    // Arizona: the edit goes out on the old ground, then once more on the new.
+    await act(async () => fireEvent.change(screen.getByLabelText('Desert'), { target: { value: 'arizona' } }));
+    expect(eye()).toBeCloseTo(1.7, 6);
+    await act(async () => fireEvent.change(screen.getByLabelText('Desert'), { target: { value: 'papoose' } }));
+    expect(eye()).toBeCloseTo(55 + 1.7, 6);
+    const sent = engine.handles[0].updates.length;
+    // Scrolled away and back: the new start is placed before its ground is
+    // known, then once more on it.
+    engine.next = groundHandle();
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(engine.handles).toHaveLength(2);
+    expect(eye()).toBeCloseTo(55 + 1.7, 6);
+    expect(engine.handles[1].updates).toHaveLength(1);
+    expect(sent).toBeGreaterThan(0);
+  });
+
+  // Value: protects=a start after one that failed prepares afresh (Retry fetches the height assets again past every cache), the first does not; fails_when=OrbitView stops telling prepareStart a start follows a failure; why_new=review finding (an asset that failed its hash stayed cached across Retry); seam=none; no_claim=the fetch itself (assets.test.ts)
+  it('prepares afresh after a failed start', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const prepareStart = vi.fn(async () => ({}));
+    const engine = new FakeEngine();
+    engine.failNext = new SceneError('asset 0123…: its BLAKE3 hash is 4567…, not its name');
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={prepareStart}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await settle();
+    });
+    expect(prepareStart.mock.calls.map((call) => (call as unknown[])[2])).toEqual([false, true]);
+    expect(figure.dataset.state).toBe('live');
   });
 });

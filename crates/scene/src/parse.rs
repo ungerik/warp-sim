@@ -15,7 +15,9 @@ use serde_json::{Map, Number, Value};
 use serde_path_to_error::Segment;
 
 use crate::error::{Issue, ROOT_PATH};
-use crate::model::{BlackHole, Camera, Entity, OracleSettings, SCHEMA_VERSION, Scene, Sky};
+use crate::model::{
+    BlackHole, Camera, Entity, Environment, Hull, OracleSettings, SCHEMA_VERSION, Scene, Sky,
+};
 
 /// Top-level fields of schema version 1.
 const TOP_LEVEL_FIELDS: &[&str] = &[
@@ -73,7 +75,7 @@ impl LocatedEntity {
 }
 
 /// `entities[i]`, followed by ` (id)` when the entity has a non-empty id.
-pub(crate) fn entity_path(index: usize, id: Option<&str>) -> String {
+pub fn entity_path(index: usize, id: Option<&str>) -> String {
     match id {
         Some(id) if !id.is_empty() => format!("entities[{index}] ({id})"),
         _ => format!("entities[{index}]"),
@@ -241,6 +243,8 @@ fn entity(index: usize, item: &Value, issues: &mut Vec<Issue>) -> Option<Entity>
     let rest = Value::Object(rest);
     match kind {
         "black_hole" => block::<BlackHole>(&rest, &path, issues).map(Entity::BlackHole),
+        "hull" => block::<Hull>(&rest, &path, issues).map(Entity::Hull),
+        "environment" => block::<Environment>(&rest, &path, issues).map(Entity::Environment),
         unknown => {
             issues.push(Issue::new(
                 format!("{path}.kind"),

@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "name": "s4-papoose",
+  "entities": [
+    {
+      "kind": "environment",
+      "id": "site",
+      "site": "papoose",
+      "terrain": [
+        {
+          "asset": "c3848464c04feb73018fb2f755428dec88c7260654d6b149aa22ff4121f2d7ed",
+          "cell": 10.0,
+          "samples": 600
+        },
+        {
+          "asset": "a31a945f66b0bdbf4db96fc5416f4e1691bbdd43bf10e7f50d82d935e7547de4",
+          "cell": 30.0,
+          "samples": 800
+        },
+        {
+          "asset": "8e8eabdda16da3f6514bbe72453f9a3f6867f6c25830f008f9f7da044a2ab233",
+          "cell": 90.0,
+          "samples": 890
+        }
+      ],
+      "elevation_origin": 1388.5,
+      "seed": 1,
+      "sun": {
+        "elevation_deg": 35.0,
+        "azimuth_deg": 220.0
+      },
+      "doors": "closed"
+    },
+    {
+      "kind": "hull",
+      "id": "craft",
+      "shape": "sport_model",
+      "position": [
+        0.0,
+        0.0,
+        3.0
+      ],
+      "tilt_deg": 0.0,
+      "scale": 1.0
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      -55.0,
+      -18.0,
+      1.7
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      5.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 50.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 200000.0,
+    "pattern": "stars"
+  }
+}

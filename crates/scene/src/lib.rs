@@ -32,6 +32,26 @@
 //! entity's `id` may be omitted; everything else is required. The sky
 //! `pattern` is `numbered_grid` (the default, the validation sky) or `stars`
 //! (the showcase's star field, painted by the GPU column only).
+//!
+//! Showcase Demo 6 adds two entity kinds, painted by the GPU column only
+//! (the oracle traces flat space past them), in flat spacetime (no black
+//! hole beside them), at most one of each, a hull only beside an
+//! environment:
+//!
+//! ```json
+//! { "kind": "environment", "id": "site", "site": "papoose",
+//!   "terrain": [ { "asset": "<64 hex digits>", "cell": 10.0, "samples": 600 } ],
+//!   "elevation_origin": 1388.5, "seed": 1,
+//!   "sun": { "elevation_deg": 35.0, "azimuth_deg": 220.0 }, "doors": "closed" }
+//! { "kind": "hull", "id": "craft", "shape": "sport_model",
+//!   "position": [0.0, 0.0, 3.0], "tilt_deg": 0.0, "scale": 1.0 }
+//! ```
+//!
+//! An environment's `terrain` (default `[]`, which the procedural `arizona`
+//! site requires), `elevation_origin` (default 0), `seed` (default 0) and
+//! `doors` (default `closed`) may be omitted. Each terrain grid names a
+//! 16-bit greyscale PNG of heights in steps of [`TERRAIN_HEIGHT_STEP`]
+//! metres, `assets/<hash>.png` beside the scene file, by its BLAKE3 hash.
 
 mod canonical;
 mod error;
@@ -43,12 +63,14 @@ mod validate;
 pub(crate) use canonical::format_f64;
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
-    BlackHole, Camera, CameraModel, Entity, OracleSettings, SCHEMA_VERSION, Scene, Sky, SkyPattern,
+    BlackHole, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape, OracleSettings,
+    SCHEMA_VERSION, Scene, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid,
 };
-pub use parse::MAX_SCENE_ENTITIES;
+pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
 pub use validate::{
-    MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
+    ARIZONA_GRIDS, MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_SKY_RADIUS,
+    MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
 };
 
 /// Parses and validates a scene, filling in defaults.

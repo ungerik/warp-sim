@@ -206,7 +206,7 @@
 
 **Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
 
-**Context:** `crates/render/shaders/integrator.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
+**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
 
 **Effort:** M
 **Priority:** P3
@@ -218,7 +218,7 @@
 
 **Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish()` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
+**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
 
 **Effort:** S
 **Priority:** P2
@@ -284,7 +284,115 @@
 **Priority:** P2
 **Depends on:** None.
 
+### Real shape for the S4 demo's near ground
+
+**What:** Give the near ground of the S4 demo (Demo 6) real geometry, gravel and gullies on top of the 10 m elevation data, with every level of the height pyramid padded by the detail's amplitude and a Rust copy of the detail function for the walking camera.
+
+**Why:** The S4 eng review chose shading-only near-field detail (D13 B, `docs/designs/s4-demo.md`, R2) so the terrain march cannot tunnel and the walking height is exact; close up, the ground's outline therefore stays as smooth as the 10 m grid.
+
+**Context:** Trigger: a close-up shot, for a host or the documentary team, where the smooth ground shows. The padded-pyramid bound follows Tevs, Ihrke and Seidel 2008 ([doi:10.1145/1342250.1342279](https://doi.org/10.1145/1342250.1342279)); the CPU-GPU parity test for `terrain_height` must then cover the detail function too. Start in the environment module's terrain march (`render::environment`, task T20).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** T20 (S4 demo, part 1).
+
+### Rasterise the S4 terrain where rays are straight
+
+**What:** In our own wgpu pipeline, rasterise the terrain with a z-buffer for the pixels whose rays never meet a bubble, and trace geodesics only in the bubble's screen footprint.
+
+**Why:** Outside every bubble's support sphere a ray is straight, so a z-buffer gives the exact first hit at a fraction of the cost of the heightfield march; it is the path to an average laptop if the march dominates the frame time (S4 eng review D28, `docs/designs/s4-demo.md`, R17).
+
+**Context:** Trigger: T20's measurement (previews per second on the M5 Pro with Demo 1's harness, and the laptop estimate) shows the S4 scene below Demo 1's preview rate or too slow for the laptop estimate. The footprint is the projection of each support sphere plus a margin for rays bent into it from outside; shadows and the sky stay in the environment module.
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** T20 (S4 demo, part 1) and its performance measurement.
+
+### Satellite colours for the S4 demo's Papoose ground
+
+**What:** Drape a Sentinel-2 10 m true-colour map over the Papoose terrain beyond the near field, with the Copernicus attribution notice in the S4 page's credits.
+
+**Why:** The ground's colours are procedural, anchored to Sentinel-2 reflectance at two points; real imagery would add the drainage channels and the shrub pattern seen from high viewpoints (S4 eng review D29, `docs/designs/s4-demo.md`, R18).
+
+**Context:** Trigger: the procedural albedo looks wrong from the "From the ridge" preset in T20's first images. Sentinel-2 L2A covers the site and is open with an attribution notice; NAIP does not cover the range; Google imagery is all rights reserved and is never used (`docs/research/s4-site-and-scene.md`, sections 3.1 and 3.2). The colour map is an asset like the height grids (content hash in the `environment` entity, `assets/` folder, provenance file).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** T20 (S4 demo, part 1).
+
+### Sky light for the S4 demo from the GPU's sky tables
+
+**What:** Integrate the sky's light on a level surface, and the exposure that follows from it, from the GPU's Hillaire tables (the sky-view table over the upper hemisphere) instead of the CPU's single-scattering estimate with a fixed share of bounced light (`render::environment::sky`, `BOUNCE`).
+
+**Why:** The sky the camera sees has had multiple scattering since T20 (Hillaire 2020, the transmittance, multi-scattering and sky-view tables), but the light it throws on surfaces in shadow is still the CPU's estimate: 8 % of the sunlight on level ground stands in for the ground's bounce and the higher orders, so shadows at a low sun or under haze can come out darker or bluer than the sky above them suggests.
+
+**Context:** Trigger: shadows that look wrong against the sky at a low sun ("Time of day" at dawn or dusk). A reduction pass after the sky-view pass can write the hemisphere's irradiance into a small buffer the desert's shading reads; the exposure then moves to the GPU too, or the CPU reads the value back once per sun.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** T20 (S4 demo, part 1).
+
+### A rare frame difference in Demo 6's same-view browser test
+
+**What:** Find why Demo 6's "the same view gives the same frame" check (`site/tests/e2e/webgpu.spec.ts`) once saw a different frame for the same revision after a run of edits, and make the live canvas's anti-aliased frames reproducible there as the CLI's are.
+
+**Why:** In T20 the anti-aliasing exposed a race: a batch's parameters and the finished counter were rewritten through the queue between batches, and Metal let the next pass read them before the write landed, so whole SIMD groups averaged a sample with the wrong weight. Batches now have immutable parameters and a counter that is never cleared, and five CLI renders came out byte-identical; afterwards the browser test failed once (the same revision, about 21 000 bytes of the screenshot different) and passed in nine runs since.
+
+**Context:** `crates/render/src/dispatch.rs` (`begin_batch`, `BatchParams.base`), the means of the samples (`env_resolve` in `crates/render/shaders/env_desert.wgsl`), `render::LiveRender` (the full session refines across frames, interleaved with the preview sessions on one queue). Start by repeating the test in a loop and diffing the frames' pixels. A lead from T20's review: each revision's scene, render and desert parameters are still written with `queue.write_buffer` in `pin()`, into a new buffer before its first use; writing them at creation, as `begin_batch` now does, would rule that path out.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** T20 (S4 demo, part 1).
+
+### The personnel door at the S4 site
+
+**What:** Add the small personnel door with a security camera above it, round the corner of the ridge from the hangar doors, to the Papoose site (`docs/designs/s4-demo.md`, The doors).
+
+**Why:** Deferred from plan: docs/designs/s4-demo.md (T20 shipped without it; no preset shows that spot). Lazar's account and the documentary place it there, and a reader walking round the hill would expect it.
+
+**Context:** The door row's cut and shading are `render::environment::doors` and `door_spot`/`env_shade` in `crates/render/shaders/env_desert.wgsl`; a door in the hill's face needs a second, small cut in the door patch (or a patch of its own) and a shading spot. Where exactly "round the corner" lies is not documented: choose it from the elevation and say so.
+
+**Effort:** S
+**Priority:** P1
+**Depends on:** T20 (S4 demo, part 1).
+
+### Cross-check the Papoose terrain against the 1989 USGS map
+
+**What:** Compare the Papoose elevation grids' shoreline and hill with the 1989 USGS 1:24,000 "Papoose Lake" provisional quadrangle (public domain), and record the result beside the provenance file.
+
+**Why:** The plan names the map as the terrain's cross-check (`docs/designs/s4-demo.md`, Terrain data); T20 shipped without it. The grids come from USGS 3DEP and are pinned by hash and provenance, so the check guards against a crop or datum mistake, not against the data.
+
+**Context:** The map is a scanned GeoPDF on USGS topoView; overlay its contours on `site/public/demo/s4/assets/` (the provenance file has the crop and datum) at the playa's edge (1381 m) and the hill above the doors.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Build the procedural Arizona terrain off the browser's main thread
+
+**What:** Build Demo 6's Arizona terrain (1.8 million procedural heights and their pyramids) in a Web Worker or on the GPU, or ship it as hash-named assets like Papoose's, so switching the Desert menu does not stall the page.
+
+**Why:** The terrain is built synchronously inside the edit, on the main thread: about 0.4 s for the heights alone in WASM, a visible freeze on the first switch to Arizona (T20 review, item 12).
+
+**Context:** `render::environment::arizona::terrain`, reached from `web::Grounds` through `diff::columns::load_terrain`. A worker needs its own WASM instance and a transfer of the heights; prebuilding in `requestIdleCallback` once the figure is live is the cheap first step (the `Grounds` cache then holds it).
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** T20 (S4 demo, part 1).
+
 ## Site
+
+### A design pass over Demo 6's page
+
+**What:** Run /design-review on `site/s4.html`: size the first screen for the page's longer introduction (the picture and its drag hint below the fold on a laptop), weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
+
+**Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 moved the caveat into the introduction, linked the page from the front page and gave the scene's dials a group of their own.
+
+**Context:** `site/src/page.css` (`--above` is Demo 1's), `site/src/components/OrbitView.tsx` (the rows below the picture), the poster's camera in `site/public/demo/s4/papoose.json` (regenerate the poster with `warp-sim render`, `crates/cli/tests/demo_posters.rs`).
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** T20 (S4 demo, part 1).
 
 ### Coalesce Demo 1's pointer moves per animation frame
 
@@ -384,7 +492,7 @@
 
 ### OrbitView for any scene (the demo gallery, T19)
 
-**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`).
+**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`). Since T20 the component takes a camera model (`site/src/live/camera.ts`: Demo 1's black hole by default, Demo 6's ground model in `site/src/components/ground.tsx`), so a gallery scene brings its own; the items above are still open.
 
 **Why:** Codex's adversarial and structured reviews of /ship of T14. Demo 1's scene reaches none of these; the gallery will.
 
@@ -521,6 +629,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Showcase Demo 6, part 1: the S4 site in flat space (task T20)
+
+**Completed:** branch `ungerik/s4-hover-demo` (2026-10-26). `site/s4.html` shows Bob Lazar's "Sport Model" hovering in front of the S4 hangar doors at Papoose Lake, rendered live by the same GPU renderer through a second environment module (`crates/render/shaders/env_desert.wgsl`, `render::environment`): the real USGS 3DEP elevation as three nested grids with blended seams and max pyramids, the nine doors cut into a 0.5 m patch with an open bay, hashed shrubs and Joshua trees, the disc's hull, Hillaire's sky with time of day and aerial perspective, straight shadow rays, 16-sample anti-aliasing with batches whose parameters are written once, and a procedural Arizona desert as a second site. Terrain assets are 16-bit PNGs named by their BLAKE3 hash in `assets/` beside the scene, read by the CLI and fetched by the page. The reader walks at eye height or orbits the craft, with the time of day, the hover, the tilt, the site and the hangar door as dials (OrbitView takes a camera model). Demo 1's poster and the validation page's GPU evidence are unchanged (R6, D17 C). On the M5 Pro a grazing ground view keeps 60 previews a second at 736×414 (longest frame 16.8 ms). Left for later: the personnel door, the cross-check against the 1989 USGS map, the Arizona terrain off the main thread and a design pass over the page (above).
 
 ### Showcase Demo 1: fly around a black hole (task T14)
 

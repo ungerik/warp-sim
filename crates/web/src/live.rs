@@ -38,7 +38,7 @@ use scene::RevisionId;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::jobs::{LiveJobs, PREVIEW_PIXELS, live_jobs, preview_budget};
+use crate::jobs::{Grounds, LiveJobs, PREVIEW_PIXELS, live_jobs, preview_budget};
 
 /// Session steps one animation frame may take: the two previews' and the
 /// full image's (a session that can only wait for its readbacks takes no
@@ -71,6 +71,8 @@ pub struct LiveView {
     /// The most pixels the next edit's preview holds; none for a view
     /// whose edits are not previewed (not interactive).
     preview_pixels: Option<u64>,
+    /// The height assets and terrains of the view's scenes.
+    grounds: Grounds,
     revision: RevisionId,
     /// The newest revision traced and its complete image presented.
     done: bool,
@@ -88,7 +90,7 @@ impl LiveView {
     /// and an `Error` when there is no WebGPU adapter or the device cannot
     /// be set up.
     pub async fn start(canvas: HtmlCanvasElement, scene_json: String) -> Result<LiveView, JsValue> {
-        Self::open(canvas, &scene_json, None, false).await
+        Self::open(canvas, &scene_json, None, false, Grounds::default()).await
     }
 
     /// [`LiveView::start`] for a view the reader steers: every
@@ -99,15 +101,23 @@ impl LiveView {
     /// pixel. `preview_pixels` sizes the previews from the start, as
     /// [`LiveView::set_preview_pixels`] does ([`crate::PREVIEW_PIXELS`] when
     /// absent): a page that learned a size keeps it across starts.
+    ///
+    /// `assets` maps the BLAKE3 hash of every height asset the view's
+    /// scenes name to its bytes (a `Map` of strings to `Uint8Array`s, the
+    /// files `assets/<hash>.png` beside the scene file): the scenes with a
+    /// desert environment, Showcase Demo 6, need them. A missing asset, or
+    /// one whose bytes do not hash to its name, is a `SceneError`.
     #[wasm_bindgen(js_name = startInteractive)]
     pub async fn start_interactive(
         canvas: HtmlCanvasElement,
         scene_json: String,
         preview_first: bool,
         preview_pixels: Option<f64>,
+        assets: Option<js_sys::Map>,
     ) -> Result<LiveView, JsValue> {
         let pixels = preview_pixels.map_or(PREVIEW_PIXELS, preview_budget);
-        Self::open(canvas, &scene_json, Some(pixels), preview_first).await
+        let grounds = Grounds::new(assets.map(asset_bytes).transpose()?.unwrap_or_default());
+        Self::open(canvas, &scene_json, Some(pixels), preview_first, grounds).await
     }
 
     /// `preview`: the previews' pixel budget, for an interactive view.
@@ -116,12 +126,16 @@ impl LiveView {
         scene_json: &str,
         preview: Option<u64>,
         preview_first: bool,
+        mut grounds: Grounds,
     ) -> Result<LiveView, JsValue> {
+        let jobs = live_jobs(scene_json, preview, &grounds).map_err(|err| scene_error(&err))?;
         let LiveJobs {
             revision,
             full,
             preview: preview_job,
-        } = live_jobs(scene_json, preview).map_err(|err| scene_error(&err))?;
+            ..
+        } = &jobs;
+        let (revision, full, preview_job) = (*revision, full.clone(), preview_job.clone());
         let (width, height) = (full.camera.width, full.camera.height);
         canvas.set_width(width);
         canvas.set_height(height);
@@ -155,12 +169,14 @@ impl LiveView {
             renderer.destroy_device();
             js(err)
         })?;
+        grounds.commit(&jobs);
         Ok(LiveView {
             renderer,
             surface,
             presenter,
             live,
             preview_pixels: preview,
+            grounds,
             revision,
             done: false,
             frames_without_texture: 0,
@@ -178,11 +194,14 @@ impl LiveView {
     /// [`LiveView::start`] does), or one of another image size, and the
     /// revision shown stays.
     pub fn update(&mut self, scene_json: String) -> Result<String, JsValue> {
+        let jobs = live_jobs(&scene_json, self.preview_pixels, &self.grounds)
+            .map_err(|err| scene_error(&err))?;
         let LiveJobs {
             revision,
             full,
             preview,
-        } = live_jobs(&scene_json, self.preview_pixels).map_err(|err| scene_error(&err))?;
+            ..
+        } = &jobs;
         let size = self.live.size();
         if (full.camera.width, full.camera.height) != size {
             return Err(scene_error(&format!(
@@ -191,9 +210,11 @@ impl LiveView {
             )));
         }
         self.live
-            .edit(&full, preview.as_ref())
+            .edit(full, preview.as_ref())
             .map_err(|err| JsValue::from(js(err)))?;
-        self.revision = revision;
+        self.revision = *revision;
+        // The walker stands on the ground the canvas now renders.
+        self.grounds.commit(&jobs);
         self.done = false;
         Ok(revision.to_string())
     }
@@ -343,6 +364,14 @@ impl LiveView {
         self.live.preview_size().map_or(0, |(_, h)| h)
     }
 
+    /// The ground's height z at (x, y) in the newest scene with a desert
+    /// environment, as the GPU draws it ([`render::environment::Terrain::height`]):
+    /// the walking camera keeps its eye above it. NaN without a desert.
+    #[wasm_bindgen(js_name = terrainHeight)]
+    pub fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        self.grounds.terrain().map_or(f64::NAN, |t| t.height(x, y))
+    }
+
     /// The revision id of the newest revision, as 64 lowercase hex digits.
     #[wasm_bindgen(getter)]
     pub fn revision(&self) -> String {
@@ -362,6 +391,24 @@ impl LiveView {
     pub fn lose_device(&self) {
         self.renderer.destroy_device();
     }
+}
+
+/// The asset bytes of a `Map` of hashes to `Uint8Array`s.
+fn asset_bytes(map: js_sys::Map) -> Result<render::environment::AssetBytes, JsValue> {
+    let mut assets = render::environment::AssetBytes::new();
+    for entry in map.entries() {
+        let pair = js_sys::Array::from(&entry?);
+        let name = pair
+            .get(0)
+            .as_string()
+            .ok_or_else(|| scene_error("assets: every key must be an asset's hash"))?;
+        let bytes = pair
+            .get(1)
+            .dyn_into::<js_sys::Uint8Array>()
+            .map_err(|_| scene_error(&format!("assets: {name} must be a Uint8Array")))?;
+        assets.insert(name, bytes.to_vec());
+    }
+    Ok(assets)
 }
 
 impl Drop for LiveView {

@@ -16,6 +16,11 @@
 //! PNG is removed. Up to 64 Mpx; software adapters only with
 //! `WARP_SIM_SOFTWARE_GPU=1`.
 //!
+//! A scene with a desert environment (Showcase Demo 6) reads its terrain
+//! assets from `assets/<hash>.png` beside the scene file, in `validate` and
+//! `render`; a missing asset, or one that does not hash to its name, is an
+//! invalid scene.
+//!
 //! Exit codes: 0 success; 1 runtime or I/O failure; 2 invalid scene (every
 //! issue on stderr with its path); 64 usage error.
 //!

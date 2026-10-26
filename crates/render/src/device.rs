@@ -1,10 +1,11 @@
 //! The GPU device, its pipelines and its error reporting.
 
 use std::num::NonZeroU64;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use metric::wgsl::{METRIC_WGSL, SceneParams};
 
+use crate::environment::{Atmosphere, GpuTerrain, Terrain, desert_layout};
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
 use crate::staging::StagingRing;
 use crate::{AdapterSummary, JobError, shader};
@@ -32,6 +33,65 @@ pub enum RenderError {
     Unsupported(String),
 }
 
+/// The integrator's entry points over one environment module.
+#[derive(Clone)]
+pub(crate) struct Integrator {
+    pub init: wgpu::ComputePipeline,
+    pub advance: wgpu::ComputePipeline,
+    pub cancel: wgpu::ComputePipeline,
+    pub gather: wgpu::ComputePipeline,
+}
+
+/// The integrator module over `metric_wgsl` and `environment_wgsl`.
+fn integrator_module(
+    device: &wgpu::Device,
+    label: &str,
+    metric_wgsl: &str,
+    environment_wgsl: &str,
+) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(
+            shader::integrator_source(metric_wgsl, environment_wgsl).into(),
+        ),
+    })
+}
+
+impl Integrator {
+    /// The entry points of an integrator `module`, with the bind group
+    /// layouts `groups`.
+    fn new(
+        device: &wgpu::Device,
+        label: &str,
+        module: &wgpu::ShaderModule,
+        groups: &[&wgpu::BindGroupLayout],
+    ) -> Self {
+        let groups: Vec<Option<&wgpu::BindGroupLayout>> =
+            groups.iter().copied().map(Some).collect();
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+        let pipeline = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            init: pipeline(shader::INIT_RAYS),
+            advance: pipeline(shader::ADVANCE),
+            cancel: pipeline(shader::CANCEL),
+            gather: pipeline(shader::GATHER_PROBES),
+        }
+    }
+}
+
 /// The compute pipelines and their bind group layouts.
 #[derive(Clone)]
 pub(crate) struct Pipelines {
@@ -39,10 +99,13 @@ pub(crate) struct Pipelines {
     pub frame_layout: wgpu::BindGroupLayout,
     /// `@group(1)` of the integrator: one revision's parameters.
     pub revision_layout: wgpu::BindGroupLayout,
-    pub init: wgpu::ComputePipeline,
-    pub advance: wgpu::ComputePipeline,
-    pub cancel: wgpu::ComputePipeline,
-    pub gather: wgpu::ComputePipeline,
+    /// The integrator over the stars environment.
+    pub stars: Integrator,
+    /// `@group(2)` of the desert environment, and its integrator, built the
+    /// first time a desert renders (its module compiles in a few hundred
+    /// milliseconds, which Demo 1 never needs).
+    pub desert_layout: wgpu::BindGroupLayout,
+    pub desert: Arc<OnceLock<Integrator>>,
     /// The density map's fill pass and its one binding, the map to write.
     pub fill_density_layout: wgpu::BindGroupLayout,
     pub fill_density: wgpu::ComputePipeline,
@@ -66,6 +129,11 @@ pub struct Renderer {
     /// The Milky Way's faint-star density on a cube map, filled once by the
     /// GPU when the renderer is created ([`DENSITY_MAP_SIZE`]).
     pub(crate) density_map: wgpu::TextureView,
+    /// Terrains on the GPU, by the terrain they hold, while it lives: as
+    /// many as the jobs hold (a page's `Grounds` keeps two).
+    terrains: Arc<Mutex<Vec<KeptTerrain>>>,
+    /// Hillaire's transmittance and multi-scattering tables.
+    atmosphere: Arc<OnceLock<Atmosphere>>,
     /// The adapter itself, for the capabilities of a surface to present to.
     handle: wgpu::Adapter,
     adapter: Arc<AdapterSummary>,
@@ -135,6 +203,9 @@ fn density_map_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+/// A terrain's GPU textures, kept while the terrain lives.
+type KeptTerrain = (Weak<Terrain>, GpuTerrain);
+
 /// Format of the image texture: 8-bit sRGB values / 255 now, room for the
 /// HDR shading of milestone 3.
 pub const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -149,7 +220,7 @@ pub const DENSITY_MAP_SIZE: u32 = 512;
 const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 impl Pipelines {
-    fn new(device: &wgpu::Device, metric_wgsl: &str) -> Self {
+    fn new(device: &wgpu::Device, metric_wgsl: &str, environment_wgsl: &str) -> Self {
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim frame"),
             entries: &[
@@ -180,31 +251,27 @@ impl Pipelines {
                 uniform(1, size_of::<RenderParams>()),
             ],
         });
-        let integrator = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("warp-sim integrator"),
-            source: wgpu::ShaderSource::Wgsl(shader::integrator_source(metric_wgsl).into()),
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("warp-sim integrator"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&revision_layout)],
-            immediate_size: 0,
-        });
+        let label = "warp-sim integrator";
+        let stars_module = integrator_module(device, label, metric_wgsl, environment_wgsl);
+        let stars = Integrator::new(
+            device,
+            label,
+            &stars_module,
+            &[&frame_layout, &revision_layout],
+        );
         let fill_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("warp-sim density map"),
             bind_group_layouts: &[Some(&fill_density_layout)],
             immediate_size: 0,
         });
-        let entry = |entry: &str, layout: &wgpu::PipelineLayout| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(layout),
-                module: &integrator,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        let pipeline = |name: &str| entry(name, &layout);
+        let fill_density = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(shader::FILL_DENSITY_MAP),
+            layout: Some(&fill_layout),
+            module: &stars_module,
+            entry_point: Some(shader::FILL_DENSITY_MAP),
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
         let probe_io_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim probe io"),
@@ -237,11 +304,10 @@ impl Pipelines {
         });
 
         Self {
-            init: pipeline(shader::INIT_RAYS),
-            advance: pipeline(shader::ADVANCE),
-            cancel: pipeline(shader::CANCEL),
-            gather: pipeline(shader::GATHER_PROBES),
-            fill_density: entry(shader::FILL_DENSITY_MAP, &fill_layout),
+            stars,
+            desert_layout: desert_layout(device),
+            desert: Arc::new(OnceLock::new()),
+            fill_density,
             fill_density_layout,
             frame_layout,
             revision_layout,
@@ -254,7 +320,8 @@ impl Pipelines {
 
 impl Renderer {
     /// Opens the high-performance adapter and builds the pipelines over the
-    /// milestone-1 metric module, blocking until the device exists (native
+    /// milestone-1 metric module and the stars environment (the desert's on
+    /// first use), blocking until the device exists (native
     /// only: a browser cannot block; it awaits [`Renderer::create`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Result<Self, RenderError> {
@@ -318,7 +385,7 @@ impl Renderer {
         });
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipelines = Pipelines::new(&device, METRIC_WGSL);
+        let pipelines = Pipelines::new(&device, METRIC_WGSL, shader::ENV_STARS_WGSL);
         let density_map = fill_density_map(&device, &queue, &pipelines);
         if let Some(err) = scope.pop().await {
             // A browser frees nothing when the device is dropped.
@@ -332,11 +399,62 @@ impl Renderer {
             queue,
             pipelines,
             density_map,
+            terrains: Default::default(),
+            atmosphere: Default::default(),
             handle: adapter,
             adapter: Arc::new(summary),
             lost,
             stray,
         })
+    }
+
+    /// The integrator over the desert environment, built on first use.
+    pub(crate) fn desert_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        p.desert.get_or_init(|| {
+            let label = "warp-sim integrator (desert)";
+            let module = integrator_module(
+                &self.device,
+                label,
+                METRIC_WGSL,
+                &shader::desert_environment(),
+            );
+            Integrator::new(
+                &self.device,
+                label,
+                &module,
+                &[&p.frame_layout, &p.revision_layout, &p.desert_layout],
+            )
+        })
+    }
+
+    /// The sky's fixed tables, filled the first time a desert renders.
+    pub(crate) fn atmosphere(&self) -> &Atmosphere {
+        self.atmosphere
+            .get_or_init(|| Atmosphere::new(&self.device, &self.queue))
+    }
+
+    /// `terrain`'s textures, uploaded the first time it renders.
+    pub(crate) fn terrain(&self, terrain: &Arc<Terrain>) -> GpuTerrain {
+        let mut kept = self.terrains.lock().unwrap_or_else(|e| e.into_inner());
+        // A dropped terrain's textures: no job (so no pinned revision) holds
+        // the terrain any more, so nothing binds them again.
+        kept.retain(|(weak, gpu)| {
+            let alive = weak.strong_count() > 0;
+            if !alive {
+                gpu.destroy();
+            }
+            alive
+        });
+        if let Some((_, gpu)) = kept
+            .iter()
+            .find(|(weak, _)| std::ptr::eq(weak.as_ptr(), Arc::as_ptr(terrain)))
+        {
+            return gpu.clone();
+        }
+        let gpu = GpuTerrain::upload(&self.device, &self.queue, terrain);
+        kept.push((Arc::downgrade(terrain), gpu.clone()));
+        gpu
     }
 
     /// The adapter the device was created on.
@@ -802,6 +920,7 @@ mod tests {
             },
             r_sky: 1e4,
             sky: Sky::Stars,
+            desert: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],
@@ -1041,7 +1160,11 @@ fn test_star_cells(@builtin(global_invocation_id) gid: vec3u) {
         let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("warp-sim star_cells test"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{entry}", shader::integrator_source(METRIC_WGSL)).into(),
+                format!(
+                    "{}\n{entry}",
+                    shader::integrator_source(METRIC_WGSL, shader::ENV_STARS_WGSL)
+                )
+                .into(),
             ),
         });
         let pipeline = r

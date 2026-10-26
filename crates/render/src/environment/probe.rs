@@ -1,0 +1,660 @@
+//! `env_probe`: the desert module's own WGSL run on chosen inputs, local GPU
+//! tests (`WARP_GPU_TESTS=1`, decision D7 B) against analytic answers and
+//! the Rust terrain (`docs/designs/s4-demo.md`, decision R7, D18 A: no Rust
+//! copy of `env_hit`). The entry points are appended to the desert's
+//! integrator module for the test only, as `star_cells`' are to the stars'.
+
+use std::sync::Arc;
+
+use wgpu::util::DeviceExt;
+
+use super::terrain::{Layer, PLANET_RADIUS, Terrain};
+use super::{Desert, GpuTerrain, HullPose, Site, sun_direction};
+use crate::layout::RenderParams;
+use crate::{Renderer, shader};
+
+const ENTRIES: &str = r#"
+struct ProbeCase {
+    a: vec4f,
+    b: vec4f,
+}
+@group(0) @binding(20) var<storage, read> probe_cases: array<ProbeCase>;
+@group(0) @binding(21) var<storage, read_write> probe_out: array<vec4f>;
+
+@compute @workgroup_size(1)
+fn probe_hit(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let h = env_hit(c.a.xyz, c.b.xyz);
+    probe_out[2u * gid.x] = vec4f(h.s, f32(h.status), f32(h.code), f32(h.material));
+    probe_out[2u * gid.x + 1u] = vec4f(h.normal, f32(h.work));
+}
+
+@compute @workgroup_size(1)
+fn probe_height(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    probe_out[2u * gid.x] = vec4f(terrain_height(c.a.x, c.a.y), 0.0, 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_sky(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    probe_out[2u * gid.x] = vec4f(sky_radiance(normalize(c.a.xyz)), 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_plant(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let p = plant_candidate(vec2i(c.a.xy), c.a.z > 0.5);
+    probe_out[2u * gid.x] = vec4f(p.base, p.radius);
+    probe_out[2u * gid.x + 1u] = vec4f(p.height, 0.0, 0.0, 0.0);
+}
+"#;
+
+/// A desert on the GPU with the probe entry points.
+struct Probe {
+    renderer: Renderer,
+    module: wgpu::ShaderModule,
+    desert: Desert,
+    terrain: GpuTerrain,
+    camera: [f32; 3],
+}
+
+impl Probe {
+    fn new(renderer: Renderer, desert: Desert, camera: [f32; 3]) -> Self {
+        let scope = renderer
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let source = format!(
+            "{}\n{ENTRIES}",
+            shader::integrator_source(metric::wgsl::METRIC_WGSL, &shader::desert_environment())
+        );
+        let module = renderer
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("warp-sim env_probe"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        if let Some(err) = pollster::block_on(scope.pop()) {
+            panic!("the probe module: {err}");
+        }
+        let terrain = GpuTerrain::upload(&renderer.device, &renderer.queue, &desert.terrain);
+        Self {
+            renderer,
+            module,
+            desert,
+            terrain,
+            camera,
+        }
+    }
+
+    /// Runs `entry` on `cases` (two vec4 each), returning two vec4 each.
+    fn run(&self, entry: &str, cases: &[[[f32; 4]; 2]]) -> Vec<[[f32; 4]; 2]> {
+        let r = &self.renderer;
+        let device = &r.device;
+        let io = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let io_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("warp-sim env_probe io"),
+            entries: &[io(20, true), io(21, false)],
+        });
+        // The desert pipeline's own groups 1 and 2.
+        let p = &r.pipelines;
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("warp-sim env_probe"),
+            bind_group_layouts: &[
+                Some(&io_layout),
+                Some(&p.revision_layout),
+                Some(&p.desert_layout),
+            ],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry),
+            layout: Some(&layout),
+            module: &self.module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let buffer = |contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("warp-sim env_probe"),
+                contents,
+                usage,
+            })
+        };
+        use wgpu::BufferUsages as U;
+        let input = buffer(bytemuck::cast_slice(cases), U::STORAGE);
+        let out_bytes = (cases.len() * 32) as u64;
+        let output = buffer(&vec![0u8; out_bytes as usize], U::STORAGE | U::COPY_SRC);
+        let render = RenderParams {
+            origin: [0.0, self.camera[0], self.camera[1], self.camera[2]],
+            width: 1,
+            height: 1,
+            tan_half_fov: 0.5,
+            ..Default::default()
+        };
+        let scene = buffer(&[0u8; size_of::<metric::wgsl::SceneParams>()], U::UNIFORM);
+        let render = buffer(bytemuck::bytes_of(&render), U::UNIFORM);
+        let params = buffer(bytemuck::bytes_of(&self.desert.params()), U::UNIFORM);
+        let means = buffer(&[0u8; 8], U::STORAGE);
+        let atmosphere = r.atmosphere();
+        let camera_z = f64::from(self.camera[2]);
+        let (_sky_table, sky_view) = atmosphere.sky_view(
+            device,
+            &r.queue,
+            self.desert.sun,
+            self.desert.camera_r(camera_z),
+        );
+        let group = |layout: &wgpu::BindGroupLayout,
+                     resources: Vec<(u32, wgpu::BindingResource)>| {
+            let entries: Vec<wgpu::BindGroupEntry> = resources
+                .into_iter()
+                .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("warp-sim env_probe"),
+                layout,
+                entries: &entries,
+            })
+        };
+        let groups = [
+            group(
+                &io_layout,
+                vec![
+                    (20, input.as_entire_binding()),
+                    (21, output.as_entire_binding()),
+                ],
+            ),
+            group(
+                &p.revision_layout,
+                vec![
+                    (0, scene.as_entire_binding()),
+                    (1, render.as_entire_binding()),
+                ],
+            ),
+            group(
+                &p.desert_layout,
+                vec![
+                    (0, params.as_entire_binding()),
+                    (1, wgpu::BindingResource::TextureView(&self.terrain.heights)),
+                    (2, wgpu::BindingResource::TextureView(&self.terrain.pyramid)),
+                    (3, means.as_entire_binding()),
+                    (
+                        4,
+                        wgpu::BindingResource::TextureView(&atmosphere.transmittance),
+                    ),
+                    (5, wgpu::BindingResource::TextureView(&atmosphere.multi)),
+                    (6, wgpu::BindingResource::TextureView(&sky_view)),
+                    (7, wgpu::BindingResource::Sampler(&atmosphere.sampler)),
+                ],
+            ),
+        ];
+        let floats: Vec<[f32; 4]> = r
+            .scoped(|| {
+                r.read_via_staging(
+                    out_bytes,
+                    |encoder, buffer| {
+                        {
+                            let mut pass = encoder.begin_compute_pass(&Default::default());
+                            pass.set_pipeline(&pipeline);
+                            for (k, group) in groups.iter().enumerate() {
+                                pass.set_bind_group(k as u32, group, &[]);
+                            }
+                            pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+                        }
+                        encoder.copy_buffer_to_buffer(&output, 0, buffer, 0, out_bytes);
+                    },
+                    |bytes| bytemuck::cast_slice(bytes).to_vec(),
+                )
+            })
+            .expect("run the probe");
+        floats
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| [pair[0], pair[1]])
+            .collect()
+    }
+
+    /// `env_hit` on chords: (s, status, class code, material) and the normal.
+    fn hits(&self, chords: &[([f64; 3], [f64; 3])]) -> Vec<Hit> {
+        let cases: Vec<[[f32; 4]; 2]> = chords.iter().map(|(a, b)| [v4(*a), v4(*b)]).collect();
+        self.run("probe_hit", &cases)
+            .into_iter()
+            .map(|[a, b]| Hit {
+                s: f64::from(a[0]),
+                status: a[1] as u32,
+                code: a[2] as u32,
+                material: a[3] as u32,
+                normal: [b[0], b[1], b[2]].map(f64::from),
+                work: b[3] as u32,
+            })
+            .collect()
+    }
+}
+
+fn v4(v: [f64; 3]) -> [f32; 4] {
+    [v[0] as f32, v[1] as f32, v[2] as f32, 0.0]
+}
+
+#[derive(Debug)]
+struct Hit {
+    s: f64,
+    status: u32,
+    code: u32,
+    material: u32,
+    normal: [f64; 3],
+    /// March iterations spent.
+    work: u32,
+}
+
+const SURFACE: u32 = 1;
+const GROUND: u32 = 11;
+const HULL: u32 = 3;
+
+/// A layer of `side` samples `cell` apart centred on the origin, heights
+/// `f(x, y)`.
+fn layer(side: u32, cell: f64, f: impl Fn(f64, f64) -> f64) -> Layer {
+    let half = f64::from(side - 1) / 2.0 * cell;
+    let heights = (0..side)
+        .flat_map(|j| (0..side).map(move |i| (i, j)))
+        .map(|(i, j)| f(-half + f64::from(i) * cell, half - f64::from(j) * cell) as f32)
+        .collect();
+    Layer {
+        west: -half,
+        north: half,
+        cell,
+        columns: side,
+        rows: side,
+        heights,
+    }
+}
+
+fn desert(terrain: Terrain, hull: Option<HullPose>) -> Desert {
+    Desert {
+        site: Site::Papoose,
+        terrain: Arc::new(terrain),
+        sun: sun_direction(30.0, 200.0),
+        hull,
+        seed: 7,
+        doors: None,
+        doors_open: false,
+        altitude: 1000.0,
+        samples: 1,
+    }
+}
+
+/// The first parameter s of the chord a → b at which it is at or below the
+/// ground, by steps of 1 cm (the Rust terrain's height rule).
+fn first_crossing(terrain: &Terrain, a: [f64; 3], b: [f64; 3]) -> Option<f64> {
+    let len = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt();
+    let steps = (len / 0.01).ceil() as u32;
+    (0..=steps)
+        .map(|k| f64::from(k) / f64::from(steps))
+        .find(|&s| {
+            let p: [f64; 3] = std::array::from_fn(|k| a[k] + s * (b[k] - a[k]));
+            p[2] <= terrain.height(p[0], p[1])
+        })
+}
+
+fn probe(desert: Desert, camera: [f32; 3]) -> Option<Probe> {
+    let renderer = crate::present::tests::renderer()?;
+    Some(Probe::new(renderer, desert, camera))
+}
+
+// Value: protects=a ray meets level ground where geometry says, on the planet's curve, and grazes past it when above; fails_when=the march skips cells it should test (a pyramid bound too low, a node exit miscomputed), bisects to the wrong side, or loses the curvature; why_new=env_hit is new (T20); seam=env_probe on the real WGSL; no_claim=the shading
+#[test]
+fn chords_meet_level_ground_where_geometry_says() {
+    // At −10 m, playa level, where no plant grows.
+    let flat = Terrain::new(vec![layer(65, 10.0, |_, _| -10.0)], -10.0);
+    let Some(p) = probe(desert(flat, None), [0.0, 0.0, 10.0]) else {
+        return;
+    };
+    let mut chords = Vec::new();
+    let mut expected = Vec::new();
+    for k in 0..24 {
+        let a = f64::from(k) * 15f64.to_radians();
+        let dip = 0.02 + 0.03 * f64::from(k % 5);
+        let start = [5.0 * a.cos(), 5.0 * a.sin(), 10.0];
+        let end = [
+            start[0] + 2000.0 * a.cos(),
+            start[1] + 2000.0 * a.sin(),
+            10.0 - 2000.0 * dip,
+        ];
+        // z(s) = 10 − 2000 dip s meets −10 − r²/2R: solve by iteration.
+        let mut s = 20.0 / (2000.0 * dip);
+        for _ in 0..8 {
+            let r = 5.0 + 2000.0 * s;
+            s = (20.0 + r * r / (2.0 * PLANET_RADIUS)) / (2000.0 * dip);
+        }
+        chords.push((start, end));
+        expected.push(Some(s));
+    }
+    // Level, 30 cm above the ground: no hit within 300 m (the curve drops
+    // 7 mm there).
+    chords.push(([-150.0, 0.0, -9.7], [150.0, 0.0, -9.7]));
+    expected.push(None);
+    for ((hit, want), chord) in p.hits(&chords).iter().zip(&expected).zip(&chords) {
+        match want {
+            Some(s) => {
+                assert_eq!(
+                    (hit.status, hit.code),
+                    (SURFACE, GROUND),
+                    "{chord:?}: {hit:?}"
+                );
+                // 2 cm along a 2 km chord.
+                assert!(
+                    (hit.s - s).abs() * 2000.0 < 0.02,
+                    "{chord:?}: {} against {s}",
+                    hit.s
+                );
+                assert!(hit.normal[2] > 0.999, "{hit:?}");
+            }
+            None => assert_eq!(hit.status, 0, "{chord:?}: {hit:?}"),
+        }
+    }
+}
+
+// Value: protects=a chord whose ground bulges above it between two of a cell's sample points (the bilinear surface is a parabola along the chord) meets it there, and one clearing the bulge does not; fails_when=cell_crossing tests only its quarter samples, or its parabola's vertex, curvature sign or bracket is wrong; why_new=review finding (no test reached the dip branch); seam=env_probe against Terrain::height; no_claim=the hangar's air, which is not a parabola
+#[test]
+fn a_chord_meets_ground_bulging_between_the_samples() {
+    // A saddle in the cell [0, 10] × [0, 10] at playa level: along the chord
+    // (10 t, 3 + 5 t) the ground rises to 1.005 m over the floor at t = 0.45,
+    // between the quarter samples, which reach 1.0 at most.
+    let saddle = |x: f64, y: f64| {
+        if (x, y) == (10.0, 0.0) || (x, y) == (0.0, 10.0) {
+            -18.0
+        } else {
+            -20.0
+        }
+    };
+    let terrain = Terrain::new(vec![layer(9, 10.0, saddle)], -20.0);
+    let chord = |z: f64| ([0.01, 3.005, z], [9.99, 7.995, z]);
+    let below = chord(-20.0 + 1.002);
+    let above = chord(-20.0 + 1.008);
+    let want = first_crossing(&terrain, below.0, below.1).expect("the bulge reaches the chord");
+    assert!(first_crossing(&terrain, above.0, above.1).is_none());
+    let Some(p) = probe(desert(terrain, None), [0.0, -20.0, -10.0]) else {
+        return;
+    };
+    let hits = p.hits(&[below, above]);
+    assert_eq!(
+        (hits[0].status, hits[0].code),
+        (SURFACE, GROUND),
+        "{:?}",
+        hits[0]
+    );
+    assert!(
+        (hits[0].s - want).abs() < 2e-3,
+        "{} against {want}",
+        hits[0].s
+    );
+    assert_eq!(hits[1].status, 0, "{:?}", hits[1]);
+}
+
+// Value: protects=the march finds the first crossing of the blended ground across nested grids and their bands, and of a lone peak a pyramid node must not skip; fails_when=a stretch is marched in the wrong grid, the band's blend differs from the Rust rule, a node's maximum is read at the wrong level or texel, or a crossing past the first is reported; why_new=the nested march is new (T20, R8, R15); seam=env_probe against Terrain::height; no_claim=chords that cross the ground twice within one cell
+#[test]
+fn chords_find_the_first_crossing_across_nested_grids_and_peaks() {
+    // Below playa level, where no plant grows.
+    let rolling = |x: f64, y: f64| 6.0 * (x / 97.0).sin() * (y / 61.0).cos() + 0.01 * x - 30.0;
+    // A fine grid inside a coarse one, and a lone 40 m peak in the coarse
+    // grid's band and beyond.
+    let fine = layer(41, 5.0, rolling);
+    let coarse = layer(41, 20.0, |x, y| {
+        rolling(x, y)
+            + if (x - 300.0).abs() < 1.0 && y.abs() < 1.0 {
+                40.0
+            } else {
+                0.0
+            }
+    });
+    let terrain = Terrain::new(vec![fine, coarse], -32.0);
+    let rust = terrain.clone();
+    let Some(p) = probe(desert(terrain, None), [-300.0, -300.0, 0.0]) else {
+        return;
+    };
+    let mut chords = Vec::new();
+    for k in 0..40 {
+        let a = f64::from(k) * 9f64.to_radians();
+        let start = [-250.0 * a.cos(), -250.0 * a.sin(), -16.0 + f64::from(k % 7)];
+        let end = [250.0 * a.cos(), 250.0 * a.sin(), -36.0 + f64::from(k % 3)];
+        chords.push((start, end));
+    }
+    // Across the peak at 300 m east, half of it in the coarse grid's outer
+    // band: over it, and into its flank.
+    chords.push(([250.0, 0.0, 15.0], [350.0, 0.0, 15.0]));
+    chords.push(([250.0, 0.0, -5.0], [350.0, 0.0, -5.0]));
+    let mut checked = 0;
+    for (hit, (a, b)) in p.hits(&chords).iter().zip(&chords) {
+        let want = first_crossing(&rust, *a, *b);
+        let len = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt();
+        match want {
+            Some(s) => {
+                assert_eq!(hit.status, SURFACE, "{a:?} → {b:?}: {hit:?}, Rust {s}");
+                assert!(
+                    (hit.s - s).abs() * len < 0.05,
+                    "{a:?} → {b:?}: GPU {} against Rust {s}",
+                    hit.s
+                );
+                checked += 1;
+            }
+            None => assert_eq!(hit.status, 0, "{a:?} → {b:?}: {hit:?}"),
+        }
+    }
+    assert!(checked > 30, "{checked} crossings");
+}
+
+// Value: protects=the walking camera's ground, the Rust terrain's height rule, is the GPU's to within f32 resolution in every grid, every band and on the plain beyond (decision R15: terrain_height uses the same blend); fails_when=either side changes the bilinear rule, the band's weight or the curvature; why_new=the walking camera stands on Terrain::height (T20); seam=env_probe; no_claim=none
+#[test]
+fn the_ground_the_walker_stands_on_is_the_ground_the_gpu_draws() {
+    let rolling = |x: f64, y: f64| 9.0 * (x / 47.0).sin() * (y / 33.0).cos();
+    let terrain = Terrain::new(
+        vec![
+            layer(41, 5.0, rolling),
+            layer(41, 20.0, |x, y| rolling(x, y) + 0.02 * y),
+        ],
+        3.0,
+    );
+    let rust = terrain.clone();
+    let Some(p) = probe(desert(terrain, None), [0.0, 0.0, 10.0]) else {
+        return;
+    };
+    let points: Vec<[f64; 2]> = (0..400)
+        .map(|k| {
+            let a = f64::from(k) * 0.61;
+            let r = f64::from(k) * 1.2;
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect();
+    let cases: Vec<[[f32; 4]; 2]> = points
+        .iter()
+        .map(|&[x, y]| [v4([x, y, 0.0]), [0.0; 4]])
+        .collect();
+    let gpu = p.run("probe_height", &cases);
+    let worst = points
+        .iter()
+        .zip(&gpu)
+        .map(|(&[x, y], out)| (f64::from(out[0][0]) - rust.height(x, y)).abs())
+        .fold(0.0, f64::max);
+    assert!(worst < 2e-3, "the GPU's ground differs by {worst} m");
+}
+
+// Value: protects=the Sport Model's silhouette: its rim at 8.04 m (and the edges' rounding), its waveguide's top at 4.88 m, nothing above it; and the hull wins over the ground behind it; fails_when=the profile's vertices, the dome or the post drift, the hull's frame or scale is applied the wrong way, or the sphere tracer steps past the rim; why_new=the hull is new (T20); seam=env_probe; no_claim=the shading
+#[test]
+fn the_hull_has_the_sport_models_rim_and_top() {
+    let deep = Terrain::new(vec![layer(9, 50.0, |_, _| -100.0)], -100.0);
+    let pose = HullPose {
+        position: [0.0, 0.0, 0.0],
+        tilt_deg: 0.0,
+        scale: 1.0,
+    };
+    let Some(p) = probe(desert(deep, Some(pose)), [-20.0, 0.0, 1.59]) else {
+        return;
+    };
+    let chords = [
+        // Through the axis at the rim's height, from the west.
+        ([-20.0, 0.0, 1.59], [20.0, 0.0, 1.59]),
+        // Straight down onto the waveguide.
+        ([0.0, 0.0, 10.0], [0.0, 0.0, 0.0]),
+        // Over the top.
+        ([-20.0, 0.0, 5.2], [20.0, 0.0, 5.2]),
+    ];
+    let hits = p.hits(&chords);
+    let rim = 20.0 - (8.04 + 0.03);
+    assert_eq!(
+        (hits[0].status, hits[0].code),
+        (SURFACE, HULL),
+        "{:?}",
+        hits[0]
+    );
+    assert!(
+        (hits[0].s * 40.0 - rim).abs() < 0.01,
+        "rim at {} m",
+        20.0 - hits[0].s * 40.0
+    );
+    assert!(
+        hits[0].normal[0] < -0.9,
+        "the rim faces the ray: {:?}",
+        hits[0].normal
+    );
+    assert_eq!(hits[1].code, HULL);
+    assert!(
+        (10.0 - hits[1].s * 10.0 - 4.91).abs() < 0.01,
+        "top at {} m",
+        10.0 - hits[1].s * 10.0
+    );
+    assert_eq!(hits[2].status, 0, "{:?}", hits[2]);
+}
+
+// Value: protects=a plant stands where its cell's hash puts it, on the ground, and a ray through it meets its trunk; fails_when=the cell walk skips the cell, the candidate's foot is not put on the ground, the bounding cylinder is too narrow for the arms, or the trunk's material code drifts; why_new=plants are new (T20, D6 A); seam=env_probe's plant_candidate and env_hit; no_claim=how the plants look
+#[test]
+fn a_seeded_plant_stands_in_its_cell_and_rays_meet_it() {
+    let flat = Terrain::new(vec![layer(129, 10.0, |_, _| 0.0)], 0.0);
+    let Some(p) = probe(desert(flat, None), [0.0, 0.0, 1.0]) else {
+        return;
+    };
+    // The first Joshua tree in the cells around the origin.
+    let cells: Vec<[i32; 2]> = (-6..6).flat_map(|i| (-6..6).map(move |j| [i, j])).collect();
+    let cases: Vec<[[f32; 4]; 2]> = cells
+        .iter()
+        .map(|&[i, j]| [[i as f32, j as f32, 1.0, 0.0], [0.0; 4]])
+        .collect();
+    let candidates = p.run("probe_plant", &cases);
+    let [base, _] = candidates
+        .iter()
+        .find(|out| out[0][2] > -1.0)
+        .copied()
+        .expect("a tree within 84 m of the origin");
+    let centre = [f64::from(base[0]), f64::from(base[1])];
+    // From 30 m south-west of it, level at 1 m: through the trunk.
+    let start = [centre[0] - 21.2, centre[1] - 21.2, 1.0];
+    let end = [centre[0] + 21.2, centre[1] + 21.2, 1.0];
+    let hit = &p.hits(&[(start, end)])[0];
+    assert_eq!(
+        (hit.status, hit.code, hit.material),
+        (SURFACE, GROUND, 3),
+        "{hit:?}"
+    );
+    let distance = hit.s * 60.0;
+    assert!(
+        (29.6..30.0).contains(&distance),
+        "the trunk at {distance} m"
+    );
+}
+
+// Value: protects=the sky is light by day and follows the sun (brighter towards it than away), is finite everywhere, and goes dark once the sun has set; fails_when=a coefficient, the phase functions or the sun's direction is wrong, or a sun below the horizon still lights it; why_new=the desert's sky is new (T20: Hillaire's tables); seam=env_probe's sky_radiance; no_claim=its colours against a reference
+#[test]
+fn the_sky_follows_the_sun() {
+    let flat = || Terrain::new(vec![layer(9, 10.0, |_, _| 0.0)], 0.0);
+    let Some(day) = probe(desert(flat(), None), [0.0, 0.0, 2.0]) else {
+        return;
+    };
+    let sun = sun_direction(30.0, 200.0);
+    let towards = [sun[0], sun[1], sun[2] + 0.15];
+    let away = [-sun[0], -sun[1], sun[2] + 0.15];
+    let cases = [[0.0, 0.0, 1.0], towards, away].map(|d| [v4(d), [0.0; 4]]);
+    let sky = day.run("probe_sky", &cases);
+    let lum = |o: &[[f32; 4]; 2]| 0.2126 * o[0][0] + 0.7152 * o[0][1] + 0.0722 * o[0][2];
+    for out in &sky {
+        assert!(
+            out[0][..3].iter().all(|c| c.is_finite() && *c > 0.0),
+            "{out:?}"
+        );
+    }
+    assert!(
+        sky[0][0][2] > sky[0][0][0],
+        "the zenith is blue: {:?}",
+        sky[0]
+    );
+    assert!(
+        lum(&sky[1]) > 1.5 * lum(&sky[2]),
+        "towards the sun {:?}, away {:?}",
+        sky[1],
+        sky[2]
+    );
+
+    let mut night = desert(flat(), None);
+    night.sun = sun_direction(-12.0, 200.0);
+    let renderer = day.renderer.clone();
+    let dark = Probe::new(renderer, night, [0.0, 0.0, 2.0]).run("probe_sky", &cases[..1]);
+    assert!(
+        lum(&dark[0]) < 0.01 * lum(&sky[0]),
+        "{:?} at night",
+        dark[0]
+    );
+}
+
+// Value: protects=a march that reaches its work cap reports how far the chord is clear, and marching on from there finds the same first crossing as one unbounded march (decision R13: the environment's work is bounded per dispatch and resumes on the next); fails_when=the cap's clear point lies past ground the march has not tested, a resumed march restarts in the wrong grid stretch, or the cap never fires; why_new=the work cap and its resume are new (T20); seam=env_probe, the resume done by hand as the integrator does it; no_claim=the integrator's own cut of the step
+#[test]
+fn a_capped_march_resumes_where_it_stopped() {
+    // Spikes every metre on the sample row half a metre beside the chord's
+    // line, the far corners of the cells it runs along, put a high corner
+    // into every pyramid node on its way, so the march goes down to its
+    // cells all along (the chord itself passes level along their near edge,
+    // where the spikes do not reach); a wall from 80 m east stops it.
+    let fine = layer(801, 0.5, |x, y| {
+        let spike = (x - x.round()).abs() < 0.1 && (y + 0.5).abs() < 0.1;
+        let wall = x > 80.0;
+        -10.0 + if spike { 2.0 } else { 0.0 } + if wall { 5.0 } else { 0.0 }
+    });
+    let terrain = Terrain::new(vec![fine], -10.0);
+    let rust = terrain.clone();
+    let Some(p) = probe(desert(terrain, None), [-190.0, 0.0, -9.0]) else {
+        return;
+    };
+    let (a, b) = ([-190.0, 0.0, -9.0], [190.0, 0.0, -9.0]);
+    let want = first_crossing(&rust, a, b).expect("the wall");
+    let mut start = a;
+    let mut caps = 0;
+    let hit = loop {
+        let hit = p.hits(&[(start, b)]).remove(0);
+        if hit.status != 2 {
+            break hit;
+        }
+        caps += 1;
+        assert!(hit.s > 0.0, "a capped march made progress");
+        start = std::array::from_fn(|k| start[k] + hit.s * (b[k] - start[k]));
+        assert!(caps < 100, "the march never ends");
+    };
+    assert!(
+        caps > 0,
+        "the cap fired: one march took {} iterations",
+        hit.work
+    );
+    assert_eq!((hit.status, hit.code), (SURFACE, GROUND), "{hit:?}");
+    let x = start[0] + hit.s * (b[0] - start[0]);
+    let want_x = a[0] + want * (b[0] - a[0]);
+    assert!(
+        (x - want_x).abs() < 0.05,
+        "the wall at {x} m, Rust {want_x} m, after {caps} caps"
+    );
+}

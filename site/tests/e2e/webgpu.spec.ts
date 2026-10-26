@@ -4,7 +4,9 @@
 // the device of the figure that gave up the slot destroyed; the device-lost
 // drill falls back to the labelled poster and Retry renders it again; and
 // Demo 1 (task T14): a camera change is a new revision, the same camera
-// gives the same frame, and the page keeps painting while the reader drags.
+// gives the same frame, and the page keeps painting while the reader drags;
+// and Demo 6 (task T20) renders live on its terrain, its dials are
+// revisions, and the same view gives the same frame.
 
 import { writeFileSync } from 'node:fs';
 
@@ -334,4 +336,110 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
     const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
     expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
   }
+});
+
+/** Demo 6's figure on s4.html. */
+const desert = (page: Page) => page.locator('figure.warp-orbit');
+
+async function desertSettled(page: Page): Promise<string> {
+  const figure = desert(page);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
+  return (await figure.getAttribute('data-revision')) ?? '';
+}
+
+// Value: protects=Demo 6 renders live on its terrain assets to done (every anti-aliasing sample), each dial and preset is a revision of its own, and the same view gives the same frame byte for byte (the deterministic anti-aliasing, decision R7's required proof); fails_when=the assets do not reach LiveView, a dial is not part of the scene, the walking camera's ground comes from elsewhere than the live view, or the samples land in another order; why_new=the page is new (T20); seam=none; no_claim=what the desert looks like
+test('Demo 6: the desert renders live; a dial is a new revision, and the same view gives the same frame', async ({
+  page,
+}) => {
+  await page.goto('/s4.html');
+  const figure = desert(page);
+  const start = await desertSettled(page);
+  expect(start).toMatch(/^[0-9a-f]{64}$/);
+  await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
+  const first = await figure.locator('canvas').screenshot();
+
+  const seen = new Set([start]);
+  for (const preset of ['Outside the hangar', 'Under the craft', 'From the ridge', 'Circle at 40 m']) {
+    await figure.getByRole('button', { name: preset }).click();
+    const revision = await desertSettled(page);
+    expect(seen.has(revision), preset).toBe(false);
+    seen.add(revision);
+  }
+  await figure.getByLabel('Desert').selectOption('arizona');
+  expect(seen.has(await desertSettled(page))).toBe(false);
+  await figure.getByLabel('Desert').selectOption('papoose');
+  await figure.getByLabel('Hangar door open').check();
+  expect(seen.has(await desertSettled(page))).toBe(false);
+  await figure.getByLabel('Hangar door open').uncheck();
+
+  // Back to the start: the first revision, and its frame byte for byte.
+  await figure.getByRole('button', { name: 'Reset' }).click();
+  expect(await desertSettled(page)).toBe(start);
+  expect(await figure.locator('canvas').screenshot()).toEqual(first);
+
+  // The hour is a dial of its own: the sun moves. The scene's dials sit
+  // below the camera's, and reaching one can scroll the picture out of
+  // view, where the figure rests: look at it again.
+  await figure.getByLabel('Time of day').fill('9');
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  expect(seen.has(await desertSettled(page))).toBe(false);
+});
+
+// The interactive-rate criterion on Demo 6 (decision R13: the environment's
+// marches are bounded per dispatch; the longest frame measured on grazing
+// views): standing in the yard of the hangars, looking along the ground,
+// the reader looks around for about three seconds; the page keeps painting
+// (no frame longer than 50 ms) and the previews keep coming.
+test('Demo 6: the page stays responsive while the reader looks along the ground', async ({ page }) => {
+  await page.addInitScript(() => {
+    const frames: number[] = [];
+    (window as unknown as { frames: number[] }).frames = frames;
+    const tick = (now: number) => {
+      frames.push(now);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto('/s4.html');
+  const figure = desert(page);
+  await desertSettled(page);
+  // Grazing: in the yard, the eye 1.7 m up, looking across the playa.
+  await figure.getByRole('button', { name: 'Outside the hangar' }).click();
+  await desertSettled(page);
+  await figure.getByLabel('Show FPS', { exact: true }).check();
+  const frame = figure.locator('.warp-orbit-frame');
+  await frame.scrollIntoViewIfNeeded();
+  const box = (await frame.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const begin = await page.evaluate(() => performance.now());
+  let readout = '';
+  let fastest = 0;
+  for (let i = 1; i <= 180; i++) {
+    await page.mouse.move(x + 300 * Math.sin(i / 15), y + 20 * Math.sin(i / 23));
+    if (i % 10 === 0) {
+      const text = (await figure.locator('.warp-fps').textContent()) ?? '';
+      const rate = text.match(/([\d.]+) fps · min/);
+      if (rate) {
+        readout = text;
+        fastest = Math.max(fastest, Number(rate[1]));
+      }
+    }
+  }
+  const end = await page.evaluate(() => performance.now());
+  await page.mouse.up();
+  const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  const during = frames.filter((t) => t >= begin && t <= end);
+  const gaps = during.slice(1).map((t, i) => t - during[i]);
+  const longest = Math.max(...gaps);
+  console.log(
+    `Demo 6, looking along the ground for ${(end - begin).toFixed(0)} ms: ${during.length} frames, longest ${longest.toFixed(1)} ms; FPS readout: ${readout}; at most ${fastest} pictures/s`,
+  );
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
+  expect(during.length, 'frames painted while looking around').toBeGreaterThan(30);
+  // gstack-timing-ok: as above
+  expect(longest).toBeLessThan(50);
+  // gstack-timing-ok: as above
+  expect(fastest).toBeGreaterThan(30);
 });

@@ -1,0 +1,71 @@
+{
+  "description": "Papoose Lake east shore, Showcase Demo 6 (docs/designs/s4-demo.md)",
+  "source": "USGS 3D Elevation Program (3DEP), 3DEPElevation image service",
+  "credit": "USGS National Map 3D Elevation Program (3DEP). October 01, 2026.",
+  "licence": "U.S. public domain (USGS-authored data); credit requested",
+  "retrieved": "2026-10-26",
+  "origin_lat_lon": [
+    37.1157,
+    -115.8395
+  ],
+  "origin_utm": {
+    "epsg": 32611,
+    "east": 603101.9975517964,
+    "north": 4108337.5853898437
+  },
+  "vertical_datum": "NAVD88 (3DEP orthometric heights), metres",
+  "encoding": "16-bit greyscale PNG, height = value * 0.05 m",
+  "sample_convention": "sample (i, j) at x = west + (i + 0.5) * cell, y = north - (j + 0.5) * cell, relative to the origin",
+  "grids": [
+    {
+      "name": "near",
+      "sha256": "fda39ea9cba425cf3101a0662dcc9b9b5be9720a977eeedaa4fc73d46735cff2",
+      "cell_m": 10.0,
+      "samples": 600,
+      "west_m": -3000.0,
+      "south_m": -3000.0,
+      "east_m": 3000.0,
+      "north_m": 3000.0,
+      "min_height_m": 1380.446044921875,
+      "max_height_m": 1622.9510498046875,
+      "source_tiff_sha256": "258faf9e3b2ead4b193886685282c4a0ff7372d6a5efc09806e03da360be4eb1",
+      "request": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=600101.998%2C4105337.585%2C606101.998%2C4111337.585&bboxSR=32611&imageSR=32611&size=600%2C600&format=tiff&pixelType=F32&compression=None&interpolation=RSP_BilinearInterpolation&f=image",
+      "asset": "c3848464c04feb73018fb2f755428dec88c7260654d6b149aa22ff4121f2d7ed.png",
+      "file_fetched_as": "papoose-near.png"
+    },
+    {
+      "name": "mid",
+      "sha256": "66b4eeb69981074898cdf301003cbf18f68318f7f676739d17ffa02da6891087",
+      "cell_m": 30.0,
+      "samples": 800,
+      "west_m": -12000.0,
+      "south_m": -12000.0,
+      "east_m": 12000.0,
+      "north_m": 12000.0,
+      "min_height_m": 1262.5435791015625,
+      "max_height_m": 1926.981689453125,
+      "source_tiff_sha256": "5db42e8f18f7d02393ed2d68d89fdddc0ddf67f71af1392c8ffdbe3db2b13687",
+      "request": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=591101.998%2C4096337.585%2C615101.998%2C4120337.585&bboxSR=32611&imageSR=32611&size=800%2C800&format=tiff&pixelType=F32&compression=None&interpolation=RSP_BilinearInterpolation&f=image",
+      "asset": "a31a945f66b0bdbf4db96fc5416f4e1691bbdd43bf10e7f50d82d935e7547de4.png",
+      "file_fetched_as": "papoose-mid.png"
+    },
+    {
+      "name": "far",
+      "sha256": "81b11a12ca67ee1ea8a91ea50bfbf5ba7d3418d680aa37e4384df712d66a9ecd",
+      "cell_m": 90.0,
+      "samples": 890,
+      "west_m": -40050.0,
+      "south_m": -40050.0,
+      "east_m": 40050.0,
+      "north_m": 40050.0,
+      "min_height_m": 917.8745727539062,
+      "max_height_m": 2842.071533203125,
+      "source_tiff_sha256": "9a23bcf65d2fe7411b09ee1afdd2a5ac65327531d6d12b43d77567af2ea8cd0a",
+      "request": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=563051.998%2C4068287.585%2C643151.998%2C4148387.585&bboxSR=32611&imageSR=32611&size=890%2C890&format=tiff&pixelType=F32&compression=None&interpolation=RSP_BilinearInterpolation&f=image",
+      "asset": "8e8eabdda16da3f6514bbe72453f9a3f6867f6c25830f008f9f7da044a2ab233.png",
+      "file_fetched_as": "papoose-far.png"
+    }
+  ],
+  "naming": "each asset is named by the BLAKE3 hash of its bytes (b3sum), the name scene files give it; sha256 is the fetch script's record of the same bytes",
+  "script": "scripts/fetch_papoose_terrain.py"
+}

@@ -103,6 +103,14 @@ impl Schedule {
         (self.latest, cancelled)
     }
 
+    /// Queues every batch again on the latest generation, once all are
+    /// traced on it: the next anti-aliasing sample. Panics while a batch is
+    /// in flight or queued.
+    pub fn requeue(&mut self) {
+        assert!(self.is_done(), "the latest generation is not traced yet");
+        self.pending = (0..self.batch_count).collect();
+    }
+
     /// Whether `batch` waits to be traced on the latest generation.
     pub fn is_queued(&self, batch: usize) -> bool {
         self.pending.contains(&batch)
@@ -262,5 +270,17 @@ mod tests {
             .map(|a| (a.batch, a.generation))
             .collect();
         assert_eq!(order, vec![(0, 1), (1, 1), (2, 1)]);
+    }
+
+    #[test]
+    fn requeue_traces_every_batch_again_on_the_latest_generation() {
+        let mut s = Schedule::new(2);
+        let first = drain(&mut s);
+        assert!(s.is_done());
+        s.requeue();
+        assert!(!s.is_done());
+        let again = drain(&mut s);
+        assert_eq!(again, first);
+        assert_eq!(s.latest(), 0);
     }
 }

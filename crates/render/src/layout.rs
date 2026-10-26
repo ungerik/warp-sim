@@ -1,6 +1,6 @@
-//! Byte-for-byte mirrors of the WGSL structs in `shaders/integrator.wgsl` and
-//! `shaders/probe.wgsl`; `tests/shader.rs` checks every offset against naga's
-//! layout of the assembled modules.
+//! Byte-for-byte mirrors of the WGSL structs in `shaders/integrator.wgsl`,
+//! `shaders/env_desert.wgsl` and `shaders/probe.wgsl`; `tests/shader.rs`
+//! checks every offset against naga's layout of the assembled modules.
 
 use bytemuck::{Pod, Zeroable};
 use geodesic::TerminationClass;
@@ -90,7 +90,8 @@ pub struct RenderParams {
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
-/// `BatchParams` (16 bytes).
+/// `BatchParams` (32 bytes). Written once, when the batch begins, into a
+/// buffer of its own.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct BatchParams {
@@ -102,6 +103,58 @@ pub struct BatchParams {
     pub rhs_budget: u32,
     /// Entries of the probe-pixel list.
     pub probe_count: u32,
+    /// The session's finished counter when the batch began: the batch is
+    /// done when it has grown by `count` (wrapping).
+    pub base: u32,
+    /// The anti-aliasing sample the batch traces.
+    pub sample: u32,
+    pub _pad: [u32; 2],
+}
+
+/// One height grid of a desert's terrain, mirroring WGSL `TerrainLayer` (32
+/// bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct TerrainLayer {
+    pub west: f32,
+    pub north: f32,
+    pub cell: f32,
+    pub band: f32,
+    pub columns: u32,
+    pub rows: u32,
+    pub levels: u32,
+    pub _pad: u32,
+}
+
+/// A desert's per-revision parameters at `@group(2) @binding(0)`, mirroring
+/// WGSL `DesertParams` (320 bytes); see [`crate::environment::Desert`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct DesertParams {
+    pub layers: [TerrainLayer; 4],
+    pub sun: [f32; 4],
+    pub sun_light: [f32; 4],
+    pub sky_light: [f32; 4],
+    /// The hull's origin, 1/scale in w.
+    pub hull_origin: [f32; 4],
+    pub hull_x: [f32; 4],
+    pub hull_y: [f32; 4],
+    pub hull_z: [f32; 4],
+    /// The door row: its south end (x, y), floor and door height; its
+    /// direction (x, y), the face's slope and the header's height; its
+    /// length and the yard's depth.
+    pub door_start: [f32; 4],
+    pub door_axes: [f32; 4],
+    pub door_size: [f32; 4],
+    pub layer_count: u32,
+    pub site: u32,
+    pub seed: u32,
+    /// 1: a hull; 2: the doors open; 4: a door row.
+    pub flags: u32,
+    pub base: f32,
+    pub top: f32,
+    pub altitude: f32,
+    pub exposure: f32,
 }
 
 /// A query point of the metric probe harness, mirroring WGSL `ProbeIn`.
@@ -133,9 +186,11 @@ mod tests {
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 96);
         assert_eq!(size_of::<RenderParams>(), 128);
-        assert_eq!(size_of::<BatchParams>(), 16);
+        assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 160);
+        assert_eq!(size_of::<TerrainLayer>(), 32);
+        assert_eq!(size_of::<DesertParams>(), 320);
     }
 
     #[test]

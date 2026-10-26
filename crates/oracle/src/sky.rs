@@ -83,6 +83,7 @@ pub fn class_color(class: TerminationClass) -> [u8; 4] {
         TerminationClass::NullDriftExceeded => [255, 128, 0, 255],
         TerminationClass::OutOfDomain => [0, 255, 255, 255],
         TerminationClass::InvalidMetric => [255, 0, 0, 255],
+        TerminationClass::Ground => [139, 90, 43, 255],
         TerminationClass::Active | TerminationClass::Cancelled | TerminationClass::Sky => {
             [0, 0, 96, 255]
         }
@@ -115,10 +116,11 @@ mod tests {
         assert_eq!(sky_color(&d), [20, 20, 20, 255]);
     }
 
-    /// Every failure class has its own flag colour, distinct from CAPTURED
-    /// black and from every colour the sky grid paints, so failed rays stay
-    /// visible in validation figures. The class list comes from
-    /// `TerminationClass::ALL`, so a new class is checked automatically.
+    /// Every failure class, and each surface class (HULL, GROUND), has its
+    /// own flag colour, distinct from CAPTURED black and from every colour
+    /// the sky grid paints, so failed rays stay visible in validation
+    /// figures. The class list comes from `TerminationClass::ALL`, so a new
+    /// class is checked automatically.
     #[test]
     fn failure_flags_are_distinct_from_capture_and_sky() {
         use std::collections::HashSet;
@@ -128,7 +130,7 @@ mod tests {
             .into_iter()
             .filter(|c| !matches!(c, Active | Cancelled | Captured | Sky))
             .collect();
-        assert_eq!(failures.len(), 6);
+        assert_eq!(failures.len(), 7);
         let captured = class_color(TerminationClass::Captured);
         let mut flags = HashSet::new();
         for &class in &failures {

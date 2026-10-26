@@ -12,10 +12,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Terrain assets: content hashes and 16-bit PNG heights (decision R3).
+blake3.workspace = true
 bytemuck.workspace = true
 geodesic.workspace = true
 half.workspace = true
 metric.workspace = true
+png.workspace = true
 pollster.workspace = true
 serde.workspace = true
 thiserror.workspace = true

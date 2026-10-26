@@ -35,9 +35,15 @@ use serde::{Deserialize, Serialize};
 ///    │  ├─ r < r_h(1 − δ) ....................... CAPTURED
 ///    │  ├─ |x| ≥ r_sky, moving outward .......... SKY (exit direction recorded)
 ///    │  ├─ |h| below the underflow floor ........ STEP_UNDERFLOW
-///    │  └─ step count ≥ max_steps .............. MAX_STEPS
+///    │  ├─ step count ≥ max_steps .............. MAX_STEPS
+///    │  ├─ the step's chord meets a hull ........ HULL (render only, an
+///    │  │                                         environment's surface)
+///    │  └─ the step's chord meets the ground .... GROUND (render only)
 ///    └─ revision cancelled (render only) ........ CANCELLED
 /// ```
+///
+/// Code 10 is reserved for TRAPPED, a ray caught at a warp bubble's horizon
+/// (`docs/designs/s4-demo.md`, decision R1, T21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[repr(u32)]
@@ -48,7 +54,7 @@ pub enum TerminationClass {
     Sky = 1,
     /// Crossed the horizon: r < r_h(1 − δ).
     Captured = 2,
-    /// Hit a hull surface (milestone 3).
+    /// Hit a hull surface (Showcase Demo 6; the oracle in milestone 3).
     Hull = 3,
     /// Exhausted the step budget without terminating.
     MaxSteps = 4,
@@ -62,11 +68,14 @@ pub enum TerminationClass {
     InvalidMetric = 8,
     /// Cancelled because its scene revision was superseded (render only).
     Cancelled = 9,
+    /// Hit the ground of the scene's environment (render only, Showcase
+    /// Demo 6).
+    Ground = 11,
 }
 
 impl TerminationClass {
     /// All classes, in code order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Active,
         Self::Sky,
         Self::Captured,
@@ -77,6 +86,7 @@ impl TerminationClass {
         Self::OutOfDomain,
         Self::InvalidMetric,
         Self::Cancelled,
+        Self::Ground,
     ];
 
     /// The diagnostics-texture code.
@@ -86,7 +96,7 @@ impl TerminationClass {
 
     /// The class for a diagnostics-texture code.
     pub fn from_code(code: u32) -> Option<Self> {
-        Self::ALL.get(code as usize).copied()
+        Self::ALL.into_iter().find(|class| class.code() == code)
     }
 
     /// Whether the ray has finished (anything but ACTIVE).
@@ -101,10 +111,13 @@ mod tests {
 
     #[test]
     fn codes_round_trip() {
-        for (i, class) in TerminationClass::ALL.iter().enumerate() {
-            assert_eq!(class.code(), i as u32);
-            assert_eq!(TerminationClass::from_code(i as u32), Some(*class));
+        for class in TerminationClass::ALL {
+            assert_eq!(TerminationClass::from_code(class.code()), Some(class));
         }
+        let codes: Vec<u32> = TerminationClass::ALL.iter().map(|c| c.code()).collect();
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
+        // 10 is reserved for TRAPPED (T21).
         assert_eq!(TerminationClass::from_code(10), None);
+        assert_eq!(TerminationClass::from_code(12), None);
     }
 }
