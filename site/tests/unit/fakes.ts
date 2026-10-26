@@ -1,7 +1,12 @@
 // A fake engine and a manual scheduler for the figure's lifecycle tests.
 
 import type { Scheduler } from '../../src/live/controller';
-import { type Engine, type LiveHandle, RendererCrash } from '../../src/live/engine';
+import {
+  type Engine,
+  type LiveHandle,
+  RendererCrash,
+  type StartOptions,
+} from '../../src/live/engine';
 
 export class FakeHandle implements LiveHandle {
   frames = 0;
@@ -9,14 +14,58 @@ export class FakeHandle implements LiveHandle {
   lost = false;
   /** frame() and free() throw, as calls into a WASM instance that trapped do. */
   trapped = false;
+  /** The scenes update() took, in order. */
+  updates: string[] = [];
+  /** The next update() throws this. */
+  updateError: Error | undefined;
+  previewing = false;
+  /** A view the reader steers (the start's interactive option): its edits make it changing. */
+  interactive = false;
+  /**
+   * As LiveView, simplified: from an update of an interactive view, or a
+   * preview-first interactive start, until startFull() (its full image
+   * started) or done.
+   */
+  changing = false;
+  revision = 'rev-0';
+  pictures = 0;
+  stalls = 0;
+  /** Revisions taken after the first, as LiveView.edits counts them. */
+  get edits(): number {
+    return this.updates.length;
+  }
+  /** The preview budgets setPreviewPixels() was given, in order. */
+  previewBudgets: number[] = [];
+  readonly width = 1280;
+  readonly height = 720;
+  readonly previewWidth = 320;
+  readonly previewHeight = 180;
   constructor(
     /** Frames until done. */
     private readonly length = 3,
   ) {}
-  frame(): number {
+  setPreviewPixels(pixels: number): void {
+    this.previewBudgets.push(pixels);
+  }
+  update(sceneJson: string): string {
+    const err = this.updateError;
+    this.updateError = undefined;
+    if (err) throw err;
+    this.updates.push(sceneJson);
+    this.frames = 0;
+    this.changing = this.interactive;
+    this.revision = `rev-${this.updates.length}`;
+    return this.revision;
+  }
+  /** The full image started over the preview: no longer changing, not yet done. */
+  startFull(): void {
+    this.changing = false;
+  }
+  frame(_now = 0): number {
     if (this.trapped) throw new WebAssembly.RuntimeError('unreachable');
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
     this.frames += 1;
+    if (this.done) this.changing = false;
     return Math.min(1, this.frames / this.length);
   }
   get done(): boolean {
@@ -25,7 +74,9 @@ export class FakeHandle implements LiveHandle {
   check(): void {
     if (this.lost) throw new Error('GPU device: device lost (Destroyed)');
   }
-  readonly adapter = 'Fake GPU (WebGPU, IntegratedGpu)';
+  get adapter(): string {
+    return 'Fake GPU (WebGPU, IntegratedGpu)';
+  }
   loseDevice(): void {
     this.lost = true;
   }
@@ -38,12 +89,16 @@ export class FakeHandle implements LiveHandle {
 export class FakeEngine implements Engine {
   handles: FakeHandle[] = [];
   starts = 0;
-  /** The canvas and the abort signal each start was given. */
+  /** The canvas, the abort signal, the scene and the options each start was given. */
   canvases: HTMLCanvasElement[] = [];
   signals: (AbortSignal | undefined)[] = [];
+  scenes: string[] = [];
+  options: (StartOptions | undefined)[] = [];
   isCrashed = false;
   /** The next start's outcome: a handle, or an error to throw. */
   failNext: Error | undefined;
+  /** The handle the next start gives, instead of a new one. */
+  next: FakeHandle | undefined;
   /** Calls of prepare(), the renderer's load ahead of start. */
   prepared = 0;
   /** Holds starts until `resolve()`: all of them, or the next `holdNext`. */
@@ -63,10 +118,17 @@ export class FakeEngine implements Engine {
   crashed(): boolean {
     return this.isCrashed;
   }
-  async start(canvas: HTMLCanvasElement, _scene?: string, signal?: AbortSignal): Promise<LiveHandle> {
+  async start(
+    canvas: HTMLCanvasElement,
+    scene = '',
+    signal?: AbortSignal,
+    options?: StartOptions,
+  ): Promise<LiveHandle> {
     this.starts += 1;
     this.canvases.push(canvas);
     this.signals.push(signal);
+    this.scenes.push(scene);
+    this.options.push(options);
     if (this.isCrashed) throw new RendererCrash('the live renderer crashed earlier on this page');
     if (this.hold || this.holdNext > 0) {
       this.holdNext = Math.max(0, this.holdNext - 1);
@@ -75,7 +137,10 @@ export class FakeEngine implements Engine {
     const err = this.failNext;
     this.failNext = undefined;
     if (err) throw err;
-    const handle = new FakeHandle();
+    const handle = this.next ?? new FakeHandle();
+    this.next = undefined;
+    handle.interactive = options?.interactive ?? false;
+    if (handle.interactive && options?.previewFirst) handle.changing = true;
     this.handles.push(handle);
     return handle;
   }
@@ -87,6 +152,12 @@ export class FakeEngine implements Engine {
 /** Runs frames and intervals only when the test says so. */
 export class ManualScheduler implements Scheduler {
   private frames: (() => void)[] = [];
+  /** The clock now() reads; each tick() advances it by `frameMs` first. */
+  time = 0;
+  frameMs = 1000 / 60;
+  now(): number {
+    return this.time;
+  }
   private intervals = new Set<() => void>();
   private timeouts = new Set<() => void>();
   frame(callback: () => void): () => void {
@@ -103,8 +174,9 @@ export class ManualScheduler implements Scheduler {
     this.timeouts.add(callback);
     return () => this.timeouts.delete(callback);
   }
-  /** Runs the frames queued now (not those they queue). */
+  /** Advances the clock by a frame and runs the frames queued now (not those they queue). */
   tick(): void {
+    this.time += this.frameMs;
     this.frames.splice(0).forEach((c) => c());
   }
   /** Runs every interval once. */

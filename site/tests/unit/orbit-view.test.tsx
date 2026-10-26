@@ -1,0 +1,665 @@
+// The interactive figure of Demo 1 (src/components/OrbitView.tsx) in a DOM:
+// it starts the renderer for a view the reader steers, at the scene file's
+// camera; every control sends the scene of the new view; a refused view
+// keeps the picture with a notice; and a restart after the reader moved
+// renders their view, previewed first.
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  canvasSize,
+  formatDistance,
+  FPS_LINE_CHARS,
+  FPS_LINES,
+  fpsLines,
+  OrbitView,
+  OWN_VIEW,
+  openingNote,
+  READOUT_WIDEST,
+} from '../../src/components/OrbitView';
+import { SceneError } from '../../src/live/engine';
+import { LiveSlot } from '../../src/live/slot';
+import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
+import { FakeEngine, ManualScheduler, settle } from './fakes';
+import { intersect, pictureOf } from './setup';
+
+const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const demoText = readFileSync(join(site, 'public/demo/black-hole.json'), 'utf8');
+const demo = JSON.parse(demoText) as SceneFile;
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(demoText, { status: 200 })),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function mount() {
+  const engine = new FakeEngine();
+  const scheduler = new ManualScheduler();
+  const view = render(
+    <OrbitView
+      scene="demo/black-hole.json"
+      poster="demo/black-hole.png"
+      width={1280}
+      height={720}
+      alt="the black hole"
+      caption="What the picture shows."
+      engine={engine}
+      slot={new LiveSlot()}
+      scheduler={scheduler}
+    />,
+  );
+  const figure = view.container.querySelector('figure')!;
+  const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
+  await act(async () => {
+    intersect(pictureOf(figure), true);
+    await settle();
+  });
+  return { engine, scheduler, figure, frame, view };
+}
+
+/** The camera of the last scene the renderer was given. */
+const lastCamera = (engine: FakeEngine) => {
+  const handle = engine.handles.at(-1)!;
+  const json = handle.updates.at(-1) ?? engine.scenes.at(-1)!;
+  return JSON.parse(json) as SceneFile;
+};
+
+describe('OrbitView', () => {
+  it("starts an interactive view at the scene file's camera, under the GPU still", async () => {
+    const { engine, figure } = await mount();
+    expect(screen.getByAltText('the black hole').getAttribute('src')).toBe('demo/black-hole.png');
+    expect(engine.options).toEqual([{ interactive: true, previewFirst: false }]);
+    // jsdom lays nothing out: the canvas takes the scene file's size.
+    expect(engine.scenes[0]).toBe(sceneFor(demo, viewOfScene(demo), 1280, 720));
+    expect(figure.dataset.state).toBe('live');
+    expect(figure.dataset.revision).toBe('rev-0');
+    expect(screen.getByRole('button', { name: 'Photon sphere' })).toBeTruthy();
+    expect(screen.getByText('r = 20.0 M')).toBeTruthy();
+  });
+
+  it('sends the scene of every control, once per change', async () => {
+    const { engine, frame, figure } = await mount();
+    const handle = engine.handles[0];
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+    let scene = lastCamera(engine);
+    expect(scene.camera.position).toEqual([0, -3, 0]);
+    expect(scene.camera.vertical_fov_deg).toBe(100);
+    expect(figure.dataset.revision).toBe('rev-1');
+    // The same preset again is the same scene: no new revision.
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+    expect(handle.updates).toHaveLength(1);
+
+    await act(async () => fireEvent.click(screen.getByLabelText('Flat space (no black hole)')));
+    expect(lastCamera(engine).entities).toEqual([]);
+    expect(screen.getByText('flat space, r = 3.000 M')).toBeTruthy();
+    await act(async () =>
+      fireEvent.click(screen.getByLabelText('Numbered grid sky (as in the validation figures)')),
+    );
+    expect(lastCamera(engine).sky?.pattern).toBe('numbered_grid');
+
+    await act(async () => fireEvent.keyDown(frame, { key: '-' }));
+    expect(screen.getByText('flat space, r = 3.250 M')).toBeTruthy();
+    await act(async () => fireEvent.keyDown(frame, { key: ']' }));
+    expect(lastCamera(engine).camera.vertical_fov_deg).toBe(120);
+    // The slider takes whole degrees, and so do [ and ].
+    const slider = screen.getByRole('slider') as HTMLInputElement;
+    expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['30', '150', '1', '120']);
+    await act(async () => fireEvent.change(slider, { target: { value: '75' } }));
+    expect(lastCamera(engine).camera.vertical_fov_deg).toBe(75);
+    expect(screen.getByText('75°')).toBeTruthy();
+    await act(async () => fireEvent.keyDown(frame, { key: '[' }));
+    expect(lastCamera(engine).camera.vertical_fov_deg).toBe(63);
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowRight' }));
+    scene = lastCamera(engine);
+    // Five degrees around the hole, east.
+    const [x, y] = scene.camera.position;
+    expect((Math.atan2(y, x) * 180) / Math.PI).toBeCloseTo(-85, 9);
+
+    await act(async () => fireEvent.wheel(frame, { deltaY: -100 }));
+    const byPixels = Math.hypot(...lastCamera(engine).camera.position);
+    expect(byPixels).toBeLessThan(3.25);
+    // A line-mode wheel (Firefox) zooms as far per line as 16 pixels do.
+    await act(async () => fireEvent.wheel(frame, { deltaY: 100 }));
+    await act(async () => fireEvent.wheel(frame, { deltaY: -100 / 16, deltaMode: 1 }));
+    expect(Math.hypot(...lastCamera(engine).camera.position)).toBeCloseTo(byPixels, 9);
+
+    // Shift and an arrow look around: the camera stays where it is.
+    const placed = lastCamera(engine).camera;
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowRight', shiftKey: true }));
+    expect(lastCamera(engine).camera.position).toEqual(placed.position);
+    expect(lastCamera(engine).camera.look_at).not.toEqual(placed.look_at);
+
+    const before = handle.updates.length;
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 11, clientY: 10, buttons: 1 });
+      fireEvent.pointerUp(frame, { pointerId: 1 });
+      // Not dragging: no orbit.
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 50, clientY: 10, buttons: 0 });
+    });
+    expect(handle.updates.length).toBe(before + 1);
+
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect(lastCamera(engine).camera.position).toEqual(
+      JSON.parse(sceneFor(demo, viewOfScene(demo), 1280, 720)).camera.position,
+    );
+  });
+
+  it('keeps the picture and the view with a notice when the renderer refuses a view', async () => {
+    const { engine, figure } = await mount();
+    engine.handles[0].updateError = new SceneError('camera.position: outside the range');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Far' })));
+    expect(figure.dataset.state).toBe('live');
+    expect(screen.getByText(/^This view cannot be rendered live/).textContent).toContain(
+      '(camera.position: outside the range)',
+    );
+    // The controls show the view still rendered, not the refused one.
+    expect(screen.getByText('r = 20.0 M')).toBeTruthy();
+    // A restart renders the view shown, not the refused one, and clears
+    // the notice.
+    await act(async () => intersect(pictureOf(figure), false));
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(Math.hypot(...JSON.parse(engine.scenes.at(-1)!).camera.position)).toBeCloseTo(20, 9);
+    expect(screen.queryByText(/^This view cannot be rendered live/)).toBeNull();
+    // Nothing the reader did was taken: the poster's camera starts at full
+    // resolution over the poster, not previewed first.
+    expect(engine.options.at(-1)).toEqual({
+      interactive: true,
+      previewFirst: false,
+      previewPixels: 100_000,
+    });
+  });
+
+  it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
+    const engine = new FakeEngine(false);
+    render(
+      <OrbitView scene="demo/black-hole.json" poster="demo/black-hole.png" width={1280} height={720} alt="x" engine={engine} />,
+    );
+    // Without WebGPU the scene is never loaded: no controls, the labelled still.
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+    expect(screen.getByText('f32 GPU still')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('a still the f32 GPU column rendered');
+    cleanup();
+
+    const { engine: live, figure, scheduler } = await mount();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Innermost orbit' })));
+    expect(screen.getByText('r = 6.000 M')).toBeTruthy();
+    [1, 2, 3].forEach(() => act(() => scheduler.tick()));
+    await act(async () => intersect(pictureOf(figure), false));
+    expect(figure.dataset.state).toBe('poster');
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
+    expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(6, 9);
+  });
+
+  // Value: protects=the controls and the FPS switches take their place before the figure is live, disabled, so the caption below does not jump when the scene file arrives; fails_when=the controls render only once the view exists (the old layout); why_new=design review (D3): the caption moved down by the controls' height at every page load; seam=none; no_claim=the layout's pixel heights (no layout in jsdom)
+  it('keeps the controls\' place, disabled, before the figure is live', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    render(
+      <OrbitView scene="demo/black-hole.json" poster="demo/black-hole.png" width={1280} height={720} alt="x" engine={engine} slot={new LiveSlot()} scheduler={new ManualScheduler()} />,
+    );
+    for (const name of ['Camera', 'Frame rate']) {
+      expect((screen.getByRole('group', { name }) as HTMLFieldSetElement).disabled).toBe(true);
+    }
+    expect(screen.getByRole('button', { name: 'Photon sphere' })).toBeTruthy();
+    expect(screen.getByText('r = … M')).toBeTruthy();
+    // A poster is not dragged: the hint keeps its place, hidden, until the
+    // view is live.
+    expect(screen.getByText('Drag the picture to fly around').dataset.shown).toBe('false');
+    expect(screen.getByText(/^Drag to orbit, Shift-drag to look around/)).toBeTruthy();
+  });
+
+  // Value: protects=from a steer on, before its preview is whole, the source line says the view changes, not '0 % traced' over the old picture: the line follows the handle's changing, set by the update itself; fails_when=the label reads only previewing (whether a preview is on the canvas), or the controller stops taking changing from the handle; why_new=red team, T14 fifth pass, and api-contract and testing review, sixth pass (the fake did not model it, so nothing guarded the boundary); seam=FakeHandle.changing, set by update() on an interactive view as LiveView does; no_claim=the WASM getter (live.rs a_view_is_changing...)
+  it('says the view changes from the steer on, before its preview is drawn', async () => {
+    const { figure, frame, scheduler } = await mount();
+    await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
+    expect(figure.dataset.state).toBe('done');
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(screen.getByText('f32 GPU, live · preview while the view changes')).toBeTruthy();
+  });
+
+  it('labels a preview and sizes the canvas for the screen', async () => {
+    const { engine, scheduler } = await mount();
+    engine.handles[0].previewing = true;
+    await act(async () => scheduler.tick());
+    expect(screen.getByText('f32 GPU, live · preview while the view changes')).toBeTruthy();
+    expect(canvasSize(704, 2, 1280, 720)).toEqual([1408, 792]);
+    expect(canvasSize(1600, 2, 1280, 720)).toEqual([1920, 1080]);
+    expect(canvasSize(0, 2, 1280, 720)).toEqual([1280, 720]);
+    expect([formatDistance(2.001), formatDistance(20), formatDistance(5000)]).toEqual(['2.001', '20.0', '5000']);
+  });
+
+  // Value: protects=the distance readout keeps its promise (no exponent, four digits below 10 M) where rounding carries it over a boundary; fails_when=formatDistance picks its branch on the raw distance (999.6 M reads 1.00e+3, 9.9996 M reads 10.00); why_new=red team, T14 eighth pass; seam=none; no_claim=none
+  // Value: protects=the distance readout keeps the place of its widest text, so it never moves to a line of its own (and everything below with it) as the distance or Flat space changes; fails_when=the readout loses its data-widest place, or a reading grows longer than it; why_new=design review, T14 ninth pass (the legend below jumped 28 px at 340, 390 and 680 px); seam=the text's length, its digits of one width (tabular-nums); no_claim=the pixels (webgpu.spec.ts measures the readout's width)
+  it('keeps the distance readout the width of its widest text', async () => {
+    const { figure } = await mount();
+    const readout = figure.querySelector<HTMLElement>('.warp-readout')!;
+    expect(readout.dataset.widest).toBe(READOUT_WIDEST);
+    for (const d of [2.001, 2.05, 9.9996, 20, 999.6, 5000]) {
+      expect(`flat space, r = ${formatDistance(d)} M`.length, String(d)).toBeLessThanOrEqual(READOUT_WIDEST.length);
+    }
+  });
+
+  it('formats a distance by its rounded value', () => {
+    expect([999.4, 999.6, 999.99, 9.9994, 9.9996].map(formatDistance)).toEqual([
+      '999',
+      '1000',
+      '1000',
+      '9.999',
+      '10.0',
+    ]);
+  });
+
+  it('shows the FPS readout over the picture when asked, without a new revision', async () => {
+    const { engine, figure, frame, scheduler } = await mount();
+    expect(figure.querySelector('.warp-fps')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByLabelText('Show FPS')));
+    const readout = figure.querySelector('.warp-fps')!;
+    // Over the picture, as FPS readouts are; its switch in the row below.
+    expect(readout.parentElement).toBe(frame);
+    expect(screen.getByLabelText('Show FPS').closest('.warp-fps-bar')).toBe(
+      frame.nextElementSibling?.nextElementSibling,
+    );
+    expect(readout.textContent).toContain('measuring…');
+    expect(engine.handles[0].updates).toEqual([]);
+    // A third of a second of frames that never finish the picture: the
+    // statistics reach the readout a few times a second, no new picture
+    // among them while the page draws every frame.
+    await act(async () => {
+      for (let i = 0; i < 20; i++) {
+        engine.handles[0].update('{"camera": "steered elsewhere"}');
+        scheduler.tick();
+      }
+    });
+    expect(readout.textContent).toMatch(/^0\.0 fps · min 60/);
+    expect(readout.textContent).toContain('screen 60 Hz');
+    expect(readout.textContent).toContain('longest frame 16.7 ms');
+    expect(readout.textContent).toContain('full 1280×720');
+    await act(async () => [1, 2, 3].forEach(() => scheduler.tick()));
+    expect(figure.dataset.state).toBe('done');
+    expect(readout.textContent).toContain('idle: the picture is complete');
+    await act(async () => fireEvent.click(screen.getByLabelText('Show FPS')));
+    expect(figure.querySelector('.warp-fps')).toBeNull();
+  });
+
+  // Shift-drag and the right button look around from where the camera is;
+  // two pointers pinch: spreading them moves the camera closer, bringing
+  // them together moves it away, and neither turns it around the hole.
+  // Value: protects=the look and pinch gestures steer the view as the frame's label says (look keeps the camera, pinch keeps its direction and zooms the way the fingers move); fails_when=the Shift or right-button branch orbits instead, or the pinch factor is inverted or applied while the second pointer only lands; why_new=only a one-pointer drag, the wheel and the keys were tested; seam=none; no_claim=a real touch screen's events (jsdom lays nothing out, so a pixel turns by a whole field of view)
+  it('looks around on Shift- or right-drag and zooms on a pinch', async () => {
+    const { engine, frame } = await mount();
+    const start = lastCamera(engine).camera;
+    const drag = async (init: { shiftKey?: boolean; buttons: number }) => {
+      await act(async () => {
+        fireEvent.pointerDown(frame, { pointerId: 1, clientX: 10, clientY: 10, ...init });
+        fireEvent.pointerMove(frame, { pointerId: 1, clientX: 11, clientY: 10, ...init });
+        fireEvent.pointerUp(frame, { pointerId: 1 });
+      });
+      return lastCamera(engine).camera;
+    };
+    for (const init of [{ shiftKey: true, buttons: 1 }, { buttons: 2 }]) {
+      const before = lastCamera(engine).camera;
+      const looked = await drag(init);
+      expect(looked.position, JSON.stringify(init)).toEqual(start.position);
+      expect(looked.look_at, JSON.stringify(init)).not.toEqual(before.look_at);
+    }
+    // A plain drag orbits: the camera moves.
+    expect((await drag({ buttons: 1 })).position).not.toEqual(start.position);
+
+    const direction = (p: number[]) => p.map((c) => c / Math.hypot(...p));
+    const orbited = lastCamera(engine).camera.position;
+    const updates = engine.handles[0].updates.length;
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 0, clientY: 0, buttons: 1 });
+      fireEvent.pointerDown(frame, { pointerId: 2, clientX: 100, clientY: 0, buttons: 1 });
+      // The first move of the pair only measures the spread.
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 110, clientY: 0, buttons: 1 });
+    });
+    expect(engine.handles[0].updates).toHaveLength(updates);
+    await act(async () => {
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 220, clientY: 0, buttons: 1 });
+    });
+    // Twice the spread halves the height above the horizon: 20 M to 11 M.
+    const closer = lastCamera(engine).camera.position;
+    expect(Math.hypot(...closer)).toBeCloseTo(11, 9);
+    direction(closer).forEach((c, i) => expect(c).toBeCloseTo(direction(orbited)[i], 9));
+    await act(async () => {
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 110, clientY: 0, buttons: 1 });
+      fireEvent.pointerUp(frame, { pointerId: 2 });
+      fireEvent.pointerUp(frame, { pointerId: 1 });
+    });
+    expect(Math.hypot(...lastCamera(engine).camera.position)).toBeCloseTo(20, 9);
+  });
+
+  // A file that parses but is no scene (no camera) or does not parse is the
+  // scene's fault, said so before any GPU is asked for, and leaves no
+  // controls to steer a view that does not exist.
+  // Value: protects=OrbitView's loadScene turns a file without a camera or entities, or one that is not JSON, into a SceneError: the scene label with Retry, no engine start; fails_when=the shape check or the try/catch is dropped, so viewOfScene's TypeError or the JSON SyntaxError reads 'GPU unavailable'; why_new=fetchScene's checks (renderer.test.tsx) and the validator's (the fallback e2e) run before or after this parse, never on it; seam=the global fetch; no_claim=what the validator rejects (LiveView.startInteractive)
+  it('labels a file that is not a scene file as the scene, before any GPU start', async () => {
+    for (const [text, reason] of [
+      ['{"schema_version": 1}', 'not a scene file: no camera or entities'],
+      ['{"camera": {}, "entities": 7}', 'not a scene file: no camera or entities'],
+      ['schema_version: 1', 'not a scene file: '],
+      // A camera without its vectors fails inside the view, still the scene's.
+      ['{"camera": {}, "entities": []}', 'not a scene file: '],
+      ['{"camera": {"position": 5, "look_at": [0, 0, 0]}, "entities": []}', 'not a scene file: '],
+    ]) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(text, { status: 200 })),
+      );
+      const { engine, figure } = await mount();
+      expect(figure.dataset.state, text).toBe('failed');
+      expect(screen.getByRole('alert').textContent, text).toContain(
+        `The scene demo/black-hole.json cannot be rendered live (${reason}`,
+      );
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+      expect(engine.starts, text).toBe(0);
+      expect(screen.queryByRole('group'), text).toBeNull();
+      cleanup();
+    }
+  });
+
+  // Value: protects=the order below Demo 1's picture: the source line directly under it, as under every figure, then the frame-rate row, then the caption, then the camera controls, with the figure named by its caption; fails_when=the source line moves below the frame-rate row again, the caption goes back to the end of the figure, far from the picture it explains, or the figure loses its name; why_new=design review and Codex, T14 third pass (decisions D18, D19); seam=none; no_claim=layout in a real browser (jsdom computes none)
+  it('puts the source line under the picture and the caption before the controls', async () => {
+    const { figure } = await mount();
+    expect([...figure.children].map((e) => e.classList[0])).toEqual([
+      'warp-frame',
+      'warp-source',
+      'warp-fps-bar',
+      'warp-caption',
+      'warp-controls',
+    ]);
+    expect(screen.getByRole('figure', { name: 'What the picture shows.' })).toBe(figure);
+  });
+
+  // Value: protects=a live picture says it can be dragged until the reader first steers, below the picture, and the hint keeps its place once hidden, so the caption and the controls never move when it comes or goes (on a phone it has a line of its own); fails_when=the hint shows before the view is live, covers the picture, never goes, or is mounted and unmounted again; why_new=Codex design review, T14 second pass (decision D14), and the design review of the fourth pass (a 19 px shift on phones); seam=none; no_claim=what a reader notices
+  it('says the picture can be dragged until the reader first steers', async () => {
+    const { figure, frame } = await mount();
+    const hint = screen.getByText('Drag the picture to fly around');
+    expect(hint.dataset.shown).toBe('true');
+    expect(hint.closest('.warp-frame')).toBeNull();
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(screen.getByText('Drag the picture to fly around')).toBe(hint);
+    expect(hint.dataset.shown).toBe('false');
+    expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=the browser's shortcuts keep their keys over the focused picture: Cmd+[, Alt with an arrow or Home (Back, Forward and the home page, with AltGr too) and Ctrl or Cmd with + and − (page zoom) neither steer the view nor have their default prevented, while the plain keys, and [ and ] typed with AltGr or Option, still steer; fails_when=onKeyDown stops checking ctrlKey, metaKey or Alt with an arrow or Home, lets AltGr take an arrow, or refuses every Alt or AltGr key again (the field of view keys dead on a German Mac); why_new=Claude adversarial review, T14 fourth pass, red team, eighth pass, and testing review and Codex, ninth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds, or reports as AltGraph
+  it('leaves the browser its shortcuts over the picture', async () => {
+    const { engine, frame } = await mount();
+    const updates = engine.handles[0].updates.length;
+    for (const init of [
+      { key: '[', metaKey: true },
+      { key: ']', metaKey: true },
+      { key: 'ArrowLeft', altKey: true },
+      { key: 'Home', altKey: true },
+      { key: 'ArrowLeft', ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: 'ArrowLeft', altKey: true, modifierAltGraph: true },
+      { key: '+', ctrlKey: true },
+      { key: '-', metaKey: true },
+    ]) {
+      expect(fireEvent.keyDown(frame, init), JSON.stringify(init)).toBe(true);
+    }
+    expect(engine.handles[0].updates).toHaveLength(updates);
+    // A key typed with AltGr (Windows: Ctrl and Alt) or Option (a German
+    // Mac's [ and ]) is the key itself, and plain keys steer.
+    const keys = [
+      { key: '[' },
+      { key: ']', ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: '[', altKey: true },
+    ];
+    for (const init of keys) {
+      let steered = false;
+      await act(async () => {
+        steered = !fireEvent.keyDown(frame, init);
+      });
+      expect(steered, JSON.stringify(init)).toBe(true);
+    }
+    expect(engine.handles[0].updates).toHaveLength(updates + keys.length);
+  });
+
+  // Value: protects=two fingers that meet at one point give no pinch baseline, so moving them apart again does not snap the camera to the near limit; fails_when=a spread of 0 is stored and divides the next one (factor 0: the camera at 2.001 M); why_new=Claude adversarial review and Codex structured review, T14 fourth pass; seam=pointer events in jsdom; no_claim=a real touch screen's events
+  it('takes no pinch baseline from fingers at one point', async () => {
+    const { engine, frame } = await mount();
+    const distance = () => Math.hypot(...lastCamera(engine).camera.position);
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 50, clientY: 0, buttons: 1 });
+      fireEvent.pointerDown(frame, { pointerId: 2, clientX: 60, clientY: 0, buttons: 1 });
+      // The fingers meet: no spread to zoom from.
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 50, clientY: 0, buttons: 1 });
+      // Apart again: this move starts a new baseline and zooms nothing.
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 150, clientY: 0, buttons: 1 });
+    });
+    expect(distance()).toBeCloseTo(20, 9);
+    await act(async () => {
+      fireEvent.pointerMove(frame, { pointerId: 2, clientX: 250, clientY: 0, buttons: 1 });
+    });
+    // Twice the spread halves the height above the horizon: 20 M to 11 M.
+    expect(distance()).toBeCloseTo(11, 9);
+  });
+
+  // Value: protects=a move that changes nothing (a sideways wheel, a pointer that has not moved, the narrowest field of view made narrower) leaves the preset pressed and the drag hint shown, and a preset whose view is already shown is pressed without a new revision; the wheel over the live view stays the view's (prevented) either way; fails_when=steer marks the reader as steering or un-presses the preset before it knows the scene changed, or a preset choice takes the no-op path; why_new=red team, T14 eighth pass, and testing and state-machines review, ninth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=how a browser latches a trackpad gesture
+  it('keeps the preset and the hint when a move changes nothing', async () => {
+    const { engine, figure, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const hint = screen.getByText('Drag the picture to fly around');
+    expect(fireEvent.wheel(frame, { deltaX: 120, deltaY: 0 })).toBe(false);
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerUp(frame, { pointerId: 1, pointerType: 'mouse', button: 0 });
+    });
+    expect([updates(), hint.dataset.shown]).toEqual([0, 'true']);
+    // Reset on the opening view: pressed, its note shown, no new revision.
+    const reset = screen.getByRole('button', { name: 'Reset' });
+    await act(async () => fireEvent.click(reset));
+    expect([updates(), reset.getAttribute('aria-pressed')]).toEqual([0, 'true']);
+    expect(screen.getByText('Back to the view the figure opened with.')).toBeTruthy();
+    // Steered away and back onto Reset's scene, then Home: pressed again.
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowRight' }));
+    expect([updates(), reset.getAttribute('aria-pressed')]).toEqual([2, 'false']);
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect([updates(), reset.getAttribute('aria-pressed')]).toEqual([2, 'true']);
+    const far = screen.getByRole('button', { name: 'Far' });
+    await act(async () => fireEvent.click(far));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([3, 'true']);
+    // Far's 30° is the narrowest: [ changes nothing.
+    await act(async () => fireEvent.keyDown(frame, { key: '[' }));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([3, 'true']);
+    await act(async () => fireEvent.keyDown(frame, { key: ']' }));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([4, 'false']);
+    expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=the middle mouse button does not orbit, so the browser's autoscroll it starts is the only thing it does, not alone and not left over from a drag the left button began; the left and right buttons still steer; fails_when=onPointerDown takes every mouse button again, or a move with only the middle button down still steers; why_new=Claude adversarial review, T14 eighth and ninth passes; seam=pointer events in jsdom; no_claim=the browser's autoscroll itself
+  it('leaves the middle mouse button to the browser', async () => {
+    const { engine, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const drag = async (id: number, button: number, buttons: number) =>
+      act(async () => {
+        fireEvent.pointerDown(frame, { pointerId: id, pointerType: 'mouse', button, buttons, clientX: 10, clientY: 10 });
+        // A pixel is half a turn in jsdom (no layout): one pixel steers.
+        fireEvent.pointerMove(frame, { pointerId: id, pointerType: 'mouse', buttons, clientX: 11, clientY: 10 });
+        fireEvent.pointerUp(frame, { pointerId: id, pointerType: 'mouse', button });
+      });
+    await drag(1, 1, 4);
+    expect(updates()).toBe(0);
+    await drag(2, 0, 1);
+    await drag(3, 2, 2);
+    expect(updates()).toBe(2);
+    // A left drag, the middle button pressed too, then the left let go:
+    // the moves with only the middle button down do not orbit.
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 4, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 4, pointerType: 'mouse', buttons: 5, clientX: 11, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 4, pointerType: 'mouse', buttons: 4, clientX: 12, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 4, pointerType: 'mouse', buttons: 4, clientX: 13, clientY: 10 });
+    });
+    expect(updates()).toBe(3);
+  });
+
+  // Value: protects=the revision id under the picture names the live picture only, and on the poster (out of view, failed) it is hidden in a place it keeps, so nothing below moves and the poster is never labelled with a scene it does not show; fails_when=the label shows on the poster, or loses its place (rendered only while live); why_new=Codex adversarial review, T14 fourth pass, and design review, fifth pass; seam=IntersectionObserver stand-in; no_claim=the label's width (a monospace id, orbit.css)
+  it('names the live picture\'s revision only, in a place it keeps', async () => {
+    const { figure } = await mount();
+    const label = figure.querySelector<HTMLElement>('.warp-revision')!;
+    expect([label.textContent, label.dataset.shown]).toEqual(['revision rev-0', 'true']);
+    await act(async () => intersect(pictureOf(figure), false));
+    expect(figure.dataset.state).toBe('poster');
+    // Still there, hidden, so the line below does not move.
+    expect(figure.querySelector('.warp-revision')).toBe(label);
+    expect([label.textContent, label.dataset.shown]).toEqual(['revision --------', 'false']);
+  });
+
+  // Value: protects=a pointer whose release went elsewhere (focus lost mid-drag, the system took the gesture) is forgotten: lost pointer capture, or a mouse moving with no button down, ends it, so hovering never orbits and a later drag is not a pinch with a phantom finger; fails_when=the frame stops handling lostpointercapture, or a buttonless mouse move still steers; why_new=Claude adversarial review, T14 fifth pass; seam=pointer events in jsdom; no_claim=which browsers drop a pointerup
+  it('forgets a pointer whose release went elsewhere', async () => {
+    const { engine, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const before = updates();
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.lostPointerCapture(frame, { pointerId: 1 });
+      // A pixel is half a turn in jsdom (no layout): one pixel steers.
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 11, clientY: 10, buttons: 1 });
+    });
+    expect(updates()).toBe(before);
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 2, pointerType: 'mouse', clientX: 10, clientY: 10, buttons: 1 });
+      // The button came up outside the window: the next moves have none.
+      fireEvent.pointerMove(frame, { pointerId: 2, pointerType: 'mouse', clientX: 11, clientY: 10, buttons: 0 });
+      fireEvent.pointerMove(frame, { pointerId: 2, pointerType: 'mouse', clientX: 12, clientY: 10, buttons: 0 });
+    });
+    expect(updates()).toBe(before);
+    // A drag with the button down still steers.
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 3, pointerType: 'mouse', clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 3, pointerType: 'mouse', clientX: 11, clientY: 10, buttons: 1 });
+    });
+    expect(updates()).toBe(before + 1);
+  });
+
+  // Value: protects=the distance and field-of-view readouts are no live regions: a wheel or a drag changes them many times a second, which a screen reader would read out each time (the slider announces its own value); fails_when=either goes back to an <output> or gets aria-live; why_new=red team, T14 fourth pass, and testing review, T14 fifth pass (an <output> passed every test); seam=none; no_claim=what a screen reader announces
+  it('keeps the view readouts out of the live regions', async () => {
+    const { figure } = await mount();
+    expect(figure.querySelectorAll('output')).toHaveLength(0);
+    const readouts = figure.querySelectorAll('.warp-readout, .warp-fov-value');
+    expect(readouts).toHaveLength(2);
+    for (const readout of readouts) {
+      expect(readout.closest('[aria-live], [role="status"]'), readout.className).toBeNull();
+    }
+  });
+
+  it('names the preset chosen, until the reader steers away', async () => {
+    const { frame } = await mount();
+    // Before the reader steers, the view the figure opens with: neither a
+    // preset nor yet the reader's own.
+    expect(screen.getByText('The view the figure opens with, from 20.0 M.')).toBeTruthy();
+    expect(screen.queryByText(OWN_VIEW)).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Innermost orbit' })));
+    expect(screen.getByText(/the innermost stable circular orbit, where an accretion disk ends/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('true');
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(screen.queryByText(/innermost stable circular orbit/)).toBeNull();
+    // The note's line stays, so nothing below it moves.
+    expect(screen.getByText(OWN_VIEW)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('false');
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect(screen.getByText('Back to the view the figure opened with.')).toBeTruthy();
+  });
+
+  // The rate Min FPS governs comes first and is the one called fps: the
+  // screen's rate, how often the page is drawn, is the display's whatever
+  // Min FPS.
+  it('names the preview in the FPS readout, the renderer\'s rate first', () => {
+    const sizes = { width: 1408, height: 792, previewWidth: 352, previewHeight: 198 };
+    const stats = { pageFps: 119.6, longestFrameMs: 8.4, picturesPerSecond: 61.25 };
+    expect(fpsLines({ state: 'live', progress: 0, previewing: true, stats, sizes }, 60)).toEqual([
+      '61.3 fps · min 60',
+      'screen 120 Hz',
+      'longest frame 8.4 ms',
+      'preview 352×198 of 1408×792',
+    ]);
+  });
+
+  // Value: protects=every line of the FPS readout fits FPS_LINE_CHARS and they number at most FPS_LINES in every state (measuring, idle, live, a 4K preview), the box's size OrbitView sets from them, so the readout over the picture keeps its width while the reader steers and leaves most of a phone's picture free, and it shows no blank line; fails_when=a line outgrows the box (the screen rate and the longest frame on one line were 37 characters) or a blank line pads it; why_new=design review, T14 fifth pass; seam=none; no_claim=the box's pixels
+  it('keeps every line of the FPS readout within its box, with no blank line', () => {
+    const big = { width: 3840, height: 2160, previewWidth: 3840, previewHeight: 2160 };
+    const stats = { pageFps: 119.6, longestFrameMs: 108.4, picturesPerSecond: 120 };
+    const states = [
+      fpsLines({ state: 'done', progress: 1, previewing: false, sizes: big }, 120),
+      fpsLines({ state: 'live', progress: 0, previewing: true, sizes: big }, 120),
+      fpsLines({ state: 'live', progress: 0, previewing: true, sizes: big, stats }, 120),
+    ];
+    for (const lines of states) {
+      expect(lines.length, JSON.stringify(lines)).toBeLessThanOrEqual(FPS_LINES);
+      for (const line of lines) {
+        expect(line.length, line).toBeLessThanOrEqual(FPS_LINE_CHARS);
+        expect(line.trim(), JSON.stringify(lines)).not.toBe('');
+      }
+    }
+  });
+
+  // Value: protects=the preset note reserves the height of its longest text (the CSS draws data-longest, invisible, under the note shown), so choosing a preset or steering never moves the controls below, and the opening note without a scene says so plainly; fails_when=data-longest is empty or not the longest of OWN_VIEW, the opening note and the preset descriptions, or openingNote() without a view changes; why_new=testing review, T14 fourth pass (either mutation passed every test); seam=none; no_claim=the layout's heights (jsdom lays nothing out)
+  it('reserves the longest preset note, and names the opening view without a scene', async () => {
+    expect(openingNote()).toBe('The view the figure opens with.');
+    const { figure } = await mount();
+    const start = viewOfScene(demo);
+    const notes = [OWN_VIEW, openingNote(start), ...presetsFor(start).map((p) => p.description)];
+    const longest = notes.reduce((x, y) => (y.length > x.length ? y : x));
+    expect(figure.querySelector<HTMLElement>('.warp-preset-note')!.dataset.longest).toBe(longest);
+  });
+
+  // Value: protects=the reader's target rate reaches the controller's preview budget, and the switches below the picture do not steer it (a click on them neither orbits nor zooms); fails_when=the select is not wired to setPreviewTarget, or the switches move back into the frame, whose handlers take their events and steer; why_new=the target rate and its switches are new (the owner's request, T14 second review pass), and moved below the picture; seam=FakeHandle.previewBudgets via the controller; no_claim=the budget's policy (budget.test.ts)
+  it('takes the target rate below the picture, and its switches do not steer', async () => {
+    const { engine, frame, scheduler } = await mount();
+    const select = screen.getByLabelText('Min FPS') as HTMLSelectElement;
+    expect(select.closest('.warp-frame')).toBeNull();
+    expect([...select.options].map((o) => o.value)).toEqual(['30', '60', '120']);
+    expect(select.value).toBe('60');
+    const handle = engine.handles[0];
+    await act(async () => {
+      fireEvent.pointerDown(select, { pointerId: 1, clientX: 10, clientY: 10, buttons: 1 });
+      fireEvent.pointerMove(frame, { pointerId: 1, clientX: 90, clientY: 10, buttons: 1 });
+      fireEvent.keyDown(select, { key: 'ArrowRight' });
+      fireEvent.wheel(select, { deltaY: -100 });
+    });
+    expect(handle.updates).toEqual([]);
+    await act(async () => fireEvent.change(select, { target: { value: '120' } }));
+    expect(select.value).toBe('120');
+    // Steering now aims at 120 previews a second: on a 120 Hz page, a drag
+    // whose previews arrive every second frame (60 a second) is no longer
+    // enough to grow them, as it would be at 60.
+    scheduler.frameMs = 1000 / 120;
+    handle.previewing = true;
+    await act(async () => {
+      for (let i = 0; i < 80; i++) {
+        handle.update(`{"camera": ${i}}`);
+        if (i % 2 === 0) handle.pictures += 1;
+        scheduler.tick();
+      }
+    });
+    expect(handle.previewBudgets).toEqual([100_000]);
+  });
+});

@@ -27,6 +27,50 @@ warp-sim render scene.json -o out.png   # the oracle's still, and the GPU column
 
 Scene files to start from: `fixtures/scenes/`.
 
+## Run the demos
+
+The demos run in the browser, on your own GPU. They need a browser with
+WebGPU: Google Chrome or Edge; Safari and Firefox only where their WebGPU is
+enabled. Without it the page shows each demo's still image with a note, and
+no controls.
+
+Build the site and start its development server from a checkout, with the
+Rust toolchain, wasm-bindgen-cli and Node 24 installed (`docs/dev-setup.md`,
+WASM and Site):
+
+```sh
+cd site
+npm ci           # once, and after package-lock.json changes
+npm run wasm     # the renderer for the browser; again after changing Rust code
+npm run dev      # serves the site at http://localhost:5173/
+```
+
+Open http://localhost:5173/. The first figure is Demo 1, a black hole to fly
+around; it goes live once it scrolls into view, and only one figure on a
+page renders live at a time.
+
+| Input | Does |
+|---|---|
+| drag | orbit the black hole (the middle button keeps the browser's autoscroll) |
+| Shift-drag or right-drag | look around from where the camera is |
+| wheel, pinch | move closer or farther (towards the horizon, never across) |
+| arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus (with Ctrl, Cmd or Alt the browser's shortcuts keep them) |
+| `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view (typed with Option or AltGr where the layout needs it; with Ctrl or Cmd the browser's shortcuts keep them) |
+| `Home` | back to the start view |
+| buttons, slider and checkboxes | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
+| below the picture | Show FPS: a readout over the picture's corner (the new pictures the renderer puts on the canvas per second, the screen's rate and the longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
+
+The canvas shows a preview while the view changes and the full image once
+it rests; the line under the picture says which, and the revision id names
+the exact scene shown. The preview is as sharp as your GPU can trace at
+Min FPS: the page makes it larger while the previews keep up and
+smaller when the views have to wait, which the FPS readout's resolution
+shows. The readout's fps count the renderer's new pictures, the rate Min
+FPS sets; the screen's rate below them is how often the page is drawn, your
+display's refresh (120 Hz on a ProMotion screen) while the page keeps up,
+whatever Min FPS is. `npm run build && npx vite preview` serves the
+optimised static site instead (`site/dist/`), as it would be published.
+
 ## Layout
 
 | Crate | Role |
@@ -45,9 +89,22 @@ Scene files to start from: `fixtures/scenes/`.
 | `web` | WASM bindings: the live WebGPU canvas, the scene revision id |
 
 `site/` holds the embeddable renderer component and the explainer pages
-(Vite, React, TypeScript): a figure shows the f64 oracle's still at once and,
-in a browser with WebGPU, the scene rendered live by the f32 GPU column once
-it scrolls into view.
+(Vite, React, TypeScript): a figure shows a still at once and, in a browser
+with WebGPU, the scene rendered live by the f32 GPU column once it scrolls
+into view. The site opens with the showcase's first demo, a black hole the
+reader flies around: drag to orbit, scroll or pinch to move closer, preset
+views, flat space for comparison, and the numbered grid as the debug sky.
+Every change of the view is a new scene revision, previewed while it
+changes, at the resolution the GPU traces at the chosen rate (60 new
+pictures a second at first), and traced in full once it rests. The sky is a
+procedural star field with a Milky Way (`"pattern": "stars"` in a scene
+file), painted by the GPU column only:
+
+![A black hole 20 M away in front of a procedural star field: its shadow, and the Milky Way bent into a ring around it](site/public/demo/black-hole.png)
+
+The still is the GPU column of `site/public/demo/black-hole.json`, rendered
+by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`;
+`crates/cli/tests/demo_posters.rs` checks it against today's shader).
 
 How we know the pictures are right, with the test images, the referees
 and their sources, precision and speed: [`docs/validation.md`](docs/validation.md)

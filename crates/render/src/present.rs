@@ -3,15 +3,28 @@
 //! texture on the web (`shaders/present.wgsl`).
 //!
 //! ```text
-//!  Session image (rgba16float, sRGB bytes / 255; untraced texels 0,0,0,0)
-//!        │ sampled at each target pixel (nearest)
+//!  Session image (rgba16float, sRGB values; untraced texels 0,0,0,0)
+//!        │ sampled at each target pixel (nearest; a live render's
+//!        │ preview, stretched, smoothly), layer over layer
 //!        ▼
 //!  present pass ──► target view (non-sRGB format), cleared transparent,
-//!                   premultiplied: untraced pixels let the poster show
+//!                   premultiplied: untraced pixels let what lies below
+//!                   show (the preview, or the poster under the canvas)
 //! ```
 
-use crate::dispatch::Session;
+use crate::live::LiveRender;
 use crate::{RenderError, Renderer};
+
+/// How a layer is sampled where the target's pixels do not fall on its
+/// texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// The texel under each target pixel: a target of the image's size
+    /// gets its texels exactly.
+    Nearest,
+    /// Bilinear: a smaller image stretched without blocks.
+    Smooth,
+}
 
 /// The present shader.
 pub const PRESENT_WGSL: &str = include_str!("../shaders/present.wgsl");
@@ -24,7 +37,8 @@ pub struct Presenter {
     format: wgpu::TextureFormat,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
+    nearest: wgpu::Sampler,
+    smooth: wgpu::Sampler,
 }
 
 impl Presenter {
@@ -81,9 +95,11 @@ impl Presenter {
                     module: &module,
                     entry_point: Some(PRESENT_FRAGMENT),
                     compilation_options: Default::default(),
+                    // Each layer over the ones before it; the first over the
+                    // cleared target is itself.
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: None,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -93,18 +109,21 @@ impl Presenter {
                 multiview_mask: None,
                 cache: None,
             });
-            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("warp-sim present"),
-                mag_filter: wgpu::FilterMode::Nearest,
-                min_filter: wgpu::FilterMode::Nearest,
-                ..Default::default()
-            });
+            let sampler = |label, filter| {
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some(label),
+                    mag_filter: filter,
+                    min_filter: filter,
+                    ..Default::default()
+                })
+            };
             Ok(Self {
                 renderer: renderer.clone(),
                 format,
                 layout,
                 pipeline,
-                sampler,
+                nearest: sampler("warp-sim present nearest", wgpu::FilterMode::Nearest),
+                smooth: sampler("warp-sim present smooth", wgpu::FilterMode::Linear),
             })
         })
     }
@@ -114,46 +133,55 @@ impl Presenter {
         self.format
     }
 
-    /// Draws `session`'s image onto a surface's current texture (from a
-    /// surface configured with [`Renderer::configure_surface`]) and
-    /// presents it.
-    pub fn present_surface(
+    /// Draws `live`'s picture ([`LiveRender::layers`]) onto a surface's
+    /// current texture (from a surface configured with
+    /// [`Renderer::configure_surface`]) and presents it.
+    pub fn present_live_surface(
         &self,
-        session: &Session,
+        live: &LiveRender,
         texture: wgpu::SurfaceTexture,
     ) -> Result<(), RenderError> {
         let view = texture.texture.create_view(&Default::default());
-        self.present(session, &view)?;
+        self.present_layers(&live.layers(), &view)?;
         self.renderer.queue.present(texture);
         Ok(())
     }
 
-    /// Draws `session`'s image, as far as it is traced, over `target` (a
-    /// view of this presenter's format), cleared to transparent first.
-    pub fn present(
+    /// Draws `layers` in order, each over the ones before it and stretched
+    /// to the target, onto `target` cleared to transparent: an image
+    /// texture's untraced (transparent) texels let the layers below show.
+    pub fn present_layers(
         &self,
-        session: &Session,
+        layers: &[(&wgpu::Texture, Filter)],
         target: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
         self.renderer.scoped(|| {
-            let view = session.image().create_view(&Default::default());
-            let group = self
-                .renderer
-                .device
-                .create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("warp-sim present"),
-                    layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                });
+            let groups: Vec<wgpu::BindGroup> = layers
+                .iter()
+                .map(|(texture, filter)| {
+                    let view = texture.create_view(&Default::default());
+                    let sampler = match filter {
+                        Filter::Nearest => &self.nearest,
+                        Filter::Smooth => &self.smooth,
+                    };
+                    self.renderer
+                        .device
+                        .create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("warp-sim present"),
+                            layout: &self.layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(sampler),
+                                },
+                            ],
+                        })
+                })
+                .collect();
             let mut encoder = self.renderer.encoder();
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -173,8 +201,10 @@ impl Presenter {
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.draw(0..3, 0..1);
+                for group in &groups {
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
             }
             self.renderer.queue.submit([encoder.finish()]);
             Ok(())
@@ -183,11 +213,12 @@ impl Presenter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::SessionOptions;
+    use crate::{Session, SessionOptions};
 
-    fn renderer() -> Option<Renderer> {
+    /// A renderer for the GPU tests (`WARP_GPU_TESTS=1`), `None` without.
+    pub(crate) fn renderer() -> Option<Renderer> {
         if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
             return None;
         }
@@ -197,7 +228,21 @@ mod tests {
     /// Presents `session` into a fresh texture of its size and reads the
     /// texture back as row-major RGBA bytes.
     fn presented(r: &Renderer, presenter: &Presenter, session: &Session) -> Vec<u8> {
-        let (width, height) = session.size();
+        drawn(r, presenter, session.size(), |view| {
+            presenter
+                .present_layers(&[(session.image(), Filter::Nearest)], view)
+                .expect("present")
+        })
+    }
+
+    /// Lets `draw` draw into a fresh texture of `(width, height)` in the
+    /// presenter's format and reads it back as row-major RGBA bytes.
+    pub(crate) fn drawn(
+        r: &Renderer,
+        presenter: &Presenter,
+        (width, height): (u32, u32),
+        draw: impl FnOnce(&wgpu::TextureView),
+    ) -> Vec<u8> {
         let target = r.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("present test target"),
             size: wgpu::Extent3d {
@@ -212,9 +257,7 @@ mod tests {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        presenter
-            .present(session, &target.create_view(&Default::default()))
-            .expect("present");
+        draw(&target.create_view(&Default::default()));
         let row = 4 * width;
         let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         r.read_via_staging(
@@ -283,6 +326,85 @@ mod tests {
         assert_eq!(session.traced_fraction(), 1.0);
         let frame = session.read_frame().expect("frame");
         assert_eq!(presented(&r, &presenter, &session), frame.rgba);
+    }
+
+    /// The live canvas's layers composite: where the full image is traced
+    /// its pixel replaces the stretched preview below it, and where it is
+    /// not traced yet the preview shows through untouched, so the canvas
+    /// never has a hole down to the poster mid-trace.
+    // Value: protects=present_layers draws each layer over the ones below (premultiplied): a traced texel replaces the layer below, an untraced one leaves it as it was; fails_when=the pipeline loses its blending (untraced texels punch transparent holes through the preview) or draws the layers in another order; why_new=the live.rs tests compare only complete pictures, never the full image over its preview mid-trace; seam=none; no_claim=the bilinear filter's weights; a browser surface (the Playwright Demo 1 tests)
+    #[test]
+    fn a_layer_shows_the_one_below_where_it_is_not_traced() {
+        let Some(r) = renderer() else { return };
+        let presenter = Presenter::new(&r, wgpu::TextureFormat::Rgba8Unorm).expect("presenter");
+        let options = || SessionOptions {
+            batch_size: Some(200),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let job = crate::job::tests::job();
+        let size = (job.camera.width, job.camera.height);
+        // Below: a complete image of half the size, stretched smoothly.
+        let small = crate::GpuJob {
+            camera: crate::CameraRays {
+                width: size.0 / 2,
+                height: size.1 / 2,
+                ..job.camera.clone()
+            },
+            ..job.clone()
+        };
+        let mut below = r.session(&small, options()).expect("session");
+        while !below.step().expect("step").done {}
+        // Above: the full size, its first batch traced, the others queued.
+        let mut above = r.session(&job, options()).expect("session");
+        while above.traced_fraction() == 0.0 {
+            assert!(!above.step().expect("step").done);
+        }
+        let traced = above.read_frame().expect("frame").rgba;
+        let alone = drawn(&r, &presenter, size, |view| {
+            presenter
+                .present_layers(&[(below.image(), Filter::Smooth)], view)
+                .expect("present")
+        });
+        let both = drawn(&r, &presenter, size, |view| {
+            presenter
+                .present_layers(
+                    &[
+                        (below.image(), Filter::Smooth),
+                        (above.image(), Filter::Nearest),
+                    ],
+                    view,
+                )
+                .expect("present")
+        });
+        assert!(
+            alone.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+            "the stretched preview covers the target"
+        );
+        let (mut over, mut through) = (0, 0);
+        let pixels = traced
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(both.as_chunks::<4>().0);
+        for (i, (top, shown)) in pixels.enumerate() {
+            match top[3] {
+                255 => {
+                    assert_eq!(shown, top, "pixel {i}: the traced pixel");
+                    over += 1;
+                }
+                0 => {
+                    assert_eq!(
+                        shown[..],
+                        alone[4 * i..4 * i + 4],
+                        "pixel {i}: the layer below"
+                    );
+                    through += 1;
+                }
+                alpha => panic!("pixel {i}: alpha {alpha}"),
+            }
+        }
+        assert!(over > 0 && through > 0, "{over} traced, {through} not");
     }
 
     // Value: protects=after an edit the progress readout counts only rays traced on the latest revision: a batch still finishing on the old revision (EditPolicy::Finish) counts nothing, then the readout climbs again to 1; fails_when=traced_fraction counts the in-flight batch whatever its revision, so the live canvas's label jumps ahead after an edit; why_new=state-machines review (the in-flight-older cell was untested); seam=Session::publish; no_claim=what the presenter shows meanwhile

@@ -5,12 +5,17 @@
 /** A scene rendering onto a canvas (the wasm `LiveView`). */
 export interface LiveHandle {
   /**
-   * Advances and draws one frame; the share of the image traced so far.
-   * Throws when the GPU fails, or when the canvas gave no texture for about
-   * a second of frames.
+   * Advances and draws one frame at `now` (milliseconds, the clock the rest
+   * before the full image is timed with); the share of the newest revision
+   * traced at full resolution (0 while an interactive view shows its
+   * preview). Throws when the GPU fails, when the canvas gave no texture
+   * for about a second of frames, or when `now` is not a finite number.
    */
-  frame(): number;
-  /** Whether every ray has been traced and the final image presented. */
+  frame(now: number): number;
+  /**
+   * Whether the newest revision has been traced and its complete image
+   * presented; false again after `update()`.
+   */
   readonly done: boolean;
   /** Throws when the device was lost or reported an error. */
   check(): void;
@@ -20,6 +25,52 @@ export interface LiveHandle {
   loseDevice(): void;
   /** Releases the device and its resources. */
   free(): void;
+  /**
+   * Renders a new revision of the scene: for an interactive view previewed,
+   * then traced at full resolution once the edits stop. Returns its
+   * revision id; a scene it cannot render throws a `SceneError` and the
+   * revision shown stays.
+   */
+  update(sceneJson: string): string;
+  /** The revision id of the newest revision. */
+  readonly revision: string;
+  /**
+   * Whether the canvas shows a reduced-resolution preview whose full image
+   * has not started (false once the full image traces over it).
+   */
+  readonly previewing: boolean;
+  /**
+   * Whether the view is changing: from an edit, or a preview-first start,
+   * until its full image starts, the old picture staying until the preview
+   * is whole.
+   */
+  readonly changing: boolean;
+  /** Pictures completed so far: previews put on the canvas and full images traced. */
+  readonly pictures: number;
+  /**
+   * Frames so far in which the newest edit waited because every preview
+   * session was still tracing (0 without a preview tier).
+   */
+  readonly stalls: number;
+  /** Revisions taken so far after the first (`update` calls that were not refused). */
+  readonly edits: number;
+  /** The most pixels the previews of later edits hold (an interactive view). */
+  setPreviewPixels(pixels: number): void;
+  /** The full image's size, and the preview's shown (0 without one), in pixels. */
+  readonly width: number;
+  readonly height: number;
+  readonly previewWidth: number;
+  readonly previewHeight: number;
+}
+
+/** How a live render starts. */
+export interface StartOptions {
+  /** A view the reader steers: edits are previewed at reduced resolution. */
+  interactive?: boolean;
+  /** Preview the scene itself first (its poster shows another camera). */
+  previewFirst?: boolean;
+  /** The previews' pixel budget from the start (a size learned before). */
+  previewPixels?: number;
 }
 
 export interface Engine {
@@ -32,7 +83,12 @@ export interface Engine {
    * rejects with a `SceneError`. Aborting `signal` gives the start up: it
    * no longer counts as in flight, and a view it makes later is freed.
    */
-  start(canvas: HTMLCanvasElement, sceneJson: string, signal?: AbortSignal): Promise<LiveHandle>;
+  start(
+    canvas: HTMLCanvasElement,
+    sceneJson: string,
+    signal?: AbortSignal,
+    options?: StartOptions,
+  ): Promise<LiveHandle>;
   /** The renderer crashed: every later start rejects with a `RendererCrash`. */
   markCrashed?(): void;
   /** Whether the renderer crashed on this page, by any figure's call. */
@@ -211,7 +267,7 @@ export const wasmEngine: Engine = {
     crash(new RendererCrash('the live renderer crashed'));
   },
   crashed: () => crashed,
-  async start(canvas, sceneJson, signal) {
+  async start(canvas, sceneJson, signal, options) {
     const refuse = () => new RendererCrash('the live renderer crashed earlier on this page');
     if (crashed) throw refuse();
     const { LiveView } = await loadWasm();
@@ -226,7 +282,14 @@ export const wasmEngine: Engine = {
       if (settled) return;
       let started: Promise<LiveHandle>;
       try {
-        started = LiveView.start(canvas, sceneJson);
+        started = options?.interactive
+          ? LiveView.startInteractive(
+              canvas,
+              sceneJson,
+              options.previewFirst ?? false,
+              options.previewPixels,
+            )
+          : LiveView.start(canvas, sceneJson);
       } catch (err) {
         off();
         reject(err);

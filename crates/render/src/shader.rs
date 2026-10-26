@@ -5,8 +5,8 @@
 //! `metric_in_domain`, `metric_inside_horizon`, `@group(1) @binding(0)
 //! scene`), so the milestone-2 compiler swaps the metric half alone.
 
-/// The f32 integrator: entry points [`INIT_RAYS`], [`ADVANCE`], [`CANCEL`]
-/// and [`GATHER_PROBES`].
+/// The f32 integrator: entry points [`INIT_RAYS`], [`ADVANCE`], [`CANCEL`],
+/// [`GATHER_PROBES`] and [`FILL_DENSITY_MAP`].
 pub const INTEGRATOR_WGSL: &str = include_str!("../shaders/integrator.wgsl");
 
 /// The metric probe harness: entry point [`PROBE_METRIC`].
@@ -16,6 +16,7 @@ pub const INIT_RAYS: &str = "init_rays";
 pub const ADVANCE: &str = "advance";
 pub const CANCEL: &str = "cancel";
 pub const GATHER_PROBES: &str = "gather_probes";
+pub const FILL_DENSITY_MAP: &str = "fill_density_map";
 pub const PROBE_METRIC: &str = "probe_metric";
 
 /// Invocations per workgroup of every entry point (`@workgroup_size(64)`).

@@ -68,8 +68,12 @@ WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
 
 They check the WGSL metric module against the f64 metric (relative 1e-5),
 that neither the dispatch budget nor the batch size changes any ray, the
-revision rules of an edit mid-flight, near-horizon cameras, and the GPU
-image and the CLI's GPU probe dump against the oracle. Run them before
+revision rules of an edit mid-flight and of a live view's retrace,
+near-horizon cameras, that no ray ends in a failure class anywhere in the
+live canvas's camera range, that the star sky changes no ray and a preview
+shows the same stars as the full image, as bright and in the same places,
+that the demo posters are today's GPU stills, and the GPU image and the
+CLI's GPU probe dump against the oracle. Run them before
 merging any change to `crates/render`, `crates/metric/shaders` or the
 camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with naga.
@@ -97,16 +101,29 @@ cd site
 npm ci
 npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Rust/WASM id parity
+npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Rust/WASM id parity
 npm run dev           # http://localhost:5173/
 npm run build         # dist/, the static site
 npx playwright install chromium
-npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation
+npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation, the demo files, Demo 1's layout
 ```
 
-`npm run wasm -- --dev` builds faster and unoptimised. The scene files and
+How to use the demos once `npm run dev` runs (browsers, controls): the
+README's "Run the demos". `npm run wasm -- --dev` builds faster and
+unoptimised. The scene files and
 posters the pages show are the evidence page's (`docs/validation/` is the
-site's public directory), so they stay checked against the code (D18).
+site's public directory), so they stay checked against the code (D18). The
+showcase's scenes and their posters are the site's own, in `site/public/demo/`
+(served at `demo/`); a poster there is the GPU column's still of its scene
+file, which `cargo test -p web --test demo_files` checks, and of today's
+shader, which the GPU lane's `crates/cli/tests/demo_posters.rs` checks on the
+adapter the poster records. After editing a demo scene or the star sky's
+shader, render its poster again:
+
+```sh
+cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
+cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
+```
 
 The WebGPU cases run locally only (decision D7 B), in Google Chrome, which
 Playwright drives with `channel: 'chrome'`:
@@ -117,8 +134,11 @@ WARP_GPU_TESTS=1 npx playwright test
 
 They check that the live canvas renders the black-hole scene to the oracle's
 still pixel for pixel, that one canvas is live at a time, the device-lost
-fallback and its Retry, and that the page keeps painting while a full-HD and
-a 4K frame render (the batch size and dispatch budget on the browser).
+fallback and its Retry, that the page keeps painting while a full-HD and
+a 4K frame render (the batch size and dispatch budget on the browser), and,
+for Demo 1, that every change of the view is a new revision, the same camera
+gives the same frame, and the page keeps painting while the reader drags,
+with more than 45 new pictures a second.
 
 ## Releases
 

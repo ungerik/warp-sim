@@ -18,7 +18,8 @@
 //! and a still is read back with [`Session::finish`]; in a browser it is
 //! awaited ([`Renderer::create`] on a canvas's surface), nothing ever waits
 //! (map callbacks fire between frames), and a [`Presenter`] draws the image
-//! as traced so far onto the canvas each frame.
+//! as traced so far onto the canvas each frame; a [`LiveRender`] follows a
+//! scene that changes, previewing each edit at reduced resolution.
 //!
 //! GPU tests run locally only (decision D7 B): `WARP_GPU_TESTS=1 cargo test
 //! -p render`. Without a GPU, `tests/shader.rs` still validates the assembled
@@ -28,20 +29,26 @@ mod device;
 mod dispatch;
 mod job;
 pub mod layout;
+pub mod live;
 mod present;
 mod probe;
 pub mod schedule;
 pub mod shader;
 mod staging;
 
-pub use device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice};
+pub use device::{
+    DENSITY_MAP_SIZE, DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice,
+};
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_ROUNDS_PER_SUBMIT, Progress,
     Session, SessionOptions, TRIAL_COST,
 };
-pub use job::{CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE};
+pub use job::{
+    CAMERA_DISTANCE_RANGE, CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE, Sky,
+};
 pub use layout::GpuRay;
-pub use present::{PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
+pub use live::LiveRender;
+pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};
 

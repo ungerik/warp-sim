@@ -2,13 +2,19 @@
 // black-hole figure renders live to done and its pixels are the oracle
 // poster's, on a canvas with premultiplied alpha; one live canvas at a time,
 // the device of the figure that gave up the slot destroyed; the device-lost
-// drill falls back to the labelled poster and Retry renders it again.
+// drill falls back to the labelled poster and Retry renders it again; and
+// Demo 1 (task T14): a camera change is a new revision, the same camera
+// gives the same frame, and the page keeps painting while the reader drags.
 
 import { writeFileSync } from 'node:fs';
 
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
+/** Demo 1, the page's first figure. */
+const demo = (page: Page) => page.locator('figure.warp-orbit');
+/** The figures of oracle stills, below Demo 1. */
+const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
 /**
  * The share of pixels where the canvas, as shown on screen, differs from the
@@ -61,7 +67,8 @@ async function differingShare(page: Page, figure: Locator): Promise<number> {
 
 test('the black hole renders live, pixel for pixel the oracle still', async ({ page }) => {
   await page.goto('/');
-  const first = figures(page).first();
+  const first = stills(page).first();
+  await first.scrollIntoViewIfNeeded();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first.locator('canvas')).toBeVisible();
   await expect(first.locator('.warp-source')).toHaveText('f32 GPU, live');
@@ -94,7 +101,10 @@ test('one live canvas at a time', async ({ page }) => {
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   const destroyed = () => page.evaluate(() => (window as unknown as { destroyed: number }).destroyed);
   expect(await destroyed()).toBe(0);
-  await second.scrollIntoViewIfNeeded();
+  // The second figure at the top of the screen: the first has scrolled
+  // away and gives the slot up, its device destroyed, and the second
+  // takes it.
+  await second.evaluate((element) => element.scrollIntoView({ block: 'start' }));
   await expect(second).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(first).toHaveAttribute('data-state', 'poster');
   await expect(first.locator('canvas')).toBeHidden();
@@ -163,3 +173,165 @@ for (const size of ['1920x1080', '3840x2160']) {
     expect(longest).toBeLessThan(50);
   });
 }
+
+/** Demo 1's revision once its newest revision is traced and shown. */
+async function settled(page: Page): Promise<string> {
+  const figure = demo(page);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  return (await figure.getAttribute('data-revision')) ?? '';
+}
+
+/** What Demo 1's canvas shows, as the reader sees it. */
+async function shot(page: Page): Promise<Buffer> {
+  return demo(page).locator('canvas').screenshot();
+}
+
+test('Demo 1: a camera change is a new revision, and the same camera gives the same frame', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const figure = demo(page);
+  const start = await settled(page);
+  expect(start).toMatch(/^[0-9a-f]{64}$/);
+  await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
+  const first = await shot(page);
+
+  // Dragging orbits the camera: a new revision, previewed, then traced.
+  const frame = figure.locator('.warp-orbit-frame');
+  const box = (await frame.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const dragged = await settled(page);
+  expect(dragged).toMatch(/^[0-9a-f]{64}$/);
+  expect(dragged).not.toBe(start);
+  expect(await shot(page)).not.toEqual(first);
+  await expect(figure.locator('.warp-diagnostics')).toContainText(`revision ${dragged.slice(0, 8)}`);
+
+  // Each preset and toggle is a revision of its own; the distance readout
+  // keeps its width through them (READOUT_WIDEST), so nothing below moves.
+  const readoutWidth = async () => (await figure.locator('.warp-readout').boundingBox())!.width;
+  const width = await readoutWidth();
+  const seen = new Set([start, dragged]);
+  for (const control of ['Photon sphere', 'Near the horizon', 'Far', 'Innermost orbit']) {
+    await figure.getByRole('button', { name: control }).click();
+    const revision = await settled(page);
+    expect(seen.has(revision), control).toBe(false);
+    seen.add(revision);
+    expect(Math.abs((await readoutWidth()) - width), control).toBeLessThanOrEqual(0.5);
+  }
+  await figure.getByLabel('Flat space (no black hole)').check();
+  expect(seen.has(await settled(page))).toBe(false);
+  await expect(figure.locator('.warp-readout')).toContainText('flat space, r = 6.000 M');
+  expect(Math.abs((await readoutWidth()) - width), 'flat space').toBeLessThanOrEqual(0.5);
+  await figure.getByLabel('Flat space (no black hole)').uncheck();
+
+  // Back to the start: the first revision, and its frame byte for byte.
+  await figure.getByRole('button', { name: 'Reset' }).click();
+  expect(await settled(page)).toBe(start);
+  expect(await shot(page)).toEqual(first);
+});
+
+// The showcase's interactive-rate criterion on this browser: while the
+// reader drags for about two seconds, each pointer move a new revision, the
+// page keeps painting (no frame longer than 50 ms, as for the stills above)
+// and the canvas shows the preview; once the drag ends, the full image.
+test('Demo 1: the page stays responsive while the reader drags', async ({ page }) => {
+  await page.addInitScript(() => {
+    const frames: number[] = [];
+    (window as unknown as { frames: number[] }).frames = frames;
+    const tick = (now: number) => {
+      frames.push(now);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto('/');
+  const figure = demo(page);
+  const start = await settled(page);
+  // The FPS readout is HTML over the canvas: on while dragging, no revision.
+  await figure.getByLabel('Show FPS', { exact: true }).check();
+  await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
+  expect(await figure.getAttribute('data-revision')).toBe(start);
+  // The box keeps its size from the two lines at rest to the four while
+  // steering (FPS_LINES, FPS_LINE_CHARS).
+  const idleBox = (await figure.locator('.warp-fps').boundingBox())!;
+  let steeringBox: { width: number; height: number } | undefined;
+  const frame = figure.locator('.warp-orbit-frame');
+  // Checking the box scrolled the page to it, below the picture.
+  await frame.scrollIntoViewIfNeeded();
+  const box = (await frame.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const begin = await page.evaluate(() => performance.now());
+  let previewed = false;
+  // The readout, read every tenth move: the newest reading that measured
+  // anything (a move after a pause starts the statistics again) and the
+  // highest picture rate read.
+  let readout = '';
+  let fastest = 0;
+  for (let i = 1; i <= 180; i++) {
+    await page.mouse.move(x + 200 * Math.sin(i / 15), y + 60 * Math.sin(i / 23));
+    if (i % 10 === 0) {
+      previewed ||= (await figure.locator('.warp-source').textContent())?.includes('preview') ?? false;
+      const text = (await figure.locator('.warp-fps').textContent()) ?? '';
+      const rate = text.match(/([\d.]+) fps · min/);
+      if (rate) {
+        readout = text;
+        fastest = Math.max(fastest, Number(rate[1]));
+        steeringBox ??= (await figure.locator('.warp-fps').boundingBox())!;
+      }
+    }
+  }
+  const end = await page.evaluate(() => performance.now());
+  await page.mouse.up();
+  console.log(`FPS readout while dragging: ${readout}; at most ${fastest} pictures/s`);
+  expect(readout).toMatch(/^[\d.]+ fps · min 60/);
+  expect(readout).toMatch(/screen \d+ Hz/);
+  expect(readout).toMatch(/longest frame [\d.]+ ms/);
+  expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
+  expect(Math.abs(steeringBox!.width - idleBox.width), 'the FPS box keeps its width').toBeLessThanOrEqual(1);
+  expect(Math.abs(steeringBox!.height - idleBox.height), 'the FPS box keeps its height').toBeLessThanOrEqual(1);
+  expect(previewed, 'the source line said the view changes while dragging').toBe(true);
+  // The previews' size follows the GPU so that one arrives about every
+  // frame (budget.ts), against about one every second frame with a single
+  // preview session.
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
+  expect(fastest).toBeGreaterThan(45);
+  expect(await settled(page)).not.toBe(start);
+  const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  const during = frames.filter((t) => t >= begin && t <= end);
+  const gaps = during.slice(1).map((t, i) => t - during[i]);
+  const longest = Math.max(...gaps);
+  console.log(
+    `dragging for ${(end - begin).toFixed(0)} ms: ${during.length} frames, longest ${longest.toFixed(1)} ms`,
+  );
+  expect(during.length, 'frames painted while dragging').toBeGreaterThan(30);
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
+  expect(longest).toBeLessThan(50);
+});
+
+// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, is on the first screen while the picture stays wider than the text column (decision D25); fails_when=the figure's width stops following the window's height (64rem pushed the hint below the fold), or the breakout leaves the page's stylesheet and the figure keeps the column; why_new=Codex design review, T14 fourth pass; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
+test('Demo 1: the drag hint is on the first screen of a laptop window', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 900],
+    [1470, 830],
+  ]) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const figure = demo(page);
+    await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
+    const row = (await figure.locator('.warp-fps-bar').boundingBox())!;
+    expect(row.y + row.height, `${size}: the row's bottom`).toBeLessThanOrEqual(height);
+    const column = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const style = getComputedStyle(main);
+      return main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+    const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
+    expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
+  }
+});

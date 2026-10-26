@@ -107,7 +107,7 @@ fn render_and_batch_params_layouts_match_rust() {
             ("width", offset_of!(RenderParams, width)),
             ("height", offset_of!(RenderParams, height)),
             ("max_steps", offset_of!(RenderParams, max_steps)),
-            ("_pad0", offset_of!(RenderParams, _pad0)),
+            ("sky", offset_of!(RenderParams, sky)),
             ("tan_half_fov", offset_of!(RenderParams, tan_half_fov)),
             ("aspect", offset_of!(RenderParams, aspect)),
             ("rtol", offset_of!(RenderParams, rtol)),
@@ -169,6 +169,7 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut want: Vec<_> = [
         shader::ADVANCE,
         shader::CANCEL,
+        shader::FILL_DENSITY_MAP,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
     ]
@@ -215,6 +216,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("finished", 0, 4),
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
+            ("density_map", 0, 7),
+            ("density_map_out", 0, 8),
             ("scene", 1, 0),
             ("render", 1, 1),
         ])
@@ -235,6 +238,28 @@ fn u32_constant(module: &Module, name: &str) -> u32 {
         naga::Expression::Literal(naga::Literal::U32(v)) => v,
         ref other => panic!("const {name} is not a u32 literal: {other:?}"),
     }
+}
+
+/// The density map the renderer allocates is the size the shader reads and
+/// fills.
+#[test]
+fn the_density_map_size_matches_rust() {
+    assert_eq!(
+        u32_constant(&integrator(), "DENSITY_MAP_SIZE"),
+        render::DENSITY_MAP_SIZE
+    );
+}
+
+// Value: protects=a scene's sky pattern paints the sky it names: the job's Sky::code and the shader's SKY_GRID and SKY_STARS agree, checked in CI without a GPU; fails_when=either side is renumbered and star scenes paint the grid (or the reverse), which only the local GPU lane would notice; why_new=testing and API-contract review, T14 second pass; seam=naga's constants; no_claim=what each sky looks like (the GPU tests)
+/// The shader paints the sky the job's code names.
+#[test]
+fn sky_codes_match_the_shader() {
+    let m = integrator();
+    assert_eq!(
+        u32_constant(&m, "SKY_GRID"),
+        render::Sky::NumberedGrid.code()
+    );
+    assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
 }
 
 /// The shader writes these codes into the diagnostics texture; renumbering

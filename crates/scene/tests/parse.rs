@@ -226,9 +226,9 @@ fn wrong_types_are_rejected_with_their_path() {
         "unknown variant `fisheye`",
     );
     assert_only_issue(
-        &with(|v| v["sky"]["pattern"] = json!("stars")),
+        &with(|v| v["sky"]["pattern"] = json!("milky_way")),
         "sky.pattern",
-        "unknown variant `stars`",
+        "unknown variant `milky_way`",
     );
     assert_only_issue(&with(|v| v["name"] = json!(7)), "name", "invalid type");
 }
@@ -310,4 +310,17 @@ fn non_object_documents_are_rejected() {
     assert_only_issue("[]", "(root)", "expected a JSON object");
     assert_only_issue("", "(root)", "EOF");
     assert_only_issue("{} {}", "(root)", "trailing characters");
+}
+
+/// The showcase's star sky is a pattern of its own: it parses, and a scene
+/// that differs only in its sky is another revision.
+#[test]
+fn star_sky_is_accepted_as_its_own_revision() {
+    let stars = with(|v| v["sky"]["pattern"] = json!("stars"));
+    let scene = scene::parse(&stars).expect("stars is a sky pattern");
+    assert_eq!(scene.sky.pattern, scene::SkyPattern::Stars);
+    assert_ne!(
+        scene::revision_id(&stars).unwrap(),
+        scene::revision_id(&default_text()).unwrap()
+    );
 }

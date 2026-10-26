@@ -134,7 +134,7 @@
 
 **Why:** The CLI and the diff harness read probes once at the end; a live figure that shows probe values (a geodesic bundle, a diagnostics panel) needs them without stalling a frame. The live canvas of task T8 shows the image only, so nothing needs it yet.
 
-**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. In a browser nothing may block: since task T8, `Renderer::create` is awaited, `Renderer::scoped` runs without error scopes on wasm32 (errors reach the uncaptured-error handler and the next `check`), and the live view calls only `step` (without a ray ring) and `Presenter::present`; `finish`, `read_frame`, `wait_until` and `end_batch` with a full ray ring still wait and are used natively only.
+**Context:** `crates/render/src/staging.rs` `StagingRing`; `crates/render/src/dispatch.rs` `read_probes`. In a browser nothing may block: since task T8, `Renderer::create` is awaited, `Renderer::scoped` runs without error scopes on wasm32 (errors reach the uncaptured-error handler and the next `check`), and the live view calls only `step` (without a ray ring), `retrace` and the presenter; `finish`, `read_frame`, `wait_until` and `end_batch` with a full ray ring still wait and are used natively only.
 
 **Effort:** S
 **Priority:** P3
@@ -176,6 +176,90 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Resize the live canvas with its figure
+
+**What:** When a live figure's frame changes size (a window resize, a rotated phone), give its canvas the new size in device pixels: new sessions at the new size on the same device, pipelines and surface, the picture previewed first as after an edit.
+
+**Why:** Demo 1's canvas takes the frame's size once, when the figure goes live (`site/src/components/OrbitView.tsx`, `canvasSize`); CSS scales it afterwards, so a window made larger shows a soft picture until the figure leaves the view and comes back.
+
+**Context:** `crates/render/src/live.rs` `LiveRender` keeps its image sizes for life (`edit` refuses another size); a resize is a new `LiveRender` beside the presenter, or a `resize` that rebuilds both sessions. The surface needs `configure_surface` with the new size. A `ResizeObserver` on the frame would trigger it, debounced.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Fill the Milky Way's density map only for star skies
+
+**What:** Fill the density cube map on the first `Sky::Stars` job instead of in `Renderer::create`.
+
+**Why:** Every renderer runs the 1.57-million-invocation noise pass and keeps its 6 MiB map, grid-sky figures, the CLI and every start of a live figure included (Claude adversarial review and Codex, /ship of T14).
+
+**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view. The fill pass could take its layout from the shader (`layout: None`), as the `star_cells` test does, dropping the hand-built one (simplification review).
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Measure the star sky's dispatch length on a slow GPU
+
+**What:** Time the longest dispatch of a star-sky frame on a laptop GPU 3 to 5 times slower than the M5 Pro, and split the shading off the integrator dispatch if it nears a watchdog.
+
+**Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
+
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** A slow GPU to measure on.
+
+### Star discs of each pixel's own size
+
+**What:** Size each star's disc (its sigma and exposure) from the angle its own pixel spans, not the pixel at the image centre, and regenerate the demo posters and the evidence page.
+
+**Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
+
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish()` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### State the preview job's aspect in the render crate
+
+**What:** Document `CameraRays.aspect` as the view's horizontal extent over its vertical one (the full image's for a preview whose rounded sides differ), and have `LiveRender::new` and `edit` take the full job's aspect for the preview, so no caller can bring the shift at the edges back.
+
+**Why:** Only `web::live_jobs` sets the preview's aspect to the full image's today; the field's doc still says width / height (api-contract review, /ship of T14, eighth pass). Any change to `crates/render` regenerates the evidence page, so it waits for the next renderer change.
+
+**Context:** `crates/render/src/job.rs` `CameraRays`, `crates/render/src/live.rs`, `crates/web/src/jobs.rs` `live_jobs`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### Reuse a preview session of the edit's size
+
+**What:** When an edit takes up a preview session, take a free one of its size first, and replace one of another size only when none fits.
+
+**Why:** `take_up` takes the first free session whatever its size, so after a size change it can destroy and rebuild one while a session of the right size sits idle: an extra allocation, and the slower first trace the budget worries about (Claude adversarial review, /ship of T14).
+
+**Context:** `crates/render/src/live.rs` `Previews::take_up`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Count a picture once it is presented
+
+**What:** Count a completed preview or full image when `LiveView::frame` has presented it, not when the GPU completed it.
+
+**Why:** A surface frame that times out, is occluded or lost still counts its picture, which the FPS readout and the preview budget then read as reaching the canvas (Codex adversarial review, /ship of T14).
+
+**Context:** `crates/render/src/live.rs` `frame_at` (`pictures`), `crates/web/src/live.rs` `frame`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
 ### Keep a session consistent after an error mid-step
 
 **What:** In `Session::step`, mark the batch complete only after `end_batch` succeeds (or mark the session failed on any error), so a caller that keeps stepping after an error cannot reach `done` with that batch's probes and ray readback missing.
@@ -192,13 +276,235 @@
 
 **What:** Base the integrator's step-size floor on the ray's distance from the hole (or carry τ as a compensated two-float sum) instead of on |τ|, the time since the camera event, for static metrics.
 
-**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶.
+**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶; the live canvas keeps cameras inside `render::CAMERA_DISTANCE_RANGE` (2.001 M to 3 × 10⁴ M, task T14), which can widen once the floor is fixed.
 
 **Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`. The error atlas's long-path row (`crates/diff/src/atlas.rs`, cameras at 10³ and 5 × 10³ M) is where a camera beyond 7 × 10⁴ M goes once the floor is fixed (with a larger sky radius).
 
 **Effort:** S
 **Priority:** P2
 **Depends on:** None.
+
+## Site
+
+### Coalesce Demo 1's pointer moves per animation frame
+
+**What:** Keep the newest view from pointer moves and send one `LiveView.update` per animation frame.
+
+**Why:** Every pointer move serializes the scene, crosses into WASM and builds both jobs at once; a high-rate mouse or stylus can crowd out the frame loop while the reader steers (Codex, /ship of T14).
+
+**Context:** `site/src/components/OrbitView.tsx` `steer`; the controller's frame loop.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Safari's trackpad pinch on Demo 1
+
+**What:** Zoom the camera on Safari's `gesturestart`/`gesturechange` over the live view, as Chrome's ctrl+wheel does.
+
+**Why:** Desktop Safari sends trackpad pinches as gesture events, so a pinch over the picture zooms the page there (red team, /ship of T14).
+
+**Context:** `OrbitView.tsx` wheel handler; WebGPU in Safari.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Clamp a scene's opening view to the controls' limits
+
+**What:** Clamp the opening view (`viewOfScene`) with `clampView` and `limitsForScene` once in `loadScene`, or refuse such a scene with a `SceneError`.
+
+**Why:** A scene file with a field of view under 30°, a camera beyond half the sky sphere, or a steep elevation snaps on the first drag, and Reset goes to the clamped view (red team, /ship of T14). Today's demo scene is in range; the demo gallery (T19) will reuse the component.
+
+**Context:** `OrbitView.tsx` `loadScene`, `site/src/live/view.ts`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Show browsers without a GPU adapter as without WebGPU
+
+**What:** Reject `LiveView.start` with a named error when no adapter is found, and show such a figure as `unsupported` (poster, note, no controls, no Retry).
+
+**Why:** A browser that offers `navigator.gpu` but no adapter (hardware acceleration off, a blocklisted GPU, a virtual machine) shows "GPU unavailable", a Retry that cannot succeed and the disabled controls (red team, /ship of T14).
+
+**Context:** `crates/web/src/live.rs` start; `site/src/live/controller.ts` `fail()`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Recover from a failure that follows a steer
+
+**What:** After a failure following a steer, roll the view back (or let Reset work while failed), so Retry does not restart on the view that failed.
+
+**Why:** Only a `SceneError` rolls a view back; any other error from an update fails the figure, and Retry restarts on the same view (Claude adversarial review, /ship of T14).
+
+**Context:** `OrbitView.tsx` `steer`; `controller.ts` `apply`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Min FPS as a floor when the previews slow the page
+
+**What:** Shrink the previews when their own GPU work drags the page below the display's refresh rate, judged against a refresh rate measured while the GPU is idle (the animation frames' intervals while the figure is done), not against the frames a busy window drew.
+
+**Why:** Today the budget caps what a window could reach by the frames that window drew, so previews that slow the page are judged against the slowed rate (performance review, /ship of T14). The fourth pass's attempt, the most frames any window drew, was reverted: it never came down (a 60 Hz monitor, Low Power Mode or Energy Saver collapsed the previews to the minimum), a single dropped frame at 60 Hz shrank them, and a page slowed from the start grew them (five reviewers, fifth pass).
+
+**Context:** `site/src/live/budget.ts`, `site/src/live/controller.ts` (the frame loop's clock); a test page whose frame rate depends on the preview size.
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** None.
+
+### Judge the window after any change of the preview size
+
+**What:** Skip the window after a shrink too (not only after a growth), and let a window far below the rate shrink by more than half.
+
+**Why:** The previews after a shrink run on new sessions, whose first traces are slower, which can shrink them again at once; a size learned on a cheap view takes several windows to shrink on an expensive one (red team, /ship of T14, confidence 4 of 10).
+
+**Context:** `site/src/live/budget.ts` `settling`, `MAX_SHRINK`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### A sharper poster for Demo 1 on wide 2× screens
+
+**What:** Render a 2560×1440 still and offer it through `srcset` and `sizes`, so only wide 2× screens download it.
+
+**Why:** At 64rem a 2× screen scales the 1280×720 poster up 1.7×; readers without WebGPU see nothing else (design review, /ship of T14). The poster stays PNG (decision D16).
+
+**Context:** `site/public/demo/black-hole.png`, `FigureFrame`'s `<img>`, `crates/cli/tests/demo_posters.rs`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### OrbitView for any scene (the demo gallery, T19)
+
+**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`).
+
+**Why:** Codex's adversarial and structured reviews of /ship of T14. Demo 1's scene reaches none of these; the gallery will.
+
+**Context:** `site/src/components/OrbitView.tsx` (`loadScene`, `canvasSize`), `site/src/live/view.ts` (`limitsFor`, `viewOfScene`).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** T19.
+
+### The revision Demo 1 names while the reader steers
+
+**What:** Decide what the revision id under the picture names while the view changes: the newest accepted revision (today), or the one on the canvas, labelled as such.
+
+**Why:** While edits stall or are skipped the canvas shows an older preview, so the id names a scene not yet drawn (Claude adversarial review, /ship of T14). At rest both agree.
+
+**Context:** `site/src/live/controller.ts` (`snapshot.revision`), `OrbitView.tsx` diagnostics.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### Roll back a refused update that waited for a start
+
+**What:** When an update held while the figure starts (`pending`) is refused as a scene error, roll the view back as `steer` does for an update refused at once.
+
+**Why:** Today only the notice is set, so the view keeps the refused camera and the next start loads it (Claude adversarial review, /ship of T14). Clamping makes it hard to reach.
+
+**Context:** `site/src/live/controller.ts` `update`/`apply`, `OrbitView.tsx` `steer`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### Measure the preview budget at the presets on a slow GPU
+
+**What:** Drag Demo 1 at every preset on a GPU 3 to 5 times slower than the M5 Pro and read the preview's size and rate; if a preset's rate does not follow the size, keep the size there instead of halving it to the smallest.
+
+**Why:** The Claude adversarial review of /ship of T14 (eighth pass) reasons that a session submits at most six rounds of steps a frame (3 counter slots, 2 rounds a submit), so near the photon ring, where the slowest ray's steps barely shrink with the image, the rate could be bound by readbacks rather than pixels; the budget would then shrink the previews to 133×75 for nothing and take about 20 s to grow back. On the M5 Pro every preset holds 60 previews a second at the full 748×421.
+
+**Context:** `site/src/live/budget.ts`, `crates/render/src/dispatch.rs` (counter slots, `rounds_per_submit`), `DEFAULT_RHS_BUDGET`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** A slow GPU to measure on.
+
+### Look around on a touch screen
+
+**What:** Let a two-finger drag (the pinch's midpoint moving) look around, beside the pinch's zoom, or word the key legend by input type, so a phone reader is not told to Shift-drag.
+
+**Why:** Looking around needs Shift or the right button, which a touch screen has neither of, yet the legend (the frame's accessible name too) tells every reader to Shift-drag; at "Near the horizon" or "Photon sphere" a phone reader can only turn the camera by choosing another preset (red team, /ship of T14, eighth pass).
+
+**Context:** `site/src/components/OrbitView.tsx` `onPointerMove`, `KEY_LEGEND`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Leave a wheel gesture that starts sideways to the browser
+
+**What:** Decide a trackpad gesture over Demo 1 by its first wheel event: one that starts sideways (a swipe back, a horizontal scroll) stays the browser's for the whole gesture, one that starts vertical zooms; check it on a Mac trackpad in Chrome, Safari and Firefox.
+
+**Why:** Browsers let the rest of a wheel gesture be cancelled only if its first event was (Chrome), or apply the first event's answer to the whole block (Firefox), so judging each event alone, as the eighth round did, let a gesture that started sideways scroll the page while it zoomed (Claude and Codex adversarial reviews, /ship of T14, ninth pass). The ninth round went back to every wheel event over the live view steering it (the owner's decision), so a swipe back over the picture does nothing there.
+
+**Context:** `site/src/components/OrbitView.tsx` `onWheel`; `WheelEvent.cancelable`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** A Mac trackpad and the three browsers.
+
+### The revision id and the field of view at very large text on narrow phones
+
+**What:** Let the revision line under Demo 1 wrap (or shorten the id) when even its one line is wider than the column.
+
+**Why:** At a 24 px default font on screens up to about 233 px, and at 32 px up to about 311 px, the monospace `revision` and its id, kept on one line since the sixth round, scroll the page sideways (measured in Chrome during the ninth and tenth passes of /ship of T14). The field of view's slider, at its 4rem floor beside its value, also overflows there once it is under its label (at 32 px text below about 265 px, at 24 px at 200 px): let it give way below 4rem on a line of its own, and add those sizes to the CI layout test (red team, tenth pass).
+
+**Context:** `site/src/components/orbit.css` `.warp-revision`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
+### Keep Demo 1's controls in reach on a short screen
+
+**What:** Keep the controls below Demo 1's picture usable when the picture has scrolled off a short screen: keep the figure live while any of it is on screen (the quarter-of-the-picture rule only for going live), or keep the camera controls enabled on the poster once the scene is loaded (an edit then reaches the next start, previewed first).
+
+**Why:** The figure goes back to its poster once its picture leaves the screen, and the poster disables every control, so on a 390×664 phone, a landscape phone or a 1280×720 window at 200 % zoom the Numbered grid sky toggle is disabled whenever it is on screen, and at 24 px text every camera control is (Claude adversarial review, /ship of T14, tenth pass).
+
+**Context:** `site/src/components/Renderer.tsx` (the visibility observer on the picture), `site/src/live/controller.ts` (`setVisible`, fading), `site/src/components/OrbitView.tsx` (`disabled={!active}` on both fieldsets).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Demo 1's small layout and readout leftovers
+
+**What:** Keep a freeze in the FPS readout for the second after it (trim the samples by the end of the oldest interval, `samples[1]`, not its start); set `margin-inline: 0` on the field-of-view slider (or add Chrome's 2 px margins to the group's basis) and tie the basis to the input's and value's widths with custom properties; derive `READOUT_WIDEST` from the scene's distance limits (it holds while the far limit stays below 10 000 M; Demo 1's is 5 000 M) and share the reserved-width CSS with the preset note; set the preset and the drag hint only once the renderer takes a steer; move the `formatDistance` test's Value card back above its test.
+
+Also reserve the source line's place (its longest live label, as the preset note does) or shorten "preview while the view changes", so the row below the picture no longer drops 17 to 34 px at every steer on a narrow phone or at large text.
+
+**Why:** Tenth pass of /ship of T14: the source line wraps to a second line while the reader steers at 280 px, and at 300 to 390 px with 24 px text (red team); a freeze of 1 s or more shows for one 250 ms publish only (testing, state-machines and Claude adversarial reviews); in a 4 px band above the wrap point the field of view's value pokes up to 3.75 px into the gutter (design review, Claude adversarial); a refused steer presses the preset and hides the hint (state-machines; hard to reach with Demo 1's clamped controls); the rest is maintainability and simplification review.
+
+**Context:** `site/src/live/controller.ts` `measure`, `site/src/components/orbit.css` (`.warp-fov-slider`, `.warp-readout`, `.warp-preset-note`), `site/src/components/OrbitView.tsx` (`READOUT_WIDEST`, `steer`), `site/tests/unit/orbit-view.test.tsx`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
+### Demo 1's controls for the explainer's design pass (T10)
+
+**What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, a caption that leaves the renderer's provenance to the source line, feedback for assistive technology while the reader steers (a summary of the view once it rests), DOI or arXiv sources for the page's physics (the horizon, the innermost stable orbit, the photon sphere), and the narrow text blocks centred under the wide figure.
+
+Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sentence; the sentence about the live slot moved out of "How we know the picture is right"; the dead space the hidden drag hint and the reserved preset note leave on phones; the first screen of a 1280×720 window (the column-wide picture still pushes the row under it below the fold); the FPS box's share of a 320 px picture (shorter lines would let FPS_LINE_CHARS drop to about 22); only the id of the revision in fixed-width digits.
+
+**Why:** Codex's design reviews of /ship of T14 (decisions D26, D30 and D32: left to T10's design pass, which writes the explainer with its sources).
+
+**Context:** `OrbitView.tsx`, `orbit.css`, `site/src/main.tsx`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** T10.
 
 ## Metric compiler
 
@@ -215,6 +521,14 @@
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Showcase Demo 1: fly around a black hole (task T14)
+
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). The site opens with a black hole the reader steers, wider than the prose column on wide screens (at most 64rem, and short enough that the row under it stays on the first screen): drag to orbit, Shift-drag to look around, wheel, pinch and keys to move closer, a field-of-view slider from 30° to 150° in whole degrees, five preset views (Reset, the innermost stable orbit at 6 M, the photon sphere, 2.05 M looking out, 100 M at 30°), flat space and the numbered grid as toggles, an FPS readout over the picture's corner while Show FPS is on, and below the picture the source line, Show FPS and the rate the previews keep at least (Min FPS: 30, 60 or 120 new pictures a second), then the caption; distances are in units of the hole's mass whatever it is. Every change is a new scene revision (`LiveView.update`) on the same device, pipelines and surface: `render::LiveRender` previews it on one of two preview sessions, so a new preview starts while the last one's completion is read back, and retraces the full image once the edits stop, cancelling the rays in flight (`Session::retrace`). The page sizes the previews to the GPU at the reader's Min FPS (`site/src/live/budget.ts`), and the full image waits for 100 ms without an edit: in Chrome on an M5 Pro a drag on a 1496×842 canvas (the 44rem column, measured before the figure grew wider) put 59 to 60 previews a second on the canvas at about four fifths of its pixels, the page painting every frame (longest 17 ms). Preview sessions and textures replaced as the size changes are destroyed at once (wgpu's WebGPU backend frees nothing on drop). The camera stays between 2.001 M and 3 × 10⁴ M (`render::CAMERA_DISTANCE_RANGE`), where no GPU ray ends in a failure class. The sky is a procedural star field with a Milky Way (`"pattern": "stars"`), shaded in WGSL only and exposed for its radiance, so the preview is as bright as the full image; the Milky Way's faint-star density is a cube map the GPU fills once per renderer. The demo's poster is the CLI's GPU column, checked against today's shader by `crates/cli/tests/demo_posters.rs`.
+
+### Keep the live slot for the figure the reader steers
+
+**Completed:** branch `ungerik/fly-around-black-hole` (2026-10-25). A figure in view keeps the page's live slot: one that scrolls into view beside it waits in line on its poster and starts once the holder leaves the view, and a holder with under a quarter of its picture in view gives the slot to a figure that wants it (`site/src/live/slot.ts`). Visibility is the share of the picture in view, not of the figure with its controls and caption. The front page needs no spacer between Demo 1 and the next figure any more.
 
 ### Release workflow for the warp-sim binary (task T9)
 

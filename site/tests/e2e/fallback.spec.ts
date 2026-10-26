@@ -1,14 +1,22 @@
-// The site without a usable GPU (runs in CI): the oracle's poster is shown
-// first, a browser without WebGPU gets the labelled poster and no canvas, a
-// browser whose WebGPU offers no adapter gets the failure label with a
-// Retry (which also recovers from a renderer that failed to load), a figure
-// below the fold is not activated until scrolled to, an invalid or missing
-// scene file is reported as the scene's fault before any GPU is requested,
-// and the single-figure route takes only the site's own files.
+// The site without a usable GPU (runs in CI): the posters are shown first
+// (the oracle's still, and Demo 1's GPU-column still), a browser without
+// WebGPU gets the labelled poster and no canvas, a browser whose WebGPU
+// offers no adapter gets the failure label with a Retry (which also
+// recovers from a renderer that failed to load), a figure below the fold is
+// not activated until scrolled to, Demo 1's controls wait for the GPU, an
+// invalid or missing scene file is reported as the scene's fault before any
+// GPU is requested, and the single-figure route takes only the site's own
+// files.
+
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { expect, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
+/** Demo 1, the page's first figure. */
+const demo = (page: Page) => page.locator('figure.warp-orbit');
+/** The figures of oracle stills, below Demo 1. */
+const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
 /**
  * A WebGPU that exists but offers no adapter, as on a machine with no usable
@@ -38,11 +46,18 @@ test('the poster is there before anything else', async ({ page }) => {
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
   await page.goto('/');
-  const first = figures(page).first();
-  const poster = first.locator('img.warp-poster');
+  const poster = demo(page).locator('img.warp-poster');
   await expect(poster).toBeVisible();
-  await expect(poster).toHaveAttribute('src', 'images/black-hole-oracle.png');
-  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
+  await expect(poster).toHaveAttribute('src', 'demo/black-hole.png');
+  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+  await expect(demo(page).locator('.warp-source')).toHaveText('f32 GPU still');
+
+  const first = stills(page).first();
+  await first.scrollIntoViewIfNeeded();
+  const still = first.locator('img.warp-poster');
+  await expect(still).toBeVisible();
+  await expect(still).toHaveAttribute('src', 'images/black-hole-oracle.png');
+  expect(await still.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
   await expect(first.locator('.warp-source')).toHaveText('f64 oracle still');
 });
 
@@ -56,6 +71,8 @@ test('without WebGPU the poster stays, labelled, and no canvas is shown', async 
     await expect(figure.getByRole('status')).toContainText('WebGPU is not available');
     await expect(figure.locator('canvas')).toBeHidden();
   }
+  // Demo 1 never loads its scene: no controls to steer a still with.
+  await expect(demo(page).getByRole('button')).toHaveCount(0);
 });
 
 test('WebGPU without an adapter: failure label, Retry, and lazy activation', async ({ page }) => {
@@ -71,6 +88,9 @@ test('WebGPU without an adapter: failure label, Retry, and lazy activation', asy
   // The second figure is below the fold: not activated yet.
   await expect(second).toHaveAttribute('data-state', 'poster');
 
+  // Demo 1's controls wait for the GPU.
+  await expect(first.getByRole('button', { name: 'Photon sphere' })).toBeDisabled();
+
   await first.getByRole('button', { name: 'Retry' }).click();
   await expect.poll(requests).toBe(2);
   await expect(first).toHaveAttribute('data-state', 'failed');
@@ -85,19 +105,27 @@ test('an invalid scene file keeps the poster, with the reason, before any GPU re
   page,
 }) => {
   await adapterlessWebGpu(page);
-  await page.route('**/scenes/black-hole.json', async (route) => {
-    const response = await route.fetch();
-    const scene = await response.json();
-    scene.entities[0].mass = -1;
-    await route.fulfill({ response, json: scene });
-  });
+  for (const path of ['demo/black-hole.json', 'scenes/black-hole.json']) {
+    await page.route(`**/${path}`, async (route) => {
+      const response = await route.fetch();
+      const scene = await response.json();
+      scene.entities[0].mass = -1;
+      await route.fulfill({ response, json: scene });
+    });
+  }
   await page.goto('/');
-  const first = figures(page).first();
-  await expect(first).toHaveAttribute('data-state', 'failed');
-  await expect(first.getByRole('alert')).toContainText(
-    'The scene scenes/black-hole.json cannot be rendered live (entities[0] (bh).mass: must be finite and > 0',
-  );
-  await expect(first.locator('img.warp-poster')).toBeVisible();
+  // Demo 1 (an interactive start), then the oracle figure below it.
+  for (const [figure, path] of [
+    [demo(page), 'demo/black-hole.json'],
+    [stills(page).first(), 'scenes/black-hole.json'],
+  ] as const) {
+    await figure.scrollIntoViewIfNeeded();
+    await expect(figure).toHaveAttribute('data-state', 'failed');
+    await expect(figure.getByRole('alert')).toContainText(
+      `The scene ${path} cannot be rendered live (entities[0] (bh).mass: must be finite and > 0`,
+    );
+    await expect(figure.locator('img.warp-poster')).toBeVisible();
+  }
   expect(await adapterRequests(page)).toBe(0);
 });
 
@@ -133,12 +161,37 @@ test('the single-figure route: a missing scene, no poster, no foreign images', a
   expect(await adapterRequests(page)).toBe(0);
 });
 
+// The showcase's files (public/demo) are served by a middleware of the
+// site's own (vite.config.ts, secondPublicDir), ahead of the server's own
+// checks: it serves files under public/ and nothing a `..` in the path
+// reaches, encoded or not.
+// Value: protects=the dev and preview servers' second public directory serves its scene and poster with their types and no file outside it; fails_when=secondPublicDir loses its startsWith guard (a request for /demo/..%2f..%2fpackage.json then gets the site's package.json, or any .json or .png on the disk) or its content types; why_new=the poster test loads one demo file, nothing tried a path out of the directory; seam=none (vite preview, the browser tests' server); no_claim=the production host, which serves the built files only
+test('the demo files are served, and nothing outside their directory', async ({ request }) => {
+  const scene = await request.get('demo/black-hole.json');
+  expect(scene.headers()['content-type']).toBe('application/json');
+  expect((await scene.json()).name).toBe('black-hole');
+  const poster = await request.get('demo/black-hole.png');
+  expect(poster.headers()['content-type']).toBe('image/png');
+  for (const path of ['demo/..%2f..%2fpackage.json', '..%2fpackage.json', 'demo/..%5c..%5cpackage.json']) {
+    const response = await request.get(path);
+    expect(await response.text(), path).not.toContain('"name": "warp-sim-site"');
+  }
+});
+
+// Value: protects=the demo server passes a request it cannot decode on (a malformed escape, a NUL byte) instead of failing it with a 500; fails_when=fileOf's try/catch goes and decodeURIComponent or statSync throws in the middleware; why_new=Claude adversarial review, T14 fifth pass, and testing review, sixth pass; seam=Playwright's request client against vite preview; no_claim=the dev server (the same middleware)
+test('the demo server passes malformed paths on', async ({ request }) => {
+  for (const path of ['demo/%E0%A4%A', 'demo/%00.json']) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBeLessThan(500);
+  }
+});
+
 // Value: protects=the single-figure route takes only a lowercase scene path under scenes/: a traversal path, an absolute URL or another name renders the normal page; fails_when=SCENE_PATH is loosened or dropped; why_new=focused testing review (the route's test used an accepted path only); seam=none; no_claim=the server's own path handling
 test('the single-figure route refuses paths outside scenes/', async ({ page }) => {
   await adapterlessWebGpu(page);
   for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
     await page.goto(`/?scene=${encodeURIComponent(scene)}`);
-    await expect(figures(page), scene).toHaveCount(2);
+    await expect(figures(page), scene).toHaveCount(3);
   }
 });
 
@@ -164,5 +217,108 @@ test("a scene larger than 4K is refused as the scene's, before any GPU request",
       `cannot be rendered live (${width}×${height} is larger than the live canvas renders`,
     );
     expect(await adapterRequests(page)).toBe(0);
+  }
+});
+
+// The production build carries Demo 1's files: the dev and preview servers
+// serve them from site/public/demo, so only the build's own copy shows that
+// a published site has them.
+test('the build ships the demo files byte for byte', () => {
+  const pub = new URL('../../public/demo/', import.meta.url);
+  const dist = new URL('../../dist/demo/', import.meta.url);
+  const names = readdirSync(pub);
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    expect(readFileSync(new URL(name, dist)).equals(readFileSync(new URL(name, pub))), name).toBe(true);
+  }
+});
+
+// Value: protects=Demo 1's width rule in page.css on the page CI builds: wider than the text column on laptop windows, its 16:9 picture short enough to leave the title, the introduction and the row under it on the first screen, the column's width on a short window, the gutters on a phone, and never a sideways scroll; fails_when=the rule's selector, custom properties or formula break, or the figure overflows a narrow window; why_new=testing review, T14 fifth pass (only the GPU-only project checked it, though it needs no GPU); seam=Playwright viewport sizes, the poster-only page; no_claim=the row itself (it shows only with WebGPU, webgpu.spec.ts)
+test("Demo 1's width follows the window, without WebGPU too", async ({ page }) => {
+  for (const [width, height, wider] of [
+    [1440, 900, true],
+    [1470, 830, true],
+    [1280, 720, false],
+    [390, 844, false],
+  ] as const) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const layout = await page.evaluate(() => {
+      const main = document.querySelector('main')!;
+      const style = getComputedStyle(main);
+      const column = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const root = getComputedStyle(document.documentElement);
+      const rem = parseFloat(root.fontSize);
+      // page.css's own lengths (all in rem), so the test follows them.
+      const length = (name: string) => parseFloat(root.getPropertyValue(name)) * rem;
+      const frame = document.querySelector('figure.warp-orbit .warp-orbit-frame')!.getBoundingClientRect();
+      return {
+        column,
+        rem,
+        columnWidth: length('--column'),
+        gutter: length('--gutter'),
+        above: length('--above'),
+        frame: { width: frame.width, height: frame.height },
+        scroll: document.documentElement.scrollWidth,
+      };
+    });
+    expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
+    if (wider) {
+      expect(layout.frame.width, `${size}: wider than the column`).toBeGreaterThan(layout.column + 1);
+      // The title and the introduction above it (page.css's --above).
+      expect(layout.frame.height, `${size}: short enough`).toBeLessThanOrEqual(height - layout.above + 1);
+    } else if (width >= layout.columnWidth + 2 * layout.gutter) {
+      expect(Math.abs(layout.frame.width - layout.column), `${size}: the column`).toBeLessThanOrEqual(1);
+    } else {
+      // The window's width less the gutters (100vw counts a classic
+      // scrollbar, so it may reach a little into them), never less than
+      // the column.
+      expect(layout.frame.width, `${size}: the gutters`).toBeLessThanOrEqual(width - 2 * layout.gutter + 1);
+      expect(layout.frame.width, `${size}: at least the column`).toBeGreaterThanOrEqual(layout.column - 1);
+    }
+  }
+});
+
+// Value: protects=Demo 1's field-of-view group keeps its label on one line and its value beside the slider, from 200 px to a desktop and at larger text (a 24 or 32 px default font), on the page CI builds, without a sideways scroll: the slider gives way first, then goes under its label with its value; fails_when=the label may shrink (a fraction of a pixel wraps it: below 302 px, design review, T14 eighth pass), the group may not wrap (the eighth round's fix scrolled the page sideways at large text, ninth pass), the slider loses its own width (the sixth round wrapped the label at every width), or the controls' fieldset may not shrink; why_new=testing review, T14 eighth pass (the test ran only in the GPU-only project), and design and Claude adversarial review, ninth pass; seam=Playwright viewport sizes, Chrome's default font size (CDP Page.setFontSizes), the adapterless page; no_claim=page zoom (the same CSS pixels), other browsers
+test("Demo 1: the field of view's label stays on one line, without WebGPU too", async ({ page }) => {
+  await adapterlessWebGpu(page);
+  const cdp = await page.context().newCDPSession(page);
+  for (const [font, widths] of [
+    [16, [200, 220, 280, 300, 320, 390, 1440]],
+    [24, [248, 280, 320, 390]],
+    [32, [320, 390]],
+  ] as const) {
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard: font, fixed: Math.round((font * 13) / 16) } });
+    for (const width of widths) {
+      const size = `${width} px at ${font} px text`;
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/');
+      // The picture in view (at a large text size the title and the
+      // introduction fill the first screen), settled (the failure label
+      // shown), and measured at once: the page above moves while it loads.
+      await demo(page).locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+      await expect(demo(page)).toHaveAttribute('data-state', 'failed');
+      const fov = demo(page).locator('.warp-fov');
+      await expect(fov.locator('input')).toBeVisible();
+      const layout = await fov.evaluate((group) => {
+        const box = (selector: string) => group.querySelector(selector)!.getBoundingClientRect();
+        const [label, slider, value] = [box('label'), box('input'), box('.warp-fov-value')];
+        const middle = (r: DOMRect) => r.y + r.height / 2;
+        return {
+          label: label.height,
+          lineHeight: parseFloat(getComputedStyle(group.querySelector('label')!).lineHeight),
+          offset: Math.abs(middle(value) - middle(slider)),
+          besideLabel: Math.abs(middle(slider) - middle(label)) < 8,
+          scroll: document.documentElement.scrollWidth,
+        };
+      });
+      expect(layout.label, `${size}: one line`).toBeLessThan(1.5 * layout.lineHeight);
+      expect(layout.offset, `${size}: the value beside the slider`).toBeLessThan(8);
+      // At the default text size the slider gives way before it leaves the
+      // label's line, down to a folded phone's 280 px.
+      if (font === 16 && width >= 280) expect(layout.besideLabel, `${size}: beside the label`).toBe(true);
+      expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
+    }
   }
 });

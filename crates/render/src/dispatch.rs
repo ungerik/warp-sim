@@ -135,6 +135,11 @@ pub struct Progress {
     /// Whether every batch has been traced on the latest revision and every
     /// readback delivered.
     pub done: bool,
+    /// Whether the step could only wait for the GPU: every counter readback
+    /// is in flight and none had mapped. Natively the step waits for one;
+    /// in a browser readbacks map between frames, so another step this
+    /// frame would find the same.
+    pub waiting: bool,
 }
 
 /// The finished image of a session.
@@ -152,11 +157,13 @@ pub struct Frame {
     pub probes: Vec<GpuRay>,
 }
 
-/// One published revision's GPU parameters.
+/// One published revision's GPU parameters: its two uniform buffers and
+/// the bind group over them.
 struct Pinned {
     generation: Generation,
     job: GpuJob,
     group: wgpu::BindGroup,
+    buffers: [wgpu::Buffer; 2],
 }
 
 /// The batch in flight.
@@ -183,6 +190,7 @@ pub struct Session {
     rays: wgpu::Buffer,
     batch_params: wgpu::Buffer,
     finished: wgpu::Buffer,
+    probe_list: wgpu::Buffer,
     probe_rays: wgpu::Buffer,
     probe_count: u32,
     frame_group: wgpu::BindGroup,
@@ -219,6 +227,28 @@ fn byte_of_half() -> &'static [u8; 1 << 16] {
         }
         table
     })
+}
+
+/// Encodes a render pass that clears `texture` (a render attachment) to
+/// transparent black.
+pub(crate) fn clear_texture(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
+    let view = texture.create_view(&Default::default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("warp-sim clear"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
 }
 
 impl Renderer {
@@ -315,7 +345,9 @@ impl Session {
                 format,
                 usage: wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    // Cleared by a render pass (`Session::retrace`).
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             })
         };
@@ -399,6 +431,10 @@ impl Session {
                     binding: 6,
                     resource: probe_rays.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&renderer.density_map),
+                },
             ],
         });
         let batches = schedule::batches(pixels, batch_size);
@@ -413,6 +449,7 @@ impl Session {
             rays,
             batch_params,
             finished,
+            probe_list,
             probe_rays,
             probe_count,
             frame_group,
@@ -524,6 +561,7 @@ impl Session {
             generation,
             job: job.clone(),
             group,
+            buffers: [scene, render],
         });
     }
 
@@ -534,11 +572,19 @@ impl Session {
             .expect("an assigned generation is pinned")
     }
 
-    /// Drops the parameters of revisions nothing traces on any more (wgpu
-    /// keeps them alive until submitted work using them has finished).
+    /// Frees the parameters of revisions nothing traces on any more: work
+    /// already submitted with them still runs (WebGPU destroys a buffer
+    /// once the work queued before the call is done), and nothing is
+    /// submitted with them again.
     fn release(&mut self) {
         let schedule = &self.schedule;
-        self.revisions.retain(|p| schedule.is_pinned(p.generation));
+        self.revisions.retain(|p| {
+            let keep = schedule.is_pinned(p.generation);
+            if !keep {
+                p.buffers.iter().for_each(wgpu::Buffer::destroy);
+            }
+            keep
+        });
     }
 
     /// Publishes a new revision of the scene (same image size). Every batch
@@ -583,6 +629,21 @@ impl Session {
         self.release();
         self.renderer.check()?;
         Ok(generation)
+    }
+
+    /// Publishes `job` with every ray in flight CANCELLED and clears the
+    /// image, so it shows nothing of an earlier revision: the live canvas's
+    /// edit, whose picture is replaced rather than refined. Work already
+    /// queued for the old revision runs before the clear.
+    pub fn retrace(&mut self, job: &GpuJob) -> Result<Generation, RenderError> {
+        let renderer = self.renderer.clone();
+        renderer.scoped(|| {
+            let generation = self.publish_scoped(job, EditPolicy::Cancel)?;
+            let mut encoder = self.renderer.encoder();
+            clear_texture(&mut encoder, &self.image);
+            self.renderer.queue.submit([encoder.finish()]);
+            Ok(generation)
+        })
     }
 
     /// Encodes one compute pass of `pipeline` on revision `generation`:
@@ -633,6 +694,7 @@ impl Session {
                     let oldest = self.counters.oldest_pending().map(|(_, s)| s);
                     self.renderer.wait(oldest)?;
                     self.collect(&mut progress)?;
+                    progress.waiting = self.counters.pending() >= COUNTER_SLOTS;
                 } else {
                     self.submit_rounds();
                 }
@@ -931,11 +993,142 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    /// Frees the session's textures and buffers now. wgpu's WebGPU backend
+    /// releases nothing when they are dropped, and a live view replaces its
+    /// preview sessions whenever the preview size changes; work already
+    /// submitted still finishes.
+    fn drop(&mut self) {
+        self.image.destroy();
+        self.diagnostics.destroy();
+        for buffer in [
+            &self.rays,
+            &self.batch_params,
+            &self.finished,
+            &self.probe_list,
+            &self.probe_rays,
+        ] {
+            buffer.destroy();
+        }
+        for pinned in &self.revisions {
+            pinned.buffers.iter().for_each(wgpu::Buffer::destroy);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bytemuck::Zeroable;
 
     use super::*;
+
+    // Value: protects=a session dropped with a batch in flight or between batches frees every GPU buffer and texture it held (the rays, the finished counts, the probe rays, the batch parameters, the probe list, every pinned revision's buffers, the image and the diagnostics), and a revision released by a publish frees its buffers, at once (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes), while the renderer goes on: the aborted readbacks leave no device error behind; fails_when=Session's Drop or release() stop destroying any one resource, or destroying one with work or maps pending breaks the next render; why_new=state-machines and testing review, T14 third pass, and the fourth pass (the old test probed rays with a write its usage forbids, so it failed whether or not the buffer was destroyed, and its between-batches case dropped in flight); seam=natively a destroyed resource fails validation when used as its usage allows, and each probe is checked to work before the drop; no_claim=the browser's own accounting
+    /// What a dropped session or a released revision held is destroyed: each
+    /// resource fails validation when used as its usage allows, where it
+    /// worked before the drop, and the renderer renders on.
+    #[test]
+    fn dropped_sessions_and_released_revisions_free_their_resources() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let job = crate::job::tests::job();
+        let edited = GpuJob {
+            revision: [42; 32],
+            ..job.clone()
+        };
+        let options = SessionOptions {
+            batch_size: Some(200),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let fails = |use_it: &dyn Fn()| {
+            let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            use_it();
+            pollster::block_on(scope.pop()).is_some()
+        };
+        let scratch = r.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("warp-sim test probe"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let copy_from = |b: &wgpu::Buffer| {
+            let mut encoder = r.encoder();
+            encoder.copy_buffer_to_buffer(b, 0, &scratch, 0, 4);
+            r.queue.submit([encoder.finish()]);
+        };
+        let write_to = |b: &wgpu::Buffer| r.queue.write_buffer(b, 0, &[0; 4]);
+        let clear = |t: &wgpu::Texture| {
+            let mut encoder = r.encoder();
+            clear_texture(&mut encoder, t);
+            r.queue.submit([encoder.finish()]);
+        };
+        for in_flight in [true, false] {
+            let what = format!("in flight: {in_flight}");
+            let mut s = r.session(&job, options.clone()).expect("session");
+            while s.traced_fraction() == 0.0 || s.in_flight().is_some() != in_flight {
+                s.step().expect("step");
+            }
+            assert!(
+                s.traced_fraction() < 1.0,
+                "{what}: the session is still tracing"
+            );
+            let read = [s.rays.clone(), s.finished.clone(), s.probe_rays.clone()];
+            let written: Vec<wgpu::Buffer> = [s.batch_params.clone(), s.probe_list.clone()]
+                .into_iter()
+                .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
+                .collect();
+            let textures = [s.image.clone(), s.diagnostics.clone()];
+            // Controls: every probe works on a live resource.
+            for (k, b) in read.iter().enumerate() {
+                assert!(
+                    !fails(&|| copy_from(b)),
+                    "{what}: read buffer {k} before the drop"
+                );
+            }
+            for (k, b) in written.iter().enumerate() {
+                assert!(
+                    !fails(&|| write_to(b)),
+                    "{what}: written buffer {k} before the drop"
+                );
+            }
+            for (k, t) in textures.iter().enumerate() {
+                assert!(!fails(&|| clear(t)), "{what}: texture {k} before the drop");
+            }
+            drop(s);
+            for (k, b) in read.iter().enumerate() {
+                assert!(fails(&|| copy_from(b)), "{what}: read buffer {k}");
+            }
+            for (k, b) in written.iter().enumerate() {
+                assert!(fails(&|| write_to(b)), "{what}: written buffer {k}");
+            }
+            for (k, t) in textures.iter().enumerate() {
+                assert!(fails(&|| clear(t)), "{what}: texture {k}");
+            }
+            r.render(&job, options.clone(), |_| {})
+                .expect("a render after the drop");
+        }
+        // A revision released by a publish: the first one's buffers.
+        let mut s = r.session(&job, options.clone()).expect("session");
+        while s.traced_fraction() == 0.0 || s.in_flight().is_none() {
+            s.step().expect("step");
+        }
+        let first: Vec<wgpu::Buffer> = s.revisions[0].buffers.to_vec();
+        s.publish(&edited, EditPolicy::Cancel).expect("publish");
+        while s.in_flight().is_none() {
+            s.step().expect("step");
+        }
+        assert!(
+            s.revisions.iter().all(|p| p.generation != 0),
+            "the first revision was released"
+        );
+        for (k, b) in first.iter().enumerate() {
+            assert!(fails(&|| write_to(b)), "released revision buffer {k}");
+        }
+        drop(s);
+        r.render(&job, options, |_| {})
+            .expect("a render after the drop");
+    }
 
     #[test]
     fn the_half_table_decodes_the_byte_values_exactly() {

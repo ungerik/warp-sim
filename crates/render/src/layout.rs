@@ -77,7 +77,8 @@ pub struct RenderParams {
     pub width: u32,
     pub height: u32,
     pub max_steps: u32,
-    pub _pad0: u32,
+    /// What SKY rays show: [`crate::Sky::code`].
+    pub sky: u32,
     pub tan_half_fov: f32,
     pub aspect: f32,
     pub rtol: f32,
