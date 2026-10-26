@@ -342,6 +342,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
         (TerminationClass::Cancelled, "CLASS_CANCELLED"),
+        (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
@@ -360,6 +361,7 @@ fn shader_flag_colours_match_the_oracle_palette() {
     let body = &src[src.find("fn class_color").expect("class_color")..];
     let classes = [
         (TerminationClass::Captured, "CLASS_CAPTURED"),
+        (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Hull, "CLASS_HULL"),
         (TerminationClass::MaxSteps, "CLASS_MAX_STEPS"),
         (TerminationClass::StepUnderflow, "CLASS_STEP_UNDERFLOW"),
@@ -415,9 +417,12 @@ fn aliased_pointer_calls(source: &str) -> Vec<(usize, String)> {
     for (open, _) in source.match_indices('(') {
         // A call: an identifier right before the parenthesis, not a
         // function declaration.
+        // (Past the whole character: comments hold non-ASCII ones, f′(r).)
         let name_start = source[..open]
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !(c.is_alphanumeric() || c == '_'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         if name_start == open || source[..name_start].trim_end().ends_with("fn") {
             continue;
         }

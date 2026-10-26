@@ -76,7 +76,8 @@ pub fn sky_color(d: &[f64; 3]) -> [u8; 4] {
 /// Flag colour of a terminal class other than SKY.
 pub fn class_color(class: TerminationClass) -> [u8; 4] {
     match class {
-        TerminationClass::Captured => [0, 0, 0, 255],
+        // Both shadows: a black hole's and a warp bubble's trap.
+        TerminationClass::Captured | TerminationClass::Trapped => [0, 0, 0, 255],
         TerminationClass::Hull => [128, 128, 128, 255],
         TerminationClass::MaxSteps => [255, 0, 255, 255],
         TerminationClass::StepUnderflow => [255, 255, 0, 255],
@@ -119,19 +120,20 @@ mod tests {
     /// Every failure class, and each surface class (HULL, GROUND), has its
     /// own flag colour, distinct from CAPTURED black and from every colour
     /// the sky grid paints, so failed rays stay visible in validation
-    /// figures. The class list comes from `TerminationClass::ALL`, so a new
-    /// class is checked automatically.
+    /// figures; TRAPPED shares CAPTURED's black. The class list comes from
+    /// `TerminationClass::ALL`, so a new class is checked automatically.
     #[test]
     fn failure_flags_are_distinct_from_capture_and_sky() {
         use std::collections::HashSet;
 
-        use TerminationClass::{Active, Cancelled, Captured, Sky};
+        use TerminationClass::{Active, Cancelled, Captured, Sky, Trapped};
         let failures: Vec<_> = TerminationClass::ALL
             .into_iter()
-            .filter(|c| !matches!(c, Active | Cancelled | Captured | Sky))
+            .filter(|c| !matches!(c, Active | Cancelled | Captured | Sky | Trapped))
             .collect();
         assert_eq!(failures.len(), 7);
         let captured = class_color(TerminationClass::Captured);
+        assert_eq!(class_color(Trapped), captured);
         let mut flags = HashSet::new();
         for &class in &failures {
             let colour = class_color(class);

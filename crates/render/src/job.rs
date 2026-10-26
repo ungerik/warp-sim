@@ -200,6 +200,14 @@ impl GpuJob {
                     format!("Schwarzschild mass {mass} must be at least {MIN_LENGTH:e}"),
                 );
             }
+            // The f32 integrator has no wall caps or trap rule yet (T21's
+            // render part); without them its steps would jump thin walls.
+            Analytic::FlatSlice(_) => {
+                return invalid(
+                    "metric",
+                    "the GPU integrator does not trace warp bubbles yet",
+                );
+            }
             Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
         }
         let c = &self.camera;

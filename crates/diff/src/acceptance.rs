@@ -103,15 +103,15 @@ pub enum Outcome {
     ClassFlip,
     /// Both rays reached the sky; the displacement in pixels.
     Sky(f64),
-    /// Same settled non-SKY class (CAPTURED, HULL).
+    /// Same settled non-SKY class (CAPTURED, HULL, TRAPPED).
     Agree,
     /// The same failure class in both columns: judged, never an agreement.
     Failed,
 }
 
 /// Whether a ray ended where the scene put it (the sky, the horizon, a
-/// hull, the ground) rather than in a failure of the integration or
-/// unfinished.
+/// hull, the ground, a warp bubble's trap) rather than in a failure of the
+/// integration or unfinished.
 pub fn settled(class: TerminationClass) -> bool {
     matches!(
         class,
@@ -119,6 +119,7 @@ pub fn settled(class: TerminationClass) -> bool {
             | TerminationClass::Captured
             | TerminationClass::Hull
             | TerminationClass::Ground
+            | TerminationClass::Trapped
     )
 }
 

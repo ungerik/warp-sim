@@ -81,8 +81,11 @@ pub struct Limits {
 }
 
 /// A coarse safety cap: steps never exceed this multiple of max(r, L) with L
-/// the length unit. At the oracle's tolerances the error control limits the
-/// step long before the cap does; the cap matters only for loose tolerances.
+/// the length unit, unless the metric provider sets its own cap
+/// ([`MetricProvider::step_cap`], the warp bubbles' caps around their walls),
+/// which replaces this one. At the oracle's tolerances the error control
+/// limits the step long before the cap does; the cap matters only for loose
+/// tolerances.
 pub const MAX_STEP_OVER_R: f64 = 1.0;
 
 /// The outcome of an integration.
@@ -191,6 +194,11 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
         .max_by(|p, q| p.abs().total_cmp(&q.abs()))
 }
 
+/// The position x^μ of a packed state.
+fn position(y: &State) -> Vec4 {
+    [y[0], y[1], y[2], y[3]]
+}
+
 /// Euclidean radius of a packed state's position.
 fn radius(y: &State) -> f64 {
     spatial_norm(&[y[0], y[1], y[2], y[3]])
@@ -241,6 +249,11 @@ fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
 /// the elapsed time τ = t − t_start rather than t itself and adds t_start back
 /// only where the metric is evaluated, so neither the step floor nor the
 /// error norm depends on the absolute start time.
+///
+/// A provider with a trap rule ends the ray TRAPPED once the coordinate time
+/// of its accepted steps that start or end in the trap region exceeds
+/// [`MetricProvider::trap_budget`], or once an accepted state hugs a horizon
+/// ([`MetricProvider::trapped_at_horizon`]).
 pub fn integrate<M, F>(
     metric: &M,
     start: RayState,
@@ -307,16 +320,26 @@ where
     let mut y = start.pack();
     y[0] = 0.0;
     let mut f = rhs_fn(&y);
-    let h_cap = |y: &State| MAX_STEP_OVER_R * radius(y).max(unit);
-    let mut h = dopri5::initial_step(&mut rhs_fn, &y, &f, direction, h_cap(&y), unit, tol);
+    // The provider's cap from the position and the spatial motion per unit
+    // of |Δt|, dx⃗/dt signed by the tracing direction; else the cap around
+    // the origin.
+    let h_cap = |y: &State, f: &State| {
+        let motion = [f[1] * direction, f[2] * direction, f[3] * direction];
+        metric
+            .step_cap(&position(&absolute(y)), &motion)
+            .unwrap_or_else(|| MAX_STEP_OVER_R * radius(y).max(unit))
+    };
+    let mut h = dopri5::initial_step(&mut rhs_fn, &y, &f, direction, h_cap(&y, &f), unit, tol);
     let mut controller = Controller::default();
+    let trap_budget = metric.trap_budget();
+    let mut trapped_time = 0.0;
 
     loop {
         if trace.steps >= limits.max_steps {
             trace.class = TerminationClass::MaxSteps;
             break;
         }
-        let mut h_try = h.abs().min(h_cap(&y)) * direction;
+        let mut h_try = h.abs().min(h_cap(&y, &f)) * direction;
         // (t_end, tau_end) when this step is clipped to end on t_end.
         let mut landing = None;
         if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
@@ -381,6 +404,12 @@ where
             r0.min(r1)
         };
         trace.min_radius = trace.min_radius.min(segment_min);
+        if trap_budget.is_some()
+            && (metric.in_trap_region(&position(&absolute(&y)))
+                || metric.in_trap_region(&position(&absolute(&y1))))
+        {
+            trapped_time += h_taken.abs();
+        }
 
         y = y1;
         f = f1;
@@ -403,6 +432,12 @@ where
         }
         if sky {
             trace.class = TerminationClass::Sky;
+            break;
+        }
+        if trap_budget.is_some_and(|budget| trapped_time > budget)
+            || metric.trapped_at_horizon(&state.x, &state.k)
+        {
+            trace.class = TerminationClass::Trapped;
             break;
         }
         if landing.is_some() {

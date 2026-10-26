@@ -6,7 +6,7 @@
 use std::mem::{offset_of, size_of};
 
 use metric::wgsl::{EntityParams, METRIC_WGSL, SceneParams};
-use metric::{Analytic, TracingDirection};
+use metric::{Analytic, FlatSlice, TracingDirection, WarpBubble};
 use naga::{Module, ScalarKind, TypeInner, VectorSize};
 
 fn module() -> Module {
@@ -147,6 +147,42 @@ fn scene_params_pack_the_backward_chart() {
     assert_eq!(bytemuck::bytes_of(&flat).len(), 544);
 }
 
+/// Each bubble fills one entity slot in order: p0 = (centre, R),
+/// p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)², support radius).
+#[test]
+fn scene_params_pack_the_bubbles() {
+    let bubble = |x: f64, lapse| WarpBubble {
+        centre: [x, 2.0, 3.0],
+        radius: 10.0,
+        sigma: 0.1,
+        speed: 1.5,
+        direction: [0.0, 0.0, -2.0],
+        lapse,
+    };
+    let bubbles = FlatSlice::new(&[bubble(1.0, 0.25), bubble(200.0, 2.0)]).unwrap();
+    let p = SceneParams::new(
+        &Analytic::FlatSlice(bubbles),
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    assert_eq!(p.entity_count, 2);
+    let q = (-2.0f64).exp();
+    for (i, x, deficit) in [(0, 1.0, 0.75), (1, 200.0, -1.0)] {
+        let e = p.entities[i];
+        assert_eq!(e.kind, metric::wgsl::ENTITY_WARP_BUBBLE);
+        assert_eq!(e.p0, [x as f32, 2.0, 3.0, 10.0]);
+        assert_eq!(e.p1, [0.0, 0.0, -1.5, 0.1]);
+        assert_eq!(
+            e.p2[..3],
+            [deficit, q as f32, ((1.0 + q) * (1.0 + q)) as f32]
+        );
+        assert_eq!(e.p2[3], bubbles.support_radius(i) as f32);
+    }
+    assert_eq!(p.entities[2], EntityParams::default());
+}
+
 /// The entity kind codes and the entity capacity are spelled out on both
 /// sides; renumbering one side would make the GPU see flat space.
 #[test]
@@ -168,5 +204,22 @@ fn entity_constants_match_rust() {
         value("ENTITY_SCHWARZSCHILD"),
         metric::wgsl::ENTITY_SCHWARZSCHILD
     );
+    assert_eq!(
+        value("ENTITY_WARP_BUBBLE"),
+        metric::wgsl::ENTITY_WARP_BUBBLE
+    );
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
+
+    // The bubble profile's cutoff, which the shader applies itself.
+    let (_, cutoff) = m
+        .constants
+        .iter()
+        .find(|(_, c)| c.name.as_deref() == Some("PROFILE_CUTOFF"))
+        .expect("const PROFILE_CUTOFF");
+    match m.global_expressions[cutoff.init] {
+        naga::Expression::Literal(naga::Literal::F32(v)) => {
+            assert_eq!(f64::from(v), metric::flat_slice::PROFILE_CUTOFF);
+        }
+        ref other => panic!("PROFILE_CUTOFF is not an f32 literal: {other:?}"),
+    }
 }

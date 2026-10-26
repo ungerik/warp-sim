@@ -257,7 +257,8 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
         vertical_fov_deg: inputs.camera.vertical_fov_deg,
         mass: match inputs.metric {
             Analytic::Schwarzschild { mass } => mass,
-            Analytic::Minkowski => 0.0,
+            // No photon sphere to mask.
+            Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
         },
     }
 }

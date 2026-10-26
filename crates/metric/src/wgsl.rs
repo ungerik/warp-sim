@@ -9,8 +9,8 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{Analytic, KerrSchildOrientation, TracingDirection};
 
-/// The milestone-1 metric module: Minkowski or Schwarzschild in Cartesian
-/// Kerr-Schild coordinates, f32.
+/// The metric module: Minkowski, Schwarzschild in Cartesian Kerr-Schild
+/// coordinates or warp bubbles on a flat slice, f32.
 pub const METRIC_WGSL: &str = include_str!("../shaders/metric.wgsl");
 
 /// Capacity of the entity array in [`SceneParams`]; equals `MAX_ENTITIES` in
@@ -32,6 +32,7 @@ pub const MIN_LENGTH: f64 = 1e-16;
 /// `EntityParams.kind` values.
 pub const ENTITY_NONE: u32 = 0;
 pub const ENTITY_SCHWARZSCHILD: u32 = 1;
+pub const ENTITY_WARP_BUBBLE: u32 = 2;
 
 /// One metric source, mirroring WGSL `EntityParams` (64 bytes).
 #[repr(C)]
@@ -63,10 +64,11 @@ impl SceneParams {
     /// Packs an analytic metric and the termination settings for an
     /// integrator tracing in `direction`.
     ///
-    /// Panics if the mass or `r_sky` has no normal f32 value (a cast to zero
-    /// would render flat space, one to infinity nothing at all); the scene
-    /// validator's length bounds ([`MIN_LENGTH`], [`MAX_SKY_RADIUS`]) keep
-    /// both far inside the f32 range.
+    /// Panics if the mass, a bubble's radius or wall steepness, or `r_sky`
+    /// has no normal f32 value (a cast to zero would render flat space, one
+    /// to infinity nothing at all); the scene validator's length bounds
+    /// ([`MIN_LENGTH`], [`MAX_SKY_RADIUS`]) keep them far inside the f32
+    /// range.
     pub fn new(
         metric: &Analytic,
         direction: TracingDirection,
@@ -88,17 +90,39 @@ impl SceneParams {
             entity_count: 0,
             entities: [EntityParams::default(); MAX_ENTITIES],
         };
-        if let Analytic::Schwarzschild { mass } = *metric {
-            assert!(
-                (mass as f32).is_normal(),
-                "Schwarzschild mass {mass} has no normal f32 value"
-            );
-            params.entity_count = 1;
-            params.entities[0] = EntityParams {
-                kind: ENTITY_SCHWARZSCHILD,
-                p0: [mass as f32, 0.0, 0.0, 0.0],
-                ..Default::default()
-            };
+        match *metric {
+            Analytic::Schwarzschild { mass } => {
+                assert!(
+                    (mass as f32).is_normal(),
+                    "Schwarzschild mass {mass} has no normal f32 value"
+                );
+                params.entity_count = 1;
+                params.entities[0] = EntityParams {
+                    kind: ENTITY_SCHWARZSCHILD,
+                    p0: [mass as f32, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                };
+            }
+            Analytic::FlatSlice(bubbles) => {
+                params.entity_count = bubbles.len() as u32;
+                for (slot, [p0, p1, p2]) in params.entities.iter_mut().zip(bubbles.entity_params())
+                {
+                    let (radius, sigma) = (p0[3], p1[3]);
+                    assert!(
+                        (radius as f32).is_normal() && (sigma as f32).is_normal(),
+                        "bubble radius {radius} or sigma {sigma} has no normal f32 value"
+                    );
+                    let f32s = |p: [f64; 4]| p.map(|v| v as f32);
+                    *slot = EntityParams {
+                        kind: ENTITY_WARP_BUBBLE,
+                        p0: f32s(p0),
+                        p1: f32s(p1),
+                        p2: f32s(p2),
+                        ..Default::default()
+                    };
+                }
+            }
+            Analytic::Minkowski => {}
         }
         params
     }

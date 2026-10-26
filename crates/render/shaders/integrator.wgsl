@@ -60,7 +60,9 @@ const CLASS_NULL_DRIFT_EXCEEDED: u32 = 6u;
 const CLASS_OUT_OF_DOMAIN: u32 = 7u;
 const CLASS_INVALID_METRIC: u32 = 8u;
 const CLASS_CANCELLED: u32 = 9u;
-// Code 10 is TRAPPED, the bubble's horizon class (T21, decision R1).
+// A warp bubble's trap rule (decision R1); this integrator applies it from
+// T21's render part on.
+const CLASS_TRAPPED: u32 = 10u;
 const CLASS_GROUND: u32 = 11u;
 
 // What env_hit found on a chord.
@@ -534,6 +536,7 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
 fn class_color(code: u32) -> vec3f {
     switch code {
         case CLASS_CAPTURED: { return vec3f(0.0, 0.0, 0.0); }
+        case CLASS_TRAPPED: { return vec3f(0.0, 0.0, 0.0); }
         case CLASS_HULL: { return vec3f(128.0, 128.0, 128.0); }
         case CLASS_MAX_STEPS: { return vec3f(255.0, 0.0, 255.0); }
         case CLASS_STEP_UNDERFLOW: { return vec3f(255.0, 255.0, 0.0); }

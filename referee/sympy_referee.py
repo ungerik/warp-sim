@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""SymPy referee for the hand-written metrics (milestone 1).
+"""SymPy referee for the hand-written metrics (milestone 1 and the showcase).
 
 For each metric definition in referee/metrics/*.json this script
 
-1. checks that the metric strings equal the Kerr-Schild charts derived from
-   the Catalogue of Spacetimes (referee/catalogue/schwarzschild.json, itself
-   verified against the printed Christoffel symbols by
-   referee/catalogue/check_catalogue.py), so the strings are anchored to a
-   published source;
+1. checks the metric strings against their anchor, so they are tied to a
+   published source: Schwarzschild's equal the Kerr-Schild charts derived
+   from the Catalogue of Spacetimes (referee/catalogue/schwarzschild.json,
+   itself verified against the printed Christoffel symbols by
+   referee/catalogue/check_catalogue.py); the warp bubbles' equal their ADM
+   line element, and in the parameter sets marked "alcubierre" Alcubierre's
+   (arXiv:gr-qc/0009013);
 2. differentiates the metric strings symbolically, evaluates the metric, its
    inverse, the Christoffel symbols and the geodesic acceleration
    -Γ^μ_αβ k^α k^β at deterministic sample points in 40-digit arithmetic;
@@ -25,6 +27,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import math
 import random
 import sys
 from fractions import Fraction
@@ -39,7 +42,7 @@ METRICS = ROOT / "metrics"
 FIXTURES = ROOT / "fixtures"
 CATALOGUE = ROOT / "catalogue" / "schwarzschild.json"
 
-DPS = 40  # working precision in decimal digits
+DPS = 40  # working precision in decimal digits, unless a definition sets "precision_digits"
 DIGITS = 25  # digits written to the fixture
 POINTS_PER_SET = 16
 SEED = 20261018
@@ -55,6 +58,7 @@ def load_metric(defn: dict):
     params = sp.symbols(defn["parameters"], real=True)
     namespace = {str(s): s for s in (*coords, *params)}
     namespace["sqrt"] = sp.sqrt
+    namespace["tanh"] = sp.tanh
     for name, expr in defn["definitions"].items():
         namespace[name] = sp.sympify(expr, locals=namespace)
     index = {str(c): i for i, c in enumerate(coords)}
@@ -64,7 +68,52 @@ def load_metric(defn: dict):
         value = sp.sympify(expr, locals=namespace)
         g[a, b] = value
         g[b, a] = value
-    return coords, params, g
+    return coords, params, g, namespace
+
+
+def metric_from_line_element(ds2, differentials):
+    """The symmetric g_ab of a line element quadratic in the differentials."""
+    ds2 = sp.expand(ds2)
+    g = sp.zeros(4, 4)
+    for a in range(4):
+        g[a, a] = ds2.coeff(differentials[a], 2)
+        for b in range(a + 1, 4):
+            g[a, b] = g[b, a] = ds2.coeff(differentials[a], 1).coeff(differentials[b], 1) / 2
+    return g
+
+
+def check_adm(defn: dict, coords, params, g, namespace) -> None:
+    """The metric strings equal ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)², and in
+    the parameter sets marked "alcubierre" (lapse 1, the second bubble
+    absent, flow along x from a centre on the x axis) Alcubierre's line
+    element ds² = −dt² + (dx − v_s f(r_s) dt)² + dy² + dz² with his top hat
+    lowered and rescaled by the cutoff C = 2⁻²⁴, (f − C)/(1 − C), at the
+    instant his centre x_s passes c1x."""
+    anchor = defn["anchor"]
+    d = sp.symbols("dt dx dy dz")
+    lapse = namespace[anchor["lapse"]]
+    shift = [namespace[name] for name in anchor["shift"]]
+    ds2 = -(lapse**2) * d[0] ** 2 + sum((d[i + 1] - shift[i] * d[0]) ** 2 for i in range(3))
+    diff = sp.simplify(g - metric_from_line_element(ds2, d))
+    if diff != sp.zeros(4, 4):
+        raise SystemExit(f"{defn['name']}: metric strings differ from the ADM line element:\n{diff}")
+    T, x, y, z = coords
+    for pset in defn["parameter_sets"]:
+        if not pset.get("alcubierre"):
+            continue
+        values = {p: sp.Rational(pset[str(p)]) for p in params}
+        v = {str(p): values[p] for p in params}
+        assert v["a1"] == 1 and v["v2"] == 0 and v["a2"] == 1, pset
+        assert (v["c1y"], v["c1z"], v["e1x"], v["e1y"], v["e1z"]) == (0, 0, 1, 0, 0), pset
+        sigma, radius, v_s, x_s = v["sigma1"], v["R1"], v["v1"], v["c1x"]
+        r_s = sp.sqrt((x - x_s) ** 2 + y**2 + z**2)
+        f = (sp.tanh(sigma * (r_s + radius)) - sp.tanh(sigma * (r_s - radius))) / (2 * sp.tanh(sigma * radius))
+        cutoff = sp.Rational(1, 2**24)
+        f = (f - cutoff) / (1 - cutoff)
+        alcubierre = -d[0] ** 2 + (d[1] - v_s * f * d[0]) ** 2 + d[2] ** 2 + d[3] ** 2
+        diff = sp.simplify(g.subs(values) - metric_from_line_element(alcubierre, d))
+        if diff != sp.zeros(4, 4):
+            raise SystemExit(f"{defn['name']} {pset['label']}: differs from Alcubierre's metric:\n{diff}")
 
 
 def catalogue_metric(chart_id: str, coords, mass):
@@ -80,6 +129,13 @@ def catalogue_metric(chart_id: str, coords, mass):
         for b in range(4):
             g[a, b] += 2 * mass / r * l[a] * l[b]
     return g
+
+
+def check_anchor(defn: dict, coords, params, g, namespace) -> None:
+    if defn.get("anchor", {}).get("kind") == "adm":
+        check_adm(defn, coords, params, g, namespace)
+    else:
+        check_against_catalogue(defn, coords, params, g)
 
 
 def check_against_catalogue(defn: dict, coords, params, g) -> None:
@@ -114,6 +170,45 @@ def sample_points(rng: random.Random, mass: Fraction):
     return points
 
 
+def bubble_points(rng: random.Random, pset: dict):
+    """Deterministic exact sample points inside the support sphere of every
+    active bubble (one with flow or a clock rate other than 1), where the
+    Rust and WGSL copies keep the profile: half of them in the first
+    bubble's wall, |r − R| < 5/σ, the rest anywhere, none within 1e-3 of a
+    centre (r is not differentiable there in SymPy's form). t in [-50, 50],
+    momentum components in [-2, 2]."""
+
+    def bubble(i):
+        q = {key: Fraction(pset[f"{key}{i}"]) for key in ("R", "sigma", "v", "a")}
+        q["c"] = [Fraction(pset[f"c{i}{axis}"]) for axis in "xyz"]
+        e = math.exp(-2 * float(q["sigma"] * q["R"]))
+        q["support"] = float(q["R"]) + math.log((1 + e) ** 2 * 2**24) / (2 * float(q["sigma"]))
+        return q
+
+    active = [b for b in (bubble(1), bubble(2)) if b["v"] != 0 or b["a"] != 1]
+    first = active[0]
+    points = []
+    while len(points) < POINTS_PER_SET:
+        while True:
+            d = [Fraction(rng.randint(-1000, 1000), 1000) for _ in range(3)]
+            n2 = sum(c * c for c in d)
+            if n2 > Fraction(1, 100):
+                break
+        if len(points) % 2 == 0:
+            r = first["R"] + Fraction(rng.randint(-5000, 5000), 1000) / first["sigma"]
+        else:
+            r = Fraction(rng.randint(0, 1000), 1000) * Fraction(first["support"])
+        scale = r / Fraction(round(float(n2) ** 0.5 * 10**9), 10**9)
+        xyz = [Fraction(round((first["c"][i] + d[i] * scale) * 10**6), 10**6) for i in range(3)]
+        distances = [math.dist([float(c) for c in xyz], [float(c) for c in b["c"]]) for b in active]
+        if not all(1e-3 < dist < 0.97 * b["support"] for dist, b in zip(distances, active)):
+            continue
+        t = Fraction(rng.randint(-5000, 5000), 100)
+        k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
+        points.append(([t, *xyz], k))
+    return points
+
+
 def mp(q: Fraction):
     return mpmath.mpf(q.numerator) / q.denominator
 
@@ -125,7 +220,7 @@ def fmt(v) -> str:
 
 
 def evaluate(defn: dict, coords, params, g) -> dict:
-    mpmath.mp.dps = DPS
+    mpmath.mp.dps = defn.get("precision_digits", DPS)
     out_sets = []
     for set_index, pset in enumerate(defn["parameter_sets"]):
         values = {p: sp.Rational(pset[str(p)]) for p in params}
@@ -134,9 +229,12 @@ def evaluate(defn: dict, coords, params, g) -> dict:
         g_fn = sp.lambdify(coords, gs, modules="mpmath")
         dg_fn = sp.lambdify(coords, dg, modules="mpmath")
         rng = random.Random(SEED + set_index)
-        mass = Fraction(pset[str(params[0])])
+        if defn.get("anchor", {}).get("kind") == "adm":
+            samples = bubble_points(rng, pset)
+        else:
+            samples = sample_points(rng, Fraction(pset[str(params[0])]))
         points = []
-        for x, k in sample_points(rng, mass):
+        for x, k in samples:
             xm = [mp(c) for c in x]
             km = [mp(c) for c in k]
             gm = mpmath.matrix(g_fn(*xm))
@@ -170,17 +268,26 @@ def evaluate(defn: dict, coords, params, g) -> dict:
 
 def build(path: Path) -> tuple[str, str]:
     defn = json.loads(path.read_text())
-    coords, params, g = load_metric(defn)
-    check_against_catalogue(defn, coords, params, g)
+    coords, params, g, namespace = load_metric(defn)
+    check_anchor(defn, coords, params, g, namespace)
     h = metric_hash(path)
     fixture = {
         "metric_file": str(path.relative_to(REPO)),
         "metric_sha256_16": h,
         "generator": "referee/sympy_referee.py",
-        "precision": f"{DPS}-digit mpmath arithmetic, {DIGITS} significant digits written",
+        "precision": f"{defn.get('precision_digits', DPS)}-digit mpmath arithmetic, {DIGITS} significant digits written",
         "index_convention": "g[a][b] = g_ab, g_inv[a][b] = g^ab, gamma[mu][a][b] = Gamma^mu_ab, accel[mu] = -Gamma^mu_ab k^a k^b",
-        "catalogue_link": "each parameter set's metric equals the named Catalogue of Spacetimes derived chart symbolically",
-    } | evaluate(defn, coords, params, g)
+    }
+    if defn.get("anchor", {}).get("kind") == "adm":
+        fixture["anchor_link"] = (
+            "the metric equals the ADM line element symbolically, and each parameter set marked "
+            "alcubierre equals Alcubierre's metric (arXiv:gr-qc/0009013)"
+        )
+    else:
+        fixture["catalogue_link"] = (
+            "each parameter set's metric equals the named Catalogue of Spacetimes derived chart symbolically"
+        )
+    fixture |= evaluate(defn, coords, params, g)
     name = f"{defn['name']}.{h}.json"
     return name, json.dumps(fixture, indent=1, ensure_ascii=False) + "\n"
 
