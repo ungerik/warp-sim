@@ -77,7 +77,7 @@ r = 3M.</p>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>5.9×10⁻¹⁶ / 3.2×10⁻⁷</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>15 / 17</td></tr>
 <tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>10⁻⁶</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>8.3 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>8.4 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/flat.json"><code>validation/scenes/flat.json</code></a>, revision <code>9997e27b1212</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-flat -->
@@ -111,7 +111,7 @@ at its floor (10⁻⁴ pixel and below).</p>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>8.6×10⁻¹² / 2.9×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>348 / 34</td></tr>
 <tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>10⁻⁶</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>285.9 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>216.8 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/black-hole.json"><code>validation/scenes/black-hole.json</code></a>, revision <code>e418650c8834</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-black-hole -->
@@ -158,7 +158,7 @@ shadow itself stays black.</p>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>1.8×10⁻¹¹ / 3.2×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>248 / 24</td></tr>
 <tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>10⁻⁶</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>350.2 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>150.2 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/photon-sphere.json"><code>validation/scenes/photon-sphere.json</code></a>, revision <code>da3170c262bd</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-photon-sphere -->
@@ -190,7 +190,7 @@ smeared into thin stripes.</p>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.2×10⁻¹⁰ / 4.8×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>156 / 15</td></tr>
 <tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>9.0×10⁻⁷</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>223.8 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>95.9 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/near-horizon.json"><code>validation/scenes/near-horizon.json</code></a>, revision <code>bb5615b9a913</code></td></tr>
 </tbody></table>
 <!-- generated:end scene-near-horizon -->
@@ -435,7 +435,7 @@ The measured values and the bound:</p>
 <tr><td>Null drift: oracle (along the ray) / GPU (largest single step, then re-projected)</td><td>3.1×10⁻¹¹ / 1.7×10⁻⁶</td></tr>
 <tr><td>Mean steps per ray: oracle / GPU</td><td>434 / 52</td></tr>
 <tr><td>GPU step tolerance (<a href="#image-size-and-tolerance">chosen from the pixel size</a>)</td><td>1.2×10⁻⁷</td></tr>
-<tr><td>Oracle render time (18 CPU threads)</td><td>680.5 ms</td></tr>
+<tr><td>Oracle render time (18 CPU threads)</td><td>261.8 ms</td></tr>
 <tr><td>Scene file</td><td><a href="validation/scenes/photon-ring-zoom.json"><code>validation/scenes/photon-ring-zoom.json</code></a>, revision <code>3335b0663d6b</code></td></tr>
 </tbody></table>
 <!-- generated:end atlas-photon-ring -->
@@ -535,12 +535,12 @@ residual does not depend on where the sky is:</p>
 <h2 id="speed">Speed</h2>
 <!-- generated:begin performance -->
 <table><thead><tr><th>Image</th><th style="text-align: right">Rays</th><th style="text-align: right">GPU step tolerance</th><th style="text-align: right">GPU column (fastest of 5)</th><th style="text-align: right">GPU rays per second</th></tr></thead><tbody>
-<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">10⁻⁶</td><td style="text-align: right">2.0 ms</td><td style="text-align: right">29.4 million</td></tr>
-<tr><td>960×540</td><td style="text-align: right">518400</td><td style="text-align: right">5.0×10⁻⁷</td><td style="text-align: right">7.4 ms</td><td style="text-align: right">70.4 million</td></tr>
-<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">1.7×10⁻⁷</td><td style="text-align: right">29.8 ms</td><td style="text-align: right">69.7 million</td></tr>
-<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">108.1 ms</td><td style="text-align: right">76.7 million</td></tr>
+<tr><td>320×180</td><td style="text-align: right">57600</td><td style="text-align: right">10⁻⁶</td><td style="text-align: right">2.1 ms</td><td style="text-align: right">26.9 million</td></tr>
+<tr><td>960×540</td><td style="text-align: right">518400</td><td style="text-align: right">5.0×10⁻⁷</td><td style="text-align: right">7.6 ms</td><td style="text-align: right">68.0 million</td></tr>
+<tr><td>1920×1080</td><td style="text-align: right">2073600</td><td style="text-align: right">1.7×10⁻⁷</td><td style="text-align: right">31.3 ms</td><td style="text-align: right">66.3 million</td></tr>
+<tr><td>3840×2160</td><td style="text-align: right">8294400</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">113.0 ms</td><td style="text-align: right">73.4 million</td></tr>
 </tbody></table>
-<p>The f64 oracle renders the 320×180 image in 285.9 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
+<p>The f64 oracle renders the 320×180 image in 216.8 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
 <!-- generated:end performance -->
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -550,7 +550,7 @@ traces rays in batches of about a million and spends a fixed budget of
 integration work per ray and dispatch, so no dispatch runs long enough for a
 browser to kill it, whatever the scene.</p>
 <!-- generated:begin laptop-estimate -->
-<p><strong>On an average laptop.</strong> These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 (<a href="https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html">Notebookcheck</a>), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 (<a href="https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu">NanoReview</a>): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 81 to 150 ms there (7 to 12 frames per second), and a 960×540 frame roughly 20 to 38 ms (27 to 50 frames per second): both trace frames of about half of full-HD resolution in real time (24 frames per second or more).</p>
+<p><strong>On an average laptop.</strong> These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 (<a href="https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html">Notebookcheck</a>), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 (<a href="https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu">NanoReview</a>): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 85 to 160 ms there (6 to 12 frames per second), and a 960×540 frame roughly 21 to 39 ms (26 to 48 frames per second): frames of about half of full-HD resolution reach about real time (24 frames per second, within the timing's noise) on the slower and more on the faster.</p>
 <!-- generated:end laptop-estimate -->
 <p>This is an estimate of how fast such a GPU traces, not a measurement: the
 benchmark is not this shader, and the scaling assumes the integrator is
@@ -613,20 +613,20 @@ atlas in <code>sizes/</code> and <code>pan/</code> too, renders on its own with
 both renderers with the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-10-26 from commit <a href="https://github.com/ungerik/warp-sim/commit/ad1d30bcf9b750e29784417317d2dd4b1a42dff1"><code>ad1d30bcf9b7</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-10-26 from commit <a href="https://github.com/ungerik/warp-sim/commit/3f24bc9518485322f316983ddd88c6f5f70bb83b"><code>3f24bc951848</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
 <table><thead><tr><th>Path</th><th>Git tree</th></tr></thead><tbody>
-<tr><td><code>crates/metric</code></td><td><code>dca395199eebe8099d4f93e3d3ea1965e28dd21e</code></td></tr>
-<tr><td><code>crates/geodesic</code></td><td><code>ff4e9d4b1ab867e95b4678386ee726c4becee7f4</code></td></tr>
-<tr><td><code>crates/oracle</code></td><td><code>b10ef434331390dccb3889f47bc6cc4f14b895dc</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>9d278d82a3555fae8a034c872afa70f784169c21</code></td></tr>
-<tr><td><code>crates/diff</code></td><td><code>a790d5009e23428fd7b28dd680a7fdcb9c39566d</code></td></tr>
-<tr><td><code>crates/scene</code></td><td><code>7db25c9270dce6c4a3633ba78f410e502f136c23</code></td></tr>
+<tr><td><code>crates/metric</code></td><td><code>eabf0cf5cf6f3d86a3c0f8d02ef4fe24d502b164</code></td></tr>
+<tr><td><code>crates/geodesic</code></td><td><code>8885e0cc6c8cbbeaa501b80039b2e1b35c4c9e38</code></td></tr>
+<tr><td><code>crates/oracle</code></td><td><code>be723168ee0abe4e5559d5e05a8d5443ac7d86fe</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>0ed45d7e6d1bda0747f6be1535ca43881a2eea23</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>dd371fdc0e5edff38634c2f940f278fdf4833e08</code></td></tr>
+<tr><td><code>crates/scene</code></td><td><code>1efaff227227a18d6e201a09ea4915e5e5ab0ed4</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
-<tr><td><code>Cargo.lock</code></td><td><code>7a1bb111fe3a5342d546ea1271293881559bf9b5</code></td></tr>
+<tr><td><code>Cargo.lock</code></td><td><code>5f701e9d823bf73ac7dc7b656b5c94ab7df0f9a0</code></td></tr>
 </tbody></table>
 </details>
 <!-- generated:end provenance -->
