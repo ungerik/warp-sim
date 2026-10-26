@@ -1441,8 +1441,8 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     expect(controller.current.stats!.longestFrameMs).toBeCloseTo(1000 / 60, 9);
   });
 
-  // Value: protects=the FPS readout after a gap in the frames (a hidden tab, a locked phone) shows the page's frames, not the gap as its longest frame, while a GPU whose every frame is that slow is still measured; fails_when=measure() keeps the samples over a gap, or starts again at every long frame; why_new=Claude adversarial review, T14 eighth pass; seam=ManualScheduler's clock; no_claim=when a browser stops drawing a hidden tab
-  it('starts the statistics again after a gap in the frames', async () => {
+  // Value: protects=the FPS readout after the page was hidden (a hidden tab, a locked phone) shows the page's frames, not the hidden time as its longest frame, while a frame that froze a visible page shows as the longest however long it was; fails_when=measure() keeps the samples over a hide, or drops a long frame of a visible page (round 8's interval rule hid a real freeze); why_new=Claude adversarial review, T14 eighth pass, and maintainability, Claude and Codex adversarial reviews, ninth pass; seam=document.visibilityState and its visibilitychange event, ManualScheduler's clock; no_claim=when a browser stops drawing a hidden tab
+  it('starts the statistics again after the page was hidden, and keeps a freeze', async () => {
     const engine = new FakeEngine();
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
@@ -1455,16 +1455,22 @@ describe('FigureController frame statistics (the FPS readout)', () => {
         scheduler.tick();
       }
     };
+    const visibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
     run(60);
     // A hidden tab: no frame for ten seconds.
+    visibility('hidden');
     scheduler.time += 10_000;
+    visibility('visible');
     run(1);
     expect(controller.current.stats!.longestFrameMs).toBe(0);
     run(30);
     expect(controller.current.stats!.longestFrameMs).toBeCloseTo(1000 / 60, 9);
-    // A GPU whose every frame is that slow is measured from its second frame on.
+    // A visible page frozen for 1.5 s: the longest frame.
     scheduler.frameMs = 1500;
-    run(3);
+    run(1);
     expect(controller.current.stats!.longestFrameMs).toBe(1500);
   });
 });

@@ -209,16 +209,22 @@ test('Demo 1: a camera change is a new revision, and the same camera gives the s
   expect(await shot(page)).not.toEqual(first);
   await expect(figure.locator('.warp-diagnostics')).toContainText(`revision ${dragged.slice(0, 8)}`);
 
-  // Each preset and toggle is a revision of its own.
+  // Each preset and toggle is a revision of its own; the distance readout
+  // keeps its width through them (READOUT_WIDEST), so nothing below moves.
+  const readoutWidth = async () => (await figure.locator('.warp-readout').boundingBox())!.width;
+  const width = await readoutWidth();
   const seen = new Set([start, dragged]);
   for (const control of ['Photon sphere', 'Near the horizon', 'Far', 'Innermost orbit']) {
     await figure.getByRole('button', { name: control }).click();
     const revision = await settled(page);
     expect(seen.has(revision), control).toBe(false);
     seen.add(revision);
+    expect(Math.abs((await readoutWidth()) - width), control).toBeLessThanOrEqual(0.5);
   }
   await figure.getByLabel('Flat space (no black hole)').check();
   expect(seen.has(await settled(page))).toBe(false);
+  await expect(figure.locator('.warp-readout')).toContainText('flat space, r = 6.000 M');
+  expect(Math.abs((await readoutWidth()) - width), 'flat space').toBeLessThanOrEqual(0.5);
   await figure.getByLabel('Flat space (no black hole)').uncheck();
 
   // Back to the start: the first revision, and its frame byte for byte.

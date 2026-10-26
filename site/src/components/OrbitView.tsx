@@ -123,6 +123,9 @@ export function formatDistance(distance: number): string {
   return distance.toPrecision(Number(distance.toPrecision(4)) < 10 ? 4 : 3);
 }
 
+/** The distance readout's widest text (its digits are of one width): the place it keeps. */
+export const READOUT_WIDEST = 'flat space, r = 0.000 M';
+
 /** The FPS readout's longest line, in characters, and its most lines: its box's size. */
 export const FPS_LINE_CHARS = 30;
 export const FPS_LINES = 4;
@@ -332,8 +335,9 @@ export function OrbitView({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const last = pointers.current.get(e.pointerId);
     if (!last || !active) return;
-    // A mouse with no button down: its release went elsewhere.
-    if (e.pointerType === 'mouse' && e.buttons === 0) {
+    // A mouse with neither the left nor the right button down: its release
+    // went elsewhere, or only the middle button is left.
+    if (e.pointerType === 'mouse' && (e.buttons & 3) === 0) {
       onPointerUp(e);
       return;
     }
@@ -366,8 +370,7 @@ export function OrbitView({
   };
 
   // The wheel zooms instead of scrolling the page while the view is live
-  // (React's wheel handler is passive, so it is attached here); a sideways
-  // one (a trackpad's swipe back) stays the browser's.
+  // (React's wheel handler is passive, so it is attached here).
   const frameElement = live.frame;
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -375,7 +378,7 @@ export function OrbitView({
     const element = frameElement.current;
     if (!element) return;
     const onWheel = (e: WheelEvent) => {
-      if (!activeRef.current || !viewRef.current || e.deltaY === 0) return;
+      if (!activeRef.current || !viewRef.current) return;
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
       steer((v) => zoom(v, Math.exp(delta * WHEEL_ZOOM), limits));
@@ -388,9 +391,9 @@ export function OrbitView({
     // Browser shortcuts (Cmd or Alt with an arrow or Home, Ctrl or Cmd with
     // + and −) keep their keys. A key typed with AltGr or Option, as [ and ]
     // are on many layouts, is the key itself.
-    const altGraph = e.getModifierState('AltGraph');
     const browserKey = e.key.startsWith('Arrow') || e.key === 'Home';
-    const shortcut = e.metaKey || (e.ctrlKey && !altGraph) || (e.altKey && !altGraph && browserKey);
+    const typed = e.getModifierState('AltGraph') && !browserKey;
+    const shortcut = e.metaKey || (e.ctrlKey && !typed) || (e.altKey && browserKey);
     if (!active || shortcut) return;
     const turn = (dx: number, dy: number) =>
       steer((v) => (e.shiftKey ? look(v, dx, dy, limits) : orbit(v, dx, dy, limits)));
@@ -519,19 +522,22 @@ export function OrbitView({
           <div className="warp-view-controls">
             <span className="warp-fov">
               <label htmlFor={fovId}>Field of view</label>
-              <input
-                id={fovId}
-                type="range"
-                min={FOV_RANGE[0]}
-                max={FOV_RANGE[1]}
-                step={1}
-                value={Math.round(shownView.fovDeg)}
-                aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
-                onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
-              />
-              {/* Not a live region: the slider announces its value. */}
-              <span className="warp-fov-value" aria-hidden="true">
-                {Math.round(shownView.fovDeg)}°
+              {/* The slider and its value stay together, beside the label or under it. */}
+              <span className="warp-fov-slider">
+                <input
+                  id={fovId}
+                  type="range"
+                  min={FOV_RANGE[0]}
+                  max={FOV_RANGE[1]}
+                  step={1}
+                  value={Math.round(shownView.fovDeg)}
+                  aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
+                  onChange={(e) => steer((v) => withFov(v, Number(e.target.value), limits))}
+                />
+                {/* Not a live region: the slider announces its value. */}
+                <span className="warp-fov-value" aria-hidden="true">
+                  {Math.round(shownView.fovDeg)}°
+                </span>
               </span>
             </span>
             <label className="warp-check">
@@ -542,9 +548,13 @@ export function OrbitView({
               />
               Flat space (no black hole)
             </label>
-            {/* Not a live region: a wheel or a drag changes it many times a second. */}
-            <span className="warp-readout">
-              {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
+            {/* Not a live region: a wheel or a drag changes it many times a second.
+                It keeps the width of its widest text, so it never moves to a line of
+                its own as the distance changes. */}
+            <span className="warp-readout" data-widest={READOUT_WIDEST}>
+              <span>
+                {view ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
+              </span>
             </span>
           </div>
           <p className="warp-keys">{KEY_LEGEND}</p>

@@ -218,7 +218,7 @@
 
 **Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish()` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`.
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish()` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
 
 **Effort:** S
 **Priority:** P2
@@ -440,6 +440,30 @@
 
 **Effort:** S
 **Priority:** P3
+**Depends on:** None.
+
+### Leave a wheel gesture that starts sideways to the browser
+
+**What:** Decide a trackpad gesture over Demo 1 by its first wheel event: one that starts sideways (a swipe back, a horizontal scroll) stays the browser's for the whole gesture, one that starts vertical zooms; check it on a Mac trackpad in Chrome, Safari and Firefox.
+
+**Why:** Browsers let the rest of a wheel gesture be cancelled only if its first event was (Chrome), or apply the first event's answer to the whole block (Firefox), so judging each event alone, as the eighth round did, let a gesture that started sideways scroll the page while it zoomed (Claude and Codex adversarial reviews, /ship of T14, ninth pass). The ninth round went back to every wheel event over the live view steering it (the owner's decision), so a swipe back over the picture does nothing there.
+
+**Context:** `site/src/components/OrbitView.tsx` `onWheel`; `WheelEvent.cancelable`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** A Mac trackpad and the three browsers.
+
+### The revision id at very large text on narrow phones
+
+**What:** Let the revision line under Demo 1 wrap (or shorten the id) when even its one line is wider than the column.
+
+**Why:** At a 24 px default font on screens up to 220 px, and at 32 px up to 300 px, the monospace `revision` and its id, kept on one line since the sixth round, scroll the page sideways (measured in Chrome during the ninth pass of /ship of T14).
+
+**Context:** `site/src/components/orbit.css` `.warp-revision`.
+
+**Effort:** S
+**Priority:** P4
 **Depends on:** None.
 
 ### Demo 1's controls for the explainer's design pass (T10)

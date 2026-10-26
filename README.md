@@ -53,7 +53,7 @@ page renders live at a time.
 |---|---|
 | drag | orbit the black hole (the middle button keeps the browser's autoscroll) |
 | Shift-drag or right-drag | look around from where the camera is |
-| wheel, pinch | move closer or farther (towards the horizon, never across); a sideways wheel or swipe stays the browser's |
+| wheel, pinch | move closer or farther (towards the horizon, never across) |
 | arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus (with Ctrl, Cmd or Alt the browser's shortcuts keep them) |
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view (typed with Option or AltGr where the layout needs it; with Ctrl or Cmd the browser's shortcuts keep them) |
 | `Home` | back to the start view |

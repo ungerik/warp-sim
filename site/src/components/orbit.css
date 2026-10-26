@@ -109,13 +109,25 @@
   min-height: 2.75rem;
 }
 
-/* On a narrow screen the slider gives way, its label and value keep their
-   width on one line beside it: the slider has a width of its own (the
-   group is sized from it) and takes all the shrinking; the label and the
-   value take none (a fraction of a pixel less wraps the label). */
+/* The label stays on one line and the slider keeps its value beside it.
+   On a narrow screen the slider gives way first, down to 4rem; on a row too
+   narrow for that, at any text size, the slider and its value go under the
+   label (no item shrinks below its basis then, so the label never wraps
+   unless it alone is wider than the row). The slider has a width of its
+   own (the group is sized from it). */
 .warp-fov {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
   max-width: 100%;
+}
+
+.warp-fov-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  /* Beside the label while the slider's least width and the value fit there. */
+  flex: 1 1 calc(4rem + 0.5rem + 2.5em);
+  min-width: 0;
 }
 
 .warp-fov input {
@@ -124,18 +136,29 @@
   min-width: 4rem;
 }
 
-.warp-fov > label,
-.warp-fov-value {
-  flex-shrink: 0;
-}
-
 .warp-fov-value,
 .warp-readout {
   font-variant-numeric: tabular-nums;
 }
 
 .warp-fov-value {
+  flex-shrink: 0;
   min-width: 2.5em;
+}
+
+/* The distance readout keeps the place of its widest text. */
+.warp-readout {
+  display: inline-grid;
+}
+
+.warp-readout::before {
+  content: attr(data-widest);
+  visibility: hidden;
+}
+
+.warp-readout::before,
+.warp-readout > span {
+  grid-area: 1 / 1;
 }
 
 /* The preset note (the preset chosen, the view the figure opens with, or
