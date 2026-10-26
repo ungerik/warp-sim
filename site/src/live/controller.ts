@@ -48,7 +48,7 @@ import {
   RendererLoadError,
   type StartOptions,
 } from './engine';
-import { DEFAULT_TARGET, PreviewBudget } from './budget';
+import { DEFAULT_TARGET, GAP_FACTOR, GAP_MS, PreviewBudget } from './budget';
 import type { LiveSlot } from './slot';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
@@ -201,6 +201,8 @@ export class FigureController {
   private pending: string | undefined;
   /** The live loop's frames over the last STATS_WINDOW_MS: time and pictures completed. */
   private samples: { time: number; pictures: number }[] = [];
+  /** The interval before the newest sample, to tell a gap in the frames as the budget does. */
+  private interval = 0;
   /** When the statistics last reached the snapshot. */
   private statsAt = -Infinity;
   /** How large the previews are while the reader steers (an interactive view). */
@@ -513,6 +515,12 @@ export class FigureController {
 
   /** Records a frame at `time` and returns the statistics of the last STATS_WINDOW_MS. */
   private measure(pictures: number, time: number): FrameStats {
+    // A gap in the frames (a hidden tab) is no frame the page drew: the
+    // statistics start again after it.
+    const last = this.samples[this.samples.length - 1];
+    const gap = last ? time - last.time : 0;
+    if (gap > GAP_MS && gap > GAP_FACTOR * this.interval) this.samples = [];
+    this.interval = gap;
     this.samples.push({ time, pictures });
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
       this.samples.shift();

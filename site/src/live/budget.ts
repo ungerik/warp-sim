@@ -3,10 +3,11 @@
 // target rate (30, 60 or 120 a second, the reader's choice) on the reader's
 // GPU. Pure, so the policy is unit tested (tests/unit/budget.test.ts).
 //
-//   each BUDGET_WINDOW_MS of steering (the canvas shows a preview), against
-//   the rate the window could reach: the target, but no more than the frames
-//   the page drew (a 60 Hz display shows at most 60 new pictures a second,
-//   whatever the target) and, for a shortfall, the edits the reader made:
+//   each BUDGET_WINDOW_MS with a preview on the canvas (the reader steers),
+//   against the rate the window could reach: the target, but no more than
+//   the frames the page drew (a 60 Hz display shows at most 60 new pictures
+//   a second, whatever the target) and, for a shortfall, the edits the
+//   reader made:
 //     previews too slow: an edit had to wait for a free preview session
 //     (a stall) and fewer than SLOW · that rate arrived
 //        ──► smaller, in proportion to the shortfall (at most by half);
@@ -129,14 +130,16 @@ export class PreviewBudget {
 
   /**
    * One frame of the live loop at `time` (ms): the renderer's pictures,
-   * stalls and edits so far, and whether the reader is steering (the canvas
-   * shows a preview). Returns the new size when it changes.
+   * stalls and edits so far, and whether the canvas shows a preview whose
+   * full image has not started (LiveHandle.previewing; not changing, which
+   * is true from the edit on, before the edit's preview could arrive).
+   * Returns the new size when it changes.
    */
   frame(
     time: number,
     pictures: number,
     stalls: number,
-    steering: boolean,
+    previewing: boolean,
     edits: number,
   ): number | undefined {
     const gap = this.last === undefined ? 0 : time - this.last;
@@ -145,7 +148,7 @@ export class PreviewBudget {
     // The interval a gap is told by: the gap itself after one, so a GPU
     // whose every frame is that slow is judged from its next window on.
     this.interval = gap;
-    if (!steering) {
+    if (!previewing) {
       this.window = undefined;
       return undefined;
     }

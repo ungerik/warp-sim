@@ -279,3 +279,30 @@ test("Demo 1's width follows the window, without WebGPU too", async ({ page }) =
     }
   }
 });
+
+// Value: protects=Demo 1's field-of-view group keeps its label on one line and its value beside the slider from a folded phone's 280 px to a desktop, on the page CI builds, without a sideways scroll; fails_when=the label or the value may shrink (a fraction of a pixel wraps the label: below 302 px, design review, T14 eighth pass), the slider loses its own width (the sixth round wrapped the label at every width), or the controls' fieldset may not shrink; why_new=testing review, T14 eighth pass (the test ran only in the GPU-only project, though the controls show without an adapter too); seam=Playwright viewport sizes, the adapterless page; no_claim=every text size
+test("Demo 1: the field of view's label stays on one line, without WebGPU too", async ({ page }) => {
+  await adapterlessWebGpu(page);
+  for (const width of [280, 300, 320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    // Settled (the failure label shown), and measured at once: the page
+    // above moves while it loads.
+    await expect(demo(page)).toHaveAttribute('data-state', 'failed');
+    const fov = demo(page).locator('.warp-fov');
+    await expect(fov.locator('input')).toBeVisible();
+    const layout = await fov.evaluate((group) => {
+      const box = (selector: string) => group.querySelector(selector)!.getBoundingClientRect();
+      const [label, slider, value] = [box('label'), box('input'), box('.warp-fov-value')];
+      return {
+        label: label.height,
+        lineHeight: parseFloat(getComputedStyle(group.querySelector('label')!).lineHeight),
+        offset: Math.abs(value.y + value.height / 2 - (slider.y + slider.height / 2)),
+        scroll: document.documentElement.scrollWidth,
+      };
+    });
+    expect(layout.label, `${width}: one line`).toBeLessThan(1.5 * layout.lineHeight);
+    expect(layout.offset, `${width}: the value beside the slider`).toBeLessThan(8);
+    expect(layout.scroll, `${width}: no sideways scroll`).toBeLessThanOrEqual(width);
+  }
+});

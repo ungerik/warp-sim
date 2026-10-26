@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { START_PREVIEW_PIXELS } from '../../src/live/budget';
 import { FigureController, type FigureState, type Snapshot } from '../../src/live/controller';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
@@ -803,7 +804,7 @@ describe('FigureController frame clock and preview budget', () => {
       if (i % 2 === 0) handle.pictures += 1;
       scheduler.tick();
     }
-    expect(handle.previewBudgets).toEqual([100_000]);
+    expect(handle.previewBudgets).toEqual([START_PREVIEW_PIXELS]);
   });
 
   it('gives a figure nobody steers no budget, whatever its target', async () => {
@@ -841,7 +842,7 @@ describe('FigureController frame clock and preview budget', () => {
       controller.retry();
       await settle();
       expect(engine.options.at(-1)).toEqual({ interactive: true });
-      expect(engine.handles[0].previewBudgets).toEqual([100_000]);
+      expect(engine.handles[0].previewBudgets).toEqual([START_PREVIEW_PIXELS]);
     }
     {
       const engine = new FakeEngine();
@@ -857,7 +858,7 @@ describe('FigureController frame clock and preview budget', () => {
         scheduler.tick();
       }
       const learned = handle.previewBudgets.at(-1)!;
-      expect(learned).toBeGreaterThan(100_000);
+      expect(learned).toBeGreaterThan(START_PREVIEW_PIXELS);
       controller.setVisible(false);
       engine.failNext = new SceneError('HTTP 404');
       controller.setVisible(true);
@@ -886,7 +887,7 @@ describe('FigureController previewing and changing', () => {
       handle.stalls += 1;
       scheduler.tick();
     }
-    expect(handle.previewBudgets).toEqual([100_000]);
+    expect(handle.previewBudgets).toEqual([START_PREVIEW_PIXELS]);
   });
 
   it('says the view changes until the full image starts, then how far it is traced', async () => {
@@ -913,6 +914,39 @@ describe('FigureController previewing and changing', () => {
     await settle();
     expect(controller.current).toMatchObject({ state: 'live', changing: true, previewing: false });
   });
+
+  it("does not judge a preview-first start's wait for its first preview", async () => {
+    const engine = new FakeEngine();
+    const { scheduler, controller } = figure('a', engine, undefined, undefined, { interactive: true, previewFirst: true });
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    expect([handle.changing, handle.previewing]).toEqual([true, false]);
+    for (let i = 1; i <= 60; i++) {
+      handle.update(`{"camera": ${i}}`);
+      handle.stalls += 1;
+      scheduler.tick();
+    }
+    expect(handle.previewBudgets).toEqual([START_PREVIEW_PIXELS]);
+  });
+
+  // Value: protects=a steered view that finishes reads as finished: the done snapshot has previewing and changing false, whatever the last loop frame published (the frame loop returns before reading the flags at done); fails_when=the done branch stops clearing the flags (the FPS readout would read 'idle' over 'preview WxH of WxH'); why_new=state-machines review, T14 eighth pass (deleting the clear passed every test); seam=FakeHandle.previewing, left true by the fake at done; no_claim=LiveView's own flags at done (live.rs)
+  it('clears previewing and changing when a steered view is done', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine, undefined, undefined, true);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    [1, 2, 3].forEach(() => scheduler.tick());
+    controller.update('{"camera": 1}');
+    handle.previewing = true;
+    scheduler.tick();
+    expect(controller.current).toMatchObject({ state: 'live', changing: true, previewing: true });
+    // The frames that finish the view, the flags as the last frame left them.
+    scheduler.tick();
+    scheduler.tick();
+    expect(controller.current).toMatchObject({ state: 'done', changing: false, previewing: false });
+  });
 });
 
 // Value: protects=a renderer call that throws right after a start resolves (a trapped instance's getters) fails the figure, frees its device and gives the slot up, instead of leaving it 'starting' with the slot and no timeout; fails_when=the calls after the start leave their try; why_new=Claude adversarial review, T14 seventh pass; seam=a FakeHandle whose adapter getter throws; no_claim=a real trap
@@ -930,6 +964,50 @@ describe('FigureController after a start resolves', () => {
     const { controller } = figure('a', engine, slot);
     controller.setVisible(true);
     await settle();
+    expect([controller.current.state, slot.holderId, handle.freed]).toEqual(['failed', undefined, true]);
+    expect(controller.current.failure).toBe('gpu');
+  });
+
+  it('fails a figure whose renderer traps as the start completes as a crash, with no Retry', async () => {
+    class Trapping extends FakeHandle {
+      override get adapter(): string {
+        throw new WebAssembly.RuntimeError('unreachable');
+      }
+    }
+    const engine = new FakeEngine();
+    const handle = new Trapping();
+    engine.next = handle;
+    const slot = new LiveSlot();
+    const { controller } = figure('a', engine, slot);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current).toMatchObject({ state: 'failed', failure: 'crash' });
+    expect([slot.holderId, handle.freed, engine.isCrashed]).toEqual([undefined, true, true]);
+    controller.retry();
+    await settle();
+    expect(engine.starts).toBe(1);
+  });
+
+  // Value: protects=apply() reads the renderer's flags inside its try: a getter that throws after an update fails the figure (device freed, slot released) instead of escaping controller.update() into the steer that called it; fails_when=the previewing or changing read leaves the try; why_new=testing review, T14 eighth pass (moving the reads out passed every test); seam=an instance accessor over FakeHandle's changing field; no_claim=a real trap
+  it('fails a figure whose flags cannot be read after an update', async () => {
+    const engine = new FakeEngine();
+    const slot = new LiveSlot();
+    const { controller } = figure('a', engine, slot, undefined, true);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    const update = handle.update.bind(handle);
+    handle.update = (json: string) => {
+      const revision = update(json);
+      // changing is a class field: an instance accessor shadows it.
+      Object.defineProperty(handle, 'changing', {
+        get: () => {
+          throw new Error('unreachable');
+        },
+      });
+      return revision;
+    };
+    expect(() => controller.update('{"camera": 1}')).not.toThrow();
     expect([controller.current.state, slot.holderId, handle.freed]).toEqual(['failed', undefined, true]);
   });
 });
@@ -1202,7 +1280,7 @@ describe('FigureController updates (an interactive view)', () => {
       handle.pictures += 1;
       scheduler.tick();
     }
-    expect(handle.previewBudgets.at(-1)).toBeGreaterThan(100_000);
+    expect(handle.previewBudgets.at(-1)).toBeGreaterThan(START_PREVIEW_PIXELS);
   });
 
   it('passes the start options of each start', async () => {
@@ -1228,7 +1306,7 @@ describe('FigureController updates (an interactive view)', () => {
     expect(engine.options).toEqual([
       { interactive: true, previewFirst: false },
       // The second start begins at the size the first one learned.
-      { interactive: true, previewFirst: true, previewPixels: 100_000 },
+      { interactive: true, previewFirst: true, previewPixels: START_PREVIEW_PIXELS },
     ]);
   });
 });
@@ -1241,7 +1319,7 @@ describe('FigureController preview budget (an interactive view)', () => {
     controller.setVisible(true);
     await settle();
     const handle = engine.handles[0];
-    expect(handle.previewBudgets).toEqual([100_000]);
+    expect(handle.previewBudgets).toEqual([START_PREVIEW_PIXELS]);
     // Idle frames judge nothing.
     for (let i = 0; i < 60; i++) scheduler.tick();
     controller.update('{"camera": 0}');
@@ -1361,6 +1439,33 @@ describe('FigureController frame statistics (the FPS readout)', () => {
       scheduler.tick();
     }
     expect(controller.current.stats!.longestFrameMs).toBeCloseTo(1000 / 60, 9);
+  });
+
+  // Value: protects=the FPS readout after a gap in the frames (a hidden tab, a locked phone) shows the page's frames, not the gap as its longest frame, while a GPU whose every frame is that slow is still measured; fails_when=measure() keeps the samples over a gap, or starts again at every long frame; why_new=Claude adversarial review, T14 eighth pass; seam=ManualScheduler's clock; no_claim=when a browser stops drawing a hidden tab
+  it('starts the statistics again after a gap in the frames', async () => {
+    const engine = new FakeEngine();
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    const handle = engine.handles[0];
+    controller.update('{"camera": 1}');
+    const run = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        handle.update('{"camera": 2}');
+        scheduler.tick();
+      }
+    };
+    run(60);
+    // A hidden tab: no frame for ten seconds.
+    scheduler.time += 10_000;
+    run(1);
+    expect(controller.current.stats!.longestFrameMs).toBe(0);
+    run(30);
+    expect(controller.current.stats!.longestFrameMs).toBeCloseTo(1000 / 60, 9);
+    // A GPU whose every frame is that slow is measured from its second frame on.
+    scheduler.frameMs = 1500;
+    run(3);
+    expect(controller.current.stats!.longestFrameMs).toBe(1500);
   });
 });
 

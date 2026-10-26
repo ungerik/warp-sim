@@ -212,6 +212,30 @@
 **Priority:** P3
 **Depends on:** A slow GPU to measure on.
 
+### Star discs of each pixel's own size
+
+**What:** Size each star's disc (its sigma and exposure) from the angle its own pixel spans, not the pixel at the image centre, and regenerate the demo posters and the evidence page.
+
+**Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
+
+**Context:** `crates/render/shaders/integrator.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish()` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### State the preview job's aspect in the render crate
+
+**What:** Document `CameraRays.aspect` as the view's horizontal extent over its vertical one (the full image's for a preview whose rounded sides differ), and have `LiveRender::new` and `edit` take the full job's aspect for the preview, so no caller can bring the shift at the edges back.
+
+**Why:** Only `web::live_jobs` sets the preview's aspect to the full image's today; the field's doc still says width / height (api-contract review, /ship of T14, eighth pass). Any change to `crates/render` regenerates the evidence page, so it waits for the next renderer change.
+
+**Context:** `crates/render/src/job.rs` `CameraRays`, `crates/render/src/live.rs`, `crates/web/src/jobs.rs` `live_jobs`.
+
+**Effort:** S
+**Priority:** P4
+**Depends on:** None.
+
 ### Reuse a preview session of the edit's size
 
 **What:** When an edit takes up a preview session, take a free one of its size first, and replace one of another size only when none fits.
@@ -392,6 +416,30 @@
 
 **Effort:** S
 **Priority:** P4
+**Depends on:** None.
+
+### Measure the preview budget at the presets on a slow GPU
+
+**What:** Drag Demo 1 at every preset on a GPU 3 to 5 times slower than the M5 Pro and read the preview's size and rate; if a preset's rate does not follow the size, keep the size there instead of halving it to the smallest.
+
+**Why:** The Claude adversarial review of /ship of T14 (eighth pass) reasons that a session submits at most six rounds of steps a frame (3 counter slots, 2 rounds a submit), so near the photon ring, where the slowest ray's steps barely shrink with the image, the rate could be bound by readbacks rather than pixels; the budget would then shrink the previews to 133×75 for nothing and take about 20 s to grow back. On the M5 Pro every preset holds 60 previews a second at the full 748×421.
+
+**Context:** `site/src/live/budget.ts`, `crates/render/src/dispatch.rs` (counter slots, `rounds_per_submit`), `DEFAULT_RHS_BUDGET`.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** A slow GPU to measure on.
+
+### Look around on a touch screen
+
+**What:** Let a two-finger drag (the pinch's midpoint moving) look around, beside the pinch's zoom, or word the key legend by input type, so a phone reader is not told to Shift-drag.
+
+**Why:** Looking around needs Shift or the right button, which a touch screen has neither of, yet the legend (the frame's accessible name too) tells every reader to Shift-drag; at "Near the horizon" or "Photon sphere" a phone reader can only turn the camera by choosing another preset (red team, /ship of T14, eighth pass).
+
+**Context:** `site/src/components/OrbitView.tsx` `onPointerMove`, `KEY_LEGEND`.
+
+**Effort:** S
+**Priority:** P3
 **Depends on:** None.
 
 ### Demo 1's controls for the explainer's design pass (T10)

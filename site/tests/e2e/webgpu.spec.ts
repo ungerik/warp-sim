@@ -248,6 +248,10 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   await figure.getByLabel('Show FPS', { exact: true }).check();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
+  // The box keeps its size from the two lines at rest to the four while
+  // steering (FPS_LINES, FPS_LINE_CHARS).
+  const idleBox = (await figure.locator('.warp-fps').boundingBox())!;
+  let steeringBox: { width: number; height: number } | undefined;
   const frame = figure.locator('.warp-orbit-frame');
   // Checking the box scrolled the page to it, below the picture.
   await frame.scrollIntoViewIfNeeded();
@@ -271,6 +275,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
       if (rate) {
         readout = text;
         fastest = Math.max(fastest, Number(rate[1]));
+        steeringBox ??= (await figure.locator('.warp-fps').boundingBox())!;
       }
     }
   }
@@ -281,6 +286,8 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(readout).toMatch(/screen \d+ Hz/);
   expect(readout).toMatch(/longest frame [\d.]+ ms/);
   expect(readout).toMatch(/preview \d+×\d+ of \d+×\d+/);
+  expect(Math.abs(steeringBox!.width - idleBox.width), 'the FPS box keeps its width').toBeLessThanOrEqual(1);
+  expect(Math.abs(steeringBox!.height - idleBox.height), 'the FPS box keeps its height').toBeLessThanOrEqual(1);
   expect(previewed, 'the source line said the view changes while dragging').toBe(true);
   // The previews' size follows the GPU so that one arrives about every
   // frame (budget.ts), against about one every second frame with a single
@@ -320,22 +327,5 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
     });
     const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
     expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
-  }
-});
-
-// Value: protects=Demo 1's field-of-view group keeps its label on one line and its value beside the slider at phone and desktop widths, the slider taking the shrinking; fails_when=the slider loses its own width or its shrink weight (the sixth round wrapped the label at every width), or the controls' fieldset may not shrink; why_new=design review, T14 seventh pass; seam=Playwright viewport sizes in Chrome; no_claim=every text size
-test("Demo 1: the field of view's label stays on one line", async ({ page }) => {
-  for (const width of [320, 390, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
-    const figure = demo(page);
-    await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
-    const fov = figure.locator('.warp-fov');
-    const label = (await fov.locator('label').boundingBox())!;
-    const lineHeight = await fov.locator('label').evaluate((l) => parseFloat(getComputedStyle(l).lineHeight));
-    expect(label.height, `${width}: one line`).toBeLessThan(1.5 * lineHeight);
-    const slider = (await fov.locator('input').boundingBox())!;
-    const value = (await fov.locator('.warp-fov-value').boundingBox())!;
-    expect(Math.abs(value.y + value.height / 2 - (slider.y + slider.height / 2)), `${width}: the value beside the slider`).toBeLessThan(8);
   }
 });

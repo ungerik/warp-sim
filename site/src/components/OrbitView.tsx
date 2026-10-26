@@ -118,8 +118,9 @@ const KEY_FOV = 1.2;
  * as one on the horizon.
  */
 export function formatDistance(distance: number): string {
-  if (distance >= 1000) return distance.toFixed(0);
-  return distance.toPrecision(distance < 10 ? 4 : 3);
+  // By the rounded value: 999.6 is 1000 (not 1.00e+3), 9.9996 is 10.0.
+  if (Number(distance.toPrecision(3)) >= 1000) return distance.toFixed(0);
+  return distance.toPrecision(Number(distance.toPrecision(4)) < 10 ? 4 : 3);
 }
 
 /** The FPS readout's longest line, in characters, and its most lines: its box's size. */
@@ -288,11 +289,14 @@ export function OrbitView({
       const current = viewRef.current;
       if (!current || !base.current) return;
       const moved = next(current);
+      const json = sceneFor(base.current, moved, ...size.current);
+      // A move that changes nothing (a key or the wheel at a limit) leaves
+      // the preset pressed and the hint shown.
+      if (json === sent.current && !chosen) return;
       viewRef.current = moved;
       setView(moved);
       setPreset(chosen);
       setSteered(true);
-      const json = sceneFor(base.current, moved, ...size.current);
       if (json === sent.current) return;
       const before = {
         view: current,
@@ -316,11 +320,11 @@ export function OrbitView({
   );
 
   // Dragging: one pointer orbits (Shift or the right button looks around),
-  // two pinch to zoom.
+  // two pinch to zoom. The middle button keeps the browser's autoscroll.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<number | undefined>(undefined);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!active) return;
+    if (!active || (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     pinch.current = undefined;
@@ -362,7 +366,8 @@ export function OrbitView({
   };
 
   // The wheel zooms instead of scrolling the page while the view is live
-  // (React's wheel handler is passive, so it is attached here).
+  // (React's wheel handler is passive, so it is attached here); a sideways
+  // one (a trackpad's swipe back) stays the browser's.
   const frameElement = live.frame;
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -370,7 +375,7 @@ export function OrbitView({
     const element = frameElement.current;
     if (!element) return;
     const onWheel = (e: WheelEvent) => {
-      if (!activeRef.current || !viewRef.current) return;
+      if (!activeRef.current || !viewRef.current || e.deltaY === 0) return;
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
       steer((v) => zoom(v, Math.exp(delta * WHEEL_ZOOM), limits));
@@ -380,8 +385,13 @@ export function OrbitView({
   }, [frameElement, steer, limits]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    // Browser shortcuts (Back and Forward, page zoom) keep their keys.
-    if (!active || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Browser shortcuts (Cmd or Alt with an arrow or Home, Ctrl or Cmd with
+    // + and −) keep their keys. A key typed with AltGr or Option, as [ and ]
+    // are on many layouts, is the key itself.
+    const altGraph = e.getModifierState('AltGraph');
+    const browserKey = e.key.startsWith('Arrow') || e.key === 'Home';
+    const shortcut = e.metaKey || (e.ctrlKey && !altGraph) || (e.altKey && !altGraph && browserKey);
+    if (!active || shortcut) return;
     const turn = (dx: number, dy: number) =>
       steer((v) => (e.shiftKey ? look(v, dx, dy, limits) : orbit(v, dx, dy, limits)));
     const keys: Record<string, () => void> = {

@@ -249,6 +249,17 @@ describe('OrbitView', () => {
     expect([formatDistance(2.001), formatDistance(20), formatDistance(5000)]).toEqual(['2.001', '20.0', '5000']);
   });
 
+  // Value: protects=the distance readout keeps its promise (no exponent, four digits below 10 M) where rounding carries it over a boundary; fails_when=formatDistance picks its branch on the raw distance (999.6 M reads 1.00e+3, 9.9996 M reads 10.00); why_new=red team, T14 eighth pass; seam=none; no_claim=none
+  it('formats a distance by its rounded value', () => {
+    expect([999.4, 999.6, 999.99, 9.9994, 9.9996].map(formatDistance)).toEqual([
+      '999',
+      '1000',
+      '1000',
+      '9.999',
+      '10.0',
+    ]);
+  });
+
   it('shows the FPS readout over the picture when asked, without a new revision', async () => {
     const { engine, figure, frame, scheduler } = await mount();
     expect(figure.querySelector('.warp-fps')).toBeNull();
@@ -384,7 +395,7 @@ describe('OrbitView', () => {
     expect(figure.dataset.state).toBe('live');
   });
 
-  // Value: protects=the browser's shortcuts keep their keys over the focused picture: Cmd+[ and Alt+arrows (Back and Forward) and Ctrl or Cmd with + and − (page zoom) neither steer the view nor have their default prevented, while the plain keys still steer; fails_when=onKeyDown stops checking ctrlKey, metaKey or altKey; why_new=Claude adversarial review, T14 fourth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds
+  // Value: protects=the browser's shortcuts keep their keys over the focused picture: Cmd+[ and Alt+arrows (Back and Forward) and Ctrl or Cmd with + and − (page zoom) neither steer the view nor have their default prevented, while the plain keys, and [ and ] typed with AltGr or Option, still steer; fails_when=onKeyDown stops checking ctrlKey, metaKey or Alt with an arrow, or refuses every Alt or AltGr key again (the field of view keys dead on a German Mac); why_new=Claude adversarial review, T14 fourth pass, and red team, eighth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds, or reports as AltGraph
   it('leaves the browser its shortcuts over the picture', async () => {
     const { engine, frame } = await mount();
     const updates = engine.handles[0].updates.length;
@@ -398,12 +409,21 @@ describe('OrbitView', () => {
       expect(fireEvent.keyDown(frame, init), JSON.stringify(init)).toBe(true);
     }
     expect(engine.handles[0].updates).toHaveLength(updates);
-    let steered = true;
-    await act(async () => {
-      steered = !fireEvent.keyDown(frame, { key: '[' });
-    });
-    expect(steered).toBe(true);
-    expect(engine.handles[0].updates).toHaveLength(updates + 1);
+    // A key typed with AltGr (Windows: Ctrl and Alt) or Option (a German
+    // Mac's [ and ]) is the key itself, and plain keys steer.
+    const keys = [
+      { key: '[' },
+      { key: ']', ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: '[', altKey: true },
+    ];
+    for (const init of keys) {
+      let steered = false;
+      await act(async () => {
+        steered = !fireEvent.keyDown(frame, init);
+      });
+      expect(steered, JSON.stringify(init)).toBe(true);
+    }
+    expect(engine.handles[0].updates).toHaveLength(updates + keys.length);
   });
 
   // Value: protects=two fingers that meet at one point give no pinch baseline, so moving them apart again does not snap the camera to the near limit; fails_when=a spread of 0 is stored and divides the next one (factor 0: the camera at 2.001 M); why_new=Claude adversarial review and Codex structured review, T14 fourth pass; seam=pointer events in jsdom; no_claim=a real touch screen's events
@@ -424,6 +444,42 @@ describe('OrbitView', () => {
     });
     // Twice the spread halves the height above the horizon: 20 M to 11 M.
     expect(distance()).toBeCloseTo(11, 9);
+  });
+
+  // Value: protects=a sideways wheel (a trackpad's swipe back, Shift and the wheel) stays the browser's and a move that changes nothing (the narrowest field of view, made narrower) leaves the preset pressed and the hint shown; fails_when=the wheel handler prevents a deltaY-0 wheel, or steer marks the reader as steering before it knows the scene changed; why_new=red team, T14 eighth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds to a sideways swipe
+  it('leaves a sideways wheel to the browser and a move that changes nothing to the preset', async () => {
+    const { engine, figure, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const hint = screen.getByText('Drag the picture to fly around');
+    expect(fireEvent.wheel(frame, { deltaX: 120, deltaY: 0 })).toBe(true);
+    expect([updates(), hint.dataset.shown]).toEqual([0, 'true']);
+    const far = screen.getByRole('button', { name: 'Far' });
+    await act(async () => fireEvent.click(far));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([1, 'true']);
+    // Far's 30° is the narrowest: [ changes nothing.
+    await act(async () => fireEvent.keyDown(frame, { key: '[' }));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([1, 'true']);
+    await act(async () => fireEvent.keyDown(frame, { key: ']' }));
+    expect([updates(), far.getAttribute('aria-pressed')]).toEqual([2, 'false']);
+    expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=the middle mouse button does not orbit, so the browser's autoscroll it starts is the only thing it does; the left and right buttons still steer; fails_when=onPointerDown takes every mouse button again; why_new=Claude adversarial review, T14 eighth pass; seam=pointer events in jsdom; no_claim=the browser's autoscroll itself
+  it('leaves the middle mouse button to the browser', async () => {
+    const { engine, frame } = await mount();
+    const updates = () => engine.handles[0].updates.length;
+    const drag = async (id: number, button: number, buttons: number) =>
+      act(async () => {
+        fireEvent.pointerDown(frame, { pointerId: id, pointerType: 'mouse', button, buttons, clientX: 10, clientY: 10 });
+        // A pixel is half a turn in jsdom (no layout): one pixel steers.
+        fireEvent.pointerMove(frame, { pointerId: id, pointerType: 'mouse', buttons, clientX: 11, clientY: 10 });
+        fireEvent.pointerUp(frame, { pointerId: id, pointerType: 'mouse', button });
+      });
+    await drag(1, 1, 4);
+    expect(updates()).toBe(0);
+    await drag(2, 0, 1);
+    await drag(3, 2, 2);
+    expect(updates()).toBe(2);
   });
 
   // Value: protects=the revision id under the picture names the live picture only, and on the poster (out of view, failed) it is hidden in a place it keeps, so nothing below moves and the poster is never labelled with a scene it does not show; fails_when=the label shows on the poster, or loses its place (rendered only while live); why_new=Codex adversarial review, T14 fourth pass, and design review, fifth pass; seam=IntersectionObserver stand-in; no_claim=the label's width (a monospace id, orbit.css)
