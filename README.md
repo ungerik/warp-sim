@@ -57,7 +57,7 @@ page renders live at a time.
 | arrow keys (Shift: look around) | orbit in 5° steps, once the picture has focus (with Ctrl, Cmd or Alt the browser's shortcuts keep them) |
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view (typed with Option or AltGr where the layout needs it; with Ctrl or Cmd the browser's shortcuts keep them) |
 | `Home` | back to the start view |
-| buttons and slider | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
+| buttons, slider and checkboxes | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
 | below the picture | Show FPS: a readout over the picture's corner (the new pictures the renderer puts on the canvas per second, the screen's rate and the longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
 
 The canvas shows a preview while the view changes and the full image once

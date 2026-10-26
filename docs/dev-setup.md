@@ -68,8 +68,12 @@ WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
 
 They check the WGSL metric module against the f64 metric (relative 1e-5),
 that neither the dispatch budget nor the batch size changes any ray, the
-revision rules of an edit mid-flight, near-horizon cameras, and the GPU
-image and the CLI's GPU probe dump against the oracle. Run them before
+revision rules of an edit mid-flight and of a live view's retrace,
+near-horizon cameras, that no ray ends in a failure class anywhere in the
+live canvas's camera range, that the star sky changes no ray and a preview
+shows the same stars as the full image, as bright and in the same places,
+that the demo posters are today's GPU stills, and the GPU image and the
+CLI's GPU probe dump against the oracle. Run them before
 merging any change to `crates/render`, `crates/metric/shaders` or the
 camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with naga.
@@ -97,11 +101,11 @@ cd site
 npm ci
 npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Rust/WASM id parity
+npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Rust/WASM id parity
 npm run dev           # http://localhost:5173/
 npm run build         # dist/, the static site
 npx playwright install chromium
-npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation
+npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation, the demo files, Demo 1's layout
 ```
 
 How to use the demos once `npm run dev` runs (browsers, controls): the

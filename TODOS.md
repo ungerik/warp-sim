@@ -454,16 +454,42 @@
 **Priority:** P3
 **Depends on:** A Mac trackpad and the three browsers.
 
-### The revision id at very large text on narrow phones
+### The revision id and the field of view at very large text on narrow phones
 
 **What:** Let the revision line under Demo 1 wrap (or shorten the id) when even its one line is wider than the column.
 
-**Why:** At a 24 px default font on screens up to 220 px, and at 32 px up to 300 px, the monospace `revision` and its id, kept on one line since the sixth round, scroll the page sideways (measured in Chrome during the ninth pass of /ship of T14).
+**Why:** At a 24 px default font on screens up to about 233 px, and at 32 px up to about 311 px, the monospace `revision` and its id, kept on one line since the sixth round, scroll the page sideways (measured in Chrome during the ninth and tenth passes of /ship of T14). The field of view's slider, at its 4rem floor beside its value, also overflows there once it is under its label (at 32 px text below about 265 px, at 24 px at 200 px): let it give way below 4rem on a line of its own, and add those sizes to the CI layout test (red team, tenth pass).
 
 **Context:** `site/src/components/orbit.css` `.warp-revision`.
 
 **Effort:** S
 **Priority:** P4
+**Depends on:** None.
+
+### Keep Demo 1's controls in reach on a short screen
+
+**What:** Keep the controls below Demo 1's picture usable when the picture has scrolled off a short screen: keep the figure live while any of it is on screen (the quarter-of-the-picture rule only for going live), or keep the camera controls enabled on the poster once the scene is loaded (an edit then reaches the next start, previewed first).
+
+**Why:** The figure goes back to its poster once its picture leaves the screen, and the poster disables every control, so on a 390×664 phone, a landscape phone or a 1280×720 window at 200 % zoom the Numbered grid sky toggle is disabled whenever it is on screen, and at 24 px text every camera control is (Claude adversarial review, /ship of T14, tenth pass).
+
+**Context:** `site/src/components/Renderer.tsx` (the visibility observer on the picture), `site/src/live/controller.ts` (`setVisible`, fading), `site/src/components/OrbitView.tsx` (`disabled={!active}` on both fieldsets).
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Demo 1's small layout and readout leftovers
+
+**What:** Keep a freeze in the FPS readout for the second after it (trim the samples by the end of the oldest interval, `samples[1]`, not its start); set `margin-inline: 0` on the field-of-view slider (or add Chrome's 2 px margins to the group's basis) and tie the basis to the input's and value's widths with custom properties; derive `READOUT_WIDEST` from the scene's distance limits (it holds while the far limit stays below 10 000 M; Demo 1's is 5 000 M) and share the reserved-width CSS with the preset note; set the preset and the drag hint only once the renderer takes a steer; move the `formatDistance` test's Value card back above its test.
+
+Also reserve the source line's place (its longest live label, as the preset note does) or shorten "preview while the view changes", so the row below the picture no longer drops 17 to 34 px at every steer on a narrow phone or at large text.
+
+**Why:** Tenth pass of /ship of T14: the source line wraps to a second line while the reader steers at 280 px, and at 300 to 390 px with 24 px text (red team); a freeze of 1 s or more shows for one 250 ms publish only (testing, state-machines and Claude adversarial reviews); in a 4 px band above the wrap point the field of view's value pokes up to 3.75 px into the gutter (design review, Claude adversarial); a refused steer presses the preset and hides the hint (state-machines; hard to reach with Demo 1's clamped controls); the rest is maintainability and simplification review.
+
+**Context:** `site/src/live/controller.ts` `measure`, `site/src/components/orbit.css` (`.warp-fov-slider`, `.warp-readout`, `.warp-preset-note`), `site/src/components/OrbitView.tsx` (`READOUT_WIDEST`, `steer`), `site/tests/unit/orbit-view.test.tsx`.
+
+**Effort:** S
+**Priority:** P3
 **Depends on:** None.
 
 ### Demo 1's controls for the explainer's design pass (T10)
