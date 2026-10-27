@@ -200,6 +200,7 @@ seconds at Min FPS 30 (`site/tests/e2e/webgpu.spec.ts`), the previews
 settled at 571×321 and 607×341 against 447×251 and 499×281 before, about
 1.5 times the pixels, at up to 40 new pictures a second against 37, the
 page painting at 60 Hz throughout (two runs of each build, in turn).
+
 **On an average laptop.** The [validation page](validation.md#speed)
 scales the M5 Pro's times to typical laptop GPUs by a cross-vendor compute
 benchmark: they are 2.7 to 5.1 times slower. By those ratios the opening

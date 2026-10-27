@@ -134,8 +134,9 @@ cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
 
 Demo 6's poster is rendered the same way from `site/public/demo/s4/papoose.json`,
-after editing that scene, the desert's shaders (`env_desert.wgsl`,
-`atmosphere.wgsl`, `atmosphere_luts.wgsl`) or its terrain; the CLI reads the
+after editing that scene or its terrain, the desert's shaders (`env_desert.wgsl`,
+`atmosphere.wgsl`, `atmosphere_luts.wgsl`) or the warp bubble's metric (the
+flat slice in `crates/metric/shaders/metric.wgsl`); the CLI reads the
 height assets from `assets/` beside the scene file:
 
 ```sh
@@ -163,9 +164,10 @@ with more than 45 new pictures a second. For Demo 6 they check that the
 desert renders live on its terrain, that every preset, the other site and
 the open hangar door are new revisions while the same view gives the same
 frame byte for byte, that the page keeps painting (no frame longer than
-50 ms) while the reader looks along the ground, with more than 30 new
-pictures a second, and that a flow past the horizon renders black without
-stalling the page while a camera standing in it is moved out of the flow.
+50 ms) while the reader looks along the ground, with Min FPS at its
+starting 30 and at least 27 new pictures a second, that a flow past the
+horizon renders black without stalling the page, and that a camera
+standing in that flow is moved out of it.
 
 ## Releases
 

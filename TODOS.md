@@ -188,18 +188,6 @@
 **Priority:** P3
 **Depends on:** None.
 
-### Fill the Milky Way's density map only for star skies
-
-**What:** Fill the density cube map on the first `Sky::Stars` job instead of in `Renderer::create`.
-
-**Why:** Every renderer runs the 1.57-million-invocation noise pass and keeps its 6 MiB map, grid-sky figures, the CLI and every start of a live figure included (Claude adversarial review and Codex, /ship of T14).
-
-**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view. The fill pass could take its layout from the shader (`layout: None`), as the `star_cells` test does, dropping the hand-built one (simplification review).
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** None.
-
 ### Measure the star sky's dispatch length on a slow GPU
 
 **What:** Time the longest dispatch of a star-sky frame on a laptop GPU 3 to 5 times slower than the M5 Pro, and split the shading off the integrator dispatch if it nears a watchdog.
@@ -629,6 +617,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Fill the Milky Way's density map only for star skies
+
+**Completed:** branch `ungerik/s4-warp-bubble` (2026-10-27). The stars' integrator, its density map and the metric probe's pipeline are built the first time a scene needs them (`Renderer::stars`, `Renderer::probe_pipeline`); a desert's sessions bind a one-texel stand-in for the map. Demo 6's renderer is created in 9 to 14 ms instead of 869 ms on a cold shader cache (docs/performance.md). The fill pass keeps its hand-built layout.
 
 ### Showcase Demo 6, part 2: the warp bubble (task T21)
 
