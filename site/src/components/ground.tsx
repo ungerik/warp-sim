@@ -17,6 +17,7 @@ import {
   type GroundView,
   HOUR_RANGE,
   HOVER_RANGE,
+  moveCraft,
   movedOutOfFlow,
   presetsFor,
   RADIUS_RANGE,
@@ -304,6 +305,9 @@ function CameraControls({ view, steer }: ControlProps<GroundView>) {
 /** The scene's dials: the site, the hangar door, the sun, the craft and its bubble. */
 function SceneControls(props: ControlProps<GroundView>) {
   const { view, steer } = props;
+  // Orbiting, the camera stays and turns after the craft (moveCraft).
+  const moveCraftIn = (v: GroundView, craft: Partial<Pick<GroundView, 'hover' | 'tiltDeg'>>) =>
+    props.file ? moveCraft(v, craft, props.file, props.world) : clampView({ ...v, ...craft });
   const siteId = useId();
   const papoose = view.site === 'papoose';
   return (
@@ -348,7 +352,7 @@ function SceneControls(props: ControlProps<GroundView>) {
         step={0.5}
         text={`${view.hover.toFixed(1)} m`}
         widest="100.0 m"
-        onChange={(hover) => steer((v) => clampView({ ...v, hover }))}
+        onChange={(hover) => steer((v) => moveCraftIn(v, { hover }))}
       />
       <Dial
         label="Tilt"
@@ -358,7 +362,7 @@ function SceneControls(props: ControlProps<GroundView>) {
         step={1}
         text={formatDegrees(view.tiltDeg)}
         widest="−90°"
-        onChange={(tiltDeg) => steer((v) => clampView({ ...v, tiltDeg }))}
+        onChange={(tiltDeg) => steer((v) => moveCraftIn(v, { tiltDeg }))}
       />
       <BubbleControls {...props} />
     </>

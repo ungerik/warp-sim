@@ -21,7 +21,9 @@ import {
   hourOf,
   HOVER_RANGE,
   HULL_LOWER_PROFILE,
+  moveCraft,
   movedOutOfFlow,
+  ORBIT_ELEVATION_RANGE,
   outsideHangar,
   outsideHull,
   presetsFor,
@@ -258,7 +260,7 @@ describe('the S4 camera', () => {
     expect(cz).toBeCloseTo(EYE_HEIGHT, 6);
   });
 
-  // Value: protects=orbiting circles the craft's middle (2.44 m above its lowest point, at the dialled hover) at the set distance, turning moves it around and the wheel nearer within ORBIT_RANGE, and the camera never goes below a metre above the ground the GPU draws; fails_when=place's orbit drops the ground floor (a low orbit puts the eye inside the hill), aims at the craft's foot or the file's hover, turn or walk move the wrong value in orbit mode, or the distance is not clamped; why_new=only the walking mode had tests; seam=a World with a known ground; no_claim=the hull's own size against the 12 m nearest orbit
+  // Value: protects=orbiting circles the craft's middle (2.44 m above its lowest point, at the dialled hover) at the set distance, turning moves it around and the wheel nearer within ORBIT_RANGE, and the camera never goes below a metre above the ground the GPU draws; fails_when=place's orbit drops the ground floor (a low orbit puts the eye inside the hill, or under the ground before the renderer knows it), aims at the craft's foot or the file's hover, turn or walk move the wrong value in orbit mode, the distance is not clamped, or an orbit far down lifted onto the ground stays inside a low hull; why_new=only the walking mode had tests, and the orbit now reaches down to −89°; seam=a World with a known ground; no_claim=the hull's own size against the 12 m nearest orbit
   it('orbits the craft, never under the ground', () => {
     const start = viewOfScene(base);
     const orbit = presetsFor(start).find((p) => p.name === 'Circle at 40 m')!;
@@ -281,41 +283,59 @@ describe('the S4 camera', () => {
     expect(walk(view, 30).distance).toBe(12);
     expect(walk(view, -1e4).distance).toBe(600);
     expect(walk(view, 10).distance).toBe(30);
-    // Flown down to the lowest elevation, the orbit would pass 4 m below
-    // the ground at 7 m: the camera stays a metre above it.
+    // Flown down to the lowest elevation, nearly under the craft, the orbit
+    // would pass 30 m below the ground at 7 m: the camera stays a metre
+    // above it, and out of the hull (whose belly is at 7.5 m) past its rim.
     const hill: World = { terrainHeight: () => 7 };
-    const low = turn(view, 0, -90);
-    expect(low.elevationDeg).toBe(-10);
-    expect(camera(low, hill).position[2]).toBe(8);
-    expect(camera(low, NO_WORLD).position[2]).toBeCloseTo(middle[2] - 40 * Math.sin(Math.PI / 18), 2);
+    const low = turn(view, 0, -180);
+    expect(low.elevationDeg).toBe(ORBIT_ELEVATION_RANGE[0]);
+    const below = camera(low, hill).position;
+    expect(below[2]).toBe(8);
+    expect(Math.hypot(below[0], below[1])).toBeCloseTo(8.54, 2);
+    // Before the renderer knows the ground, the ground at the origin.
+    expect(camera(low, NO_WORLD).position[2]).toBe(1);
     // Higher up, the ground does not move it.
     expect(camera(view, hill).position).toEqual(around.position);
   });
 
-  // Value: protects=with Orbit the craft on, moving the craft keeps the camera on its middle: the scene file's camera, which looks at a fixed point, gives way to the orbit around the craft from the same place relative to it, and comes back exactly at the file's hover; fails_when=the file's look_at is kept while the craft hovers elsewhere (the craft slides out of the picture's centre), the camera stays where the file put it, or the file's own camera is lost at its own hover; why_new=the reader found the craft leaving the centre when moving the hover dial from the opening view; seam=none; no_claim=walking, where the reader looks where they look
-  it('keeps the orbiting camera on the craft when it hovers higher or lower', () => {
+  // Value: protects=with Orbit the craft on, moving the craft (hover or tilt) leaves the camera where it stands and turns it to the craft's new middle, looking up or down after it; the orbit then goes on from there without a jump, even far below the craft; the scene file's camera, which looks at a fixed point, looks at the craft once it moved; a walker stays as they are; fails_when=the camera rides along with the craft, keeps looking at the old middle or the file's fixed point, the orbit's elevation is clamped so the next drag jumps, or a walker is turned; why_new=the reader asked for the camera to keep its height and only look up or down when the craft's hover changes; seam=none; no_claim=what the picture shows
+  it('keeps the orbiting camera where it is and turns it to a moved craft', () => {
     const start = viewOfScene(base);
     expect(start.mode).toBe('orbit');
     const camera = (v: typeof start) => parsed(sceneFor(base, v, 64, 36, NO_WORLD)).camera;
+    const craft = craftOf(base)!;
+    const middleOf = (hover: number, tiltDeg: number) => {
+      const t = (tiltDeg * Math.PI) / 180;
+      const pivot = Number((hover + tiltDrop(tiltDeg)).toFixed(3));
+      return [craft[0], craft[1] - 2.44 * Math.sin(t), pivot + 2.44 * Math.cos(t)].map((v) => Number(v.toFixed(3)));
+    };
     // At the file's hover: the file's camera, exactly.
     expect(camera(start).position).toEqual(base.camera.position);
     expect(camera(start).look_at).toEqual(base.camera.look_at);
-    const craft = craftOf(base)!;
-    const offset = base.camera.position.map((p, i) => p - [craft[0], craft[1], craft[2] + 2.44][i]);
-    for (const hover of [8, 12]) {
-      const moved = camera(clampView({ ...start, hover }));
-      const middle = [craft[0], craft[1], hover + 2.44];
-      expect(moved.look_at).toEqual(middle);
-      moved.position.forEach((p, i) => expect(p - middle[i]).toBeCloseTo(offset[i], 2));
-    }
-    // Walking from the file's camera, the reader looks where the file looks.
-    expect(camera(clampView({ ...start, mode: 'walk', hover: 12 })).look_at).toEqual(base.camera.look_at);
-    // Tilting moves the craft's middle (sideways, and up with the lift):
-    // the orbit follows it there too.
-    const t = (60 * Math.PI) / 180;
-    const tilted = camera(clampView({ ...start, tiltDeg: 60 }));
-    const pivot = Number((craft[2] + tiltDrop(60)).toFixed(3));
-    expect(tilted.look_at).toEqual([craft[0], -2.44 * Math.sin(t), pivot + 2.44 * Math.cos(t)].map((v) => Number(v.toFixed(3))));
+    // The file's camera stays and looks at the craft once it moved.
+    const filed = camera(clampView({ ...start, hover: 12 }));
+    expect(filed.position).toEqual(base.camera.position);
+    expect(filed.look_at).toEqual(middleOf(12, 0));
+    // The dial, from the file's camera and then from an orbit: the camera
+    // stays put and looks up at the craft 100 m up, 60° above it.
+    const up = moveCraft(start, { hover: 100 }, base, NO_WORLD);
+    const raised = camera(up);
+    raised.position.forEach((p, i) => expect(p).toBeCloseTo(base.camera.position[i], 2));
+    expect(raised.look_at).toEqual(middleOf(100, 0));
+    expect(up.elevationDeg).toBeLessThan(-50);
+    // Dragging on from there orbits the new middle without a jump.
+    turn(up, 0, 0);
+    camera(turn(up, 0, 0)).position.forEach((p, i) => expect(p).toBeCloseTo(raised.position[i], 2));
+    // Back down and tilted: still in place, looking at the tilted middle.
+    const tilted = moveCraft(moveCraft(up, { hover: 5 }, base, NO_WORLD), { tiltDeg: 60 }, base, NO_WORLD);
+    const back = camera(tilted);
+    back.position.forEach((p, i) => expect(p).toBeCloseTo(base.camera.position[i], 2));
+    back.look_at.forEach((v, i) => expect(v).toBeCloseTo(middleOf(5, 60)[i], 2));
+    // A walker stays as they are, looking where they look.
+    const walker = clampView({ ...start, mode: 'walk', grounded: true, aim: undefined });
+    const walking = camera(walker);
+    const moved = camera(moveCraft(walker, { hover: 60 }, base, NO_WORLD));
+    expect([moved.position, moved.look_at]).toEqual([walking.position, walking.look_at]);
   });
 
   // Value: protects=a tilted hull keeps its lowest point at the hover: the lift is the hull's real drop below its belly's centre, from the profile the GPU draws (env_desert.wgsl's HULL_PROFILE), 0 level, 8.04 m (its radius) on its side, the same either way; fails_when=the page's profile drifts from the shader's, the lift uses the bounding cylinder (1.3 m too high at 20°) or forgets the rim's height, or a tilt to one side drops less than the other; why_new=the tilt dial now reaches 90°, where the unlifted hull went 8 m into the ground; seam=the shader's source text; no_claim=the rounding of the hull's edges (3 cm)

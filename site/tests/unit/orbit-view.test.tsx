@@ -1044,7 +1044,11 @@ describe('OrbitView with the desert model', () => {
     expect(Math.hypot(...from(camera.position))).toBeCloseTo(70, 2);
     const [a, b] = [from(camera.position), from(s4.camera.position)];
     const cosine = a.reduce((sum, c, i) => sum + c * b[i], 0) / (Math.hypot(...a) * Math.hypot(...b));
-    expect(cosine).toBeCloseTo(1, 6);
+    // On the line, but for a few centimetres up onto the ground: this fake
+    // renderer knows no ground, so the orbit keeps a metre above the
+    // origin's (z = 0), and 70 m out the line has come down to 0.94 m.
+    expect(cosine).toBeCloseTo(1, 5);
+    expect(camera.position[2]).toBeGreaterThanOrEqual(1);
     expect(camera.look_at).toEqual(s4.camera.look_at);
     expect(engine.asked.at(-1)).toEqual([0, 0, 5.44, 16, 1.5, 2, 0, 0, -1, 0.7]);
     expect(screen.getByText(note, { exact: false })).toBeTruthy();
@@ -1178,6 +1182,41 @@ describe('OrbitView with the desert model', () => {
     await started(figure);
     expect(figure.dataset.state).toBe('live');
     expect(camera().disabled).toBe(false);
+  });
+
+  // Value: protects=the Hover dial, orbiting, leaves the camera where it stands and turns it to the craft (the view reaches moveCraft through the controls), after an orbit drag as from the opening view; fails_when=the dial sets the hover alone, so the orbit carries the camera up and down with the craft; why_new=the reader asked for the camera to keep its height when the hover changes; seam=none; no_claim=moveCraft's geometry (ground.test.ts)
+  it('keeps the orbiting camera in place when the Hover dial moves the craft', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await goLive(figure);
+    // Orbit a little first: the view leaves the file's camera.
+    await act(async () => fireEvent.keyDown(figure.querySelector<HTMLElement>('.warp-frame')!, { key: 'ArrowLeft' }));
+    const before = lastCamera(engine).camera;
+    await act(async () =>
+      fireEvent.change(screen.getByLabelText('Hover', { exact: true }), { target: { value: '60' } }),
+    );
+    const after = lastCamera(engine).camera;
+    after.position.forEach((p, i) => expect(p).toBeCloseTo(before.position[i], 2));
+    expect(after.look_at).toEqual([0, 0, 62.44]);
+    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, 60]);
   });
 
   // Value: protects=a page can start its figure's Min FPS elsewhere than 60 (Demo 6 starts at 30): the select shows it and the previews aim at it; fails_when=OrbitView ignores previewTarget, or the controller keeps DEFAULT_TARGET; why_new=the reader asked for 30 as the S4 page's default; seam=none; no_claim=the controller's budget at that rate (budget.test.ts), the rate a real GPU reaches (the WebGPU e2e test)
