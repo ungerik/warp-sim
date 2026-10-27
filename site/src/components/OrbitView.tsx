@@ -321,9 +321,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const notAScene = (err: unknown) =>
       new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     let file: SceneFile;
+    let view: V;
     try {
       file = JSON.parse(text) as SceneFile;
       if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
+      view = viewRef.current ?? model.viewOf(file);
     } catch (err) {
       throw notAScene(err);
     }
@@ -339,32 +341,32 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     } else {
       prepared.current = {};
     }
+    // The view, and with it the controls, is the figure's from here on,
+    // whether or not the renderer loads.
+    if (!viewRef.current) {
+      viewRef.current = view;
+      setView(view);
+      setStart({ file, view });
+    }
     // The renderer loaded while the file and its assets did: its helper
     // moves a camera out of a flow too near light's speed (world.staticPoint),
     // before the view that would refuse it exists.
     await renderer;
-    let view: V;
     let json: string;
     let canvas: [number, number];
     try {
-      view = viewRef.current ?? model.viewOf(file);
       canvas = canvasSize(
         frameWidth.current(),
         globalThis.devicePixelRatio || 1,
         file.camera.width,
         file.camera.height,
       );
-      json = model.sceneFor(file, view, ...canvas, world.current);
+      json = model.sceneFor(file, viewRef.current ?? view, ...canvas, world.current);
     } catch (err) {
       throw notAScene(err);
     }
     base.current = file;
     size.current = canvas;
-    if (!viewRef.current) {
-      viewRef.current = view;
-      setView(view);
-      setStart({ file, view });
-    }
     sent.current = json;
     return json;
   }, [scene, model, prepareStart]);

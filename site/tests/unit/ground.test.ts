@@ -313,7 +313,9 @@ describe('the S4 camera', () => {
     expect(calls.at(-1)!.bubbles).toEqual([0, 0, 5.44, 20, 1, 2, 0, 0, -1, 1]);
     expect(movedOutOfFlow(base, near, flowing)).toBe(true);
     // Low, the line out runs into the ground (at 0 m here): the camera
-    // stops a metre above it, still out of the flow.
+    // stops a metre above it, on the flow's edge to a fraction of a
+    // millimetre after the helper's three rounds (the validator refuses
+    // only where the flow reaches light, outside the 0.9c edge).
     const low = parsed(sceneFor(base, { ...near, elevationDeg: -12 }, 64, 36, flowing)).camera;
     expect(low.position[2]).toBeGreaterThanOrEqual(1);
     expect(Math.hypot(...low.position.map((p, i) => p - middle[i]))).toBeGreaterThan(29.9);

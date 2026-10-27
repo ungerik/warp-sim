@@ -23,7 +23,7 @@ import {
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
-import { SceneError } from '../../src/live/engine';
+import { RendererLoadError, SceneError } from '../../src/live/engine';
 import { BUBBLE_PRESETS } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
@@ -381,6 +381,38 @@ describe('OrbitView', () => {
       expect(screen.queryByRole('group'), text).toBeNull();
       cleanup();
     }
+  });
+
+  // Value: protects=a renderer that never loads (a failed download) fails the figure as the renderer's, with Retry, and keeps the camera controls the scene file gave; fails_when=loadScene sets the view only after awaiting the renderer, so the controls unmount and the figure shrinks until a Retry brings them back; why_new=pass-2 review of the restart fix, which made loadScene await the renderer; seam=FakeEngine.prepare; no_claim=the real module's download
+  it('keeps the controls when the renderer fails to load', async () => {
+    class Unloadable extends FakeEngine {
+      override async prepare(): Promise<void> {
+        await super.prepare();
+        throw new RendererLoadError('the renderer did not download');
+      }
+    }
+    const engine = new Unloadable();
+    const view = render(
+      <OrbitView
+        scene="demo/black-hole.json"
+        poster="demo/black-hole.png"
+        width={1280}
+        height={720}
+        alt="the black hole"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(engine.starts).toBe(0);
+    expect(figure.querySelectorAll('.warp-controls')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   // Value: protects=the order below Demo 1's picture: the source line directly under it, as under every figure, then the frame-rate row, then the caption, then the camera controls, with the figure named by its caption; fails_when=the source line moves below the frame-rate row again, the caption goes back to the end of the figure, far from the picture it explains, or the figure loses its name; why_new=design review and Codex, T14 third pass (decisions D18, D19); seam=none; no_claim=layout in a real browser (jsdom computes none)

@@ -308,6 +308,36 @@ fn extreme_bubbles_end_every_gpu_ray_trapped_or_sky_within_2000_steps() {
     }
 }
 
+// Value: protects=the validator's thinnest wall (FlatSlice::thinnest_wall, WALL_FLOOR_MARGIN step floors per wall chord) is one the GPU steps through: a 20 m bubble in a 100c flow with a wall at the bound ends no ray STEP_UNDERFLOW at the default tolerance, and a wall a quarter as thick ends many, so the bound is where the floor starts to bite; fails_when=the margin drops back towards 2 (hundreds of rays STEP_UNDERFLOW at the bound), the shader's step floor or wall chord rises without the mirror, or the step control cuts wall steps further; why_new=pass-2 review: the first margin, 2, was never run on the GPU and fails there; seam=none; no_claim=slow cores, horizons and tolerances near f32's resolution, which can end rays STEP_UNDERFLOW in thicker walls
+/// A wall at the validator's bound and one a quarter as thick, in a 100c
+/// flow, from 120 m.
+#[test]
+fn the_thinnest_wall_the_validator_takes_ends_no_gpu_ray_step_underflow() {
+    let Some(r) = renderer() else { return };
+    let with_wall = |wall: f64| {
+        FlatSlice::new(&[WarpBubble {
+            centre: [0.0; 3],
+            radius: 20.0,
+            sigma: 1.0 / wall,
+            speed: 100.0,
+            direction: [0.0, 0.0, -1.0],
+            lapse: 1.0,
+        }])
+        .expect("valid bubble")
+    };
+    let bound = with_wall(1.0).thinnest_wall();
+    let underflows = |wall: f64| {
+        let rays = gpu_rays(r, &bubble_job(with_wall(wall), 120.0, 81, 32.0));
+        rays.iter()
+            .filter(|ray| ray.class() == Some(TerminationClass::StepUnderflow))
+            .count()
+    };
+    let (at, below) = (underflows(bound), underflows(0.25 * bound));
+    eprintln!("wall {bound:.4} m: {at} rays STEP_UNDERFLOW; a quarter as thick: {below}");
+    assert_eq!(at, 0);
+    assert!(below > 100, "{below}");
+}
+
 // Value: protects=a bubble ray's trap clock and start energy (Ray.trapped, Ray.energy) carry across dispatches: a budget of one trial per dispatch and batches of 7 rays end every ray of the extreme bubble in the same state, bit for bit, as unbounded dispatches, TRAPPED rays included; fails_when=advance restarts the trap clock or re-takes the start energy at a dispatch boundary (rays then end TRAPPED later or not at all under a small budget), or the ray layout drops a field between dispatches; why_new=state-matrix review: budget_and_batch_size_do_not_change_any_ray (tests/gpu.rs) runs only a Schwarzschild job, whose trap budget is 0; seam=none; no_claim=which class each ray should end in (the extreme test above)
 /// The extreme bubble's rays, unbounded, one trial per dispatch and in
 /// batches of 7, are the same bit for bit.

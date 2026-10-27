@@ -80,6 +80,15 @@ pub const TRAP_BLUESHIFT: f64 = 1e3;
 /// thinner than [`FlatSlice::thinnest_wall`] needs shorter steps.
 pub const GPU_STEP_FLOOR: f64 = 64.0 * f32::EPSILON as f64;
 
+/// How many GPU step floors the wall chord at light's fastest speed takes in
+/// the thinnest wall ([`FlatSlice::thinnest_wall`]). Measured from 120 m on a
+/// 20 m bubble in a 100c flow at the default tolerance: at 2 the step control
+/// ends hundreds of rays STEP_UNDERFLOW in the wall, at 8 none
+/// (`crates/render/tests/gpu_flat_slice.rs`). Rays settling onto a horizon
+/// in a slow core, and tolerances near f32's resolution, can still end
+/// STEP_UNDERFLOW in thicker walls.
+pub const WALL_FLOOR_MARGIN: f64 = 8.0;
+
 /// One warp bubble's parameters, the five dials of the design and the
 /// bubble's centre. Lengths in the scene's unit (metres in the Showcase
 /// Demo 6 scenes), speeds in units of c.
@@ -448,11 +457,12 @@ impl FlatSlice {
             )
     }
 
-    /// The thinnest wall 1/σ the f32 GPU steps through. In a wall shell no
-    /// step is shorter than a WALL_CHORD/σ chord at light's fastest
-    /// coordinate speed, α + |β| ≤ 1 + Σ max(α₀ − 1, 0) + Σ v; that time
-    /// must stay at least twice the GPU's step floor, [`GPU_STEP_FLOOR`]
-    /// smallest radii.
+    /// The thinnest wall 1/σ the f32 GPU steps through: one whose
+    /// WALL_CHORD/σ chord, at light's fastest coordinate speed α + |β| ≤ 1 +
+    /// Σ max(α₀ − 1, 0) + Σ v, takes [`WALL_FLOOR_MARGIN`] times the GPU's
+    /// step floor, [`GPU_STEP_FLOOR`] smallest radii. The chord caps a step
+    /// in the wall shell, and the step control cuts steps well below it to
+    /// resolve the wall.
     pub fn thinnest_wall(&self) -> f64 {
         let fastest = 1.0
             + self
@@ -460,7 +470,7 @@ impl FlatSlice {
                 .iter()
                 .map(|l| (-l.deficit).max(0.0) + length(&l.flow))
                 .sum::<f64>();
-        2.0 * GPU_STEP_FLOOR * self.smallest_radius() * fastest / WALL_CHORD
+        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * self.smallest_radius() * fastest / WALL_CHORD
     }
 
     /// The smallest bubble radius: the scene's unit of length for the
@@ -996,13 +1006,13 @@ mod tests {
         assert!(lapse > 0.0 && lapse < 2e-7, "{lapse}");
     }
 
-    // Value: protects=the thinnest wall the validator lets through keeps every wall-shell step of the f32 GPU above twice its step floor: GPU_STEP_FLOOR smallest radii, over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, takes the largest radius or the unnormalised direction, or forgets WALL_CHORD; why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
+    // Value: protects=the thinnest wall the validator lets through: WALL_FLOOR_MARGIN GPU step floors (GPU_STEP_FLOOR smallest radii) over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, takes the largest radius or the unnormalised direction, or forgets WALL_CHORD; why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
     #[test]
     fn the_thinnest_wall_grows_with_the_flows_and_the_clocks() {
         let at_rest = slice(&[bubble(10.0, 1.0)]);
         assert_eq!(
             at_rest.thinnest_wall(),
-            2.0 * GPU_STEP_FLOOR * 10.0 / WALL_CHORD
+            WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 10.0 / WALL_CHORD
         );
         let busy = slice(&[
             WarpBubble {
@@ -1019,7 +1029,7 @@ mod tests {
             },
         ]);
         // 1 + (2 + 2) + 0.5: the slow clocks add nothing; radii 10 and 4.
-        let expected = 2.0 * GPU_STEP_FLOOR * 4.0 * 5.5 / WALL_CHORD;
+        let expected = WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 4.0 * 5.5 / WALL_CHORD;
         assert!(
             (busy.thinnest_wall() - expected).abs() < 1e-15 * expected,
             "{} vs {expected}",

@@ -102,8 +102,16 @@ pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f
     at(outside)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The points `comfortable` tested on this thread: the tests bound the walk by it.
+    static TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// |β| ≤ STATIC_MARGIN α at `p`, from g_tt = |β|² − α² and g^tt = −1/α².
 fn comfortable(slice: &FlatSlice, p: [f64; 3]) -> bool {
+    #[cfg(test)]
+    TESTED.with(|n| n.set(n.get() + 1));
     let x = [0.0, p[0], p[1], p[2]];
     let alpha2 = -1.0 / slice.inverse_metric(&x)[0][0];
     let beta2 = slice.metric(&x)[0][0] + alpha2;
@@ -212,13 +220,19 @@ mod tests {
         assert_eq!(moved, [0.5, 0.0, 0.0]);
     }
 
-    // Value: protects=the walk out of a wide bubble with a thin wall stays bounded (MAX_WALK points, then longer steps) and still stops to a millimetre at the flow's edge; fails_when=the step cap is dropped (R = 10⁵ m with a 0.1 m wall would test 4 × 10⁶ points, seconds in the browser) or makes the walk skip the edge; why_new=red-team review of the helper's loops; seam=none; no_claim=how long the page waits (no timing asserted)
+    // Value: protects=the walk out of a wide bubble with a thin wall stays bounded (at most MAX_WALK points walked and MAX_HALVINGS bisected) and still stops to a millimetre at the flow's edge; fails_when=the step cap is dropped (R = 10⁵ m with a 0.1 m wall would test 4 × 10⁶ points, seconds in the browser), the bisection loses its cap, or the cap makes the walk skip the edge; why_new=red-team review of the helper's loops, and pass-2 review (the first version could not fail); seam=the tests' count of points tested; no_claim=how long the page waits (no timing asserted)
     #[test]
     fn a_wide_bubble_with_a_thin_wall_is_left_in_bounded_steps() {
         // 2c through the core: |β| = 2f falls to 0.9 where f = 0.45, at
         // R + (wall/2) ln(1/f − 1) on the line out.
         let wide = [0.0, 0.0, 0.0, 1e5, 0.1, 2.0, 0.0, 0.0, -1.0, 1.0];
+        TESTED.with(|n| n.set(0));
         let moved = static_point(&wide, [0.0; 3], [1.0, 0.0, 0.0]);
+        let tested = TESTED.with(std::cell::Cell::get);
+        assert!(
+            tested <= MAX_WALK as usize + MAX_HALVINGS as usize + 2,
+            "{tested} points tested"
+        );
         let edge = 1e5 + 0.05 * (1.0f64 / 0.45 - 1.0).ln();
         assert!((moved[0] - edge).abs() < 2e-3, "{moved:?} vs {edge}");
     }
