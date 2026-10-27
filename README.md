@@ -140,6 +140,9 @@ and their sources, precision and speed: [`docs/validation.md`](docs/validation.m
 (also rendered as a standalone page, `docs/validation.html`, to open in a
 browser).
 
+Where the GPU's time goes, how to measure it, and what made it faster:
+[`docs/performance.md`](docs/performance.md).
+
 Developer setup: `docs/dev-setup.md`.
 
 ## Licence
