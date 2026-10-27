@@ -329,6 +329,13 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     } catch (err) {
       throw notAScene(err);
     }
+    // The view, and with it the controls, is the figure's from here on,
+    // whether or not the assets and the renderer load.
+    if (!viewRef.current) {
+      viewRef.current = view;
+      setView(view);
+      setStart({ file, view });
+    }
     if (prepareStart) {
       const again = failedBefore.current;
       failedBefore.current = false;
@@ -340,13 +347,6 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       }
     } else {
       prepared.current = {};
-    }
-    // The view, and with it the controls, is the figure's from here on,
-    // whether or not the renderer loads.
-    if (!viewRef.current) {
-      viewRef.current = view;
-      setView(view);
-      setStart({ file, view });
     }
     // The renderer loaded while the file and its assets did: its helper
     // moves a camera out of a flow too near light's speed (world.staticPoint),

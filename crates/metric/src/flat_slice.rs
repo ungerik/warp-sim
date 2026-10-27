@@ -457,20 +457,25 @@ impl FlatSlice {
             )
     }
 
-    /// The thinnest wall 1/σ the f32 GPU steps through: one whose
-    /// WALL_CHORD/σ chord, at light's fastest coordinate speed α + |β| ≤ 1 +
-    /// Σ max(α₀ − 1, 0) + Σ v, takes [`WALL_FLOOR_MARGIN`] times the GPU's
-    /// step floor, [`GPU_STEP_FLOOR`] smallest radii. The chord caps a step
-    /// in the wall shell, and the step control cuts steps well below it to
-    /// resolve the wall.
-    pub fn thinnest_wall(&self) -> f64 {
+    /// The thinnest wall 1/σ of bubble `i` the f32 GPU steps through: one
+    /// whose WALL_CHORD/σ chord, at light's fastest coordinate speed α + |β|
+    /// ≤ 1 + Σ max(α₀ − 1, 0) + Σ v, takes [`WALL_FLOOR_MARGIN`] times
+    /// [`GPU_STEP_FLOOR`] of the wall's distance from the origin, |c| + R.
+    /// That is never less than the smallest radius, the unit the GPU's step
+    /// floor is measured in, and it is how far out the f32 coordinates lie
+    /// that each step must move (one ulp is 7.8 mm 100 km out). The chord
+    /// caps a step in the wall shell, and the step control cuts steps well
+    /// below it to resolve the wall. Panics if `i` is not a bubble's index.
+    pub fn thinnest_wall(&self, i: usize) -> f64 {
         let fastest = 1.0
             + self
                 .lobes()
                 .iter()
                 .map(|l| (-l.deficit).max(0.0) + length(&l.flow))
                 .sum::<f64>();
-        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * self.smallest_radius() * fastest / WALL_CHORD
+        let lobe = &self.lobes()[i];
+        let reach = length(&lobe.centre) + lobe.radius;
+        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * fastest / WALL_CHORD
     }
 
     /// The smallest bubble radius: the scene's unit of length for the
@@ -1006,12 +1011,12 @@ mod tests {
         assert!(lapse > 0.0 && lapse < 2e-7, "{lapse}");
     }
 
-    // Value: protects=the thinnest wall the validator lets through: WALL_FLOOR_MARGIN GPU step floors (GPU_STEP_FLOOR smallest radii) over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, takes the largest radius or the unnormalised direction, or forgets WALL_CHORD; why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
+    // Value: protects=the thinnest wall the validator lets through: WALL_FLOOR_MARGIN times GPU_STEP_FLOOR of the wall's distance from the origin over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v, per bubble; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, uses the unnormalised direction or forgets WALL_CHORD, or measures a bubble far from the origin in its radius (100 km out a 1 mm wall is a fraction of an f32 ulp of its coordinates); why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on, and Codex the bubbles far from the origin; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
     #[test]
-    fn the_thinnest_wall_grows_with_the_flows_and_the_clocks() {
+    fn the_thinnest_wall_grows_with_the_flows_the_clocks_and_the_distance() {
         let at_rest = slice(&[bubble(10.0, 1.0)]);
         assert_eq!(
-            at_rest.thinnest_wall(),
+            at_rest.thinnest_wall(0),
             WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 10.0 / WALL_CHORD
         );
         let busy = slice(&[
@@ -1028,13 +1033,23 @@ mod tests {
                 ..bubble(4.0, 1.0)
             },
         ]);
-        // 1 + (2 + 2) + 0.5: the slow clocks add nothing; radii 10 and 4.
-        let expected = WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 4.0 * 5.5 / WALL_CHORD;
-        assert!(
-            (busy.thinnest_wall() - expected).abs() < 1e-15 * expected,
-            "{} vs {expected}",
-            busy.thinnest_wall()
-        );
+        // 1 + (2 + 2) + 0.5: the slow clocks add nothing; the walls reach
+        // 10 m and 104 m from the origin.
+        for (i, reach) in [(0, 10.0), (1, 104.0)] {
+            let expected = WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * 5.5 / WALL_CHORD;
+            let got = busy.thinnest_wall(i);
+            assert!(
+                (got - expected).abs() < 1e-15 * expected,
+                "{i}: {got} vs {expected}"
+            );
+        }
+        // 100 km out, the Codex case: a 1 m bubble needs a wall of about
+        // 24 m, a 1 mm one is refused by far.
+        let far = slice(&[WarpBubble {
+            centre: [1e5, 0.0, 0.0],
+            ..bubble(1.0, 1.0)
+        }]);
+        assert!(far.thinnest_wall(0) > 20.0, "{}", far.thinnest_wall(0));
     }
 
     // Value: protects=a flow direction of huge or tiny components (the validator's scaled norm takes both) streams at the bubble's speed, not 0 or NaN; fails_when=Lobe::new or the zero check squares the components, so 1e300 overflows the length to ∞ (no flow at all) and 1e-200 underflows it to 0 (refused as zero); why_new=red-team review; seam=none; no_claim=the validator's own norm (crates/scene)

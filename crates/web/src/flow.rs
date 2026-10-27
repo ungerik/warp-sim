@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(moved, [0.5, 0.0, 0.0]);
     }
 
-    // Value: protects=the walk out of a wide bubble with a thin wall stays bounded (at most MAX_WALK points walked and MAX_HALVINGS bisected) and still stops to a millimetre at the flow's edge; fails_when=the step cap is dropped (R = 10⁵ m with a 0.1 m wall would test 4 × 10⁶ points, seconds in the browser), the bisection loses its cap, or the cap makes the walk skip the edge; why_new=red-team review of the helper's loops, and pass-2 review (the first version could not fail); seam=the tests' count of points tested; no_claim=how long the page waits (no timing asserted)
+    // Value: protects=the walk out of a wide bubble with a thin wall stays bounded (at most MAX_WALK points walked and MAX_HALVINGS bisected) and still stops to a millimetre at the flow's edge; fails_when=the step cap is dropped (R = 10⁵ m with a 0.1 m wall would test 4 × 10⁶ points, seconds in the browser) or makes the walk skip the edge (the bisection's cap binds only beyond a reach of about 10¹² m, where f64's spacing passes a millimetre); why_new=red-team review of the helper's loops, and pass-2 review (the first version could not fail); seam=the tests' count of points tested; no_claim=how long the page waits (no timing asserted)
     #[test]
     fn a_wide_bubble_with_a_thin_wall_is_left_in_bounded_steps() {
         // 2c through the core: |β| = 2f falls to 0.9 where f = 0.45, at

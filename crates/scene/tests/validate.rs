@@ -883,8 +883,9 @@ fn overlapping_clocks_and_thin_walls_must_suit_the_gpu() {
         "must stay at least 0.001, the slowest clock rate",
     );
     assert!(scene::parse(&concentric(0.502)).is_ok());
-    // R = 20 m in a 100c flow: light crosses at up to 101c, so a wall
-    // needs 8 × 64 ε32 × 20 m × 101 / 0.25 ≈ 0.493 m.
+    // R = 20 m around a centre 5.44 m up, in a 100c flow: the wall reaches
+    // 25.44 m from the origin and light crosses at up to 101c, so it needs
+    // 8 × 64 ε32 × 25.44 m × 101 / 0.25 ≈ 0.627 m.
     let fast = |wall: f64| {
         bubble_with(|v| {
             v["entities"][2]["speed"] = json!(100.0);
@@ -893,11 +894,11 @@ fn overlapping_clocks_and_thin_walls_must_suit_the_gpu() {
         })
     };
     assert_only_issue(
-        &fast(0.45),
+        &fast(0.6),
         "entities[2] (bubble).wall",
-        "must be at least 0.494 m for these bubbles' flows and clocks",
+        "must be at least 0.628 m for these bubbles' flows and clocks",
     );
-    assert!(scene::parse(&fast(0.494)).is_ok());
+    assert!(scene::parse(&fast(0.628)).is_ok());
 }
 
 // Value: protects=a warp bubble shares no scene with a black hole and a scene holds at most the GPU's eight; fails_when=either rule is dropped (the flat-slice provider has no black hole, the WGSL loop no ninth slot); why_new=the kind is new (T21); seam=none; no_claim=none

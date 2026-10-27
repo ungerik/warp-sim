@@ -325,7 +325,7 @@ fn the_thinnest_wall_the_validator_takes_ends_no_gpu_ray_step_underflow() {
         }])
         .expect("valid bubble")
     };
-    let bound = with_wall(1.0).thinnest_wall();
+    let bound = with_wall(1.0).thinnest_wall(0);
     let underflows = |wall: f64| {
         let rays = gpu_rays(r, &bubble_job(with_wall(wall), 120.0, 81, 32.0));
         rays.iter()

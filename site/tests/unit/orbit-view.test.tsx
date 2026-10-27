@@ -23,7 +23,7 @@ import {
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
-import { RendererLoadError, SceneError } from '../../src/live/engine';
+import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { BUBBLE_PRESETS } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
@@ -383,7 +383,7 @@ describe('OrbitView', () => {
     }
   });
 
-  // Value: protects=a renderer that never loads (a failed download) fails the figure as the renderer's, with Retry, and keeps the camera controls the scene file gave; fails_when=loadScene sets the view only after awaiting the renderer, so the controls unmount and the figure shrinks until a Retry brings them back; why_new=pass-2 review of the restart fix, which made loadScene await the renderer; seam=FakeEngine.prepare; no_claim=the real module's download
+  // Value: protects=a renderer that never loads (a failed download) fails the figure as the renderer's, with Retry, and keeps the camera controls the scene file gave, also while the figure's assets still load (Demo 6's terrain is three times the renderer's size); fails_when=loadScene sets the view only after awaiting the renderer or the assets, so the controls unmount and the figure shrinks until the assets or a Retry bring them back; why_new=pass-2 and pass-3 review of the restart fix, which made loadScene await the renderer; seam=FakeEngine.prepare, a prepareStart held open; no_claim=the real module's download
   it('keeps the controls when the renderer fails to load', async () => {
     class Unloadable extends FakeEngine {
       override async prepare(): Promise<void> {
@@ -392,6 +392,12 @@ describe('OrbitView', () => {
       }
     }
     const engine = new Unloadable();
+    // Assets that arrive only after the renderer has failed.
+    let release = () => {};
+    const prepareStart = () =>
+      new Promise<Partial<StartOptions>>((resolve) => {
+        release = () => resolve({});
+      });
     const view = render(
       <OrbitView
         scene="demo/black-hole.json"
@@ -399,6 +405,7 @@ describe('OrbitView', () => {
         width={1280}
         height={720}
         alt="the black hole"
+        prepareStart={prepareStart}
         engine={engine}
         slot={new LiveSlot()}
         scheduler={new ManualScheduler()}
@@ -407,6 +414,12 @@ describe('OrbitView', () => {
     const figure = view.container.querySelector('figure')!;
     await act(async () => {
       intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(figure.querySelectorAll('.warp-controls')).toHaveLength(1);
+    await act(async () => {
+      release();
       await settle();
     });
     expect(figure.dataset.state).toBe('failed');

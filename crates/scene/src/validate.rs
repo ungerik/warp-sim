@@ -390,7 +390,7 @@ pub const CLOCK_RATE_RANGE: (f64, f64) = (1e-3, 100.0);
 /// slots), on flat spacetime (no black hole beside them), each dial in its
 /// range, and together a lapse that stays at least the slowest clock rate
 /// where they overlap and walls the f32 GPU can step through at the speed
-/// light crosses them.
+/// light crosses them, where they lie.
 fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
     let bubbles: Vec<_> = warp_bubbles_of(draft).collect();
     if let Some((bh, _)) = black_holes(draft).next() {
@@ -442,17 +442,18 @@ fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
             ),
         ));
     }
-    let thinnest = slice.thinnest_wall();
-    // Three significant digits, rounded up: the wall named passes.
-    let digits = 10f64.powi(2 - thinnest.log10().floor() as i32);
-    let shown = (thinnest * digits).ceil() / digits;
-    for (located, bubble) in &bubbles {
+    for (i, (located, bubble)) in bubbles.iter().enumerate() {
+        let thinnest = slice.thinnest_wall(i);
         if !(bubble.wall >= thinnest) {
+            // Three significant digits, rounded up: the wall named passes.
+            let digits = 10f64.powi(2 - thinnest.log10().floor() as i32);
+            let shown = (thinnest * digits).ceil() / digits;
             issues.push(Issue::new(
                 format!("{}.wall", located.path()),
                 format!(
-                    "must be at least {} m for these bubbles' flows and clocks: a thinner wall \
-                     needs GPU steps below f32's resolution, got {}",
+                    "must be at least {} m for these bubbles' flows and clocks and this one's \
+                     distance from the origin: a thinner wall needs GPU steps below f32's \
+                     resolution, got {}",
                     format_f64(shown),
                     format_f64(bubble.wall)
                 ),
