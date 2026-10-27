@@ -956,8 +956,11 @@ mod tests {
         )
         .expect("live render");
         until_done(&mut live);
-        // B's preview is smaller than C's, so it completes first.
-        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (16, 9), 2)))
+        // B's preview is one ray into the hole, done in its first
+        // submission, while C's needs more: it completes first. (A small
+        // one of B, 16×9, could need as many rounds as C's, and finished
+        // after it in five runs out of six, leaving B obsolete untraced.)
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (1, 1), 2)))
             .expect("edit");
         live.frame_at(0, live.now_ms).expect("frame");
         live.edit(&job_at(C, FULL, 3), Some(&job_at(C, SMALL, 3)))

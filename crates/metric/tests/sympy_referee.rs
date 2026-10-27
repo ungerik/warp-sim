@@ -1,20 +1,26 @@
 //! The SymPy referee (task T2, decision D19.3 C): the hand-written Rust
 //! metric, inverse, Christoffel symbols and geodesic acceleration agree with
 //! SymPy's evaluation of the metric strings in referee/metrics/ to a relative
-//! 1e-10, in both Kerr-Schild orientations. The fixture is keyed by the
-//! SHA-256 of the metric definition file, so a changed metric string without
-//! a regenerated fixture fails here (`python referee/sympy_referee.py`).
+//! 1e-10: Schwarzschild in both Kerr-Schild orientations, and the flat-slice
+//! warp bubbles (flow only, clocks only, both, two overlapping). Each fixture
+//! is keyed by the SHA-256 of its metric definition file, so a changed metric
+//! string without a regenerated fixture fails here
+//! (`python referee/sympy_referee.py`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use metric::{Christoffel, KerrSchildOrientation, MetricProvider, Schwarzschild};
+use metric::{
+    Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild, WarpBubble,
+};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
-struct Fixture {
+struct Fixture<S> {
     metric_sha256_16: String,
-    parameter_sets: Vec<ParameterSet>,
+    parameter_sets: Vec<S>,
 }
 
 #[derive(Deserialize)]
@@ -23,6 +29,16 @@ struct ParameterSet {
     mass: String,
     s: String,
     orientation: String,
+    points: Vec<Point>,
+}
+
+/// A bubble parameter set: its label, the parameters as rationals (and the
+/// `alcubierre` flag) and the points.
+#[derive(Deserialize)]
+struct BubbleSet {
+    label: String,
+    #[serde(flatten)]
+    values: BTreeMap<String, serde_json::Value>,
     points: Vec<Point>,
 }
 
@@ -61,23 +77,53 @@ fn check(label: &str, ours: &[f64], reference: &[f64]) {
     }
 }
 
-#[test]
-fn rust_metric_matches_sympy_referee() {
-    let metric_file = repo().join("referee/metrics/schwarzschild_kerr_schild.json");
+/// The fixture of metric definition `name`, found by the hash of its file.
+fn fixture<S: DeserializeOwned>(name: &str) -> Fixture<S> {
+    let metric_file = repo().join(format!("referee/metrics/{name}.json"));
     let hash = Sha256::digest(std::fs::read(&metric_file).unwrap());
     let key: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let fixture_path = repo().join(format!(
-        "referee/fixtures/schwarzschild_kerr_schild.{key}.json"
-    ));
+    let fixture_path = repo().join(format!("referee/fixtures/{name}.{key}.json"));
     let text = std::fs::read_to_string(&fixture_path).unwrap_or_else(|_| {
         panic!(
             "no SymPy fixture for metric hash {key}: run `python referee/sympy_referee.py` \
              (metric strings changed?)"
         )
     });
-    let fixture: Fixture = serde_json::from_str(&text).unwrap();
+    let fixture: Fixture<S> = serde_json::from_str(&text).unwrap();
     assert_eq!(fixture.metric_sha256_16, key);
+    fixture
+}
 
+/// g, g⁻¹, Γ and the acceleration of `metric` at one fixture point.
+fn check_point<M: MetricProvider + Christoffel>(label: &str, metric: &M, p: &Point) {
+    let x = p.x.each_ref().map(|s| num(s));
+    let k = p.k.each_ref().map(|s| num(s));
+    let flat2 = |m: &[[String; 4]; 4]| m.iter().flatten().map(|s| num(s)).collect::<Vec<_>>();
+    check(
+        &format!("{label} g"),
+        metric.metric(&x).as_flattened(),
+        &flat2(&p.g),
+    );
+    check(
+        &format!("{label} g_inv"),
+        metric.inverse_metric(&x).as_flattened(),
+        &flat2(&p.g_inv),
+    );
+    let gamma = metric.christoffel(&x);
+    let ours: Vec<f64> = gamma.iter().flatten().flatten().copied().collect();
+    let theirs: Vec<f64> = p.gamma.iter().flatten().flatten().map(|s| num(s)).collect();
+    check(&format!("{label} Γ"), &ours, &theirs);
+    let accel = p.accel.each_ref().map(|s| num(s));
+    check(
+        &format!("{label} accel"),
+        &metric.geodesic_acceleration(&x, &k),
+        &accel,
+    );
+}
+
+#[test]
+fn rust_metric_matches_sympy_referee() {
+    let fixture: Fixture<ParameterSet> = fixture("schwarzschild_kerr_schild");
     let mut checked = 0;
     for set in &fixture.parameter_sets {
         let orientation = match (set.s.as_str(), set.orientation.as_str()) {
@@ -87,31 +133,40 @@ fn rust_metric_matches_sympy_referee() {
         };
         let metric = Schwarzschild::new(rational(&set.mass), orientation);
         for (i, p) in set.points.iter().enumerate() {
-            let label = format!("M={} {:?} point {i}", set.mass, orientation);
-            let x = p.x.each_ref().map(|s| num(s));
-            let k = p.k.each_ref().map(|s| num(s));
-            let flat2 =
-                |m: &[[String; 4]; 4]| m.iter().flatten().map(|s| num(s)).collect::<Vec<_>>();
-            check(
-                &format!("{label} g"),
-                metric.metric(&x).as_flattened(),
-                &flat2(&p.g),
+            check_point(
+                &format!("M={} {orientation:?} point {i}", set.mass),
+                &metric,
+                p,
             );
-            check(
-                &format!("{label} g_inv"),
-                metric.inverse_metric(&x).as_flattened(),
-                &flat2(&p.g_inv),
-            );
-            let gamma = metric.christoffel(&x);
-            let ours: Vec<f64> = gamma.iter().flatten().flatten().copied().collect();
-            let theirs: Vec<f64> = p.gamma.iter().flatten().flatten().map(|s| num(s)).collect();
-            check(&format!("{label} Γ"), &ours, &theirs);
-            let accel = p.accel.each_ref().map(|s| num(s));
-            check(
-                &format!("{label} accel"),
-                &metric.geodesic_acceleration(&x, &k),
-                &accel,
-            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 64, "only {checked} points checked");
+}
+
+#[test]
+fn flat_slice_matches_sympy_referee() {
+    let fixture: Fixture<BubbleSet> = fixture("flat_slice_bubbles");
+    let mut checked = 0;
+    for set in &fixture.parameter_sets {
+        let value = |name: &str| {
+            let v = set.values.get(name).and_then(|v| v.as_str());
+            rational(v.unwrap_or_else(|| panic!("{}: no parameter {name}", set.label)))
+        };
+        // Both bubbles, the absent one too (v = 0, α₀ = 1 adds nothing).
+        let bubbles: Vec<WarpBubble> = (1..=2)
+            .map(|i| WarpBubble {
+                centre: ["x", "y", "z"].map(|axis| value(&format!("c{i}{axis}"))),
+                radius: value(&format!("R{i}")),
+                sigma: value(&format!("sigma{i}")),
+                speed: value(&format!("v{i}")),
+                direction: ["x", "y", "z"].map(|axis| value(&format!("e{i}{axis}"))),
+                lapse: value(&format!("a{i}")),
+            })
+            .collect();
+        let metric = FlatSlice::new(&bubbles).unwrap();
+        for (i, p) in set.points.iter().enumerate() {
+            check_point(&format!("{} point {i}", set.label), &metric, p);
             checked += 1;
         }
     }

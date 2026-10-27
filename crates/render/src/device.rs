@@ -92,32 +92,43 @@ impl Integrator {
     }
 }
 
-/// The compute pipelines and their bind group layouts.
+/// The compute pipelines and their bind group layouts. The pipelines are
+/// built the first time they are needed: each module compiles in a few
+/// hundred milliseconds on a cold shader cache, and a page's device is
+/// created afresh at every start of its figure, so Demo 1 never builds the
+/// desert's and Demo 6 never the stars'.
 #[derive(Clone)]
 pub(crate) struct Pipelines {
     /// `@group(0)` of the integrator: per-frame resources.
     pub frame_layout: wgpu::BindGroupLayout,
     /// `@group(1)` of the integrator: one revision's parameters.
     pub revision_layout: wgpu::BindGroupLayout,
-    /// The integrator over the stars environment.
-    pub stars: Integrator,
-    /// `@group(2)` of the desert environment, and its integrator, built the
-    /// first time a desert renders (its module compiles in a few hundred
-    /// milliseconds, which Demo 1 never needs).
+    /// The integrator over the stars environment and the density map its
+    /// sky reads.
+    pub stars: Arc<OnceLock<Stars>>,
+    /// `@group(2)` of the desert environment, and its integrator.
     pub desert_layout: wgpu::BindGroupLayout,
     pub desert: Arc<OnceLock<Integrator>>,
-    /// The density map's fill pass and its one binding, the map to write.
+    /// The density map's fill pass's one binding, the map to write.
     pub fill_density_layout: wgpu::BindGroupLayout,
-    pub fill_density: wgpu::ComputePipeline,
-    /// `@group(0)` and `@group(1)` of the probe harness.
+    /// `@group(0)` and `@group(1)` of the probe harness, and its pipeline.
     pub probe_io_layout: wgpu::BindGroupLayout,
     pub probe_scene_layout: wgpu::BindGroupLayout,
-    pub probe: wgpu::ComputePipeline,
+    pub probe: Arc<OnceLock<wgpu::ComputePipeline>>,
 }
 
-/// A GPU device with the integrator and probe pipelines built: headless for
-/// the CLI and the diff harness, or created for a canvas on the web
-/// ([`Renderer::create`]). Cloning is cheap and shares the device, its
+/// The stars environment's integrator and the Milky Way's faint-star
+/// density on a cube map, filled by the GPU when they are built
+/// ([`DENSITY_MAP_SIZE`]).
+#[derive(Clone)]
+pub(crate) struct Stars {
+    pub integrator: Integrator,
+    pub density_map: wgpu::TextureView,
+}
+
+/// A GPU device whose pipelines are built when a scene first needs them:
+/// headless for the CLI and the diff harness, or created for a canvas on
+/// the web ([`Renderer::create`]). Cloning is cheap and shares the device, its
 /// pipelines and its error reporting (wgpu's handles are reference
 /// counted), so a [`crate::Session`] owns a clone and can outlive the
 /// borrow it was started from.
@@ -126,9 +137,9 @@ pub struct Renderer {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) pipelines: Pipelines,
-    /// The Milky Way's faint-star density on a cube map, filled once by the
-    /// GPU when the renderer is created ([`DENSITY_MAP_SIZE`]).
-    pub(crate) density_map: wgpu::TextureView,
+    /// What a desert's sessions bind in place of the stars' density map,
+    /// which their shader does not read: one texel a face.
+    pub(crate) no_density_map: wgpu::TextureView,
     /// Terrains on the GPU, by the terrain they hold, while it lives: as
     /// many as the jobs hold (a page's `Grounds` keeps two).
     terrains: Arc<Mutex<Vec<KeptTerrain>>>,
@@ -220,7 +231,7 @@ pub const DENSITY_MAP_SIZE: u32 = 512;
 const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 impl Pipelines {
-    fn new(device: &wgpu::Device, metric_wgsl: &str, environment_wgsl: &str) -> Self {
+    fn new(device: &wgpu::Device) -> Self {
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim frame"),
             entries: &[
@@ -251,28 +262,6 @@ impl Pipelines {
                 uniform(1, size_of::<RenderParams>()),
             ],
         });
-        let label = "warp-sim integrator";
-        let stars_module = integrator_module(device, label, metric_wgsl, environment_wgsl);
-        let stars = Integrator::new(
-            device,
-            label,
-            &stars_module,
-            &[&frame_layout, &revision_layout],
-        );
-        let fill_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("warp-sim density map"),
-            bind_group_layouts: &[Some(&fill_density_layout)],
-            immediate_size: 0,
-        });
-        let fill_density = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(shader::FILL_DENSITY_MAP),
-            layout: Some(&fill_layout),
-            module: &stars_module,
-            entry_point: Some(shader::FILL_DENSITY_MAP),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
         let probe_io_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim probe io"),
             entries: &[
@@ -285,44 +274,24 @@ impl Pipelines {
                 label: Some("warp-sim probe scene"),
                 entries: &[uniform(0, size_of::<SceneParams>())],
             });
-        let probe_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("warp-sim probe harness"),
-            source: wgpu::ShaderSource::Wgsl(shader::probe_source(metric_wgsl).into()),
-        });
-        let probe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("warp-sim probe harness"),
-            bind_group_layouts: &[Some(&probe_io_layout), Some(&probe_scene_layout)],
-            immediate_size: 0,
-        });
-        let probe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(shader::PROBE_METRIC),
-            layout: Some(&probe_layout),
-            module: &probe_module,
-            entry_point: Some(shader::PROBE_METRIC),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
         Self {
-            stars,
-            desert_layout: desert_layout(device),
-            desert: Arc::new(OnceLock::new()),
-            fill_density,
-            fill_density_layout,
             frame_layout,
             revision_layout,
+            stars: Default::default(),
+            desert_layout: desert_layout(device),
+            desert: Default::default(),
+            fill_density_layout,
             probe_io_layout,
             probe_scene_layout,
-            probe,
+            probe: Default::default(),
         }
     }
 }
 
 impl Renderer {
-    /// Opens the high-performance adapter and builds the pipelines over the
-    /// milestone-1 metric module and the stars environment (the desert's on
-    /// first use), blocking until the device exists (native
-    /// only: a browser cannot block; it awaits [`Renderer::create`]).
+    /// Opens the high-performance adapter and its device, blocking until it
+    /// exists (native only: a browser cannot block; it awaits
+    /// [`Renderer::create`]). The pipelines are built on first use.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Result<Self, RenderError> {
         let instance =
@@ -331,8 +300,9 @@ impl Renderer {
     }
 
     /// Opens the high-performance adapter of `instance` (one that can
-    /// present to `compatible_surface`, when given) and builds the
-    /// pipelines. The surface must come from the same instance.
+    /// present to `compatible_surface`, when given) and its device; the
+    /// pipelines are built on first use. The surface must come from the
+    /// same instance.
     pub async fn create(
         instance: &wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
@@ -385,26 +355,82 @@ impl Renderer {
         });
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipelines = Pipelines::new(&device, METRIC_WGSL, shader::ENV_STARS_WGSL);
-        let density_map = fill_density_map(&device, &queue, &pipelines);
+        let pipelines = Pipelines::new(&device);
+        let no_density_map =
+            density_map_texture(&device, 1).create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
         if let Some(err) = scope.pop().await {
             // A browser frees nothing when the device is dropped.
             device.destroy();
             return Err(RenderError::Device(format!(
-                "building the pipelines: {err}"
+                "building the bind group layouts: {err}"
             )));
         }
         Ok(Self {
             device,
             queue,
             pipelines,
-            density_map,
+            no_density_map,
             terrains: Default::default(),
             atmosphere: Default::default(),
             handle: adapter,
             adapter: Arc::new(summary),
             lost,
             stray,
+        })
+    }
+
+    /// The integrator over the stars environment and its density map,
+    /// built on first use.
+    pub(crate) fn stars(&self) -> &Stars {
+        let p = &self.pipelines;
+        p.stars.get_or_init(|| {
+            let label = "warp-sim integrator";
+            let module =
+                integrator_module(&self.device, label, METRIC_WGSL, shader::ENV_STARS_WGSL);
+            let integrator = Integrator::new(
+                &self.device,
+                label,
+                &module,
+                &[&p.frame_layout, &p.revision_layout],
+            );
+            let density_map = fill_density_map(&self.device, &self.queue, p, &module);
+            Stars {
+                integrator,
+                density_map,
+            }
+        })
+    }
+
+    /// The metric probe harness's pipeline, built on first use.
+    pub(crate) fn probe_pipeline(&self) -> &wgpu::ComputePipeline {
+        let p = &self.pipelines;
+        p.probe.get_or_init(|| {
+            let label = "warp-sim probe harness";
+            let module = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(shader::probe_source(METRIC_WGSL).into()),
+                });
+            let layout = self
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(label),
+                    bind_group_layouts: &[Some(&p.probe_io_layout), Some(&p.probe_scene_layout)],
+                    immediate_size: 0,
+                });
+            self.device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(shader::PROBE_METRIC),
+                    layout: Some(&layout),
+                    module: &module,
+                    entry_point: Some(shader::PROBE_METRIC),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
         })
     }
 
@@ -649,18 +675,13 @@ impl Renderer {
     }
 }
 
-/// The density map, filled by one compute pass the queue runs before any
-/// session's work.
-fn fill_density_map(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    pipelines: &Pipelines,
-) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+/// A density map's texture, `side` texels a face.
+fn density_map_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some("warp-sim density map"),
         size: wgpu::Extent3d {
-            width: DENSITY_MAP_SIZE,
-            height: DENSITY_MAP_SIZE,
+            width: side,
+            height: side,
             depth_or_array_layers: 6,
         },
         mip_level_count: 1,
@@ -672,7 +693,31 @@ fn fill_density_map(
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+    })
+}
+
+/// The density map, filled by one compute pass of the stars' `module` the
+/// queue runs before any session's work.
+fn fill_density_map(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipelines: &Pipelines,
+    module: &wgpu::ShaderModule,
+) -> wgpu::TextureView {
+    let fill_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("warp-sim density map"),
+        bind_group_layouts: &[Some(&pipelines.fill_density_layout)],
+        immediate_size: 0,
     });
+    let fill = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(shader::FILL_DENSITY_MAP),
+        layout: Some(&fill_layout),
+        module,
+        entry_point: Some(shader::FILL_DENSITY_MAP),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let texture = density_map_texture(device, DENSITY_MAP_SIZE);
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
@@ -693,7 +738,7 @@ fn fill_density_map(
             label: Some("warp-sim density map"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&pipelines.fill_density);
+        pass.set_pipeline(&fill);
         pass.set_bind_group(0, &group, &[]);
         let texels = DENSITY_MAP_SIZE * DENSITY_MAP_SIZE;
         pass.dispatch_workgroups(texels.div_ceil(shader::WORKGROUP_SIZE), 6, 1);
@@ -795,7 +840,7 @@ mod tests {
         };
         let n = DENSITY_MAP_SIZE as usize;
         let row = 4 * DENSITY_MAP_SIZE;
-        let texture = r.density_map.texture();
+        let texture = r.stars().density_map.texture();
         let map: Vec<f32> = r
             .read_via_staging(
                 u64::from(row) * u64::from(DENSITY_MAP_SIZE) * 6,
@@ -893,7 +938,7 @@ mod tests {
                 map[j * n + i] = 3.0;
             }
         }
-        let texture = r.density_map.texture();
+        let texture = r.stars().density_map.texture();
         r.queue.write_texture(
             texture.as_image_copy(),
             bytemuck::cast_slice(&map),
@@ -955,6 +1000,96 @@ mod tests {
             quarters[0] > 4 * others.max(10),
             "{quarters:?}: the dense quarter is the top left"
         );
+    }
+
+    // Value: protects=a page's device builds no pipeline, a desert's session builds only the desert's integrator (Demo 6 never compiles the black-hole scenes' integrator, their star map or the metric probe: 869 ms of every start on a cold shader cache, docs/performance.md), and stars built after a desert on the same renderer draw what a fresh renderer's do; fails_when=Renderer::create or Pipelines::new builds a pipeline again, a desert's session binds the stars' density map (stars()) instead of the stand-in, or stars built after a desert read an unfilled map or the stand-in; why_new=the pipelines are built on first use since this branch, and every image test passes whether or not a pipeline was built early; seam=none (the pipelines' cells, read in the crate); no_claim=the compile times (docs/performance.md measures them)
+    /// A fresh renderer builds no pipeline; a desert builds only its own; the
+    /// stars, built after it, draw as on a fresh renderer.
+    #[test]
+    fn a_desert_builds_only_its_own_pipelines() {
+        use crate::environment::{Desert, Layer, Site, sun_direction};
+        use crate::{CameraRays, GpuJob, SessionOptions, Sky};
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        // Whether the stars', the desert's and the probe's pipelines exist.
+        let built = |r: &Renderer| {
+            let p = &r.pipelines;
+            [
+                p.stars.get().is_some(),
+                p.desert.get().is_some(),
+                p.probe.get().is_some(),
+            ]
+        };
+        assert_eq!(built(&r), [false; 3], "built with the device");
+
+        // Ten metres above flat ground, looking down at 53°.
+        let base = crate::job::tests::job();
+        let layer = Layer {
+            west: -500.0,
+            north: 500.0,
+            cell: 1000.0,
+            columns: 2,
+            rows: 2,
+            heights: vec![0.0; 4],
+        };
+        let ground = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0, 0.0, -30.0, 10.0],
+                forward: [0.0, 0.0, 0.6, -0.8],
+                up: [0.0, 0.0, 0.8, 0.6],
+                ..base.camera.clone()
+            },
+            desert: Some(Desert {
+                site: Site::Papoose,
+                terrain: Arc::new(Terrain::new(vec![layer], 0.0)),
+                sun: sun_direction(35.0, 220.0),
+                hull: None,
+                seed: 1,
+                doors: None,
+                doors_open: false,
+                altitude: 1000.0,
+                samples: 1,
+            }),
+            ..base.clone()
+        };
+        let options = SessionOptions {
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        r.render(&ground, options.clone(), |_| {})
+            .expect("the desert");
+        assert_eq!(built(&r), [false, true, false], "after the desert");
+
+        // Along the Milky Way, whose faint stars the density map places
+        // (with the map zeroed, 5067 bytes of this picture differ): from the
+        // renderer that drew the desert first as from a fresh one.
+        let (fx, fy) = (0.310, 0.951);
+        let sky = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0; 4],
+                forward: [0.0, fx, fy, 0.0],
+                right: [0.0, fy, -fx, 0.0],
+                up: [0.0, 0.0, 0.0, 1.0],
+                tan_half_fov: 20f64.to_radians().tan(),
+                aspect: 1.0,
+                width: 128,
+                height: 128,
+                ..base.camera
+            },
+            sky: Sky::Stars,
+            ..base
+        };
+        let after = r.render(&sky, options.clone(), |_| {}).expect("the stars");
+        assert_eq!(built(&r), [true, true, false], "after the stars");
+        let fresh = crate::present::tests::renderer()
+            .expect("a second renderer")
+            .render(&sky, options, |_| {})
+            .expect("the stars");
+        assert_eq!(after.rgba, fresh.rgba);
     }
 
     // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration

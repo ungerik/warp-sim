@@ -1,10 +1,13 @@
-// warp-sim metric module, milestone 1: Minkowski or Schwarzschild in
-// Cartesian Kerr-Schild coordinates, f32. A hand-written mirror of
-// crates/metric/src/schwarzschild.rs. Its interface and buffer layout are
+// warp-sim metric module: Minkowski, Schwarzschild in Cartesian Kerr-Schild
+// coordinates (milestone 1) or warp bubbles on a flat slice (Showcase Demo
+// 6), f32. A hand-written mirror of crates/metric/src/schwarzschild.rs and
+// crates/metric/src/flat_slice.rs. Its interface and buffer layout are
 // checked on the CPU via naga (crates/metric/tests/wgsl_interface.rs); its
-// numeric drift from the f64 Rust copy is bounded by the GPU probe harness
-// (crates/render/tests/gpu.rs, relative 1e-5, local only) and the diff
-// ladder (task T5).
+// numeric drift from the f64 Rust copy is bounded by the GPU probe harnesses
+// (crates/render/tests/gpu.rs, relative 1e-5; the bubbles'
+// crates/render/tests/gpu_flat_slice.rs, 1e-5 plus what f32 cannot resolve
+// of a point's place in a wall; both local only) and the diff ladder (task
+// T5).
 //
 // Provider interface (decision D8). The render pipeline concatenates this
 // module with an integrator module; the milestone-2 compiler emits modules
@@ -16,7 +19,19 @@
 //   fn metric_valid(x: vec4f) -> bool               // INVALID_METRIC test
 //   fn metric_in_domain(x: vec4f) -> bool           // OUT_OF_DOMAIN test
 //   fn metric_inside_horizon(x: vec4f) -> bool      // CAPTURED rule r < r_h(1 − δ)
+//   fn metric_step_cap(x: vec4f, motion: vec3f) -> f32
+//                    // largest |Δt| from x moving by motion = dx⃗/d|t|;
+//                    // negative: the integrator's own cap
+//   fn metric_trap_budget() -> f32                  // TRAPPED rule, part one;
+//                                                   // 0 without a trap region
+//   fn metric_in_trap_region(x: vec4f) -> bool
+//   fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool
+//                    // part two; energy = the Killing energy k_t at the
+//                    // ray's start
 //   @group(1) @binding(0) var<uniform> scene: SceneParams;
+//
+// The last four mirror MetricProvider's step_cap, trap_budget,
+// in_trap_region and trapped_at_horizon (crates/metric/src/lib.rs).
 //
 // Coordinates x = (t, x, y, z), with t relative to the caller's time origin:
 // the render integrator passes τ = t − t_camera (crates/render/shaders/
@@ -26,9 +41,12 @@
 const MAX_ENTITIES: u32 = 8u;
 const ENTITY_NONE: u32 = 0u;
 const ENTITY_SCHWARZSCHILD: u32 = 1u;
+const ENTITY_WARP_BUBBLE: u32 = 2u;
 
 // One metric source. Schwarzschild: p0.x = mass (position fixed at the
-// origin in milestone 1).
+// origin in milestone 1). Warp bubble (metric::wgsl::SceneParams::new):
+// p0 = (centre, R), p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)²,
+// support radius).
 struct EntityParams {
     kind: u32,
     _pad0: u32,
@@ -76,6 +94,9 @@ fn has_black_hole() -> bool {
 }
 
 fn metric_at(x: vec4f) -> Metric {
+    if (has_bubbles()) {
+        return bubble_metric(x);
+    }
     if (!has_black_hole()) {
         return Metric(ETA, ETA);
     }
@@ -93,6 +114,9 @@ fn metric_at(x: vec4f) -> Metric {
 // T = (2M/r²)[s(|k|² − (n·k)²) − (n·k) L], Q = s T + (M/r²) L²,
 // a^t = (1 + f) T − s f Q, a^i = −n^i [(1 − f) Q + s f T].
 fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
+    if (has_bubbles()) {
+        return bubble_accel(x, k);
+    }
     if (!has_black_hole()) {
         return vec4f(0.0);
     }
@@ -116,6 +140,10 @@ fn metric_valid(x: vec4f) -> bool {
     // shaders with fast math, under which NaN need not fail a comparison.
     let exponent = bitcast<vec4u>(x) & vec4u(0x7f800000u);
     let finite = all(exponent != vec4u(0x7f800000u));
+    if (has_bubbles()) {
+        // A non-finite position gives no fields worth testing.
+        return finite && bubble_fields(x).alpha > 0.0;
+    }
     if (!has_black_hole()) {
         return finite;
     }
@@ -134,4 +162,239 @@ fn metric_inside_horizon(x: vec4f) -> bool {
     }
     let r_h = 2.0 * scene.entities[0].p0.x;
     return length(x.yzw) < r_h * (1.0 - scene.capture_delta);
+}
+
+// No cap (an f32 infinity, which fast math does not keep).
+const NO_STEP_CAP: f32 = 3.0e38;
+
+// The bubbles' caps (flat_slice.rs `step_cap`); the black hole and empty
+// space keep the integrator's cap around the origin.
+fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    if (!has_bubbles()) {
+        return -1.0;
+    }
+    var cap = NO_STEP_CAP;
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        if (e.kind == ENTITY_WARP_BUBBLE) {
+            cap = min(cap, bubble_step_cap(e, x, motion));
+        }
+    }
+    return cap;
+}
+
+fn metric_trap_budget() -> f32 {
+    if (!has_bubbles()) {
+        return 0.0;
+    }
+    var widest = 0.0;
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        if (e.kind == ENTITY_WARP_BUBBLE) {
+            widest = max(widest, 2.0 * (e.p0.w + WALL_SHELL / e.p1.w));
+        }
+    }
+    return TRAP_CROSSINGS * widest;
+}
+
+fn metric_in_trap_region(x: vec4f) -> bool {
+    if (!has_bubbles()) {
+        return false;
+    }
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        let d = x.yzw - e.p0.xyz;
+        if (e.kind == ENTITY_WARP_BUBBLE && dot(d, d) < e.p2.w * e.p2.w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// α|kᵗ| > TRAP_BLUESHIFT |k_t|, the ray's energy k_t from its start: near a
+// horizon, where kᵗ has grown a thousandfold and more, k_t recomputed from
+// the f32 state, (|β|² − α²) kᵗ − β·k⃗, is mostly rounding.
+fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
+    if (!has_bubbles()) {
+        return false;
+    }
+    return bubble_fields(x).alpha * abs(k.x) > TRAP_BLUESHIFT * abs(energy);
+}
+
+// Warp bubbles on a flat slice, as crates/metric/src/flat_slice.rs:
+// ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)² with α = 1 − Σ (1 − α₀) f and
+// β = Σ v f ê summed over the bubbles, f Alcubierre's top hat in its
+// overflow-free form lowered and rescaled by PROFILE_CUTOFF, so it reaches
+// zero at the support radius, and zero beyond.
+
+// metric::flat_slice::PROFILE_CUTOFF, 2⁻²⁴.
+const PROFILE_CUTOFF: f32 = 0x1p-24f;
+// metric::flat_slice::{WALL_SHELL, WALL_CHORD, TRAP_CROSSINGS,
+// TRAP_BLUESHIFT}: the wall shell |r − R| < WALL_SHELL/σ, where a step's
+// chord is at most WALL_CHORD/σ, and the trap rule's two parts.
+const WALL_SHELL: f32 = 4.0;
+const WALL_CHORD: f32 = 0.25;
+const TRAP_CROSSINGS: f32 = 50.0;
+const TRAP_BLUESHIFT: f32 = 1e3;
+
+fn has_bubbles() -> bool {
+    return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_WARP_BUBBLE;
+}
+
+// f(r) and f′(r)/r of one bubble's profile, as flat_slice.rs `profile`.
+fn bubble_profile(e: EntityParams, r: f32) -> vec2f {
+    if (r >= e.p2.w) {
+        return vec2f(0.0);
+    }
+    let radius = e.p0.w;
+    let s = e.p1.w;
+    let q = e.p2.y;
+    let numerator = e.p2.z;
+    let e_plus = exp(2.0 * s * (r - radius));
+    let e_minus = exp(-2.0 * s * (r + radius));
+    let d = 1.0 + q * q + e_plus + e_minus;
+    let u = 2.0 * s * r;
+    var difference_over_r: f32;
+    if (u < 0.5) {
+        // sinh(u)/u from its series to u⁶ (error below 1.1e-8): WGSL's
+        // sinh may be (eᵘ − e⁻ᵘ)/2, which cancels for small u.
+        let u2 = u * u;
+        let sinhc = 1.0 + u2 / 6.0 * (1.0 + u2 / 20.0 * (1.0 + u2 / 42.0));
+        difference_over_r = 4.0 * s * q * sinhc;
+    } else {
+        difference_over_r = (e_plus - e_minus) / r;
+    }
+    let rescale = 1.0 / (1.0 - PROFILE_CUTOFF);
+    return vec2f(
+        (numerator / d - PROFILE_CUTOFF) * rescale,
+        -numerator * 2.0 * s * difference_over_r / (d * d) * rescale,
+    );
+}
+
+// α, ∇α, β and the shift's Jacobian J (column j = ∂_j β) at x.
+struct BubbleFields {
+    alpha: f32,
+    grad_alpha: vec3f,
+    beta: vec3f,
+    jac: mat3x3f,
+}
+
+fn bubble_fields(x: vec4f) -> BubbleFields {
+    var out = BubbleFields(1.0, vec3f(0.0), vec3f(0.0), mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0)));
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        if (e.kind != ENTITY_WARP_BUBBLE) {
+            continue;
+        }
+        let d = x.yzw - e.p0.xyz;
+        let p = bubble_profile(e, length(d));
+        if (p.x == 0.0) {
+            continue;
+        }
+        let grad_f = p.y * d;
+        let flow = e.p1.xyz;
+        out.alpha -= e.p2.x * p.x;
+        out.grad_alpha -= e.p2.x * grad_f;
+        out.beta += flow * p.x;
+        out.jac += mat3x3f(flow * grad_f.x, flow * grad_f.y, flow * grad_f.z);
+    }
+    return out;
+}
+
+// g_tt = −α² + |β|², g_ti = −βⁱ, g_ij = δ_ij; g^μν = diag(0, 1, 1, 1) − n⊗n/α²
+// with n = (1, β).
+fn bubble_metric(x: vec4f) -> Metric {
+    let b = bubble_fields(x);
+    let a2 = b.alpha * b.alpha;
+    let g = mat4x4f(
+        vec4f(-a2 + dot(b.beta, b.beta), -b.beta),
+        vec4f(-b.beta.x, 1.0, 0.0, 0.0),
+        vec4f(-b.beta.y, 0.0, 1.0, 0.0),
+        vec4f(-b.beta.z, 0.0, 0.0, 1.0),
+    );
+    let n = vec4f(1.0, b.beta);
+    let spatial = mat4x4f(vec4f(0.0), vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0, 0.0, 1.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
+    return Metric(g, spatial - outer4(n, n) * (1.0 / a2));
+}
+
+// Closed form, as in flat_slice.rs: with J k⃗ = (k⃗·∇)β,
+// B_t = 2α kᵗ (k⃗·∇α) − 2kᵗ β·(J k⃗) + k⃗·(J k⃗),
+// B⃗ = (kᵗ)² (−α∇α + Jᵀβ) − kᵗ Jᵀk⃗ + kᵗ J k⃗,
+// W = (B_t + β·B⃗)/α², aᵗ = −W, a⃗ = B⃗ − β W.
+fn bubble_accel(x: vec4f, k: vec4f) -> vec4f {
+    let b = bubble_fields(x);
+    let kt = k.x;
+    let kv = k.yzw;
+    let jk = b.jac * kv;
+    let b_t = 2.0 * b.alpha * kt * dot(kv, b.grad_alpha) - 2.0 * kt * dot(b.beta, jk) + dot(kv, jk);
+    let b_s = kt * kt * (-b.alpha * b.grad_alpha + b.beta * b.jac) - kt * (kv * b.jac) + kt * jk;
+    let w = (b_t + dot(b.beta, b_s)) / (b.alpha * b.alpha);
+    return vec4f(-w, b_s - b.beta * w);
+}
+
+// The first time t ≥ 0 at which the line d⃗ + m⃗ t meets the sphere of
+// radius rho about the origin, starting inside it or outside; NO_STEP_CAP
+// when it never does (flat_slice.rs `time_to_sphere`). A start on the
+// sphere, or one rounding puts on the other side, meets it at once.
+fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
+    let a = dot(m, m);
+    let b = 2.0 * dot(d, m);
+    let c = dot(d, d) - rho * rho;
+    if (!(a > 0.0) || (!inside && b >= 0.0)) {
+        return NO_STEP_CAP;
+    }
+    if ((inside && c >= 0.0) || (!inside && c <= 0.0)) {
+        return 0.0;
+    }
+    let disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) {
+        return NO_STEP_CAP;
+    }
+    let root = sqrt(disc);
+    // Each root in the form that does not cancel.
+    if (!inside) {
+        return 2.0 * c / (root - b);
+    }
+    if (b <= 0.0) {
+        return (root - b) / (2.0 * a);
+    }
+    return -2.0 * c / (b + root);
+}
+
+// One bubble's cap (flat_slice.rs `Lobe::step_cap`): outside its support
+// sphere at most to it; in its wall shell at most a WALL_CHORD/σ chord;
+// elsewhere inside at most to the shell and no farther than the gap to it,
+// and never less than the chord's time. A ray at rest is not limited: the
+// trap rule ends it.
+fn bubble_step_cap(e: EntityParams, x: vec4f, motion: vec3f) -> f32 {
+    let d = x.yzw - e.p0.xyz;
+    let r = length(d);
+    let speed = length(motion);
+    if (!(speed > 0.0)) {
+        return NO_STEP_CAP;
+    }
+    let chord_time = WALL_CHORD / e.p1.w / speed;
+    let radius = e.p0.w;
+    let w = WALL_SHELL / e.p1.w;
+    var sphere = radius - w;
+    var inside = true;
+    if (r >= e.p2.w) {
+        sphere = e.p2.w;
+        inside = false;
+    } else if (abs(r - radius) < w) {
+        return chord_time;
+    } else if (r > radius) {
+        sphere = radius + w;
+        inside = false;
+    }
+    var t = time_to_sphere(d, motion, sphere, inside);
+    if (r < e.p2.w) {
+        // Beside the shell the profile's tail still bends a ray that never
+        // meets the shell on its line.
+        t = min(t, abs(r - sphere) / speed);
+    }
+    if (t >= NO_STEP_CAP) {
+        return NO_STEP_CAP;
+    }
+    return max(t, chord_time);
 }

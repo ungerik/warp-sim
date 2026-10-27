@@ -188,18 +188,6 @@
 **Priority:** P3
 **Depends on:** None.
 
-### Fill the Milky Way's density map only for star skies
-
-**What:** Fill the density cube map on the first `Sky::Stars` job instead of in `Renderer::create`.
-
-**Why:** Every renderer runs the 1.57-million-invocation noise pass and keeps its 6 MiB map, grid-sky figures, the CLI and every start of a live figure included (Claude adversarial review and Codex, /ship of T14).
-
-**Context:** `crates/render/src/device.rs` `fill_density_map` and `Renderer::create`; the session's frame bind group takes the map's view. The fill pass could take its layout from the shader (`layout: None`), as the `star_cells` test does, dropping the hand-built one (simplification review).
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** None.
-
 ### Measure the star sky's dispatch length on a slow GPU
 
 **What:** Time the longest dispatch of a star-sky frame on a laptop GPU 3 to 5 times slower than the M5 Pro, and split the shading off the integrator dispatch if it nears a watchdog.
@@ -274,11 +262,11 @@
 
 ### A GPU step floor for distant cameras
 
-**What:** Base the integrator's step-size floor on the ray's distance from the hole (or carry τ as a compensated two-float sum) instead of on |τ|, the time since the camera event, for static metrics.
+**What:** Widen the live canvas's camera range (`render::CAMERA_DISTANCE_RANGE`, now 2.001 M to 3 × 10⁴ M) once the error atlas has measured cameras beyond 3 × 10⁴ M, and carry τ as a compensated two-float sum before a time-dependent metric (Demo 4's moving bubble, T17) reads it.
 
-**Why:** The floor is `STEP_FLOOR_ULPS · ε_f32 · max(|τ|, unit)`, so it grows with the camera's distance: from about 7×10⁴ M away the GPU ends shadow rays STEP_UNDERFLOW where the oracle captures them (1×10⁵ M: 23 of 23 captured probes), and a camera at 2.0000001 M ends every probe NULL_DRIFT_EXCEEDED (adversarial review at /ship of the GPU renderer, D14 A). The CLI now warns when GPU probe rays end in a failure class; the scene validator accepts sky radii up to 10¹⁶; the live canvas keeps cameras inside `render::CAMERA_DISTANCE_RANGE` (2.001 M to 3 × 10⁴ M, task T14), which can widen once the floor is fixed.
+**Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). Black-hole cameras out to 10⁶ M now end no ray in a failure class (`the_camera_range_ends_no_ray_in_a_failure_class` with its far end moved there), but the live range keeps its far end until the error atlas has measured beyond it. A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops.
 
-**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance`), `crates/geodesic` (the oracle's floor), `crates/scene/src/validate.rs`. The error atlas's long-path row (`crates/diff/src/atlas.rs`, cameras at 10³ and 5 × 10³ M) is where a camera beyond 7 × 10⁴ M goes once the floor is fixed (with a larger sky radius).
+**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance` and its comment), `crates/render/src/job.rs` (`CAMERA_DISTANCE_RANGE`), `crates/diff/src/atlas.rs` (the long-path row, cameras at 10³ and 5 × 10³ M). The oracle's f64 floor still grows with |τ|, about 10⁻¹¹ at τ = 4,000: no effect yet.
 
 **Effort:** S
 **Priority:** P2
@@ -629,6 +617,14 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Fill the Milky Way's density map only for star skies
+
+**Completed:** branch `ungerik/s4-warp-bubble` (2026-10-27). The stars' integrator, its density map and the metric probe's pipeline are built the first time a scene needs them (`Renderer::stars`, `Renderer::probe_pipeline`); a desert's sessions bind a one-texel stand-in for the map. Demo 6's renderer is created in 9 to 14 ms instead of 869 ms on a cold shader cache (docs/performance.md). The fill pass keeps its hand-built layout.
+
+### Showcase Demo 6, part 2: the warp bubble (task T21)
+
+**Completed:** branch `ungerik/s4-warp-bubble` (2026-10-27). The S4 page's craft hovers in a warp bubble the reader tunes: Alcubierre's top hat with a fixed centre on flat space (`metric::FlatSlice`, f64 and WGSL, up to eight `warp_bubble` entities, SymPy fixtures at 1e-10), presets Off, Hover, Travel and Time distortion, dials for the radius, the wall, the flow's speed and direction and the clock rate, and a "preview" label. Both integrators cap their steps around each wall (and, inside the support sphere, by the gap to the wall shell), end rays TRAPPED by the time they spend in the bubbles or once blueshifted a thousandfold against the energy they started with, and agree to a hundredth of a pixel of start direction on rays bent through walls. The GPU tests a curved step's surfaces on sub-chords of its interpolant within 5 mm of its path, re-takes a curved step cut at a surface, allows the drift f32 cannot resolve where the flow outruns the lapse, and floors its steps at a multiple of the length unit instead of the time since the camera; the validator holds the lapse where bubbles overlap at the slowest clock rate, 10⁻³, and every wall at the thinnest the GPU's steps get through. A camera a slider edit would leave in a flow past 0.9c moves out along a fixed line in the same revision, with a note, also when the figure starts again (`web::camera_static_point`). Demo 1's poster and the validation page's black-hole evidence are unchanged (R6, D17 C); the S4 poster was rendered again with its bubble. On the M5 Pro a flow of 2c through the Hover bubble renders to done in 1.3 s with the page painting every frame (longest 16.8 ms).
 
 ### Showcase Demo 6, part 1: the S4 site in flat space (task T20)
 

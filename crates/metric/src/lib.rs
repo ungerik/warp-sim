@@ -11,12 +11,15 @@
 //! Units are geometric (G = c = 1), signature (−,+,+,+), coordinates
 //! x^μ = (t, x, y, z) in one global chart.
 //!
-//! Backends: [`Analytic`] (milestone 1), `Sampled` (milestone 2 onwards).
+//! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
+//! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod flat_slice;
 mod minkowski;
 mod schwarzschild;
 pub mod wgsl;
 
+pub use flat_slice::{BubbleError, FlatSlice, WarpBubble};
 pub use minkowski::Minkowski;
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
@@ -112,6 +115,46 @@ pub trait MetricProvider {
     fn inside_horizon(&self, _x: &Vec4, _delta: f64) -> bool {
         false
     }
+
+    /// The largest coordinate-time step |Δt| the provider allows from `x`
+    /// for a ray whose spatial position moves by `motion` = dx⃗/d|t| (per
+    /// unit of coordinate time in the tracing direction). `None` keeps the
+    /// integrator's own cap, a multiple of the distance from the origin
+    /// where milestone 1 keeps its black hole; a provider with thin
+    /// features away from the origin returns its own, which replaces it, so
+    /// that no step's stages jump over them. Infinity means no cap.
+    fn step_cap(&self, _x: &Vec4, _motion: &[f64; 3]) -> Option<f64> {
+        None
+    }
+
+    /// The trap rule, part one: the coordinate time a ray may spend in the
+    /// provider's trap region ([`MetricProvider::in_trap_region`]) before it
+    /// ends TRAPPED, so rays caught in a region they leave only after a very
+    /// long time (a warp bubble's slow-clock core) end in a few hundred
+    /// steps. The integrators count the steps that start and end in the
+    /// region: the step that enters it and the one that leaves it may be
+    /// long, from a distant camera or towards the sky. `None` when the
+    /// provider has no trap region.
+    fn trap_budget(&self) -> Option<f64> {
+        None
+    }
+
+    /// Whether `x` lies in the trap region of [`MetricProvider::trap_budget`].
+    fn in_trap_region(&self, _x: &Vec4) -> bool {
+        false
+    }
+
+    /// The trap rule, part two: whether a ray at `x` with momentum `k` hugs
+    /// a horizon it never crosses and ends TRAPPED now. Traced towards such
+    /// a horizon a ray creeps ever closer while its momentum grows without
+    /// bound, so it would overflow long before part one's budget is spent.
+    /// `energy` is the ray's Killing energy k_t = g_tμ k^μ at its start,
+    /// which it conserves in a static metric: the integrators pass that
+    /// rather than the value at `x`, which f32 rounding of a momentum grown
+    /// a millionfold swamps near a horizon.
+    fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4, _energy: f64) -> bool {
+        false
+    }
 }
 
 /// The full Christoffel tensor: a test-and-diagnostics entry point, not on
@@ -124,11 +167,17 @@ pub trait Christoffel {
 /// An analytic metric generator. Exposes the chart each tracing direction
 /// needs through [`Analytic::provider`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "jobs copy the metric by value; boxing a flat slice's eight bubbles (776 bytes) would cost Analytic its Copy"
+)]
 pub enum Analytic {
     /// Flat spacetime in inertial Cartesian coordinates.
     Minkowski,
     /// A Schwarzschild black hole of the given mass at the spatial origin.
     Schwarzschild { mass: f64 },
+    /// Warp bubbles on flat space (Showcase Demo 6).
+    FlatSlice(FlatSlice),
 }
 
 impl Analytic {
@@ -140,15 +189,23 @@ impl Analytic {
                 mass,
                 KerrSchildOrientation::for_direction(direction),
             )),
+            // Static and in Cartesian coordinates: one chart for both
+            // directions.
+            Self::FlatSlice(bubbles) => AnalyticProvider::FlatSlice(bubbles),
         }
     }
 }
 
 /// Static dispatch over the analytic providers.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a provider is built once per job and passed by reference on the hot path"
+)]
 pub enum AnalyticProvider {
     Minkowski(Minkowski),
     Schwarzschild(Schwarzschild),
+    FlatSlice(FlatSlice),
 }
 
 macro_rules! dispatch {
@@ -156,6 +213,7 @@ macro_rules! dispatch {
         match $self {
             AnalyticProvider::Minkowski($p) => $e,
             AnalyticProvider::Schwarzschild($p) => $e,
+            AnalyticProvider::FlatSlice($p) => $e,
         }
     };
 }
@@ -184,6 +242,18 @@ impl MetricProvider for AnalyticProvider {
     }
     fn inside_horizon(&self, x: &Vec4, delta: f64) -> bool {
         dispatch!(self, p => p.inside_horizon(x, delta))
+    }
+    fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
+        dispatch!(self, p => p.step_cap(x, motion))
+    }
+    fn trap_budget(&self) -> Option<f64> {
+        dispatch!(self, p => p.trap_budget())
+    }
+    fn in_trap_region(&self, x: &Vec4) -> bool {
+        dispatch!(self, p => p.in_trap_region(x))
+    }
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
     }
 }
 

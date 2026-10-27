@@ -97,6 +97,10 @@ fn ray_layout_matches_rust() {
             ("rhs", offset_of!(GpuRay, rhs)),
             ("status", offset_of!(GpuRay, status)),
             ("revision", offset_of!(GpuRay, revision)),
+            ("trapped", offset_of!(GpuRay, trapped)),
+            ("energy", offset_of!(GpuRay, energy)),
+            ("_pad0", offset_of!(GpuRay, _pad)),
+            ("_pad1", offset_of!(GpuRay, _pad) + 4),
         ],
     );
 }
@@ -323,6 +327,15 @@ fn sky_codes_match_the_shader() {
     assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
 }
 
+// Value: protects=the scene validator's thinnest warp-bubble wall rests on the GPU's own step floor: metric::flat_slice::GPU_STEP_FLOOR equals integrator.wgsl's STEP_FLOOR_ULPS · F32_EPSILON; fails_when=the shader's floor is raised without its mirror, so the validator lets through walls whose wall-shell steps end rays STEP_UNDERFLOW; why_new=the thinnest-wall rule is new (T21 review); seam=naga's constants; no_claim=that the floor is the right one (the GPU tests)
+#[test]
+fn the_step_floor_matches_the_thinnest_wall_rule() {
+    let m = integrator();
+    let floor =
+        f64::from(f32_constant(&m, "STEP_FLOOR_ULPS")) * f64::from(f32_constant(&m, "F32_EPSILON"));
+    assert_eq!(floor, metric::flat_slice::GPU_STEP_FLOOR);
+}
+
 /// The shader writes these codes into the diagnostics texture; renumbering
 /// one side would misreport every ray.
 #[test]
@@ -342,6 +355,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
         (TerminationClass::Cancelled, "CLASS_CANCELLED"),
+        (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
@@ -360,6 +374,7 @@ fn shader_flag_colours_match_the_oracle_palette() {
     let body = &src[src.find("fn class_color").expect("class_color")..];
     let classes = [
         (TerminationClass::Captured, "CLASS_CAPTURED"),
+        (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Hull, "CLASS_HULL"),
         (TerminationClass::MaxSteps, "CLASS_MAX_STEPS"),
         (TerminationClass::StepUnderflow, "CLASS_STEP_UNDERFLOW"),
@@ -415,9 +430,12 @@ fn aliased_pointer_calls(source: &str) -> Vec<(usize, String)> {
     for (open, _) in source.match_indices('(') {
         // A call: an identifier right before the parenthesis, not a
         // function declaration.
+        // (Past the whole character: comments hold non-ASCII ones, f′(r).)
         let name_start = source[..open]
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !(c.is_alphanumeric() || c == '_'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         if name_start == open || source[..name_start].trim_end().ends_with("fn") {
             continue;
         }

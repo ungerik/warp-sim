@@ -42,6 +42,24 @@
       ],
       "tilt_deg": 0.0,
       "scale": 1.0
+    },
+    {
+      "kind": "warp_bubble",
+      "id": "bubble",
+      "centre": [
+        0.0,
+        0.0,
+        5.44
+      ],
+      "radius": 16.0,
+      "wall": 2.0,
+      "speed": 0.0,
+      "direction": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "clock_rate": 0.3
     }
   ],
   "camera": {

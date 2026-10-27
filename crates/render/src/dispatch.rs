@@ -16,8 +16,9 @@
 //!         │   step cap, step floor, PI control, sky crossing,                  │
 //!         │   state checks with null re-projection, FSAL refresh               │
 //!         ▼                                                                    │
-//!   class ∈ {SKY, CAPTURED, HULL, GROUND, MAX_STEPS, STEP_UNDERFLOW,            │
-//!            NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN, INVALID_METRIC}?              │
+//!   class ∈ {SKY, CAPTURED, HULL, GROUND, TRAPPED, MAX_STEPS,                  │
+//!            STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN,               │
+//!            INVALID_METRIC}?                                                  │
 //!         │ yes: image + diagnostics texel (class, steps, rhs, rev),           │ no: ACTIVE,
 //!         │      finished += 1                                                 │ state kept
 //!         └────────────────────────────────────────────────────────────────────┘
@@ -45,7 +46,7 @@ use crate::shader::WORKGROUP_SIZE;
 use crate::staging::StagingRing;
 use crate::{GpuJob, RenderError, Renderer};
 
-/// Largest default batch: about 100 MB of ray state.
+/// Largest default batch: about 117 MB of ray state (112 bytes a ray).
 pub const DEFAULT_MAX_BATCH: u32 = 1 << 20;
 
 /// Right-hand-side evaluations one trial step costs at most: six stages
@@ -172,6 +173,9 @@ struct Pinned {
     /// `@group(2)` of a desert.
     environment: Option<wgpu::BindGroup>,
     integrator: Integrator,
+    /// What its batches bind as the stars' density map: the map, or for a
+    /// desert, which does not read it, the renderer's stand-in.
+    density_map: wgpu::TextureView,
     buffers: Vec<wgpu::Buffer>,
     /// A desert's sky-view table.
     textures: Vec<wgpu::Texture>,
@@ -601,7 +605,7 @@ impl Session {
         let mut buffers = vec![scene, render];
         let mut textures = Vec::new();
         let (width, height) = (self.width, self.height);
-        let (integrator, environment) = match &job.desert {
+        let (integrator, environment, density_map) = match &job.desert {
             Some(desert) => {
                 let integrator = self.renderer.desert_integrator().clone();
                 let terrain = self.renderer.terrain(&desert.terrain);
@@ -665,9 +669,16 @@ impl Session {
                 });
                 buffers.push(params);
                 textures.push(sky_table);
-                (integrator, Some(group))
+                (
+                    integrator,
+                    Some(group),
+                    self.renderer.no_density_map.clone(),
+                )
             }
-            None => (self.renderer.pipelines.stars.clone(), None),
+            None => {
+                let stars = self.renderer.stars();
+                (stars.integrator.clone(), None, stars.density_map.clone())
+            }
         };
         self.revisions.push(Pinned {
             generation,
@@ -675,6 +686,7 @@ impl Session {
             group,
             environment,
             integrator,
+            density_map,
             buffers,
             textures,
         });
@@ -876,7 +888,8 @@ impl Session {
                 // COPY_SRC: the resource test reads it to see it alive.
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
             });
-        let frame_group = self.frame_group(&params);
+        let frame_group =
+            self.frame_group(&params, &self.pinned(assignment.generation).density_map);
         let mut encoder = self.renderer.encoder();
         self.pass(
             &mut encoder,
@@ -899,8 +912,13 @@ impl Session {
         });
     }
 
-    /// The frame bind group of a batch with parameters `params`.
-    fn frame_group(&self, params: &wgpu::Buffer) -> wgpu::BindGroup {
+    /// The frame bind group of a batch with parameters `params` on a
+    /// revision that binds `density_map`.
+    fn frame_group(
+        &self,
+        params: &wgpu::Buffer,
+        density_map: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let renderer = &self.renderer;
         renderer
             .device
@@ -938,7 +956,7 @@ impl Session {
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&renderer.density_map),
+                        resource: wgpu::BindingResource::TextureView(density_map),
                     },
                 ],
             })

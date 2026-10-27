@@ -6,7 +6,7 @@
 use std::mem::{offset_of, size_of};
 
 use metric::wgsl::{EntityParams, METRIC_WGSL, SceneParams};
-use metric::{Analytic, TracingDirection};
+use metric::{Analytic, FlatSlice, TracingDirection, WarpBubble};
 use naga::{Module, ScalarKind, TypeInner, VectorSize};
 
 fn module() -> Module {
@@ -77,6 +77,17 @@ fn is_bool(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
     matches!(m.types[ty].inner, TypeInner::Scalar(s) if s.kind == ScalarKind::Bool)
 }
 
+fn is_vec3f(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
+    matches!(
+        m.types[ty].inner,
+        TypeInner::Vector { size: VectorSize::Tri, scalar } if scalar.kind == ScalarKind::Float && scalar.width == 4
+    )
+}
+
+fn is_f32(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
+    matches!(m.types[ty].inner, TypeInner::Scalar(s) if s.kind == ScalarKind::Float && s.width == 4)
+}
+
 #[test]
 fn fixed_function_set_has_the_contracted_signatures() {
     let m = module();
@@ -99,12 +110,32 @@ fn fixed_function_set_has_the_contracted_signatures() {
     assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec4f(&m, f.arguments[1].ty));
     assert!(is_vec4f(&m, f.result.as_ref().unwrap().ty));
 
-    for name in ["metric_valid", "metric_in_domain", "metric_inside_horizon"] {
+    for name in [
+        "metric_valid",
+        "metric_in_domain",
+        "metric_inside_horizon",
+        "metric_in_trap_region",
+    ] {
         let f = find(name);
         assert_eq!(f.arguments.len(), 1, "{name}");
         assert!(is_vec4f(&m, f.arguments[0].ty), "{name}");
         assert!(is_bool(&m, f.result.as_ref().unwrap().ty), "{name}");
     }
+
+    let f = find("metric_step_cap");
+    assert_eq!(f.arguments.len(), 2);
+    assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec3f(&m, f.arguments[1].ty));
+    assert!(is_f32(&m, f.result.as_ref().unwrap().ty));
+
+    let f = find("metric_trap_budget");
+    assert!(f.arguments.is_empty());
+    assert!(is_f32(&m, f.result.as_ref().unwrap().ty));
+
+    let f = find("metric_trapped_at_horizon");
+    assert_eq!(f.arguments.len(), 3);
+    assert!(is_vec4f(&m, f.arguments[0].ty) && is_vec4f(&m, f.arguments[1].ty));
+    assert!(is_f32(&m, f.arguments[2].ty));
+    assert!(is_bool(&m, f.result.as_ref().unwrap().ty));
 
     let scene = m
         .global_variables
@@ -147,6 +178,42 @@ fn scene_params_pack_the_backward_chart() {
     assert_eq!(bytemuck::bytes_of(&flat).len(), 544);
 }
 
+/// Each bubble fills one entity slot in order: p0 = (centre, R),
+/// p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)², support radius).
+#[test]
+fn scene_params_pack_the_bubbles() {
+    let bubble = |x: f64, lapse| WarpBubble {
+        centre: [x, 2.0, 3.0],
+        radius: 10.0,
+        sigma: 0.1,
+        speed: 1.5,
+        direction: [0.0, 0.0, -2.0],
+        lapse,
+    };
+    let bubbles = FlatSlice::new(&[bubble(1.0, 0.25), bubble(200.0, 2.0)]).unwrap();
+    let p = SceneParams::new(
+        &Analytic::FlatSlice(bubbles),
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    assert_eq!(p.entity_count, 2);
+    let q = (-2.0f64).exp();
+    for (i, x, deficit) in [(0, 1.0, 0.75), (1, 200.0, -1.0)] {
+        let e = p.entities[i];
+        assert_eq!(e.kind, metric::wgsl::ENTITY_WARP_BUBBLE);
+        assert_eq!(e.p0, [x as f32, 2.0, 3.0, 10.0]);
+        assert_eq!(e.p1, [0.0, 0.0, -1.5, 0.1]);
+        assert_eq!(
+            e.p2[..3],
+            [deficit, q as f32, ((1.0 + q) * (1.0 + q)) as f32]
+        );
+        assert_eq!(e.p2[3], bubbles.support_radius(i) as f32);
+    }
+    assert_eq!(p.entities[2], EntityParams::default());
+}
+
 /// The entity kind codes and the entity capacity are spelled out on both
 /// sides; renumbering one side would make the GPU see flat space.
 #[test]
@@ -168,5 +235,34 @@ fn entity_constants_match_rust() {
         value("ENTITY_SCHWARZSCHILD"),
         metric::wgsl::ENTITY_SCHWARZSCHILD
     );
+    assert_eq!(
+        value("ENTITY_WARP_BUBBLE"),
+        metric::wgsl::ENTITY_WARP_BUBBLE
+    );
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
+
+    // The bubble profile's cutoff, which the shader applies itself, and the
+    // constants of its step caps and trap rule.
+    use metric::flat_slice::{
+        PROFILE_CUTOFF, TRAP_BLUESHIFT, TRAP_CROSSINGS, WALL_CHORD, WALL_SHELL,
+    };
+    for (name, rust) in [
+        ("PROFILE_CUTOFF", PROFILE_CUTOFF),
+        ("WALL_SHELL", WALL_SHELL),
+        ("WALL_CHORD", WALL_CHORD),
+        ("TRAP_CROSSINGS", TRAP_CROSSINGS),
+        ("TRAP_BLUESHIFT", TRAP_BLUESHIFT),
+    ] {
+        let (_, constant) = m
+            .constants
+            .iter()
+            .find(|(_, c)| c.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("const {name} not found"));
+        match m.global_expressions[constant.init] {
+            naga::Expression::Literal(naga::Literal::F32(v)) => {
+                assert_eq!(f64::from(v), rust, "{name}");
+            }
+            ref other => panic!("{name} is not an f32 literal: {other:?}"),
+        }
+    }
 }

@@ -41,7 +41,10 @@
 // or its pixels: changing it is no new revision. The switches and the
 // controls are below the picture, and take their place before the figure is
 // live (disabled until it is), so the caption and the page below do not move
-// when they arrive.
+// when they arrive. Once the scene file has loaded the controls stay usable
+// while the picture is out of view (on a small screen the reader scrolls
+// past it to reach them), unless the figure failed: the next start renders
+// what they set.
 //
 // The canvas renders at the frame's size in device pixels (at most
 // MAX_CANVAS_WIDTH wide), not at the scene file's. The poster is the scene
@@ -73,7 +76,7 @@ import {
   withFov,
   zoom,
 } from '../live/view';
-import { FigureFrame, FigureStatus, fetchScene, useLiveFigure } from './Renderer';
+import { FigureFrame, FigureStatus, SceneText, useLiveFigure } from './Renderer';
 import './orbit.css';
 
 export interface OrbitViewProps<V extends { fovDeg: number } = View> {
@@ -92,6 +95,11 @@ export interface OrbitViewProps<V extends { fovDeg: number } = View> {
   prepareStart?: (sceneUrl: string, sceneJson: string, again: boolean) => Promise<Partial<StartOptions>>;
   /** The source line while prepareStart runs ("loading the terrain"). */
   preparingNote?: string;
+  /**
+   * The Min FPS the previews aim at until the reader picks another, one of
+   * TARGET_OPTIONS (DEFAULT_TARGET when absent).
+   */
+  previewTarget?: (typeof TARGET_OPTIONS)[number];
   /** URL of the still of the scene file's camera (the CLI's GPU column). */
   poster: string;
   /** The scene file's image size. */
@@ -170,6 +178,9 @@ export function fpsLines(snapshot: Snapshot, target: number): string[] {
 
 /** The preset note once the reader has steered away from every preset. */
 export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset above.';
+
+/** The preset note after a move made while the picture is not live. */
+export const PENDING_NOTE = 'Shown once the picture is back in view.';
 
 /** The preset note before the reader first steers: where the figure opens. */
 export function openingNote(start?: View): string {
@@ -272,6 +283,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   model: given,
   prepareStart,
   preparingNote,
+  previewTarget = DEFAULT_TARGET,
   poster,
   width,
   height,
@@ -299,8 +311,13 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [showFps, setShowFps] = useState(false);
   /** The reader has steered once: the hint below the picture goes. */
   const [steered, setSteered] = useState(false);
+  /**
+   * The reader moved while the figure was not live (the picture scrolled
+   * away): the next start renders the move, and the note says so until then.
+   */
+  const [pending, setPending] = useState(false);
   /** New previews per second aimed for while the reader steers. */
-  const [target, setTarget] = useState<number>(DEFAULT_TARGET);
+  const [target, setTarget] = useState<number>(previewTarget);
   /** The live view's ground, for a model that walks on it. */
   const world = useRef<World>({ terrainHeight: () => Number.NaN });
   const fovId = useId();
@@ -309,36 +326,42 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [preset, setPreset] = useState<CameraPreset<V> | undefined>(undefined);
   /** The frame's width in CSS pixels. */
   const frameWidth = useRef<() => number>(() => 0);
-  /** The last start failed: the next one prepares afresh. */
+  /** The last start failed: the next one fetches the scene file and prepares afresh. */
   const failedBefore = useRef(false);
+  /** The scene file as the first start fetched it, for the later ones. */
+  const [sceneText] = useState(() => new SceneText());
+  /** A start has built its scene: moves have a file to build theirs from. */
+  const [ready, setReady] = useState(false);
   /** prepareStart is running. */
   const [preparing, setPreparing] = useState(false);
 
-  const loadScene = useCallback(async () => {
-    const text = await fetchScene(scene);
+  const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
+    // A figure back in view starts from the file it loaded; a Retry fetches
+    // the file and the assets again.
+    const again = failedBefore.current;
+    failedBefore.current = false;
+    const text = await sceneText.load(scene, again);
     // Anything the view cannot make of the file (no JSON, no camera, a
     // camera without its vectors) is the scene's fault, not the GPU's.
+    const notAScene = (err: unknown) =>
+      new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     let file: SceneFile;
     let view: V;
-    let json: string;
-    let canvas: [number, number];
     try {
       file = JSON.parse(text) as SceneFile;
       if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
       view = viewRef.current ?? model.viewOf(file);
-      canvas = canvasSize(
-        frameWidth.current(),
-        globalThis.devicePixelRatio || 1,
-        file.camera.width,
-        file.camera.height,
-      );
-      json = model.sceneFor(file, view, ...canvas, world.current);
     } catch (err) {
-      throw new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
+      throw notAScene(err);
+    }
+    // The view, and with it the controls, is the figure's from here on,
+    // whether or not the assets and the renderer load.
+    if (!viewRef.current) {
+      viewRef.current = view;
+      setView(view);
+      setStart({ file, view });
     }
     if (prepareStart) {
-      const again = failedBefore.current;
-      failedBefore.current = false;
       setPreparing(true);
       try {
         prepared.current = await prepareStart(scene, text, again);
@@ -348,16 +371,29 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     } else {
       prepared.current = {};
     }
+    // The renderer loaded while the file and its assets did: its helper
+    // moves a camera out of a flow too near light's speed (world.staticPoint),
+    // before the view that would refuse it exists.
+    await renderer;
+    let json: string;
+    let canvas: [number, number];
+    try {
+      canvas = canvasSize(
+        frameWidth.current(),
+        globalThis.devicePixelRatio || 1,
+        file.camera.width,
+        file.camera.height,
+      );
+      json = model.sceneFor(file, viewRef.current ?? view, ...canvas, world.current);
+    } catch (err) {
+      throw notAScene(err);
+    }
     base.current = file;
     size.current = canvas;
-    if (!viewRef.current) {
-      viewRef.current = view;
-      setView(view);
-      setStart({ file, view });
-    }
     sent.current = json;
+    setReady(true);
     return json;
-  }, [scene, model, prepareStart]);
+  }, [scene, model, prepareStart, sceneText]);
 
   const live = useLiveFigure({
     scene,
@@ -371,8 +407,19 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   });
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
-  world.current = { terrainHeight: (x, y) => controller.terrainHeight(x, y) };
+  world.current = {
+    terrainHeight: (x, y) => controller.terrainHeight(x, y),
+    staticPoint: (bubbles, point, direction) => controller.staticPoint(bubbles, point, direction),
+  };
   const active = snapshot.state === 'live' || snapshot.state === 'done';
+  useEffect(() => {
+    if (active) setPending(false);
+  }, [active]);
+  /**
+   * The controls take moves once a start has built its scene, also while
+   * the picture is off screen, until the figure fails.
+   */
+  const usable = ready && snapshot.state !== 'failed';
   useEffect(() => {
     if (snapshot.state === 'failed') failedBefore.current = true;
   }, [snapshot.state]);
@@ -381,7 +428,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
   const longestNote = useMemo(
     () =>
-      [OWN_VIEW, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
+      [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
         (a, b) => (b.length > a.length ? b : a),
       ),
     [model, presets, start],
@@ -404,10 +451,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const json = model.sceneFor(base.current, current, ...size.current, world.current);
     if (json === sent.current) return;
     const before = { json: sent.current, revision: controller.current.revision };
+    const rendered = controller.current.state === 'live' || controller.current.state === 'done';
     sent.current = json;
     controller.update(json);
     // Refused (its notice says why): the scene shown stays the one sent.
-    if (controller.current.notice && controller.current.revision === before.revision) {
+    if (rendered && controller.current.notice && controller.current.revision === before.revision) {
       sent.current = before.json;
     }
   }, [controller, model]);
@@ -443,10 +491,13 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       };
       sent.current = json;
       edited.current = true;
+      // Off the screen the move waits for the next start, which renders it.
+      const rendered = controller.current.state === 'live' || controller.current.state === 'done';
+      if (!rendered) setPending(true);
       controller.update(json);
       // A view the renderer refused (its notice says why) does not stay:
       // the controls and the next start keep the view shown.
-      if (controller.current.notice && controller.current.revision === before.revision) {
+      if (rendered && controller.current.notice && controller.current.revision === before.revision) {
         viewRef.current = before.view;
         setView(before.view);
         sent.current = before.json;
@@ -639,7 +690,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         </p>
       )}
       {controls && (
-        <fieldset className="warp-controls" disabled={!active}>
+        <fieldset className="warp-controls" disabled={!usable}>
           <legend className="warp-visually-hidden">{model.sceneControls ? 'Camera and scene' : 'Camera'}</legend>
           <div className="warp-presets">
             {presets.map((p) => (
@@ -660,7 +711,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               line's height at every width. */}
           <p className="warp-preset-note" data-longest={longestNote}>
             <span aria-live="polite">
-              {preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+              {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
             </span>
           </p>
           <div className="warp-view-controls">
@@ -687,17 +738,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                 </span>
               </span>
             </span>
-            {model.controls?.({ view: shownView, file: start?.file, steer })}
+            {model.controls?.({ view: shownView, file: start?.file, steer, world: world.current })}
           </div>
           {model.sceneControls && (
             <fieldset className="warp-scene-controls">
               <legend className="warp-visually-hidden">{model.sceneLegend}</legend>
-              {model.sceneControls({ view: shownView, file: start?.file, steer })}
+              {model.sceneControls({ view: shownView, file: start?.file, steer, world: world.current })}
             </fieldset>
           )}
           <p className="warp-keys">{model.legend}</p>
           <div className="warp-diagnostics">
-            {model.diagnostics?.({ view: shownView, file: start?.file, steer })}
+            {model.diagnostics?.({ view: shownView, file: start?.file, steer, world: world.current })}
             {/* The live picture's revision, in a place kept from the start
                 (hidden while the poster shows), so nothing below moves. */}
             <span

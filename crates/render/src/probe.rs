@@ -20,10 +20,12 @@ pub struct MetricSample {
     pub valid: bool,
     pub in_domain: bool,
     pub inside_horizon: bool,
+    /// `metric_trapped_at_horizon` for a ray of Killing energy 1.
+    pub trapped_at_horizon: bool,
 }
 
 impl Renderer {
-    /// Evaluates `metric_at`, `geodesic_accel` and the three flags of the
+    /// Evaluates `metric_at`, `geodesic_accel` and the four flags of the
     /// WGSL metric module under `params` at every (x, k) in `points`. Waits
     /// for the readback, so not in a browser ([`RenderError::Unsupported`]).
     pub fn probe_metric(
@@ -103,7 +105,7 @@ impl Renderer {
             |encoder, staging| {
                 {
                     let mut compute = encoder.begin_compute_pass(&Default::default());
-                    compute.set_pipeline(&self.pipelines.probe);
+                    compute.set_pipeline(self.probe_pipeline());
                     compute.set_bind_group(0, &io, &[]);
                     compute.set_bind_group(1, &scene_group, &[]);
                     compute.dispatch_workgroups(
@@ -125,6 +127,7 @@ impl Renderer {
                 valid: o.flags[0] != 0,
                 in_domain: o.flags[1] != 0,
                 inside_horizon: o.flags[2] != 0,
+                trapped_at_horizon: o.flags[3] != 0,
             })
             .collect())
     }

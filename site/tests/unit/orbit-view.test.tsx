@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -20,10 +20,12 @@ import {
   OrbitView,
   OWN_VIEW,
   openingNote,
+  PENDING_NOTE,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
-import { SceneError } from '../../src/live/engine';
+import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
+import { BUBBLE_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
@@ -186,6 +188,7 @@ describe('OrbitView', () => {
     });
   });
 
+  // Value: protects=a figure without WebGPU offers no controls; out of view the controls still take moves (on a small screen the reader scrolls past the picture to reach them), and the note says the move shows once the picture is back in view, and the figure back in view restarts on the newest view, previewed first, without fetching the scene file again; fails_when=the controls are disabled whenever the picture is off screen, a move made there is lost or refused by a stale notice, gives no word of when it shows, the word outlives the start that renders it, or every start refetches the file (a server gone meanwhile fails the figure); why_new=the reader found the dials disabled on a phone and the figure failing to come back with the dev server stopped (the note: design review at /ship); seam=the global fetch, counted; no_claim=what the browser shows while off screen
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
     const engine = new FakeEngine(false);
     render(
@@ -204,13 +207,24 @@ describe('OrbitView', () => {
     [1, 2, 3].forEach(() => act(() => scheduler.tick()));
     await act(async () => intersect(pictureOf(figure), false));
     expect(figure.dataset.state).toBe('poster');
-    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
+    // Out of view the controls still take moves; the next start renders them.
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(false);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+    expect(screen.getByText('r = 3.000 M')).toBeTruthy();
+    // The note says when the move shows, in place of the preset's.
+    expect(screen.getByText(PENDING_NOTE)).toBeTruthy();
+    expect(live.starts).toBe(1);
+    const fetches = vi.mocked(fetch).mock.calls.length;
     await act(async () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
+    expect(live.starts).toBe(2);
+    expect(screen.queryByText(PENDING_NOTE)).toBeNull();
     expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
-    expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(6, 9);
+    expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(3, 9);
+    // The scene file as the first start fetched it.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(fetches);
   });
 
   // Value: protects=the controls and the FPS switches take their place before the figure is live, disabled, so the caption below does not jump when the scene file arrives; fails_when=the controls render only once the view exists (the old layout); why_new=design review (D3): the caption moved down by the controls' height at every page load; seam=none; no_claim=the layout's pixel heights (no layout in jsdom)
@@ -380,6 +394,53 @@ describe('OrbitView', () => {
       expect(screen.queryByRole('group'), text).toBeNull();
       cleanup();
     }
+  });
+
+  // Value: protects=a renderer that never loads (a failed download) fails the figure as the renderer's, with Retry, and keeps the camera controls the scene file gave, also while the figure's assets still load (Demo 6's terrain is three times the renderer's size); fails_when=loadScene sets the view only after awaiting the renderer or the assets, so the controls unmount and the figure shrinks until the assets or a Retry bring them back; why_new=pass-2 and pass-3 review of the restart fix, which made loadScene await the renderer; seam=FakeEngine.prepare, a prepareStart held open; no_claim=the real module's download
+  it('keeps the controls when the renderer fails to load', async () => {
+    class Unloadable extends FakeEngine {
+      override async prepare(): Promise<void> {
+        await super.prepare();
+        throw new RendererLoadError('the renderer did not download');
+      }
+    }
+    const engine = new Unloadable();
+    // Assets that arrive only after the renderer has failed.
+    let release = () => {};
+    const prepareStart = () =>
+      new Promise<Partial<StartOptions>>((resolve) => {
+        release = () => resolve({});
+      });
+    const view = render(
+      <OrbitView
+        scene="demo/black-hole.json"
+        poster="demo/black-hole.png"
+        width={1280}
+        height={720}
+        alt="the black hole"
+        prepareStart={prepareStart}
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(figure.querySelectorAll('.warp-controls')).toHaveLength(1);
+    // In place but not taking moves: no start has built a scene to move.
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
+    await act(async () => {
+      release();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(engine.starts).toBe(0);
+    expect(figure.querySelectorAll('.warp-controls')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   // Value: protects=the order below Demo 1's picture: the source line directly under it, as under every figure, then the frame-rate row, then the caption, then the camera controls, with the figure named by its caption; fails_when=the source line moves below the frame-rate row again, the caption goes back to the end of the figure, far from the picture it explains, or the figure loses its name; why_new=design review and Codex, T14 third pass (decisions D18, D19); seam=none; no_claim=layout in a real browser (jsdom computes none)
@@ -691,6 +752,56 @@ describe('OrbitView with the desert model', () => {
   };
   const turned = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 
+  /**
+   * Scrolls `figure` into view and lets its start finish, live or failed:
+   * the desert's starts wait for the scene file, prepareStart and, with a
+   * FlowEngine, a renderer that loads a macrotask late, so one settle is
+   * not always enough.
+   */
+  const finished = async (figure: HTMLElement) => {
+    for (let i = 0; i < 20 && figure.dataset.state === 'starting'; i++) await act(settle);
+  };
+  const started = async (figure: HTMLElement) => {
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    await finished(figure);
+  };
+  const goLive = async (figure: HTMLElement) => {
+    await started(figure);
+    expect(figure.dataset.state).toBe('live');
+  };
+
+  /**
+   * A renderer whose flow of 1c or more (the bubble's speed, its sixth
+   * number) reaches 70 m from the bubble's centre, and whose helper answers
+   * only once prepare has resolved, a macrotask after it is called, as the
+   * WASM module's does once loaded.
+   */
+  class FlowEngine extends FakeEngine {
+    asked: number[][] = [];
+    private loaded = false;
+    override async prepare(): Promise<void> {
+      await super.prepare();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      this.loaded = true;
+    }
+    staticPoint(bubbles: Float64Array, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+      if (!this.loaded) return undefined;
+      const fields = [...bubbles];
+      this.asked.push(fields);
+      const point = [x, y, z];
+      const direction = [dx, dy, dz];
+      const away = point.map((p, i) => p - fields[i]);
+      const r = Math.hypot(...away);
+      if (fields[5] < 1 || r >= 70) return Float64Array.from(point);
+      const b = away.reduce((sum, a, i) => sum + a * direction[i], 0);
+      const s = -b + Math.sqrt(b * b - (r * r - 70 * 70));
+      return Float64Array.from(point.map((p, i) => p + s * direction[i]));
+    }
+  }
+
   // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
   it("starts on the fetched assets and walks and turns the reader as Demo 6's legend says", async () => {
     vi.stubGlobal(
@@ -716,10 +827,7 @@ describe('OrbitView with the desert model', () => {
     );
     const figure = view.container.querySelector('figure')!;
     const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(prepareStart).toHaveBeenCalledWith('demo/s4/papoose.json', s4Text, false);
     expect(engine.options).toEqual([{ assets, interactive: true, previewFirst: false }]);
     expect(JSON.parse(engine.scenes[0]).camera).toEqual(s4.camera);
@@ -824,11 +932,8 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
-    expect(screen.getByRole('group', { name: 'The site and the craft' })).toBeTruthy();
+    await started(figure);
+    expect(screen.getByRole('group', { name: 'The site, the craft and its warp bubble' })).toBeTruthy();
     const eye = () => lastCamera(engine).camera.position[2];
     // Opening at the file's own camera: nothing to send again.
     expect(engine.handles[0].updates).toHaveLength(0);
@@ -847,14 +952,157 @@ describe('OrbitView with the desert model', () => {
       intersect(pictureOf(figure), false);
       await settle();
     });
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(engine.handles).toHaveLength(2);
     expect(eye()).toBeCloseTo(55 + 1.7, 6);
     expect(engine.handles[1].updates).toHaveLength(1);
     expect(sent).toBeGreaterThan(0);
+  });
+
+  // Value: protects=the bubble's presets and five dials go out as the scene's warp_bubble (Off drops it, a dial moved while off starts from Hover, the wall dial is logarithmic in 100 steps), a flow past 0.9c at the camera moves it with a note, in later starts too (the figure left the viewport and came back), and both notes keep their place (the longest text under them) while the preset's is announced; fails_when=a preset or dial reaches the wrong field, LogDial maps linearly, the controls lose the live world, the controller drops staticPoint's answer, asks a live view that a restart has not made yet, or a note mounts or resizes with its text; why_new=only the local WebGPU test drove the bubble's controls, and red-team review found the restart refused; seam=none (a FlowEngine with a staticPoint); no_claim=static_point's search (crates/web)
+  it("sends the bubble's presets and dials as the scene's bubble, and keeps the camera out of its flow", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FlowEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await goLive(figure);
+    type Entity = { kind?: string } & Record<string, unknown>;
+    const bubbleSent = () => (lastCamera(engine).entities as Entity[]).find((e) => e.kind === 'warp_bubble');
+    const presets = within(screen.getByRole('group', { name: 'Warp bubble' }));
+    const pressed = () =>
+      presets
+        .getAllByRole('button')
+        .filter((b) => b.getAttribute('aria-pressed') === 'true')
+        .map((b) => b.textContent);
+    const slider = (label: string) => screen.getByLabelText(label, { exact: true }) as HTMLInputElement;
+    const slide = (label: string, value: number) =>
+      act(async () => fireEvent.change(slider(label), { target: { value: String(value) } }));
+    const note = 'the camera stands just outside that flow';
+    // The file's own bubble is Time distortion. Both notes keep the place
+    // of their longest text (the out-of-flow one while empty), the preset
+    // note is announced, and "preview" links to the page's paragraph on it.
+    expect(pressed()).toEqual(['Time distortion']);
+    const bubbleNote = figure.querySelector('.warp-bubble-note')!;
+    const longest = BUBBLE_PRESETS.map((p) => p.description).reduce((a, b) => (b.length > a.length ? b : a));
+    expect(bubbleNote.getAttribute('data-longest')).toBe(longest);
+    expect(bubbleNote.querySelector('[aria-live="polite"]')!.textContent).toMatch(/clocks inside run at 30 %/);
+    const flowNote = figure.querySelector('.warp-flow-note')!;
+    expect(flowNote.getAttribute('data-longest')).toContain(note);
+    expect(flowNote.textContent).toBe('');
+    expect(presets.getByRole('link', { name: 'preview' }).getAttribute('href')).toBe('#bubble-preview');
+
+    // Travel: space streams sideways, west, at 0.85c around the craft's middle.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Travel' })));
+    expect(bubbleSent()).toMatchObject({
+      centre: [0, 0, 5.44],
+      radius: 16,
+      wall: 1.5,
+      speed: 0.85,
+      direction: [-1, 0, 0],
+      clock_rate: 1,
+    });
+    expect(pressed()).toEqual(['Travel']);
+    expect(screen.getByText(/Space streams sideways, west, at 0\.85c/)).toBeTruthy();
+    expect(slider('Flow direction').getAttribute('aria-valuetext')).toBe('sideways');
+    // The wall's slider is logarithmic: 1.5 m sits at ln(7.5)/ln(50) of
+    // its 100 steps, and its middle is √(0.2 × 10) m.
+    expect(slider('Wall').value).toBe('52');
+    await slide('Wall', 50);
+    expect(bubbleSent()!.wall).toBe(1.414);
+    expect(pressed()).toEqual([]);
+    expect(screen.getByText('Your own bubble.')).toBeTruthy();
+
+    // Off: no bubble, the dials dimmed; moving one starts from Hover's.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Off' })));
+    expect(bubbleSent()).toBeUndefined();
+    expect(figure.querySelector('.warp-bubble-dials')!.getAttribute('data-off')).toBe('true');
+    await slide('Radius', 30);
+    expect(bubbleSent()).toMatchObject({ radius: 30, wall: 1.5, speed: 0.6, direction: [0, 0, -1], clock_rate: 0.7 });
+
+    // Hover at 0.6c leaves the camera 58 m out where the file puts it; at
+    // 2c the live view moves it out of the flow along the line from the
+    // bubble's centre, still looking where the file looks, and says so.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Hover' })));
+    expect(lastCamera(engine).camera.position).toEqual(s4.camera.position);
+    expect(screen.queryByText(note, { exact: false })).toBeNull();
+    await slide('Flow', 2);
+    const camera = lastCamera(engine).camera;
+    const centre = [0, 0, 5.44];
+    const from = (p: number[]) => p.map((c, i) => c - centre[i]);
+    expect(Math.hypot(...from(camera.position))).toBeCloseTo(70, 2);
+    const [a, b] = [from(camera.position), from(s4.camera.position)];
+    const cosine = a.reduce((sum, c, i) => sum + c * b[i], 0) / (Math.hypot(...a) * Math.hypot(...b));
+    // On the line, but for a few centimetres up onto the ground: this fake
+    // renderer knows no ground, so the orbit keeps a metre above the
+    // origin's (z = 0), and 70 m out the line has come down to 0.94 m.
+    expect(cosine).toBeCloseTo(1, 5);
+    expect(camera.position[2]).toBeGreaterThanOrEqual(1);
+    expect(camera.look_at).toEqual(s4.camera.look_at);
+    expect(engine.asked.at(-1)).toEqual([0, 0, 5.44, 16, 1.5, 2, 0, 0, -1, 0.7]);
+    expect(screen.getByText(note, { exact: false })).toBeTruthy();
+    // Scrolled away and back: the new start's own scene stands out of the
+    // flow too (the live view that would refuse it does not exist yet).
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await goLive(figure);
+    expect(engine.starts).toBe(2);
+    const restarted = (JSON.parse(engine.scenes.at(-1)!) as SceneFile).camera.position;
+    expect(Math.hypot(...from(restarted))).toBeCloseTo(70, 2);
+    // Back below light: the camera returns and the note goes.
+    await slide('Flow', 0.5);
+    expect(lastCamera(engine).camera.position).toEqual(s4.camera.position);
+    expect(screen.queryByText(note, { exact: false })).toBeNull();
+  });
+
+  // Value: protects=a scene file whose camera stands in a flow past 0.9c (the validator takes up to 1c) starts with the camera already moved out: the scene is built once the renderer, whose helper moves it, has loaded; fails_when=loadScene builds the scene before the renderer's promise resolves, so the first start shows the camera in the flow; why_new=the restart fix passes the renderer's load to loadScene; seam=FlowEngine, whose helper answers only once prepare has resolved (a macrotask after the scene file); no_claim=the real module's load
+  it('places the camera with the renderer once it has loaded', async () => {
+    const inFlow = JSON.parse(s4Text) as SceneFile;
+    const bubble = (inFlow.entities as { kind?: string; speed?: number }[]).find((e) => e.kind === 'warp_bubble')!;
+    bubble.speed = 1;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(inFlow), { status: 200 })),
+    );
+    const engine = new FlowEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await goLive(figure);
+    expect(engine.starts).toBe(1);
+    const started = (JSON.parse(engine.scenes[0]) as SceneFile).camera.position;
+    const centre = [0, 0, 5.44];
+    expect(Math.hypot(...started.map((c, i) => c - centre[i]))).toBeCloseTo(70, 2);
+    expect(screen.getByText('the camera stands just outside that flow', { exact: false })).toBeTruthy();
   });
 
   // Value: protects=a start after one that failed prepares afresh (Retry fetches the height assets again past every cache), the first does not; fails_when=OrbitView stops telling prepareStart a start follows a failure; why_new=review finding (an asset that failed its hash stayed cached across Retry); seam=none; no_claim=the fetch itself (assets.test.ts)
@@ -881,16 +1129,136 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(figure.dataset.state).toBe('failed');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
       await settle();
     });
+    await finished(figure);
     expect(prepareStart.mock.calls.map((call) => (call as unknown[])[2])).toEqual([false, true]);
     expect(figure.dataset.state).toBe('live');
+    // The Retry fetched the scene file again too, past the figure's copy.
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  // Value: protects=the controls take no moves until a start has built its scene: while the renderer still loads, a move would find no scene file to build its own from and be dropped; fails_when=the controls are enabled as soon as the view exists (a click on a preset during the first load does nothing, which CI's slower runner hit); why_new=the controls now stay usable off screen; seam=a FakeEngine whose prepare is held open; no_claim=the controls' look
+  it('takes moves only once a start has built its scene', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    class Held extends FakeEngine {
+      release = () => {};
+      override prepare(): Promise<void> {
+        return new Promise((resolve) => {
+          this.release = resolve;
+        });
+      }
+    }
+    const engine = new Held();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    const camera = () => screen.getByRole('group', { name: 'Camera and scene' }) as HTMLFieldSetElement;
+    expect(figure.dataset.state).toBe('starting');
+    expect(camera().disabled).toBe(true);
+    await act(async () => {
+      engine.release();
+      await settle();
+    });
+    await started(figure);
+    expect(figure.dataset.state).toBe('live');
+    expect(camera().disabled).toBe(false);
+  });
+
+  // Value: protects=the Hover and Tilt dials, orbiting, leave the camera where it stands and turn it to the craft (the view reaches moveCraft through the controls), after an orbit drag as from the opening view; fails_when=a dial sets the hover or the tilt alone, so the orbit carries the camera with the craft (up and down with the hover, up to 8 m up and sideways with the tilt, which lifts and leans the hull); why_new=the reader asked for the camera to keep its height when the craft moves, and only the Hover dial was driven; seam=none; no_claim=moveCraft's geometry (ground.test.ts)
+  it('keeps the orbiting camera in place when the Hover and Tilt dials move the craft', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await goLive(figure);
+    // Orbit a little first: the view leaves the file's camera.
+    await act(async () => fireEvent.keyDown(figure.querySelector<HTMLElement>('.warp-frame')!, { key: 'ArrowLeft' }));
+    const before = lastCamera(engine).camera;
+    await act(async () =>
+      // The logarithmic dial's last step: the top of the range, 100 m.
+      fireEvent.change(screen.getByLabelText('Hover', { exact: true }), { target: { value: '100' } }),
+    );
+    const after = lastCamera(engine).camera;
+    after.position.forEach((p, i) => expect(p).toBeCloseTo(before.position[i], 2));
+    expect(after.look_at).toEqual([0, 0, 102.44]);
+    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, 100]);
+    // Tilted 45°, the hull is lifted by its drop and its middle leans south.
+    await act(async () =>
+      fireEvent.change(screen.getByLabelText('Tilt', { exact: true }), { target: { value: '45' } }),
+    );
+    const tilted = lastCamera(engine).camera;
+    tilted.position.forEach((p, i) => expect(p).toBeCloseTo(before.position[i], 2));
+    const pivot = Number((100 + tiltDrop(45)).toFixed(3));
+    const s = Math.SQRT1_2;
+    tilted.look_at.forEach((v, i) => expect(v).toBeCloseTo([0, -2.44 * s, pivot + 2.44 * s][i], 2));
+    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, pivot]);
+  });
+
+  // Value: protects=a page can start its figure's Min FPS elsewhere than 60 (Demo 6 starts at 30): the select shows it and the previews aim at it; fails_when=OrbitView ignores previewTarget, or the controller keeps DEFAULT_TARGET; why_new=the reader asked for 30 as the S4 page's default; seam=none; no_claim=the controller's budget at that rate (budget.test.ts), the rate a real GPU reaches (the WebGPU e2e test)
+  it('starts its Min FPS where the page says', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        previewTarget={30}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await started(figure);
+    const select = screen.getByLabelText('Min FPS', { exact: false }) as HTMLSelectElement;
+    expect(select.value).toBe('30');
   });
 });

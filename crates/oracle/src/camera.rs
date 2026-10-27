@@ -74,9 +74,12 @@ impl CameraFrame {
             return Err(err("width and height must be positive"));
         }
         let g = metric.metric(&x);
-        let xi = metric
-            .stationarity_frame(&x)
-            .ok_or_else(|| err("no static observer at the camera position (inside a horizon?)"))?;
+        let xi = metric.stationarity_frame(&x).ok_or_else(|| {
+            err(
+                "no static observer at the camera position (inside a horizon, or where \
+                     a warp bubble's flow outruns light?)",
+            )
+        })?;
         let norm2 = -inner(&g, &xi, &xi);
         if !(norm2 > 0.0) {
             return Err(err(

@@ -12,8 +12,20 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { START_PREVIEW_PIXELS } from '../../src/live/budget';
-import { HANGAR_OPENING } from '../../src/live/ground';
-import { CAMERA_DISTANCE_RANGE } from '../../src/live/view';
+import type { World } from '../../src/live/camera';
+import {
+  CLOCK_RANGE,
+  clampView,
+  HANGAR_OPENING,
+  HOVER_RANGE,
+  RADIUS_RANGE,
+  SPEED_RANGE,
+  sceneFor,
+  TILT_RANGE,
+  viewOfScene,
+  WALL_RANGE,
+} from '../../src/live/ground';
+import { CAMERA_DISTANCE_RANGE, type SceneFile } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fixtures = join(site, '..', 'fixtures', 'scenes');
@@ -57,6 +69,22 @@ describe('the live view the controller drives', () => {
   });
 });
 
+// Value: protects=the engine's camera helper exists in the built module as a free function of seven arguments (no live view needed, so a restart can ask it before its view exists) and moves a camera in a 2c flow out past the wall while leaving one out of the flow where it is; fails_when=the binding is renamed, moved back onto LiveView, or takes its numbers in another order (the bindings take numbers without a type check); why_new=red-team review found restarts refused while the helper lived on LiveView; seam=the built bindings; no_claim=the search itself (crates/web/src/flow.rs)
+describe('camera_static_point', () => {
+  it('moves a camera out of a flow faster than light without a live view', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    expect(bindings.camera_static_point.length).toBe(7);
+    // R = 10 m, a 1 m wall, 2c downwards, clocks at 1.
+    const bubble = Float64Array.from([0, 0, 0, 10, 1, 2, 0, 0, -1, 1]);
+    const [x, y, z] = bindings.camera_static_point(bubble, 0, 0, 0, 1, 0, 0);
+    expect(x).toBeGreaterThan(10);
+    expect(x).toBeLessThan(11);
+    expect([y, z]).toEqual([0, 0]);
+    expect([...bindings.camera_static_point(bubble, 30, 0, 0, 1, 0, 0)]).toEqual([30, 0, 0]);
+  });
+});
+
 // Value: protects=the walking camera stops at the open hangar's door plane where the renderer draws it; fails_when=the door row moves in render::environment::doors and HANGAR_OPENING does not follow (the walker would stop in the yard or climb onto the hill above the hangar); why_new=the open hangar is new (T20, decision R11); seam=the built bindings; no_claim=what the walker sees
 describe('hangar_opening', () => {
   it("is the door plane the renderer's hangar opens in", async () => {
@@ -65,5 +93,38 @@ describe('hangar_opening', () => {
     const got = [...bindings.hangar_opening()];
     expect(got.length).toBe(HANGAR_OPENING.length);
     got.forEach((v, i) => expect(v, String(i)).toBeCloseTo(HANGAR_OPENING[i], 12));
+  });
+});
+
+// Value: protects=every corner of Demo 6's dials makes a scene the validator takes: the craft from the lowest to the highest hover (100 m) and tilt, the widest bubble with the thinnest wall, the fastest flow down and sideways, the slowest and fastest clocks, the camera moved out of the flow by the engine's helper; fails_when=a dial's range grows past what the validator allows (the wall bound grows with the bubble's height above the origin: at 100 m, the hull tilted 90° and lifted by its drop, the 0.2 m wall keeps only 1.1 times its bound), or the helper leaves the camera in the flow; why_new=the hover range went from 20 m to 100 m at the owner's request; seam=the built bindings (scene_revision_id validates, camera_static_point moves the camera); no_claim=what the GPU draws there (the WebGPU tests)
+describe("Demo 6's dial corners", () => {
+  it('all make scenes the validator takes', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    const base = JSON.parse(readFileSync(join(site, 'public/demo/s4/papoose.json'), 'utf8')) as SceneFile;
+    const world: World = {
+      terrainHeight: () => Number.NaN,
+      staticPoint: (bubbles, point, direction) => {
+        const out = bindings.camera_static_point(Float64Array.from(bubbles), ...point, ...direction);
+        return [out[0], out[1], out[2]];
+      },
+    };
+    const start = viewOfScene(base);
+    let checked = 0;
+    for (const hover of HOVER_RANGE)
+      for (const tiltDeg of TILT_RANGE)
+        for (const flowDeg of [0, 90])
+          for (const clockRate of CLOCK_RANGE) {
+            const view = clampView({
+              ...start,
+              hover,
+              tiltDeg,
+              bubble: { radius: RADIUS_RANGE[1], wall: WALL_RANGE[0], speed: SPEED_RANGE[1], flowDeg, clockRate },
+            });
+            const json = sceneFor(base, view, 64, 36, world);
+            expect(() => bindings.scene_revision_id(json), `${JSON.stringify(view.bubble)} at ${hover} m, ${tiltDeg}°`).not.toThrow();
+            checked += 1;
+          }
+    expect(checked).toBe(16);
   });
 });

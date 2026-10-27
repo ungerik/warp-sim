@@ -17,6 +17,7 @@ use serde_path_to_error::Segment;
 use crate::error::{Issue, ROOT_PATH};
 use crate::model::{
     BlackHole, Camera, Entity, Environment, Hull, OracleSettings, SCHEMA_VERSION, Scene, Sky,
+    WarpBubble,
 };
 
 /// Top-level fields of schema version 1.
@@ -170,8 +171,8 @@ fn schema_version(root: &Map<String, Value>) -> Result<(), Vec<Issue>> {
 /// Most entities a scene may list. Milestone 1 accepts at most one black
 /// hole; the cap keeps per-entity work bounded for any scene a file or the
 /// editor hands over. It is not the GPU's capacity
-/// (`metric::wgsl::MAX_ENTITIES`, 8): the renderer must reject or split a
-/// scene with more metric sources than that.
+/// (`metric::wgsl::MAX_ENTITIES`, 8): the validator refuses more warp
+/// bubbles than that.
 pub const MAX_SCENE_ENTITIES: usize = 64;
 
 fn entities(value: Option<&Value>, issues: &mut Vec<Issue>) -> (Vec<LocatedEntity>, bool) {
@@ -245,6 +246,7 @@ fn entity(index: usize, item: &Value, issues: &mut Vec<Issue>) -> Option<Entity>
         "black_hole" => block::<BlackHole>(&rest, &path, issues).map(Entity::BlackHole),
         "hull" => block::<Hull>(&rest, &path, issues).map(Entity::Hull),
         "environment" => block::<Environment>(&rest, &path, issues).map(Entity::Environment),
+        "warp_bubble" => block::<WarpBubble>(&rest, &path, issues).map(Entity::WarpBubble),
         unknown => {
             issues.push(Issue::new(
                 format!("{path}.kind"),

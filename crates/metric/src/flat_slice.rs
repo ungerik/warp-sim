@@ -1,0 +1,1209 @@
+//! Warp bubbles on a flat slice: closed-form lapse and shift lobes on
+//! Minkowski space (Showcase Demo 6, `docs/designs/s4-demo.md`, The bubble).
+//!
+//! In ADM form with the flat spatial metric δ_ij, for bubbles b with fixed
+//! centres:
+//!
+//! ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)²,
+//! α = 1 − Σ_b (1 − α₀_b) f_b,  β = Σ_b v_b f_b ê_b,
+//!
+//! so g_tt = −α² + |β|², g_ti = −βⁱ, g_ij = δ_ij, and g^tt = −1/α²,
+//! g^ti = −βⁱ/α², g^ij = δ^ij − βⁱβʲ/α². Shifts add and lapse deficits add
+//! (the design's composition rule for lobes). The profile f_b is
+//! Alcubierre's top hat of radius R and wall steepness σ around the centre
+//! ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)),
+//!
+//! f = [tanh(σ(r + R)) − tanh(σ(r − R))] / [2 tanh(σR)],
+//!
+//! evaluated in the equal form (1 + q)² / (1 + q² + e^{2σ(r − R)} +
+//! e^{−2σ(r + R)}) with q = e^{−2σR}, which neither cancels near the centre
+//! nor overflows for thin walls. The bubble ends at its support radius, where
+//! the top hat falls to [`PROFILE_CUTOFF`], C = 2⁻²⁴ (f32's resolution):
+//! the profile is the top hat lowered by C and rescaled,
+//! f = (top hat − C)/(1 − C), which reaches zero there, and zero beyond, where
+//! spacetime is exactly flat (decision D4 A). Cutting the top hat off
+//! without lowering it would make the metric jump by C at the support
+//! sphere, and every ray crossing it would leave with its null constraint
+//! broken by about 2C(v + |1 − α₀|). With every α₀ = 1 and the centre moving
+//! at v this would be Alcubierre's bubble; here the centre stays put and
+//! space streams through it, so the bubble bends light while it hovers.
+//!
+//! The metric is static, so ∂_t is a Killing vector; it is timelike, and a
+//! static observer exists, where |β| < α. Two hand-written paths must agree,
+//! as for Schwarzschild: [`MetricProvider::geodesic_acceleration`] (a closed
+//! form, the hot path) and [`Christoffel::christoffel`] (assembled from ∂g,
+//! the referee path).
+
+use std::fmt;
+
+use crate::wgsl::MAX_ENTITIES;
+use crate::{Chart, Christoffel, ChristoffelSymbols, Mat4, MetricProvider, Vec4};
+
+/// The most bubbles one [`FlatSlice`] holds: the WGSL entity array's size.
+pub const MAX_BUBBLES: usize = MAX_ENTITIES;
+
+/// The top-hat value C at which a bubble ends: 2⁻²⁴, the resolution of an
+/// f32 next to 1. The profile is (top hat − C)/(1 − C) inside the support
+/// radius, where the top hat equals C, and zero beyond.
+pub const PROFILE_CUTOFF: f64 = 1.0 / 16_777_216.0;
+
+/// Half-width of a bubble's wall shell, |r − R| < WALL_SHELL/σ, in units of
+/// the wall thickness 1/σ: inside it steps are limited to [`WALL_CHORD`]
+/// (decision D20 A). The profile changes by less than 0.04 % of its full
+/// height beyond it.
+pub const WALL_SHELL: f64 = 4.0;
+
+/// The longest spatial chord of a step inside the wall shell, in units of
+/// the wall thickness 1/σ (decision D20 A).
+pub const WALL_CHORD: f64 = 0.25;
+
+/// How many bubble crossings 2(R + WALL_SHELL/σ), in coordinate time, a ray
+/// may spend inside the bubbles' support spheres before it ends TRAPPED
+/// (decision D12 A).
+pub const TRAP_CROSSINGS: f64 = 50.0;
+
+/// The trap rule at a flow horizon: a ray ends TRAPPED once the frequency
+/// the slice's normal observer measures, α kᵗ, exceeds this multiple of its
+/// Killing energy |k_t|, which the ray conserves (the integrators take it
+/// at the ray's start). For a null ray moving in direction n̂ the ratio is
+/// 1/(α + β·n̂): at most 1/(α − |β|) where a static observer exists (100 in
+/// a core with α₀ = 0.01 and no flow), unbounded only as a ray settles onto
+/// a horizon, where |β| = α and it moves against the flow. A thousand, not
+/// more: on the f32 GPU a ray settling onto a horizon has its steps cut by
+/// rounding in the step control as its momentum grows, and from about 2,000
+/// they no longer advance it (`crates/render/tests/gpu_flat_slice.rs`).
+pub const TRAP_BLUESHIFT: f64 = 1e3;
+
+/// The GPU integrator's step floor, in units of the scene's length unit
+/// (the smallest bubble radius): a step no longer than this ends its ray
+/// STEP_UNDERFLOW (`STEP_FLOOR_ULPS · ε32` in integrator.wgsl). A wall
+/// thinner than [`FlatSlice::thinnest_wall`] needs shorter steps.
+pub const GPU_STEP_FLOOR: f64 = 64.0 * f32::EPSILON as f64;
+
+/// How many GPU step floors the wall chord at light's fastest speed takes in
+/// the thinnest wall ([`FlatSlice::thinnest_wall`]). Measured from 120 m on a
+/// 20 m bubble in a 100c flow at the default tolerance: at 2 the step control
+/// ends hundreds of rays STEP_UNDERFLOW in the wall, at 8 none
+/// (`crates/render/tests/gpu_flat_slice.rs`). Rays settling onto a horizon
+/// in a slow core, and tolerances near f32's resolution, can still end
+/// STEP_UNDERFLOW in thicker walls.
+pub const WALL_FLOOR_MARGIN: f64 = 8.0;
+
+/// One warp bubble's parameters, the five dials of the design and the
+/// bubble's centre. Lengths in the scene's unit (metres in the Showcase
+/// Demo 6 scenes), speeds in units of c.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WarpBubble {
+    /// The fixed centre (x, y, z).
+    pub centre: [f64; 3],
+    /// Radius R of the top hat, at least [`MIN_LENGTH`](crate::MIN_LENGTH).
+    pub radius: f64,
+    /// Wall steepness σ; the wall is about 1/σ thick.
+    pub sigma: f64,
+    /// Flow speed v ≥ 0 of space streaming through the bubble's core.
+    pub speed: f64,
+    /// Flow direction ê; need not be normalised, but must not be zero.
+    pub direction: [f64; 3],
+    /// Clock rate α₀ > 0 inside the bubble: the core's lapse.
+    pub lapse: f64,
+}
+
+/// Why a set of bubbles cannot form a [`FlatSlice`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BubbleError {
+    /// Index of the offending bubble, or `None` for the set as a whole.
+    pub bubble: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for BubbleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.bubble {
+            Some(i) => write!(f, "bubble {i}: {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
+impl std::error::Error for BubbleError {}
+
+/// A bubble with the constants its profile needs, computed once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lobe {
+    centre: [f64; 3],
+    radius: f64,
+    sigma: f64,
+    /// v ê, the core's shift.
+    flow: [f64; 3],
+    /// 1 − α₀, the core's lapse deficit.
+    deficit: f64,
+    /// q = e^{−2σR}.
+    q: f64,
+    /// (1 + q)², the top hat's numerator.
+    numerator: f64,
+    /// The radius at which the top hat equals PROFILE_CUTOFF and the
+    /// profile reaches zero.
+    support: f64,
+}
+
+/// Warp bubbles on Minkowski space, at most [`MAX_BUBBLES`], in inertial
+/// Cartesian coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatSlice {
+    lobes: [Lobe; MAX_BUBBLES],
+    count: usize,
+}
+
+/// α, ∇α, β and the shift's Jacobian `jac[i][j]` = ∂_j βⁱ at a point.
+struct Fields {
+    alpha: f64,
+    grad_alpha: [f64; 3],
+    beta: [f64; 3],
+    jac: [[f64; 3]; 3],
+}
+
+fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn finite(v: &[f64]) -> bool {
+    v.iter().all(|c| c.is_finite())
+}
+
+/// |v|, scaled by its largest component so that neither huge nor tiny
+/// components overflow or underflow the squares.
+fn length(v: &[f64; 3]) -> f64 {
+    let largest = v.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+    if largest == 0.0 || !largest.is_finite() {
+        return largest;
+    }
+    largest * v.iter().map(|c| (c / largest).powi(2)).sum::<f64>().sqrt()
+}
+
+/// 1 minus the positive clock deficits 1 − α₀ of the bubbles whose support
+/// spheres meet `a`'s (`a` itself included): a lower bound on α within
+/// `a`'s support sphere.
+fn lapse_bound(lobes: &[Lobe], a: &Lobe) -> f64 {
+    let deficit: f64 = lobes
+        .iter()
+        .filter(|b| {
+            let d = [
+                a.centre[0] - b.centre[0],
+                a.centre[1] - b.centre[1],
+                a.centre[2] - b.centre[2],
+            ];
+            dot(&d, &d).sqrt() < a.support + b.support
+        })
+        .map(|b| b.deficit.max(0.0))
+        .sum();
+    1.0 - deficit
+}
+
+impl Lobe {
+    fn new(b: &WarpBubble) -> Self {
+        let n = length(&b.direction);
+        let q = libm::exp(-2.0 * b.sigma * b.radius);
+        let numerator = (1.0 + q) * (1.0 + q);
+        Self {
+            centre: b.centre,
+            radius: b.radius,
+            sigma: b.sigma,
+            flow: b.direction.map(|c| b.speed * c / n),
+            deficit: 1.0 - b.lapse,
+            q,
+            numerator,
+            support: b.radius + libm::log(support_exp(numerator, q)) / (2.0 * b.sigma),
+        }
+    }
+
+    /// The offset x⃗ − c of a position from the centre.
+    fn offset(&self, x: &Vec4) -> [f64; 3] {
+        [
+            x[1] - self.centre[0],
+            x[2] - self.centre[1],
+            x[3] - self.centre[2],
+        ]
+    }
+
+    /// f(r) and f′(r)/r, so that ∇f = (f′/r)(x⃗ − c) stays finite at the
+    /// centre. With D = 1 + q² + e^{2σ(r − R)} + e^{−2σ(r + R)} the top hat
+    /// is (1 + q)²/D and its slope over r is −(1 + q)² 2σ (e^{2σ(r − R)} −
+    /// e^{−2σ(r + R)}) / (r D²); near the centre the difference is
+    /// 2q sinh(2σr), so the quotient is 4σq sinh(u)/u with u = 2σr. Both are
+    /// lowered and rescaled by the cutoff.
+    fn profile(&self, r: f64) -> (f64, f64) {
+        if r >= self.support {
+            return (0.0, 0.0);
+        }
+        let s = self.sigma;
+        let e_plus = libm::exp(2.0 * s * (r - self.radius));
+        let e_minus = libm::exp(-2.0 * s * (r + self.radius));
+        let d = 1.0 + self.q * self.q + e_plus + e_minus;
+        let u = 2.0 * s * r;
+        let difference_over_r = if u < 0.5 {
+            let sinhc = if u == 0.0 { 1.0 } else { libm::sinh(u) / u };
+            4.0 * s * self.q * sinhc
+        } else {
+            (e_plus - e_minus) / r
+        };
+        let rescale = 1.0 / (1.0 - PROFILE_CUTOFF);
+        (
+            (self.numerator / d - PROFILE_CUTOFF) * rescale,
+            -self.numerator * 2.0 * s * difference_over_r / (d * d) * rescale,
+        )
+    }
+
+    /// The wall shell's half-width WALL_SHELL/σ.
+    fn shell(&self) -> f64 {
+        WALL_SHELL / self.sigma
+    }
+
+    /// This bubble's step cap (see [`FlatSlice`]'s `step_cap`): the time to
+    /// the next sphere of its rule along the straight line and, inside the
+    /// support sphere, at most the time to cover the gap to the shell, at
+    /// least the time a WALL_CHORD/σ chord takes; `None` when it does not
+    /// limit the step.
+    fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
+        let d = self.offset(x);
+        let r = dot(&d, &d).sqrt();
+        let speed = dot(motion, motion).sqrt();
+        let chord_time = WALL_CHORD / self.sigma / speed;
+        let w = self.shell();
+        let (sphere, inside) = if r >= self.support {
+            (self.support, false)
+        } else if (r - self.radius).abs() < w {
+            return Some(chord_time);
+        } else if r > self.radius {
+            (self.radius + w, false)
+        } else {
+            (self.radius - w, true)
+        };
+        let line = time_to_sphere(&d, motion, sphere, inside);
+        // A ray that passes the shell never meets it on its line, but the
+        // profile's tail beside the shell still bends it: there no step is
+        // longer than its gap to the shell. Beyond the support sphere
+        // spacetime is flat and the line exact.
+        let gap = (r < self.support).then(|| (r - sphere).abs() / speed);
+        let t = match (line, gap) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b)?,
+        };
+        Some(t.max(chord_time))
+    }
+}
+
+/// e^{2σ(r_s − R)} at the support radius r_s, where the top hat
+/// (1 + q)²/(1 + q² + E + q²/E) with E = e^{2σ(r − R)} equals the cutoff C:
+/// the larger root of E² − A E + q² = 0 with A = (1 + q)²/C − 1 − q².
+fn support_exp(numerator: f64, q: f64) -> f64 {
+    let a = numerator / PROFILE_CUTOFF - 1.0 - q * q;
+    0.5 * (a + (a * a - 4.0 * q * q).sqrt())
+}
+
+/// The first time t ≥ 0 at which the line d⃗ + m⃗ t meets the sphere of
+/// radius `rho` about the origin, starting `inside` it or outside; `None`
+/// when it never does. A start on the sphere, or one rounding puts on the
+/// other side, meets it at once (t = 0), so a step that landed on a sphere
+/// still sees it.
+fn time_to_sphere(d: &[f64; 3], m: &[f64; 3], rho: f64, inside: bool) -> Option<f64> {
+    let a = dot(m, m);
+    let b = 2.0 * dot(d, m);
+    let c = dot(d, d) - rho * rho;
+    if !(a > 0.0) || (!inside && b >= 0.0) {
+        return None;
+    }
+    if (inside && c >= 0.0) || (!inside && c <= 0.0) {
+        return Some(0.0);
+    }
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let root = disc.sqrt();
+    // Each root in the form that does not cancel.
+    Some(if !inside {
+        2.0 * c / (root - b)
+    } else if b <= 0.0 {
+        (root - b) / (2.0 * a)
+    } else {
+        -2.0 * c / (b + root)
+    })
+}
+
+impl FlatSlice {
+    /// Bubbles on Minkowski space. Every parameter must be finite, the
+    /// radius at least [`MIN_LENGTH`](crate::MIN_LENGTH), σ positive with σR
+    /// at most 1e6 (beyond it the wall is a step at any resolution), v ≥ 0,
+    /// ê not zero and α₀ positive, and the clock deficits of overlapping
+    /// bubbles must leave the lapse positive: for every bubble, 1 minus the
+    /// positive deficits 1 − α₀ of the bubbles whose support spheres meet
+    /// its own (itself included) stays above 0. Every point lies in the
+    /// support of a set of bubbles that all meet one of them, so this bounds
+    /// α from below everywhere.
+    pub fn new(bubbles: &[WarpBubble]) -> Result<Self, BubbleError> {
+        if bubbles.is_empty() || bubbles.len() > MAX_BUBBLES {
+            return Err(BubbleError {
+                bubble: None,
+                message: format!("needs 1 to {MAX_BUBBLES} bubbles, got {}", bubbles.len()),
+            });
+        }
+        let err = |i: usize, message: String| {
+            Err(BubbleError {
+                bubble: Some(i),
+                message,
+            })
+        };
+        for (i, b) in bubbles.iter().enumerate() {
+            if !finite(&b.centre) || !finite(&b.direction) {
+                return err(i, "centre and direction must be finite".to_owned());
+            }
+            if !(b.radius.is_finite() && b.radius >= crate::MIN_LENGTH) {
+                return err(
+                    i,
+                    format!(
+                        "radius must be finite and at least {:e}, got {}",
+                        crate::MIN_LENGTH,
+                        b.radius
+                    ),
+                );
+            }
+            if !(b.sigma > 0.0 && b.sigma * b.radius <= 1e6) {
+                return err(
+                    i,
+                    format!(
+                        "sigma must be positive with sigma × radius at most 1e6, got {}",
+                        b.sigma
+                    ),
+                );
+            }
+            if !(b.speed.is_finite() && b.speed >= 0.0) {
+                return err(
+                    i,
+                    format!("speed must be finite and not negative, got {}", b.speed),
+                );
+            }
+            if length(&b.direction) == 0.0 {
+                return err(i, "direction must not be zero".to_owned());
+            }
+            if !(b.lapse.is_finite() && b.lapse > 0.0) {
+                return err(
+                    i,
+                    format!("lapse must be finite and positive, got {}", b.lapse),
+                );
+            }
+        }
+        // Unused slots repeat the first bubble; `count` hides them.
+        let lobes: [Lobe; MAX_BUBBLES] =
+            std::array::from_fn(|i| Lobe::new(bubbles.get(i).unwrap_or(&bubbles[0])));
+        let lobes_in_use = &lobes[..bubbles.len()];
+        for (i, a) in lobes_in_use.iter().enumerate() {
+            let lapse = lapse_bound(lobes_in_use, a);
+            if !(lapse > 0.0) {
+                return err(
+                    i,
+                    format!(
+                        "the clock rates of the bubbles overlapping this one leave a lapse of \
+                         {lapse} where they overlap; it must stay positive"
+                    ),
+                );
+            }
+        }
+        Ok(Self {
+            lobes,
+            count: bubbles.len(),
+        })
+    }
+
+    fn lobes(&self) -> &[Lobe] {
+        &self.lobes[..self.count]
+    }
+
+    /// The number of bubbles.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Always false: a flat slice holds at least one bubble.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The bubbles' entity parameters for the WGSL module, in order, before
+    /// their conversion to f32: `p0` = (centre, R), `p1` = (v ê, σ), `p2` =
+    /// (1 − α₀, q, (1 + q)², the support radius). The shader lowers and
+    /// rescales the top hat by its own copy of [`PROFILE_CUTOFF`].
+    pub fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 3]> + '_ {
+        self.lobes().iter().map(|l| {
+            [
+                [l.centre[0], l.centre[1], l.centre[2], l.radius],
+                [l.flow[0], l.flow[1], l.flow[2], l.sigma],
+                [l.deficit, l.q, l.numerator, l.support],
+            ]
+        })
+    }
+
+    /// The least lapse the bubbles' overlaps leave, a lower bound on α
+    /// everywhere, and the bubble whose overlaps leave it: [`FlatSlice::new`]
+    /// requires it positive, the scene validator at least the slowest clock
+    /// rate the f32 GPU resolves.
+    pub fn lapse_floor(&self) -> (usize, f64) {
+        self.lobes()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, lapse_bound(self.lobes(), a)))
+            .fold(
+                (0, f64::INFINITY),
+                |low, x| if x.1 < low.1 { x } else { low },
+            )
+    }
+
+    /// The thinnest wall 1/σ of bubble `i` the f32 GPU steps through: one
+    /// whose WALL_CHORD/σ chord, at light's fastest coordinate speed α + |β|
+    /// ≤ 1 + Σ max(α₀ − 1, 0) + Σ v, takes [`WALL_FLOOR_MARGIN`] times
+    /// [`GPU_STEP_FLOOR`] of the wall's distance from the origin, |c| + R.
+    /// That is never less than the smallest radius, the unit the GPU's step
+    /// floor is measured in, and it is how far out the f32 coordinates lie
+    /// that each step must move (one ulp is 7.8 mm 100 km out). The chord
+    /// caps a step in the wall shell, and the step control cuts steps well
+    /// below it to resolve the wall. Panics if `i` is not a bubble's index.
+    pub fn thinnest_wall(&self, i: usize) -> f64 {
+        let fastest = 1.0
+            + self
+                .lobes()
+                .iter()
+                .map(|l| (-l.deficit).max(0.0) + length(&l.flow))
+                .sum::<f64>();
+        let lobe = &self.lobes()[i];
+        let reach = length(&lobe.centre) + lobe.radius;
+        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * fastest / WALL_CHORD
+    }
+
+    /// The smallest bubble radius: the scene's unit of length for the
+    /// integrators' absolute step limits.
+    pub fn smallest_radius(&self) -> f64 {
+        self.lobes()
+            .iter()
+            .map(|l| l.radius)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The support radius of bubble `i`: beyond it the bubble is absent.
+    pub fn support_radius(&self, i: usize) -> f64 {
+        self.lobes()[i].support
+    }
+
+    fn fields(&self, x: &Vec4) -> Fields {
+        let mut out = Fields {
+            alpha: 1.0,
+            grad_alpha: [0.0; 3],
+            beta: [0.0; 3],
+            jac: [[0.0; 3]; 3],
+        };
+        for lobe in self.lobes() {
+            let d = lobe.offset(x);
+            let (f, df_over_r) = lobe.profile(dot(&d, &d).sqrt());
+            if f == 0.0 {
+                continue;
+            }
+            let grad_f = d.map(|c| df_over_r * c);
+            out.alpha -= lobe.deficit * f;
+            for i in 0..3 {
+                out.grad_alpha[i] -= lobe.deficit * grad_f[i];
+                out.beta[i] += lobe.flow[i] * f;
+                for j in 0..3 {
+                    out.jac[i][j] += lobe.flow[i] * grad_f[j];
+                }
+            }
+        }
+        out
+    }
+}
+
+impl MetricProvider for FlatSlice {
+    fn chart(&self) -> Chart {
+        Chart::Cartesian
+    }
+
+    fn metric(&self, x: &Vec4) -> Mat4 {
+        let Fields { alpha, beta, .. } = self.fields(x);
+        let mut g = crate::ETA;
+        g[0][0] = -alpha * alpha + dot(&beta, &beta);
+        for i in 0..3 {
+            g[0][i + 1] = -beta[i];
+            g[i + 1][0] = -beta[i];
+        }
+        g
+    }
+
+    fn inverse_metric(&self, x: &Vec4) -> Mat4 {
+        let Fields { alpha, beta, .. } = self.fields(x);
+        let a2 = alpha * alpha;
+        let mut g = crate::ETA;
+        g[0][0] = -1.0 / a2;
+        for i in 0..3 {
+            g[0][i + 1] = -beta[i] / a2;
+            g[i + 1][0] = -beta[i] / a2;
+            for j in 0..3 {
+                g[i + 1][j + 1] -= beta[i] * beta[j] / a2;
+            }
+        }
+        g
+    }
+
+    /// Closed form of −Γ^μ_{αβ} k^α k^β from a^μ = g^μν B_ν with
+    /// B_ν = ½ ∂_ν g_αβ k^α k^β − k^ρ ∂_ρ g_να k^α. With J the shift's
+    /// Jacobian (J k⃗ = (k⃗·∇)β) and the spatial momentum k⃗:
+    ///
+    /// B_t = 2α kᵗ (k⃗·∇α) − 2kᵗ β·(J k⃗) + k⃗·(J k⃗),
+    /// B⃗ = (kᵗ)² (−α∇α + Jᵀβ) − kᵗ Jᵀk⃗ + kᵗ J k⃗,
+    /// W = (B_t + β·B⃗)/α²,  aᵗ = −W,  a⃗ = B⃗ − β W.
+    fn geodesic_acceleration(&self, x: &Vec4, k: &Vec4) -> Vec4 {
+        let Fields {
+            alpha,
+            grad_alpha,
+            beta,
+            jac,
+        } = self.fields(x);
+        let kt = k[0];
+        let kv = [k[1], k[2], k[3]];
+        let jk: [f64; 3] = std::array::from_fn(|i| dot(&jac[i], &kv));
+        let column =
+            |v: &[f64; 3], i: usize| jac[0][i] * v[0] + jac[1][i] * v[1] + jac[2][i] * v[2];
+        let b_t =
+            2.0 * alpha * kt * dot(&kv, &grad_alpha) - 2.0 * kt * dot(&beta, &jk) + dot(&kv, &jk);
+        let b: [f64; 3] = std::array::from_fn(|i| {
+            kt * kt * (-alpha * grad_alpha[i] + column(&beta, i)) - kt * column(&kv, i) + kt * jk[i]
+        });
+        let w = (b_t + dot(&beta, &b)) / (alpha * alpha);
+        [
+            -w,
+            b[0] - beta[0] * w,
+            b[1] - beta[1] * w,
+            b[2] - beta[2] * w,
+        ]
+    }
+
+    /// Finite, with a positive lapse.
+    fn valid(&self, x: &Vec4) -> bool {
+        finite(x) && {
+            let alpha = self.fields(x).alpha;
+            alpha.is_finite() && alpha > 0.0
+        }
+    }
+
+    /// ∂_t where it is timelike, |β| < α.
+    fn stationarity_frame(&self, x: &Vec4) -> Option<Vec4> {
+        let Fields { alpha, beta, .. } = self.fields(x);
+        (alpha * alpha > dot(&beta, &beta)).then_some([1.0, 0.0, 0.0, 0.0])
+    }
+
+    /// Per bubble: outside its support sphere a step may go at most to that
+    /// sphere; in its wall shell, |r − R| < WALL_SHELL/σ, at most a chord of
+    /// WALL_CHORD/σ; elsewhere inside the sphere at most to the shell, and
+    /// no farther than its gap to the shell, so a ray passing beside the
+    /// shell resolves the profile's tail there. A
+    /// distance becomes a time with the ray's coordinate speed, so where a
+    /// ray barely moves (at a flow horizon) its steps race ahead in time and
+    /// the trap rule ends it soon (decision D20 A). The sphere a ray heads
+    /// for is found on its straight line: exact outside the support sphere,
+    /// where spacetime is flat, and a guide inside it, where every cap is at
+    /// least the chord's time so steps cannot shrink towards a sphere they
+    /// approach. The smallest cap of all bubbles wins; no cap at all
+    /// (infinity) once the ray leaves every bubble behind, where a
+    /// Dormand-Prince step is exact at any length.
+    fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
+        Some(
+            self.lobes()
+                .iter()
+                .filter_map(|lobe| lobe.step_cap(x, motion))
+                .fold(f64::INFINITY, f64::min),
+        )
+    }
+
+    /// TRAP_CROSSINGS crossings of the largest bubble, 2(R + WALL_SHELL/σ)
+    /// each (decision D12 A).
+    fn trap_budget(&self) -> Option<f64> {
+        let widest = self
+            .lobes()
+            .iter()
+            .map(|l| 2.0 * (l.radius + l.shell()))
+            .fold(0.0, f64::max);
+        Some(TRAP_CROSSINGS * widest)
+    }
+
+    /// Inside any bubble's support sphere.
+    fn in_trap_region(&self, x: &Vec4) -> bool {
+        self.lobes().iter().any(|l| {
+            let d = l.offset(x);
+            dot(&d, &d) < l.support * l.support
+        })
+    }
+
+    /// α|kᵗ| > TRAP_BLUESHIFT |k_t|, the energy k_t = (|β|² − α²) kᵗ − β·k⃗
+    /// taken at the ray's start.
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        self.fields(x).alpha * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
+    }
+}
+
+impl Christoffel for FlatSlice {
+    /// Γ^μ_{αβ} = ½ g^μν (∂_α g_νβ + ∂_β g_να − ∂_ν g_αβ) with ∂_t g = 0,
+    /// ∂_j g_tt = −2α ∂_jα + 2 β·∂_jβ, ∂_j g_ti = −∂_j βⁱ, ∂_j g_ik = 0.
+    fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
+        let Fields {
+            alpha,
+            grad_alpha,
+            beta,
+            jac,
+        } = self.fields(x);
+        let ginv = self.inverse_metric(x);
+        let mut dg = [[[0.0; 4]; 4]; 4]; // dg[γ][α][β] = ∂_γ g_αβ
+        for j in 0..3 {
+            let column = [jac[0][j], jac[1][j], jac[2][j]];
+            dg[j + 1][0][0] = -2.0 * alpha * grad_alpha[j] + 2.0 * dot(&beta, &column);
+            for i in 0..3 {
+                dg[j + 1][0][i + 1] = -jac[i][j];
+                dg[j + 1][i + 1][0] = -jac[i][j];
+            }
+        }
+        let mut gamma = [[[0.0; 4]; 4]; 4];
+        for mu in 0..4 {
+            for a in 0..4 {
+                for b in a..4 {
+                    let mut sum = 0.0;
+                    for nu in 0..4 {
+                        sum += ginv[mu][nu] * (dg[a][nu][b] + dg[b][nu][a] - dg[nu][a][b]);
+                    }
+                    gamma[mu][a][b] = 0.5 * sum;
+                    gamma[mu][b][a] = 0.5 * sum;
+                }
+            }
+        }
+        gamma
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bubble(radius: f64, sigma: f64) -> WarpBubble {
+        WarpBubble {
+            centre: [0.0; 3],
+            radius,
+            sigma,
+            speed: 0.0,
+            direction: [0.0, 0.0, 1.0],
+            lapse: 1.0,
+        }
+    }
+
+    /// Alcubierre's published tanh form, the referee of the overflow-free
+    /// form (where tanh(σR) is not 1 to f64 precision).
+    fn tanh_profile(r: f64, radius: f64, sigma: f64) -> f64 {
+        (libm::tanh(sigma * (r + radius)) - libm::tanh(sigma * (r - radius)))
+            / (2.0 * libm::tanh(sigma * radius))
+    }
+
+    /// The top hat lowered and rescaled by the cutoff.
+    fn lowered(top_hat: f64) -> f64 {
+        (top_hat - PROFILE_CUTOFF) / (1.0 - PROFILE_CUTOFF)
+    }
+
+    #[test]
+    fn profile_equals_alcubierres_top_hat() {
+        for (radius, sigma) in [(1.0, 1.0), (10.0, 0.3), (5.0, 2.0), (0.5, 0.7)] {
+            let lobe = Lobe::new(&bubble(radius, sigma));
+            // Up to the support radius, where the cutoff sets f to 0.
+            for i in 0..200 {
+                let r = lobe.support * i as f64 / 200.0;
+                let (f, _) = lobe.profile(r);
+                let reference = lowered(tanh_profile(r, radius, sigma));
+                assert!(
+                    (f - reference).abs() <= 1e-14,
+                    "R={radius} σ={sigma} r={r}: {f} vs {reference}"
+                );
+            }
+        }
+    }
+
+    /// f′/r against a central difference of f, and the two forms of the
+    /// quotient where they meet, u = 2σr = 0.5.
+    #[test]
+    fn profile_slope_matches_a_difference_quotient() {
+        for (radius, sigma) in [(1.0, 1.0), (10.0, 0.3), (5.0, 2.0)] {
+            let lobe = Lobe::new(&bubble(radius, sigma));
+            for i in 1..400 {
+                let r = lobe.support * i as f64 / 400.0;
+                let h = 1e-6 * r.max(1.0 / sigma);
+                let slope = (lobe.profile(r + h).0 - lobe.profile(r - h).0) / (2.0 * h);
+                let (_, df_over_r) = lobe.profile(r);
+                let scale = sigma.max(slope.abs());
+                assert!(
+                    (df_over_r * r - slope).abs() <= 1e-6 * scale,
+                    "R={radius} σ={sigma} r={r}: {} vs {slope}",
+                    df_over_r * r
+                );
+            }
+            let r = 0.25 / sigma;
+            let below = lobe.profile(r * (1.0 - 1e-12)).1;
+            let above = lobe.profile(r * (1.0 + 1e-12)).1;
+            assert!(
+                (below - above).abs() <= 1e-9 * below.abs(),
+                "{below} vs {above}"
+            );
+        }
+    }
+
+    /// At the centre f = 1 and ∇f = 0 exactly, and f′/r has the finite limit
+    /// −(1 + q)² 8σ² q / (1 + q)⁴ = −8σ²q / (1 + q)², rescaled by the cutoff.
+    #[test]
+    fn profile_at_the_centre() {
+        let (radius, sigma) = (2.0, 0.4);
+        let lobe = Lobe::new(&bubble(radius, sigma));
+        let (f, df_over_r) = lobe.profile(0.0);
+        assert!((f - 1.0).abs() <= 1e-15, "{f}");
+        let q = lobe.q;
+        let limit = -8.0 * sigma * sigma * q / ((1.0 + q) * (1.0 + q)) / (1.0 - PROFILE_CUTOFF);
+        assert!(
+            (df_over_r - limit).abs() <= 1e-14 * limit.abs(),
+            "{df_over_r} vs {limit}"
+        );
+        let (_, near) = lobe.profile(1e-9);
+        assert!((near - limit).abs() <= 1e-9 * limit.abs());
+    }
+
+    /// The top hat equals the cutoff at the support radius, so the profile
+    /// reaches zero there without a jump.
+    #[test]
+    fn profile_reaches_zero_at_the_support() {
+        for (radius, sigma) in [(10.0, 2.0), (0.5, 0.7), (40.0, 5.0)] {
+            let lobe = Lobe::new(&bubble(radius, sigma));
+            let top_hat = tanh_profile(lobe.support, radius, sigma);
+            assert!((top_hat / PROFILE_CUTOFF - 1.0).abs() < 1e-6, "{top_hat:e}");
+            assert_eq!(lobe.profile(lobe.support), (0.0, 0.0));
+            let (f, _) = lobe.profile(lobe.support.next_down());
+            assert!(f.abs() <= 1e-20, "R={radius} σ={sigma}: {f:e}");
+            let (f, _) = lobe.profile(lobe.support - 1e-3 / sigma);
+            assert!(f > 0.0 && f < 1e-3 * PROFILE_CUTOFF * 2.1, "{f:e}");
+        }
+    }
+
+    #[test]
+    fn thin_walls_neither_overflow_nor_cancel() {
+        // σR = 2e5: q underflows to 0 and e^{2σ(r − R)} stays bounded.
+        let lobe = Lobe::new(&bubble(40.0, 5000.0));
+        for r in [0.0, 1e-12, 20.0, 39.999, 40.0, 40.001, lobe.support * 0.999] {
+            let (f, df_over_r) = lobe.profile(r);
+            assert!(
+                f.is_finite() && df_over_r.is_finite(),
+                "r={r}: {f} {df_over_r}"
+            );
+        }
+        assert!((lobe.profile(40.0).0 - lowered(0.5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn time_to_sphere_from_outside_and_inside() {
+        // Head-on from x = 10 towards a unit sphere at speed 2: t = 4.5.
+        let t = time_to_sphere(&[10.0, 0.0, 0.0], &[-2.0, 0.0, 0.0], 1.0, false).unwrap();
+        assert!((t - 4.5).abs() < 1e-15);
+        // Moving away or passing beside it: never.
+        assert_eq!(
+            time_to_sphere(&[10.0, 0.0, 0.0], &[2.0, 0.0, 0.0], 1.0, false),
+            None
+        );
+        assert_eq!(
+            time_to_sphere(&[10.0, 2.0, 0.0], &[-1.0, 0.0, 0.0], 1.0, false),
+            None
+        );
+        // From the centre at speed 0.5 to radius 3: t = 6, either way round.
+        for m in [[0.5, 0.0, 0.0], [0.0, -0.5, 0.0]] {
+            let t = time_to_sphere(&[0.0; 3], &m, 3.0, true).unwrap();
+            assert!((t - 6.0).abs() < 1e-15);
+        }
+        // Inside, off centre, both signs of d·m.
+        let t = time_to_sphere(&[1.0, 0.0, 0.0], &[1.0, 0.0, 0.0], 3.0, true).unwrap();
+        assert!((t - 2.0).abs() < 1e-15);
+        let t = time_to_sphere(&[1.0, 0.0, 0.0], &[-1.0, 0.0, 0.0], 3.0, true).unwrap();
+        assert!((t - 4.0).abs() < 1e-15);
+        // Not moving: never.
+        assert_eq!(time_to_sphere(&[1.0, 0.0, 0.0], &[0.0; 3], 3.0, true), None);
+        // One ulp outside, classed inside by the caller: at once, either
+        // way. One ulp inside: at once outwards, across inwards.
+        let on = [3.0f64.next_up(), 0.0, 0.0];
+        let under = [3.0f64.next_down(), 0.0, 0.0];
+        for m in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]] {
+            assert_eq!(time_to_sphere(&on, &m, 3.0, true), Some(0.0));
+        }
+        assert!(time_to_sphere(&under, &[1.0, 0.0, 0.0], 3.0, true).unwrap() <= 1e-15);
+        let t = time_to_sphere(&under, &[-1.0, 0.0, 0.0], 3.0, true).unwrap();
+        assert!((t - 6.0).abs() < 1e-14, "{t}");
+        // Classed outside but one ulp inside, heading in: at once; heading
+        // out: never.
+        assert_eq!(
+            time_to_sphere(&under, &[-1.0, 0.0, 0.0], 3.0, false),
+            Some(0.0)
+        );
+        assert_eq!(time_to_sphere(&under, &[1.0, 0.0, 0.0], 3.0, false), None);
+        assert!(time_to_sphere(&on, &[-1.0, 0.0, 0.0], 3.0, false).unwrap() <= 1e-15);
+    }
+
+    fn slice(bubbles: &[WarpBubble]) -> FlatSlice {
+        FlatSlice::new(bubbles).expect("valid bubbles")
+    }
+
+    /// v = 0 and α₀ = 1: flat spacetime, the guard of the null bubble.
+    #[test]
+    fn a_null_bubble_is_flat() {
+        let metric = slice(&[bubble(10.0, 1.0)]);
+        for x in [
+            [0.0, 0.0, 0.0, 0.0],
+            [3.0, 9.5, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 40.0],
+        ] {
+            assert_eq!(metric.metric(&x), crate::ETA);
+            assert_eq!(metric.inverse_metric(&x), crate::ETA);
+            assert_eq!(
+                metric.geodesic_acceleration(&x, &[-1.0, 0.6, 0.0, 0.8]),
+                [0.0; 4]
+            );
+            assert_eq!(metric.stationarity_frame(&x), Some([1.0, 0.0, 0.0, 0.0]));
+        }
+    }
+
+    /// Shifts add and lapse deficits add where two bubbles overlap.
+    #[test]
+    fn overlapping_bubbles_compose() {
+        let a = WarpBubble {
+            speed: 0.5,
+            direction: [2.0, 0.0, 0.0],
+            lapse: 0.8,
+            ..bubble(6.0, 1.0)
+        };
+        let b = WarpBubble {
+            centre: [3.0, 0.0, 0.0],
+            speed: 0.25,
+            direction: [0.0, 0.0, -1.0],
+            lapse: 0.9,
+            ..bubble(6.0, 1.0)
+        };
+        let x = [0.0, 1.0, 0.5, 0.0];
+        let (fa, fb) = (
+            Lobe::new(&a).profile((1.0f64 + 0.25).sqrt()).0,
+            Lobe::new(&b).profile((4.0f64 + 0.25).sqrt()).0,
+        );
+        let g = slice(&[a, b]).metric(&x);
+        let alpha = 1.0 - 0.2 * fa - 0.1 * fb;
+        let beta = [0.5 * fa, 0.0, -0.25 * fb];
+        assert!((g[0][1] + beta[0]).abs() < 1e-15 && (g[0][3] + beta[2]).abs() < 1e-15);
+        assert_eq!(g[0][2], 0.0);
+        let g_tt = -alpha * alpha + dot(&beta, &beta);
+        assert!((g[0][0] - g_tt).abs() < 1e-15, "{} vs {g_tt}", g[0][0]);
+    }
+
+    /// No static observer where space streams faster than light, |β| ≥ α.
+    #[test]
+    fn the_static_frame_ends_where_the_flow_outruns_light() {
+        let fast = WarpBubble {
+            speed: 2.0,
+            ..bubble(10.0, 2.0)
+        };
+        let metric = slice(&[fast]);
+        assert_eq!(metric.stationarity_frame(&[0.0, 0.0, 0.0, 0.0]), None);
+        // Inside the wall's middle f > ½, so |β| > 1 = α.
+        assert_eq!(metric.stationarity_frame(&[0.0, 9.5, 0.0, 0.0]), None);
+        assert!(metric.stationarity_frame(&[0.0, 10.5, 0.0, 0.0]).is_some());
+        assert!(metric.stationarity_frame(&[0.0, 0.0, 30.0, 0.0]).is_some());
+        let slow = WarpBubble {
+            speed: 0.9,
+            ..bubble(10.0, 2.0)
+        };
+        assert!(slice(&[slow]).stationarity_frame(&[0.0; 4]).is_some());
+    }
+
+    #[test]
+    fn invalid_bubble_sets_are_refused() {
+        let ok = bubble(10.0, 1.0);
+        let refused = |bubbles: &[WarpBubble]| FlatSlice::new(bubbles).unwrap_err();
+        assert_eq!(refused(&[]).bubble, None);
+        assert_eq!(refused(&[ok; 9]).bubble, None);
+        assert!(FlatSlice::new(&[ok; 8]).is_ok());
+        let cases = [
+            WarpBubble { radius: 0.0, ..ok },
+            WarpBubble {
+                radius: f64::NAN,
+                ..ok
+            },
+            WarpBubble { sigma: 0.0, ..ok },
+            WarpBubble { sigma: 1e6, ..ok },
+            WarpBubble { speed: -1.0, ..ok },
+            WarpBubble {
+                speed: f64::INFINITY,
+                ..ok
+            },
+            WarpBubble {
+                direction: [0.0; 3],
+                ..ok
+            },
+            WarpBubble {
+                direction: [f64::NAN, 0.0, 1.0],
+                ..ok
+            },
+            WarpBubble {
+                centre: [0.0, f64::INFINITY, 0.0],
+                ..ok
+            },
+            WarpBubble { lapse: 0.0, ..ok },
+            WarpBubble {
+                lapse: f64::NAN,
+                ..ok
+            },
+        ];
+        for case in cases {
+            assert_eq!(refused(&[ok, case]).bubble, Some(1), "{case:?}");
+        }
+    }
+
+    /// Clock deficits of bubbles whose supports meet must leave α > 0; far
+    /// apart, each bubble only needs its own core to stay positive.
+    #[test]
+    fn overlapping_slow_clocks_must_leave_a_positive_lapse() {
+        let slow = |x: f64| WarpBubble {
+            centre: [x, 0.0, 0.0],
+            lapse: 0.4,
+            ..bubble(5.0, 1.0)
+        };
+        let err = FlatSlice::new(&[slow(0.0), slow(8.0)]).unwrap_err();
+        assert_eq!(err.bubble, Some(0));
+        assert!(err.to_string().contains("lapse"), "{err}");
+        assert!(FlatSlice::new(&[slow(0.0), slow(100.0)]).is_ok());
+        // Faster clocks (α₀ > 1) never lower the lapse.
+        let fast = WarpBubble {
+            lapse: 3.0,
+            ..slow(8.0)
+        };
+        assert!(FlatSlice::new(&[slow(0.0), fast]).is_ok());
+    }
+
+    // Value: protects=the lapse floor the validator holds at the slowest clock rate: the least, over the bubbles, of 1 minus the slow clocks' deficits among each one's overlaps, at the bubble whose overlaps leave it, fast clocks counting for nothing; fails_when=lapse_floor takes the first bubble, counts a fast clock's negative deficit, or adds bubbles that do not meet; why_new=review found two concentric slow bubbles leaving α ≈ 1e-8, which FlatSlice::new accepts and f32 rounds to 0; seam=none; no_claim=the validator's message (crates/scene/tests/validate.rs)
+    #[test]
+    fn the_lapse_floor_is_the_least_overlap() {
+        // R = 5, σ = 1: support spheres of about 13.3, so bubbles 20 apart
+        // meet and 40 apart do not.
+        let at = |x: f64, lapse: f64| WarpBubble {
+            centre: [x, 0.0, 0.0],
+            lapse,
+            ..bubble(5.0, 1.0)
+        };
+        assert_eq!(slice(&[at(0.0, 0.7)]).lapse_floor(), (0, 0.7));
+        // The middle one meets both ends: 1 − 0.3 − 0.2 − 0.4.
+        let (i, lapse) = slice(&[at(0.0, 0.7), at(20.0, 0.8), at(40.0, 0.6)]).lapse_floor();
+        assert_eq!(i, 1);
+        assert!((lapse - 0.1).abs() < 1e-12, "{lapse}");
+        // A fast clock in the middle neither lowers nor raises it: 1 − 0.3
+        // − 0.4 (its −2 deficit counted would give 2.3).
+        let (i, lapse) = slice(&[at(0.0, 0.7), at(20.0, 3.0), at(40.0, 0.6)]).lapse_floor();
+        assert_eq!(i, 1);
+        assert!((lapse - 0.3).abs() < 1e-12, "{lapse}");
+        // Concentric, at 0.5 and 0.5000001: positive, far below 1e-3.
+        let (_, lapse) = slice(&[at(0.0, 0.5), at(0.0, 0.5000001)]).lapse_floor();
+        assert!(lapse > 0.0 && lapse < 2e-7, "{lapse}");
+    }
+
+    // Value: protects=the thinnest wall the validator lets through: WALL_FLOOR_MARGIN times GPU_STEP_FLOOR of the wall's distance from the origin over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v, per bubble; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, uses the unnormalised direction or forgets WALL_CHORD, or measures a bubble far from the origin in its radius (100 km out a 1 mm wall is a fraction of an f32 ulp of its coordinates); why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on, and Codex the bubbles far from the origin; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
+    #[test]
+    fn the_thinnest_wall_grows_with_the_flows_the_clocks_and_the_distance() {
+        let at_rest = slice(&[bubble(10.0, 1.0)]);
+        assert_eq!(
+            at_rest.thinnest_wall(0),
+            WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 10.0 / WALL_CHORD
+        );
+        let busy = slice(&[
+            WarpBubble {
+                speed: 2.0,
+                lapse: 3.0,
+                ..bubble(10.0, 1.0)
+            },
+            WarpBubble {
+                centre: [100.0, 0.0, 0.0],
+                speed: 0.5,
+                direction: [3.0, 4.0, 0.0],
+                lapse: 0.5,
+                ..bubble(4.0, 1.0)
+            },
+        ]);
+        // 1 + (2 + 2) + 0.5: the slow clocks add nothing; the walls reach
+        // 10 m and 104 m from the origin.
+        for (i, reach) in [(0, 10.0), (1, 104.0)] {
+            let expected = WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * 5.5 / WALL_CHORD;
+            let got = busy.thinnest_wall(i);
+            assert!(
+                (got - expected).abs() < 1e-15 * expected,
+                "{i}: {got} vs {expected}"
+            );
+        }
+        // 100 km out, the Codex case: a 1 m bubble needs a wall of about
+        // 24 m, a 1 mm one is refused by far.
+        let far = slice(&[WarpBubble {
+            centre: [1e5, 0.0, 0.0],
+            ..bubble(1.0, 1.0)
+        }]);
+        assert!(far.thinnest_wall(0) > 20.0, "{}", far.thinnest_wall(0));
+    }
+
+    // Value: protects=a flow direction of huge or tiny components (the validator's scaled norm takes both) streams at the bubble's speed, not 0 or NaN; fails_when=Lobe::new or the zero check squares the components, so 1e300 overflows the length to ∞ (no flow at all) and 1e-200 underflows it to 0 (refused as zero); why_new=red-team review; seam=none; no_claim=the validator's own norm (crates/scene)
+    #[test]
+    fn huge_and_tiny_directions_keep_the_flow() {
+        for scale in [1e300, 1e-200] {
+            let b = WarpBubble {
+                speed: 0.5,
+                direction: [0.0, 3.0 * scale, 4.0 * scale],
+                ..bubble(10.0, 1.0)
+            };
+            let flow = slice(&[b]).lobes[0].flow;
+            assert!(
+                (flow[1] - 0.3).abs() < 1e-15 && (flow[2] - 0.4).abs() < 1e-15,
+                "{scale}: {flow:?}"
+            );
+        }
+    }
+
+    /// The caps of decision D20 A for a bubble at the origin, R = 10,
+    /// σ = 2 (shell 8 to 12, chord 0.125).
+    #[test]
+    fn step_caps_follow_the_bubble() {
+        let metric = slice(&[bubble(10.0, 2.0)]);
+        let support = metric.support_radius(0);
+        let cap = |x: [f64; 3], m: [f64; 3]| metric.step_cap(&[0.0, x[0], x[1], x[2]], &m).unwrap();
+        // Outside the support, heading in at speed 2: to the support sphere.
+        let t = cap([100.0, 0.0, 0.0], [-2.0, 0.0, 0.0]);
+        assert!((t - (100.0 - support) / 2.0).abs() < 1e-12, "{t}");
+        // Heading away, or passing by: no cap.
+        assert_eq!(cap([100.0, 0.0, 0.0], [2.0, 0.0, 0.0]), f64::INFINITY);
+        assert_eq!(cap([100.0, 0.0, 0.0], [0.0, 1.0, 0.0]), f64::INFINITY);
+        // In the wall shell: the chord's time.
+        assert!((cap([10.5, 0.0, 0.0], [0.0, 0.5, 0.0]) - 0.25).abs() < 1e-15);
+        // Between the shell and the support sphere: to the shell.
+        let t = cap([13.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+        assert!((t - 1.0).abs() < 1e-12, "{t}");
+        // In the core: to the inner face of the shell, but no farther than
+        // the gap to it (6 m at speed 0.5, less than the line's 15.5 m);
+        // heading inwards from 1 m inside the face, the gap's 1 m.
+        let t = cap([2.0, 0.0, 0.0], [0.0, 0.0, 0.5]);
+        assert!((t - 6.0 / 0.5).abs() < 1e-12, "{t}");
+        let t = cap([7.0, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+        assert!((t - 1.0 / 0.5).abs() < 1e-12, "{t}");
+        // Passing beside the shell's outer face 0.5 m off: no meeting on the
+        // line, steps of the gap.
+        let t = cap([12.5, -3.0, 0.0], [0.0, 1.0, 0.0]);
+        let gap = (12.5f64 * 12.5 + 9.0).sqrt() - 12.0;
+        assert!((t - gap).abs() < 1e-12, "{t}");
+        // Never below the chord's time next to a sphere.
+        let t = cap([7.999_999, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        assert!((t - 0.125).abs() < 1e-15, "{t}");
+        // A ray at rest in the shell is not limited: the trap rule ends it.
+        assert_eq!(cap([10.0, 0.0, 0.0], [0.0; 3]), f64::INFINITY);
+    }
+
+    // Value: protects=with two bubbles a step is capped by the nearer limit of either: the bubble it is in, or the next one's support sphere ahead; fails_when=step_cap takes only the first bubble's cap, or the largest, so a step from beside one bubble skips the next one's wall; why_new=coverage review: every step-cap test had one bubble, though scenes take eight; seam=none; no_claim=the WGSL loop (gpu_flat_slice's overlapping pair)
+    #[test]
+    fn the_nearest_bubble_caps_the_step() {
+        // R = 10, σ = 2: shell 8 to 12, support about 14.16. From x = 13 at
+        // speed 1 along +x, the first bubble allows the 1 m gap to its shell.
+        let second = |x: f64| WarpBubble {
+            centre: [x, 0.0, 0.0],
+            ..bubble(10.0, 2.0)
+        };
+        let support = slice(&[bubble(10.0, 2.0)]).support_radius(0);
+        let cap = |bubbles: &[WarpBubble]| {
+            slice(bubbles)
+                .step_cap(&[0.0, 13.0, 0.0, 0.0], &[1.0, 0.0, 0.0])
+                .unwrap()
+        };
+        assert!((cap(&[bubble(10.0, 2.0)]) - 1.0).abs() < 1e-12);
+        // A second bubble whose support sphere lies 0.84 m ahead caps it
+        // there, in either order; one 12.84 m ahead leaves the first's cap.
+        let near = 28.0 - support - 13.0;
+        for pair in [
+            [bubble(10.0, 2.0), second(28.0)],
+            [second(28.0), bubble(10.0, 2.0)],
+        ] {
+            assert!((cap(&pair) - near).abs() < 1e-12, "{}", cap(&pair));
+        }
+        assert!((cap(&[bubble(10.0, 2.0), second(40.0)]) - 1.0).abs() < 1e-12);
+    }
+
+    /// The blueshift ratio α kᵗ/|k_t| = 1/(α + β·n̂) of a null ray: 1 in flat
+    /// space, 1/α₀ in a slow core, unbounded only against a flow as fast as
+    /// light.
+    #[test]
+    fn the_horizon_rule_needs_a_ray_held_against_the_flow() {
+        // A null ray at x in direction n̂: k = (1, β + α n̂).
+        let null = |metric: &FlatSlice, x: Vec4, n: [f64; 3]| {
+            let Fields { alpha, beta, .. } = metric.fields(&x);
+            [
+                1.0,
+                beta[0] + alpha * n[0],
+                beta[1] + alpha * n[1],
+                beta[2] + alpha * n[2],
+            ]
+        };
+        // The rule with the ray's own energy at x (it conserves it).
+        let trapped = |metric: &FlatSlice, x: Vec4, k: Vec4| {
+            let g = metric.metric(&x);
+            let energy: f64 = (0..4).map(|nu| g[0][nu] * k[nu]).sum();
+            metric.trapped_at_horizon(&x, &k, energy)
+        };
+        let slow = slice(&[WarpBubble {
+            lapse: 0.02,
+            ..bubble(10.0, 2.0)
+        }]);
+        for x in [[0.0, 50.0, 0.0, 0.0], [0.0; 4], [0.0, 9.9, 0.0, 0.0]] {
+            for n in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]] {
+                let k = null(&slow, x, n);
+                assert!(!trapped(&slow, x, k) && !trapped(&slow, x, k.map(|c| -c)));
+            }
+        }
+        // Flow 2 along +z: the horizon where v f = α = 1, f = ½, at r = R.
+        let fast = slice(&[WarpBubble {
+            speed: 2.0,
+            ..bubble(10.0, 2.0)
+        }]);
+        let at_horizon = [0.0, 10.0, 0.0, 0.0];
+        let k = null(&fast, at_horizon, [0.0, 0.0, -1.0]);
+        assert!(trapped(&fast, at_horizon, k));
+        assert!(trapped(&fast, at_horizon, k.map(|c| -c)), "past-directed");
+        assert!(!trapped(
+            &fast,
+            at_horizon,
+            null(&fast, at_horizon, [0.0, 0.0, 1.0])
+        ));
+        assert!(!trapped(&fast, [0.0, 0.0, 30.0, 0.0], [1.0, 0.0, 0.0, 1.0]));
+        // The energy the ray started with, not a value rounding swamped:
+        // a ray far from any horizon with a millionfold momentum is
+        // trapped against an energy of 1.
+        let far = [0.0, 0.0, 30.0, 0.0];
+        assert!(fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1.0));
+        assert!(!fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1e6));
+    }
+
+    #[test]
+    fn the_trap_region_is_the_support_spheres() {
+        let a = bubble(10.0, 2.0);
+        let b = WarpBubble {
+            centre: [100.0, 0.0, 0.0],
+            ..bubble(4.0, 0.5)
+        };
+        let metric = slice(&[a, b]);
+        // Crossings 2(R + 4/σ): 2(10 + 2) = 24 and 2(4 + 8) = 24; with σ = 1
+        // the first would be 2(10 + 4) = 28.
+        assert_eq!(metric.trap_budget(), Some(50.0 * 24.0));
+        let wide = slice(&[a, WarpBubble { sigma: 1.0, ..a }]);
+        assert_eq!(wide.trap_budget(), Some(50.0 * 28.0));
+        assert!(metric.in_trap_region(&[0.0, 0.0, 0.0, 0.0]));
+        assert!(metric.in_trap_region(&[0.0, 100.0, metric.support_radius(1) * 0.99, 0.0]));
+        assert!(!metric.in_trap_region(&[0.0, 50.0, 0.0, 0.0]));
+        assert!(!metric.in_trap_region(&[0.0, metric.support_radius(0), 0.0, 0.0]));
+    }
+}

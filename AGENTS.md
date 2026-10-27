@@ -25,6 +25,8 @@ warp-sim exists to make curved spacetime understandable, so its documentation te
 
 `docs/validation.md` is the evidence page (test images, referees, precision, speed); its generated blocks come from `crates/diff/tests/validation_page.rs`, which also renders it as `docs/validation.html`. Regenerate it after changing `crates/{metric,geodesic,oracle,render,diff,scene}`, `fixtures/{gyoto,bruneton}` or `Cargo.lock`: `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page`. After editing only its prose, re-render the HTML without a GPU: `WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files`.
 
+Performance work on the GPU column or the live canvas starts at `docs/performance.md`: where the time goes, how to measure a change and prove it keeps every pixel, what helped and what did not. Add your findings there.
+
 After changing the Implementation Tasks checkboxes or CC estimates in `docs/designs/warp-sim.md`, run `python3 scripts/plan_treemap.py` from the repo root. It regenerates `.context/development-treemap.svg`, with rectangle area proportional to estimated AI working time; human hours are excluded. Use `--output PATH` to save it elsewhere.
 
 ## Testing

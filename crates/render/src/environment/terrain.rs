@@ -31,9 +31,12 @@
 //! holds, per cell between four samples, the largest height the blended
 //! surface reaches in it, and each level above the largest of its four
 //! children. The curvature term only lowers the ground, so the march
-//! subtracts its smallest value over a node from the node's maximum.
+//! subtracts its smallest value over a node from the node's maximum. The
+//! pyramids are built once per terrain, the first time it is uploaded, and
+//! kept with it: a page's figure uploads its terrain again on every start.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 /// The planet's radius in metres: the ground of Hillaire's sky model, which
 /// the terrain sits on.
@@ -211,7 +214,7 @@ impl Layer {
 }
 
 /// The ground of a desert environment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Terrain {
     /// Finest first; each lies inside the next with room for its band.
     layers: Vec<Layer>,
@@ -220,6 +223,16 @@ pub struct Terrain {
     /// The highest sample of any layer, or the plain if that is higher:
     /// computed once, as every revision's parameters need it.
     top: f32,
+    /// Every layer's maximum pyramid, built on first use.
+    pyramids: OnceLock<Vec<Vec<Level>>>,
+}
+
+/// The pyramids follow from the layers: two terrains are the same ground
+/// whether or not either has built them.
+impl PartialEq for Terrain {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.layers, self.base, self.top) == (&other.layers, other.base, other.top)
+    }
 }
 
 impl Terrain {
@@ -262,7 +275,12 @@ impl Terrain {
             .iter()
             .flat_map(|layer| layer.heights.iter().copied())
             .fold(base as f32, f32::max);
-        Self { layers, base, top }
+        Self {
+            layers,
+            base,
+            top,
+            pyramids: OnceLock::new(),
+        }
     }
 
     /// The terrain with `layer` as its new finest layer, inside the old
@@ -282,6 +300,7 @@ impl Terrain {
         }
         self.top = layer.heights.iter().copied().fold(self.top, f32::max);
         self.layers.insert(0, layer);
+        self.pyramids = OnceLock::new();
         self
     }
 
@@ -348,7 +367,16 @@ impl Terrain {
     /// height the blended surface reaches in that cell; each level above
     /// halves the size (rounding up) and holds the largest of its children,
     /// up to a single texel. Row-major from the north, like the samples.
-    pub fn pyramid(&self, l: usize) -> Vec<Level> {
+    /// Built with every layer's the first time one is asked for.
+    pub fn pyramid(&self, l: usize) -> &[Level] {
+        &self.pyramids.get_or_init(|| {
+            (0..self.layers.len())
+                .map(|l| self.build_pyramid(l))
+                .collect()
+        })[l]
+    }
+
+    fn build_pyramid(&self, l: usize) -> Vec<Level> {
         let layer = &self.layers[l];
         let (w, h) = (layer.columns - 1, layer.rows - 1);
         let band = self.band(l);
@@ -622,6 +650,19 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    // Value: protects=a terrain builds its pyramids once and keeps them (a page's figure uploads its terrain again at every start, and building them takes 6 to 9 ms in WASM), a new finest layer drops the old ones, and a terrain whose pyramids are built is the same ground as one whose are not; fails_when=pyramid() builds afresh on every call, with_finest keeps the pyramids of the layers before it (layer 0's would be the old finest's), or PartialEq compares the cache; why_new=the cache is new (docs/performance.md); seam=none; no_claim=what the levels hold (every_pyramid_level_bounds_the_blended_ground_below_it)
+    #[test]
+    fn a_terrain_builds_its_pyramids_once() {
+        let terrain = Terrain::new(vec![layer(9, 10.0, |x, y| x + 2.0 * y)], 0.0);
+        let unbuilt = terrain.clone();
+        let first = terrain.pyramid(0).as_ptr();
+        assert_eq!(terrain.pyramid(0).as_ptr(), first, "built again");
+        assert_eq!(terrain, unbuilt);
+        let finer = terrain.clone().with_finest(layer(3, 5.0, |_, _| 7.0));
+        assert_eq!(finer.pyramid(0)[0].width, 2, "the new finest layer's");
+        assert_eq!(finer.pyramid(1), terrain.pyramid(0));
     }
 
     #[test]

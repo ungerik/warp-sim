@@ -9,8 +9,10 @@ struct ProbeIn {
 }
 
 // The provider's answers at a query point, mirrored by
-// render::layout::ProbeOut: g_μν, g^μν, −Γ^μ_αβ k^α k^β and the three flags
-// (metric_valid, metric_in_domain, metric_inside_horizon) as 0 or 1.
+// render::layout::ProbeOut: g_μν, g^μν, −Γ^μ_αβ k^α k^β and the four flags
+// (metric_valid, metric_in_domain, metric_inside_horizon and
+// metric_trapped_at_horizon for a ray of Killing energy 1, a camera ray's
+// outside any bubble) as 0 or 1.
 struct ProbeOut {
     g: mat4x4f,
     g_inv: mat4x4f,
@@ -37,7 +39,7 @@ fn probe_metric(@builtin(global_invocation_id) gid: vec3u) {
             u32(metric_valid(q.x)),
             u32(metric_in_domain(q.x)),
             u32(metric_inside_horizon(q.x)),
-            0u,
+            u32(metric_trapped_at_horizon(q.x, q.k, 1.0)),
         ),
     );
 }

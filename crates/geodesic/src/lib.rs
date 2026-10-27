@@ -34,6 +34,8 @@ use serde::{Deserialize, Serialize};
 ///    │  ├─ constraint drift > tolerance ......... NULL_DRIFT_EXCEEDED
 ///    │  ├─ r < r_h(1 − δ) ....................... CAPTURED
 ///    │  ├─ |x| ≥ r_sky, moving outward .......... SKY (exit direction recorded)
+///    │  ├─ trap rule: time in the trap region ... TRAPPED (a warp bubble's
+///    │  │  > budget, or hugging a horizon         dark core or horizon)
 ///    │  ├─ |h| below the underflow floor ........ STEP_UNDERFLOW
 ///    │  ├─ step count ≥ max_steps .............. MAX_STEPS
 ///    │  ├─ the step's chord meets a hull ........ HULL (render only, an
@@ -41,9 +43,6 @@ use serde::{Deserialize, Serialize};
 ///    │  └─ the step's chord meets the ground .... GROUND (render only)
 ///    └─ revision cancelled (render only) ........ CANCELLED
 /// ```
-///
-/// Code 10 is reserved for TRAPPED, a ray caught at a warp bubble's horizon
-/// (`docs/designs/s4-demo.md`, decision R1, T21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[repr(u32)]
@@ -68,6 +67,10 @@ pub enum TerminationClass {
     InvalidMetric = 8,
     /// Cancelled because its scene revision was superseded (render only).
     Cancelled = 9,
+    /// Ended by the provider's trap rule: caught in a warp bubble's
+    /// slow-clock core or at its flow horizon (`docs/designs/s4-demo.md`,
+    /// decision R1).
+    Trapped = 10,
     /// Hit the ground of the scene's environment (render only, Showcase
     /// Demo 6).
     Ground = 11,
@@ -75,7 +78,7 @@ pub enum TerminationClass {
 
 impl TerminationClass {
     /// All classes, in code order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Active,
         Self::Sky,
         Self::Captured,
@@ -86,6 +89,7 @@ impl TerminationClass {
         Self::OutOfDomain,
         Self::InvalidMetric,
         Self::Cancelled,
+        Self::Trapped,
         Self::Ground,
     ];
 
@@ -115,9 +119,7 @@ mod tests {
             assert_eq!(TerminationClass::from_code(class.code()), Some(class));
         }
         let codes: Vec<u32> = TerminationClass::ALL.iter().map(|c| c.code()).collect();
-        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
-        // 10 is reserved for TRAPPED (T21).
-        assert_eq!(TerminationClass::from_code(10), None);
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
         assert_eq!(TerminationClass::from_code(12), None);
     }
 }

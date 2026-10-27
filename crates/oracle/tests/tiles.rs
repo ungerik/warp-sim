@@ -1,9 +1,11 @@
 //! The oracle as a pure tile function: determinism, seamless tiling, flat
-//! space sanity and camera validation.
+//! space sanity, camera validation and the warp bubbles' termination.
 
 use geodesic::TerminationClass;
-use metric::Analytic;
-use oracle::{Camera, Job, JobError, PixelRecord, Settings, Tile, render_tile, tiles, trace_pixel};
+use metric::{Analytic, FlatSlice, WarpBubble};
+use oracle::{
+    Camera, Job, JobError, PixelRecord, Settings, Tile, render_tile, sky, tiles, trace_pixel,
+};
 
 fn camera(width: u32, height: u32) -> Camera {
     Camera {
@@ -423,4 +425,113 @@ fn masses_without_an_f32_value_are_not_packed() {
         0.01,
         [0; 32],
     );
+}
+
+/// A bubble at the origin, flowing along −z (Lazar's "belly towards the
+/// target" for a craft above the ground).
+fn bubble(radius: f64, wall: f64, speed: f64, lapse: f64) -> Analytic {
+    Analytic::FlatSlice(
+        FlatSlice::new(&[WarpBubble {
+            centre: [0.0; 3],
+            radius,
+            sigma: 1.0 / wall,
+            speed,
+            direction: [0.0, 0.0, -1.0],
+            lapse,
+        }])
+        .unwrap(),
+    )
+}
+
+/// A 48×27 still of a 10 m bubble from 30 m away, the bubble filling the
+/// middle of the frame.
+fn bubble_tile(metric: Analytic) -> oracle::TileOutput {
+    let job = Job::new(metric, camera(48, 27), Settings::default(), [3; 32]).unwrap();
+    render_tile(
+        &job,
+        Tile {
+            x: 0,
+            y: 0,
+            width: 48,
+            height: 27,
+        },
+    )
+}
+
+/// The null-bubble guard: no flow and a clock rate of 1 is flat space, so
+/// the still equals the one without a bubble, class for class and colour
+/// for colour.
+#[test]
+fn a_null_bubble_renders_the_flat_still() {
+    let flat = bubble_tile(Analytic::Minkowski);
+    let null = bubble_tile(bubble(10.0, 0.5, 0.0, 1.0));
+    assert_eq!(null.rgba, flat.rgba);
+    for (a, b) in null.pixels.iter().zip(&flat.pixels) {
+        assert_eq!(a.class, b.class);
+        assert_eq!(a.exit_direction, b.exit_direction);
+    }
+}
+
+/// The extreme dials: rays end SKY or TRAPPED, never in a failure class,
+/// TRAPPED pixels are black like a black hole's shadow, and the bubble
+/// bends the sky behind it.
+#[test]
+fn a_bubble_bends_the_sky_and_paints_its_trapped_rays_black() {
+    let flat = bubble_tile(Analytic::Minkowski);
+    let tile = bubble_tile(bubble(10.0, 0.2, 2.0, 0.02));
+    let mut trapped = 0;
+    let mut moved = 0;
+    for ((record, rgba), flat) in tile.pixels.iter().zip(&tile.rgba).zip(&flat.pixels) {
+        match record.class {
+            TerminationClass::Trapped => {
+                trapped += 1;
+                assert_eq!(*rgba, [0, 0, 0, 255]);
+            }
+            TerminationClass::Sky => {
+                assert_eq!(*rgba, sky::sky_color(&record.exit_direction));
+                let d = record.exit_direction;
+                let e = flat.exit_direction;
+                if (d[0] - e[0]).abs() + (d[1] - e[1]).abs() + (d[2] - e[2]).abs() > 1e-3 {
+                    moved += 1;
+                }
+            }
+            class => panic!("{class:?} in a bubble's still"),
+        }
+    }
+    assert!(
+        trapped > 20 && moved > 20,
+        "{trapped} trapped, {moved} moved"
+    );
+}
+
+/// A camera needs a static observer: refused where the flow outruns light
+/// (|β| ≥ α, the core of a 2c bubble), accepted in a slow-clock core, where
+/// the observer's clock runs at α₀.
+#[test]
+fn a_camera_inside_a_bubble_needs_a_static_observer() {
+    let inside = Camera {
+        position: [0.0, 0.0, 0.0, 0.0],
+        ..camera(4, 4)
+    };
+    let err = Job::new(
+        bubble(10.0, 0.5, 2.0, 1.0),
+        inside.clone(),
+        Settings::default(),
+        [0; 32],
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, JobError::Camera(m) if m.contains("static observer")),
+        "{err}"
+    );
+    let job = Job::new(
+        bubble(10.0, 0.5, 0.0, 0.25),
+        inside,
+        Settings::default(),
+        [0; 32],
+    )
+    .unwrap();
+    let u = job.camera_tetrad().u;
+    assert!((u[0] - 4.0).abs() < 1e-12 && u[1..] == [0.0; 3], "{u:?}");
+    assert_eq!(job.length_unit(), 10.0);
 }

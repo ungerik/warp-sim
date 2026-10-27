@@ -170,7 +170,8 @@ impl Job {
                     "Schwarzschild mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
                 )));
             }
-            Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
+            // FlatSlice::new validated the bubbles.
+            Analytic::Schwarzschild { .. } | Analytic::Minkowski | Analytic::FlatSlice(_) => {}
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
         let frame = CameraFrame::new(&provider, &camera)?;
@@ -198,11 +199,12 @@ impl Job {
     }
 
     /// The scene's unit of length for the integrator's absolute step limits:
-    /// the black hole's mass, or in flat space the camera's distance from the
-    /// origin (1 at the origin).
+    /// the black hole's mass, the smallest warp bubble's radius, or in flat
+    /// space the camera's distance from the origin (1 at the origin).
     pub fn length_unit(&self) -> f64 {
         match self.metric {
             Analytic::Schwarzschild { mass } => mass,
+            Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }
@@ -480,7 +482,8 @@ pub fn sky_observables<M: MetricProvider + ?Sized>(
 }
 
 /// The sRGB colour of a traced pixel: the numbered sky grid for SKY rays,
-/// black for CAPTURED, and a distinct flag colour for every failure class.
+/// black for CAPTURED and TRAPPED, and a distinct flag colour for every
+/// failure class.
 pub fn pixel_color(record: &PixelRecord) -> [u8; 4] {
     match record.class {
         TerminationClass::Sky => sky::sky_color(&record.exit_direction),

@@ -10,12 +10,14 @@
 //!
 //! The pieces meet only at fixed interfaces: the metric's provider interface
 //! (`metric_at`, `geodesic_accel`, `metric_valid`, `metric_in_domain`,
-//! `metric_inside_horizon`, `@group(1) @binding(0) scene`, declared in
+//! `metric_inside_horizon`, the step cap and the trap rule's
+//! `metric_step_cap`, `metric_trap_budget`, `metric_in_trap_region` and
+//! `metric_trapped_at_horizon`, `@group(1) @binding(0) scene`, declared in
 //! `metric.wgsl`), so the milestone-2 compiler swaps the metric piece alone,
 //! and the environment interface (`env_sky`, `env_hit`, `env_shade`,
-//! `env_max_step`, `env_pixel`, `env_resolve`, declared in each environment
-//! module), so a scene's surroundings change without touching the
-//! integrator.
+//! `env_max_step`, `env_sag`, `env_pixel`, `env_resolve`, declared in each
+//! environment module), so a scene's surroundings change without touching
+//! the integrator.
 
 /// The f32 integrator: entry points [`INIT_RAYS`], [`ADVANCE`], [`CANCEL`]
 /// and [`GATHER_PROBES`].

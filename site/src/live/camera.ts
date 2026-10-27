@@ -23,7 +23,19 @@ export interface World {
    * figure is live, or for a scene without ground.
    */
   terrainHeight(x: number, y: number): number;
+  /**
+   * Where a camera at `point` stands once out of a warp bubble's flow past
+   * 0.9 of light's local speed (`web::STATIC_MARGIN`), moving along the
+   * unit vector `direction` away from the bubble's centre
+   * (`web::static_point`; decision R14): `point` itself when it is out
+   * already, undefined before the renderer has loaded. `bubbles`
+   * holds ten numbers per bubble, the scene file's fields: centre, radius,
+   * wall, speed, direction and clock rate.
+   */
+  staticPoint?(bubbles: readonly number[], point: Vec3, direction: Vec3): Vec3 | undefined;
 }
+
+type Vec3 = [number, number, number];
 
 /** A world with no ground. */
 export const NO_WORLD: World = { terrainHeight: () => Number.NaN };
@@ -47,6 +59,8 @@ export interface ControlProps<V> {
   file: SceneFile | undefined;
   /** Moves the view and renders it, as every control does. */
   steer(next: (view: V) => V): void;
+  /** The live figure's world, as the scene the view makes sees it. */
+  world: World;
 }
 
 export interface CameraModel<V extends { fovDeg: number }> {

@@ -5,12 +5,15 @@
 //! The embeddable component and the explainer pages live in `site/` (task
 //! T8); `site/scripts/wasm.mjs` builds this crate with wasm-bindgen for them.
 
+mod flow;
 mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
 
+pub use flow::{BUBBLE_FIELDS, STATIC_MARGIN, static_point};
 pub use jobs::{
-    GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs,
+    GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, keep_built,
+    live_jobs,
 };
 #[cfg(target_arch = "wasm32")]
 pub use live::{LiveView, STEPS_PER_FRAME};
@@ -34,6 +37,27 @@ pub fn scene_revision_id(json: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn default_preview_pixels() -> f64 {
     PREVIEW_PIXELS as f64
+}
+
+/// Where a camera at (x, y, z) stands once out of a warp bubble's flow
+/// faster than [`STATIC_MARGIN`] of light, moving along the unit vector
+/// (dx, dy, dz) away from the bubble's centre: (x, y, z) itself when it is
+/// out already ([`static_point`]). `bubbles` holds [`BUBBLE_FIELDS`]
+/// numbers per bubble, the scene file's fields: centre, radius, wall,
+/// speed, direction and clock rate. A function of the numbers alone, not of
+/// a live view: a figure that starts again builds its scene, the camera
+/// moved out, before its view exists.
+#[wasm_bindgen]
+pub fn camera_static_point(
+    bubbles: &[f64],
+    x: f64,
+    y: f64,
+    z: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+) -> Vec<f64> {
+    static_point(bubbles, [x, y, z], [dx, dy, dz]).to_vec()
 }
 
 /// The camera distances from a black hole, in units of its mass, that the

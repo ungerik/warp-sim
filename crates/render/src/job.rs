@@ -59,10 +59,12 @@ impl Default for GpuSettings {
 /// both sides (`tests/gpu.rs`, `the_camera_range_ends_no_ray_in_a_failure_class`).
 /// Closer to the horizon, f32 cannot hold the light cone: a camera at
 /// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
-/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. Farther out, the step floor
-/// grows with the time since the camera event and ends shadow rays
-/// STEP_UNDERFLOW from about 7 × 10⁴ M (TODO "A GPU step floor for distant
-/// cameras").
+/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. The far end was where the
+/// step floor, which grew with the time since the camera event, ended
+/// shadow rays STEP_UNDERFLOW (from about 7 × 10⁴ M); since T21 the floor
+/// is a multiple of the length unit, and cameras out to 10⁶ M end no ray in
+/// a failure class, but the range keeps its far end until the error atlas
+/// has measured beyond it (TODO "A GPU step floor for distant cameras").
 pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
@@ -200,6 +202,23 @@ impl GpuJob {
                     format!("Schwarzschild mass {mass} must be at least {MIN_LENGTH:e}"),
                 );
             }
+            // FlatSlice::new validated the bubbles; their f32 packing must
+            // stay finite, and their lengths normal.
+            Analytic::FlatSlice(bubbles) => {
+                for (i, [p0, p1, p2]) in bubbles.entity_params().enumerate() {
+                    let packed = p0.iter().chain(&p1).chain(&p2);
+                    if !packed.clone().all(|v| (*v as f32).is_finite())
+                        || ![p0[3], p1[3], p2[3]]
+                            .iter()
+                            .all(|v| (*v as f32).is_normal())
+                    {
+                        return invalid(
+                            "metric",
+                            format!("warp bubble {i} has parameters without a finite f32 value"),
+                        );
+                    }
+                }
+            }
             Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
         }
         let c = &self.camera;
@@ -222,8 +241,11 @@ impl GpuJob {
         positive_f32("camera.tan_half_fov", c.tan_half_fov)?;
         positive_f32("camera.aspect", c.aspect)?;
         if let Some(desert) = &self.desert {
-            if self.metric != Analytic::Minkowski {
-                return invalid("desert", "a desert needs flat spacetime");
+            if matches!(self.metric, Analytic::Schwarzschild { .. }) {
+                return invalid(
+                    "desert",
+                    "a desert needs flat spacetime, or warp bubbles on it",
+                );
             }
             desert
                 .check()
@@ -355,11 +377,27 @@ pub(crate) mod tests {
         assert_eq!(stars.render_params().sky, 1);
     }
 
+    /// A flat slice of one bubble with these parameters (no flow, clocks at
+    /// 1): valid in f64, and what its f32 packing holds is the question.
+    fn bubble_slice(centre: [f64; 3], sigma: f64) -> Analytic {
+        Analytic::FlatSlice(
+            metric::FlatSlice::new(&[metric::WarpBubble {
+                centre,
+                radius: 1.0,
+                sigma,
+                speed: 0.0,
+                direction: [0.0, 0.0, 1.0],
+                lapse: 1.0,
+            }])
+            .expect("a valid bubble in f64"),
+        )
+    }
+
     /// Every rejection names its field.
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 13] = [
+        let cases: [(&str, Edit); 15] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -372,6 +410,9 @@ pub(crate) mod tests {
             ("metric", |j| {
                 j.metric = Analytic::Schwarzschild { mass: 1e-20 }
             }),
+            // Value: protects=a GpuJob whose warp bubble has no finite f32 packing (a centre past f32's range, a subnormal sigma) is refused under metric, not packed; fails_when=validate's flat-slice check is dropped: SceneParams::new then panics on the sigma or packs an infinite centre; why_new=the bubble branch is new (T21) and GpuJob is public, built by the CLI, the web crate and tests; seam=none; no_claim=the scene validator's ranges
+            ("metric", |j| j.metric = bubble_slice([1e39, 0.0, 0.0], 1.0)),
+            ("metric", |j| j.metric = bubble_slice([0.0; 3], 1e-39)),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),

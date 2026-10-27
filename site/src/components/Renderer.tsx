@@ -8,8 +8,10 @@
 // figure goes live once a quarter of its picture is in view and the page's
 // one live slot is free (another figure in view keeps it), and returns to
 // its poster once the picture is out of view, or once under a quarter in
-// view while another figure wants the slot. An empty `poster` means the
-// scene has no still.
+// view while another figure wants the slot. A figure that comes back into
+// view starts again from the scene file its first start fetched, without
+// the network (`SceneText`); a Retry fetches it afresh. An empty `poster`
+// means the scene has no still.
 //
 //   <Renderer scene="scenes/black-hole.json" poster="images/black-hole-oracle.png"
 //             width={320} height={180} alt="…" />
@@ -135,6 +137,23 @@ export async function fetchScene(url: string): Promise<string> {
   });
 }
 
+/**
+ * A figure's scene file, fetched by its first start and reused by the later
+ * ones: a figure scrolled back into view starts again without the network,
+ * which may be gone by then. `afresh` (a start after a failed one, a Retry)
+ * fetches it again, revalidated, so a fixed file is read.
+ */
+export class SceneText {
+  private loaded: { url: string; text: string } | undefined;
+
+  async load(url: string, afresh: boolean): Promise<string> {
+    if (!afresh && this.loaded?.url === url) return this.loaded.text;
+    const text = await fetchScene(url);
+    this.loaded = { url, text };
+    return text;
+  }
+}
+
 export interface LiveFigureElement extends HTMLElement {
   /** The device-lost drill of the browser tests. */
   warpSimLoseDevice?: () => void;
@@ -143,8 +162,12 @@ export interface LiveFigureElement extends HTMLElement {
 export interface LiveFigureOptions {
   /** URL of the scene file (a new URL is a new figure). */
   scene: string;
-  /** The scene the next start renders; the file as it is by default. */
-  loadScene?: () => Promise<string>;
+  /**
+   * The scene the next start renders; by default the file as the figure's
+   * first start fetched it (`SceneText`), afresh after a failed start.
+   * `renderer` is the engine loading, for a scene placed with its helpers.
+   */
+  loadScene?: (renderer?: Promise<unknown>) => Promise<string>;
   /** How the next start starts the renderer. */
   startOptions?: () => StartOptions;
   engine?: Engine;
@@ -187,21 +210,30 @@ export function useLiveFigure({
   load.current = loadScene;
   const options = useRef(startOptions);
   options.current = startOptions;
-  const controller = useMemo(
-    () =>
-      new FigureController({
-        id,
-        engine,
-        slot,
-        scheduler,
-        loadScene: () => (load.current ? load.current() : fetchScene(scene)),
-        startOptions: () => options.current?.() ?? {},
-        frame: () => frame.current,
-        onChange: (s) => setSnapshot(s),
-      }),
-    [id, engine, slot, scheduler, scene],
-  );
+  /** The last start failed: the next one fetches the scene file afresh. */
+  const failedBefore = useRef(false);
+  const controller = useMemo(() => {
+    const sceneText = new SceneText();
+    return new FigureController({
+      id,
+      engine,
+      slot,
+      scheduler,
+      loadScene: (renderer) => {
+        if (load.current) return load.current(renderer);
+        const afresh = failedBefore.current;
+        failedBefore.current = false;
+        return sceneText.load(scene, afresh);
+      },
+      startOptions: () => options.current?.() ?? {},
+      frame: () => frame.current,
+      onChange: (s) => setSnapshot(s),
+    });
+  }, [id, engine, slot, scheduler, scene]);
   const [snapshot, setSnapshot] = useState<Snapshot>(controller.current);
+  useEffect(() => {
+    if (snapshot.state === 'failed') failedBefore.current = true;
+  }, [snapshot.state]);
 
   useEffect(() => {
     setSnapshot(controller.current);

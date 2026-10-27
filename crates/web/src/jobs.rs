@@ -61,7 +61,9 @@ pub struct LiveJobs {
 /// The ground a live canvas's scenes stand on: the height assets the page
 /// fetched for them (`docs/designs/s4-demo.md`, decision R3) and the
 /// terrains built from them so far, so an edit that keeps a scene's terrain
-/// (a camera move, the sun, the hull) does not decode it again.
+/// (a camera move, the sun, the hull) does not decode it again, and the
+/// page's next view, a figure that starts again, takes them over
+/// ([`Grounds::into_built`], [`Grounds::with_built`]).
 #[derive(Default)]
 pub struct Grounds {
     assets: AssetBytes,
@@ -83,6 +85,24 @@ impl Grounds {
             built: Vec::new(),
             current: None,
         }
+    }
+
+    /// These grounds with the terrains `built` by an earlier view of the
+    /// page (the newest [`GROUNDS_KEPT`]): a scene on one of them finds it
+    /// built, as an edit does, instead of decoding its assets again (18 to
+    /// 38 ms of the page's main thread for Demo 6's, `docs/performance.md`).
+    /// Their terrains are the ones the scene names: an asset's name is the
+    /// hash of its bytes.
+    pub fn with_built(mut self, mut built: Vec<DesertInputs>) -> Self {
+        built.drain(..built.len().saturating_sub(GROUNDS_KEPT));
+        self.built = built;
+        self
+    }
+
+    /// The terrains built so far, oldest first, for the page's next view
+    /// ([`Grounds::with_built`]).
+    pub fn into_built(self) -> Vec<DesertInputs> {
+        self.built
     }
 
     /// Loads the terrain of `inputs`' desert, if it has one, from a terrain
@@ -124,6 +144,19 @@ impl Grounds {
     pub fn terrain(&self) -> Option<&Terrain> {
         self.current.as_deref()
     }
+}
+
+/// The terrains a page keeps for its next view: those `kept` and then
+/// `built` by a view freed or a start that failed, one per terrain, the
+/// newest [`GROUNDS_KEPT`]. A view that built none (one not steered, which
+/// takes no assets) leaves the page's terrains as they were.
+pub fn keep_built(mut kept: Vec<DesertInputs>, built: Vec<DesertInputs>) -> Vec<DesertInputs> {
+    for inputs in built {
+        kept.retain(|k| !k.same_terrain(&inputs));
+        kept.push(inputs);
+    }
+    kept.drain(..kept.len().saturating_sub(GROUNDS_KEPT));
+    kept
 }
 
 /// Maps `json` onto the live canvas's jobs, with a preview job of at most
@@ -377,6 +410,57 @@ mod tests {
         let jobs = live_jobs(&flat, None, &grounds).unwrap();
         grounds.commit(&jobs);
         assert!(grounds.terrain().is_none());
+    }
+
+    // Value: protects=a figure that starts again (a new view, new Grounds) finds the terrain the page's last view built instead of decoding the assets again, takes over at most GROUNDS_KEPT of them, and the page keeps one per terrain, untouched by a view that built none; fails_when=with_built drops the terrains or attach ignores them (the start decodes again: here, without assets, it fails), into_built loses the newest, more than GROUNDS_KEPT are kept, keep_built keeps a terrain twice or lets an empty hand-back wipe the page's; why_new=the hand-over is new (docs/performance.md: the decode cost 18 to 38 ms at every start); seam=none; no_claim=the hand-over between two LiveViews (web::live, a browser only)
+    #[test]
+    fn a_new_view_takes_over_the_terrains_the_last_one_built() {
+        use std::sync::Arc;
+
+        let mut first = Grounds::new(s4_assets());
+        let jobs = live_jobs(&s4(|_| {}), None, &first).unwrap();
+        first.commit(&jobs);
+        let papoose = jobs.full.desert.expect("a desert").terrain;
+        // No assets at all: only the terrain taken over can serve the scene.
+        let mut next = Grounds::new(AssetBytes::new()).with_built(first.into_built());
+        let jobs = live_jobs(&s4(|_| {}), None, &next).expect("the terrain taken over");
+        assert!(Arc::ptr_eq(
+            &jobs.full.desert.as_ref().unwrap().terrain,
+            &papoose
+        ));
+        next.commit(&jobs);
+        assert_eq!(next.into_built().len(), 1);
+        // Taking over more than are kept keeps the newest.
+        let arizona = |seed: u32| {
+            let json = s4(|v| {
+                let site = &mut v["entities"][0];
+                site["site"] = serde_json::json!("arizona");
+                site["terrain"] = serde_json::json!([]);
+                site["elevation_origin"] = serde_json::json!(800.0);
+                site["seed"] = serde_json::json!(seed);
+            });
+            let mut grounds = Grounds::default();
+            let jobs = live_jobs(&json, None, &grounds).unwrap();
+            grounds.commit(&jobs);
+            grounds.into_built().remove(0)
+        };
+        let built = vec![arizona(1), arizona(2), arizona(3)];
+        let kept = Grounds::default().with_built(built).into_built();
+        let newest: Vec<u32> = (1..=3).skip(3 - GROUNDS_KEPT).collect();
+        assert_eq!(kept.iter().map(|b| b.seed).collect::<Vec<_>>(), newest);
+
+        // What a page keeps: a view that built nothing (not steered) keeps
+        // the page's terrains; one that built a terrain kept already moves
+        // it to the newest end instead of keeping it twice.
+        let seeds = |kept: &[DesertInputs]| kept.iter().map(|b| b.seed).collect::<Vec<_>>();
+        let page = keep_built(Vec::new(), vec![arizona(1)]);
+        let page = keep_built(page, Vec::new());
+        assert_eq!(seeds(&page), [1]);
+        let page = keep_built(page, vec![arizona(2), arizona(1)]);
+        assert_eq!(seeds(&page), [2, 1]);
+        let page = keep_built(page, vec![arizona(3)]);
+        assert_eq!(seeds(&page).len(), GROUNDS_KEPT);
+        assert_eq!(seeds(&page).last(), Some(&3));
     }
 
     /// Cameras outside the range the GPU column renders cleanly are the

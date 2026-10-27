@@ -5,18 +5,33 @@
 // module (docs/designs/s4-demo.md, D11 B) by
 // render::shader::integrator_source; it calls only the provider interface
 // declared in the metric module (metric_at, geodesic_accel, metric_valid,
-// metric_in_domain, metric_inside_horizon, scene) and the environment
-// interface (env_sky, env_hit, env_shade, env_max_step, env_pixel,
-// env_resolve; EnvHit is declared here).
+// metric_in_domain, metric_inside_horizon, metric_step_cap,
+// metric_trap_budget, metric_in_trap_region, metric_trapped_at_horizon,
+// scene) and the environment interface (env_sky, env_hit, env_shade,
+// env_max_step, env_sag, env_pixel, env_resolve; EnvHit is declared here).
+//
+// Step caps. A metric with thin features away from the origin (a warp
+// bubble's wall) caps the steps itself (metric_step_cap, decision D20 A);
+// otherwise a step is at most max_step_over_r · max(r, L) long, as in the
+// oracle, and never longer than the environment's longest chord.
 //
 // Surfaces. Every accepted step's chord, the straight segment from its start
 // to its end, goes to env_hit; a chord that meets the environment's ground or
 // hull ends the ray there (GROUND or HULL), shaded by env_shade. In flat
-// space the chord is the ray; curved steps pad it (T21, decision R10). A
-// march that reaches its work cap reports how far the chord is clear: the
-// step is cut there and the next one marches on from it. Shading a surface,
-// the ray's last act, is bounded by the environment's own caps (its shadow
+// space the chord is the ray. A curved step (in a warp bubble) is tested on
+// as many sub-chords of its cubic Hermite interpolant as keep each within
+// env_sag() of the curve, by a closed-form bound (decision R10), so a step
+// that grazes the hull's rim while its chord misses still finds it. A march
+// that reaches its work cap reports how far the chord is clear: the step is
+// cut there and the next one marches on from it. Shading a surface, the
+// ray's last act, is bounded by the environment's own caps (its shadow
 // ray's), so a dispatch runs at most one shading past its budget.
+//
+// The trap rule (decision R1, D12 A). A ray whose accepted steps that start
+// and end in the metric's trap region (a warp bubble's support sphere) add up
+// to more than metric_trap_budget() of coordinate time, or that hugs a flow
+// horizon (metric_trapped_at_horizon), ends TRAPPED, painted black, as in
+// the oracle (integrate.rs `integrate`).
 //
 // Time origin. The ray state carries τ = t − t_camera in x.x, as the oracle
 // carries the elapsed time instead of t, so a large camera time costs no
@@ -49,6 +64,13 @@
 // environment's marches on a step's chord count too, ENV_WORK_PER_RHS
 // iterations as one evaluation (decision R13); the shading of the surface a
 // ray ends on is bounded by the environment's own caps instead.
+//
+// Tiles. A GPU runs its threads in groups of 32 in lockstep, each group as
+// slow as its slowest ray, and rays through neighbouring pixels take
+// similar paths: 32 consecutive threads trace an 8 × 4 tile of pixels, not
+// 32 pixels of one row (ray_slot; 10% faster on Demo 6, docs/performance.md).
+// Only the order changes: the ray state stays in pixel order, so the
+// readback and the probes do not see it.
 
 const CLASS_ACTIVE: u32 = 0u;
 const CLASS_SKY: u32 = 1u;
@@ -60,7 +82,8 @@ const CLASS_NULL_DRIFT_EXCEEDED: u32 = 6u;
 const CLASS_OUT_OF_DOMAIN: u32 = 7u;
 const CLASS_INVALID_METRIC: u32 = 8u;
 const CLASS_CANCELLED: u32 = 9u;
-// Code 10 is TRAPPED, the bubble's horizon class (T21, decision R1).
+// A warp bubble's trap rule (decision R1).
+const CLASS_TRAPPED: u32 = 10u;
 const CLASS_GROUND: u32 = 11u;
 
 // What env_hit found on a chord.
@@ -104,7 +127,7 @@ const TRIAL_COST: u32 = 7u;
 const STATUS_CLASS_MASK: u32 = 0xffu;
 const STATUS_REJECTED: u32 = 0x100u;
 
-// One ray in flight, mirrored by render::layout::GpuRay (96 bytes).
+// One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
     // (τ, x, y, z), τ = t − t_camera.
     x: vec4f,
@@ -130,6 +153,14 @@ struct Ray {
     status: u32,
     // First word of the revision id the ray was started on.
     revision: u32,
+    // Coordinate time of the accepted steps that start and end in the
+    // metric's trap region (the TRAPPED rule, part one).
+    trapped: f32,
+    // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
+    // conserves in a static metric (the TRAPPED rule, part two).
+    energy: f32,
+    _pad0: f32,
+    _pad1: f32,
 }
 
 // Per-revision render parameters, mirrored by render::layout::RenderParams.
@@ -225,9 +256,20 @@ const LN_FACOLD_FLOOR: f32 = -9.210340371976184; // ln 1e-4
 const ERR_FLOOR: f32 = 1e-30;
 
 // geodesic::MAX_STEP_OVER_R and the step floor of integrate.rs, in f32.
+// The floor is STEP_FLOOR_ULPS ulps of the length unit L, not of
+// max(|τ|, L) as in the oracle: every metric here is static, so τ is
+// bookkeeping the metric never reads, and a floor that grew with the time
+// since the camera ended rays from distant cameras STEP_UNDERFLOW where the
+// oracle's go on (a warp bubble's wall seen from 600 m, a black hole's
+// shadow from 7 × 10⁴ M). A time-dependent metric (Demo 4's moving bubble)
+// needs τ carried precisely first (TODOS.md, "A GPU step floor for
+// distant cameras").
 const MAX_STEP_OVER_R: f32 = 1.0;
 const F32_EPSILON: f32 = 1.1920929e-7;
 const STEP_FLOOR_ULPS: f32 = 64.0;
+// accept_state's allowance for f32 rounding in the null constraint where
+// space flows faster than light, in ulps of |β|²/α² − 1 = −g_tt g^tt.
+const DRIFT_ROUNDING_ULPS: f32 = 64.0;
 
 // The integrated state Y = (x^μ, k^μ), or its derivative dY/dt.
 struct Y {
@@ -337,10 +379,73 @@ fn radial_rate(y: Y, f: Y) -> f32 {
     return dot(y.x.yzw, f.x.yzw) / radius(y.x);
 }
 
-// The step cap max_step_over_r · max(r, L) (integrate.rs `h_cap`), and at
-// most the environment's longest chord from x moving along v.
-fn step_cap(r: f32, x: vec3f, v: vec3f) -> f32 {
-    return min(MAX_STEP_OVER_R * max(r, render.length_unit), env_max_step(x, v));
+// The step cap from a state y with derivative f (integrate.rs `h_cap`):
+// the metric's own (a warp bubble's caps around its wall, decision D20 A)
+// from the spatial motion per unit of |Δt|, or else max_step_over_r ·
+// max(r, L) around the origin; and at most the environment's longest chord
+// from y moving along its spatial momentum.
+fn step_cap(r: f32, y: Y, f: Y, direction: f32) -> f32 {
+    var cap = metric_step_cap(y.x, f.x.yzw * direction);
+    if (cap < 0.0) {
+        cap = MAX_STEP_OVER_R * max(r, render.length_unit);
+    }
+    return min(cap, env_max_step(y.x.yzw, y.k.yzw));
+}
+
+// A curved step's surfaces are tested on sub-chords of its cubic Hermite
+// interpolant, each within the environment's tolerance env_sag() of the
+// curve, at most this many (decision R10).
+const MAX_CHORD_PIECES: u32 = 16u;
+
+// How many sub-chords of the step from y0 (derivative f0) to y1 (f1) of
+// size h the surfaces are tested on: one in flat space, where the chord is
+// the ray. The interpolant p(s) strays from its chord by s(1 − s)[(1 − s)a −
+// s b] with a = h f0 − Δ, b = h f1 − Δ and Δ the chord; its second
+// derivative is linear in s, at most M = max(|4a + 2b|, |2a + 4b|), so a
+// sub-chord of 1/n of the step strays at most M/(8n²) from the curve.
+fn chord_pieces(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> u32 {
+    let delta = y1.x.yzw - y0.x.yzw;
+    let a = h * f0.x.yzw - delta;
+    let b = h * f1.x.yzw - delta;
+    let bend = max(length(4.0 * a + 2.0 * b), length(2.0 * a + 4.0 * b));
+    // M/8 over the sag, not M over 8 sags: env_stars' sag of 3e38 times 8
+    // overflows f32, and a GPU compiled with fast math need not keep ∞.
+    let n = ceil(sqrt(bend * 0.125 / env_sag()));
+    if (!(n > 1.0)) {
+        return 1u;
+    }
+    return u32(min(n, f32(MAX_CHORD_PIECES)));
+}
+
+// The surfaces on the step from y0 to y1 (decision R10): its chord, or, on
+// a curved step, the sub-chords between `pieces` points of its Hermite
+// interpolant, the first that meets a surface or whose march stops; the
+// fraction s of the step and the work of every sub-chord tested. `chord` is
+// the (sub-)chord's direction there, for the shading.
+fn step_hit(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, pieces: u32, chord: ptr<function, vec3f>) -> EnvHit {
+    if (pieces == 1u) {
+        *chord = y1.x.yzw - y0.x.yzw;
+        return env_hit(y0.x.yzw, y1.x.yzw);
+    }
+    var a = y0.x.yzw;
+    var work = 0u;
+    for (var i = 1u; i <= pieces; i++) {
+        var b = y1.x.yzw;
+        if (i < pieces) {
+            b = hermite_at(y0, f0, y1, f1, h, f32(i) / f32(pieces)).x.yzw;
+        }
+        var hit = env_hit(a, b);
+        work += hit.work;
+        if (hit.status != ENV_MISS) {
+            *chord = b - a;
+            hit.s = (f32(i - 1u) + hit.s) / f32(pieces);
+            hit.work = work;
+            return hit;
+        }
+        a = b;
+    }
+    *chord = y1.x.yzw - y0.x.yzw;
+    return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), work);
 }
 
 // Minimum over s ∈ [0, 1] of the cubic Hermite interpolant of r(t) on a step
@@ -431,7 +536,7 @@ fn sky_fraction(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> f32 {
 // taken if its residual drift is within the null tolerance. Returns the
 // drift left after the projection (0 on an exact root), or −1 when the
 // momentum cannot be put back on the cone.
-fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
+fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>) -> f32 {
     let kv = *k;
     // g_tt (k^t)² + b k^t + c = 0 with b = 2 g_ti k^i, c = g_ij k^i k^j.
     let a = g[0][0];
@@ -453,7 +558,7 @@ fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
         // g(k,k) = −disc / (4a).
         let t = -b / (2.0 * a);
         let residual = abs(disc / (4.0 * a)) / (alpha2 * t * t);
-        if (is_finite(residual) && residual <= render.null_tolerance && t * kv.x > 0.0) {
+        if (is_finite(residual) && residual <= tolerance && t * kv.x > 0.0) {
             (*k).x = t;
             return residual;
         }
@@ -498,6 +603,17 @@ fn project_null(g: mat4x4f, alpha2: f32, k: ptr<function, vec4f>) -> f32 {
 // start ray k = d − u is a difference of two vectors that near a horizon are
 // both of order (1 − 2M/r)^(−1/2), so the f32 rounding of the camera frame
 // alone can exceed the tolerance, and that rounding is not integration drift.
+//
+// The drift is judged against the null tolerance plus what f32 rounding
+// alone leaves where space flows faster than light: g(k, k) sums terms as
+// large as (α² + |β|²)(kᵗ)² against the drift's scale (α kᵗ)², so where
+// |β| ≫ α (a warp bubble's slow core) rounding reaches ε₃₂ |β|²/α². The
+// allowance is DRIFT_ROUNDING_ULPS ε₃₂ max(|β|²/α² − 1, 0), and |β|²/α² − 1
+// = −g_tt g^tt; where the flow is slower than light rounding stays within
+// a few ε₃₂, far below any null tolerance. Added, not multiplied: a fast
+// flow loosens the check by its rounding, never by a multiple of the
+// tolerance. In flat space and around a black hole outside its horizon
+// the allowance is 0, and the check the null tolerance alone.
 fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>, at_camera: bool) -> u32 {
     if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
         return CLASS_INVALID_METRIC;
@@ -507,7 +623,9 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
     }
     let m = metric_at(x);
     let alpha2 = -1.0 / m.g_inv[0][0];
-    if (at_camera && project_null(m.g, alpha2, k) < 0.0) {
+    let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(-m.g[0][0] * m.g_inv[0][0], 0.0);
+    let tolerance = render.null_tolerance + rounding;
+    if (at_camera && project_null(m.g, alpha2, tolerance, k) < 0.0) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
     let kv = *k;
@@ -516,10 +634,10 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
     *max_drift = max(*max_drift, drift);
-    if (drift > render.null_tolerance) {
+    if (drift > tolerance) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
-    let residual = project_null(m.g, alpha2, k);
+    let residual = project_null(m.g, alpha2, tolerance, k);
     if (residual < 0.0) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
@@ -534,6 +652,7 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
 fn class_color(code: u32) -> vec3f {
     switch code {
         case CLASS_CAPTURED: { return vec3f(0.0, 0.0, 0.0); }
+        case CLASS_TRAPPED: { return vec3f(0.0, 0.0, 0.0); }
         case CLASS_HULL: { return vec3f(128.0, 128.0, 128.0); }
         case CLASS_MAX_STEPS: { return vec3f(255.0, 0.0, 255.0); }
         case CLASS_STEP_UNDERFLOW: { return vec3f(255.0, 255.0, 0.0); }
@@ -572,6 +691,26 @@ fn finish_with(i: u32, ray: ptr<function, Ray>, code: u32, colour: vec3f) {
     atomicAdd(&finished, 1u);
 }
 
+// Rows of the bands of pixels ray_slot traces column by column.
+const TILE_ROWS: u32 = 4u;
+
+// The ray slot (pixel batch.offset + slot) thread j of the batch traces: in
+// a band of TILE_ROWS whole rows inside the batch its pixels column by
+// column, so that 32 consecutive threads take an 8 × 4 tile; in a band the
+// batch holds only in part, pixel j of the batch.
+fn ray_slot(j: u32) -> u32 {
+    let w = render.width;
+    let q = batch.offset + j;
+    let band = q / (TILE_ROWS * w);
+    let first = band * TILE_ROWS * w;
+    let rows = min(TILE_ROWS, render.height - band * TILE_ROWS);
+    if (first < batch.offset || first + rows * w > batch.offset + batch.count) {
+        return j;
+    }
+    let local = q - first;
+    return first + (local % rows) * w + local / rows - batch.offset;
+}
+
 fn add_rhs(count: u32, n: u32) -> u32 {
     if (count > 0xffffffffu - n) {
         return 0xffffffffu;
@@ -585,10 +724,10 @@ fn add_rhs(count: u32, n: u32) -> u32 {
 // evaluations).
 @compute @workgroup_size(64)
 fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
-    let i = gid.x;
-    if (i >= batch.count) {
+    if (gid.x >= batch.count) {
         return;
     }
+    let i = ray_slot(gid.x);
     let p = batch.offset + i;
     let px = p % render.width;
     let py = p / render.width;
@@ -615,6 +754,8 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
     ray.rhs = 0u;
     ray.status = CLASS_ACTIVE;
     ray.revision = scene.revision.x;
+    ray.trapped = 0.0;
+    ray.energy = 0.0;
 
     var code = CLASS_ACTIVE;
     if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
@@ -627,6 +768,7 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
         var k = ray.k;
         code = accept_state(ray.x, &k, &ray.max_drift, true);
         ray.k = k;
+        ray.energy = dot(metric_at(ray.x).g[0], ray.k);
     }
     if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
         && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
@@ -637,7 +779,7 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
         let y = Y(ray.x, ray.k);
         let f = rhs(y);
         let direction = sign(ray.k.x);
-        ray.h = initial_step(y, f, direction, step_cap(radius(y.x), y.x.yzw, y.k.yzw), render.length_unit);
+        ray.h = initial_step(y, f, direction, step_cap(radius(y.x), y, f, direction), render.length_unit);
         ray.fx = f.x;
         ray.fk = f.k;
         ray.rhs = 2u;
@@ -653,15 +795,15 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
 // loop of integrate.rs `integrate` without t_end.
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) gid: vec3u) {
-    let i = gid.x;
-    if (i >= batch.count) {
+    if (gid.x >= batch.count) {
         return;
     }
     // Every ray of the batch has finished: the dispatches queued before the
-    // CPU learns so are no-ops, and this skips loading 96 bytes per ray.
+    // CPU learns so are no-ops, and this skips loading 112 bytes per ray.
     if (atomicLoad(&finished) - batch.base >= batch.count) {
         return;
     }
+    let i = ray_slot(gid.x);
     var ray = rays[i];
     if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
         return;
@@ -682,6 +824,7 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     // A surface's colour, when the ray ends on one.
     var colour = vec3f(0.0);
     var shaded = false;
+    let trap_budget = metric_trap_budget();
     loop {
         if (used > 0u && (used >= batch.rhs_budget || batch.rhs_budget - used < TRIAL_COST)) {
             break;
@@ -691,8 +834,8 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
             break;
         }
         let r0 = radius(y.x);
-        let h_try = min(abs(ray.h), step_cap(r0, y.x.yzw, y.k.yzw)) * direction;
-        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * max(abs(y.x.x), unit)) {
+        let h_try = min(abs(ray.h), step_cap(r0, y, f, direction)) * direction;
+        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * unit) {
             code = CLASS_STEP_UNDERFLOW;
             break;
         }
@@ -742,16 +885,36 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
             }
             sky = true;
         }
-        // Surfaces on the step's chord.
-        let chord = y1.x.yzw - y.x.yzw;
-        let surface = env_hit(y.x.yzw, y1.x.yzw);
+        // Surfaces on the step's chord, or on a curved step's sub-chords.
+        var chord: vec3f;
+        let pieces = chord_pieces(y, f, y1, f1, h_taken);
+        let surface = step_hit(y, f, y1, f1, h_taken, pieces, &chord);
         used += (surface.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
         if (surface.status != ENV_MISS) {
             // Cut the step where the chord meets the surface or its march
-            // stopped: exact in flat space, where the chord is the ray.
-            y1 = Y(mix(y.x, y1.x, surface.s), y1.k);
+            // stopped: on the chord when the momentum did not change (flat
+            // space, where the chord is the ray, exactly); a curved step is
+            // taken again to that fraction, as neither the end's momentum
+            // nor the interpolant's lies on the light cone there, by up to a
+            // percent across a bubble's wall.
+            if (all(y1.k == y.k)) {
+                y1 = Y(mix(y.x, y1.x, surface.s), y1.k);
+            } else {
+                let cut = dp_step(y, f, surface.s * h_taken);
+                used += 6u;
+                ray.rhs = add_rhs(ray.rhs, 6u);
+                if (cut.finite) {
+                    y1 = cut.y;
+                    f1 = cut.f;
+                } else {
+                    y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
+                }
+            }
             h_taken = surface.s * h_taken;
             sky = false;
+        }
+        if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
+            ray.trapped += abs(h_taken);
         }
         ray.steps += 1u;
         let r1 = radius(y1.x);
@@ -778,6 +941,10 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         }
         if (sky) {
             code = CLASS_SKY;
+            break;
+        }
+        if ((trap_budget > 0.0 && ray.trapped > trap_budget) || metric_trapped_at_horizon(y.x, y.k, ray.energy)) {
+            code = CLASS_TRAPPED;
             break;
         }
         // The FSAL stage of the projected state.

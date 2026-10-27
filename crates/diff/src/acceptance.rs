@@ -103,15 +103,15 @@ pub enum Outcome {
     ClassFlip,
     /// Both rays reached the sky; the displacement in pixels.
     Sky(f64),
-    /// Same settled non-SKY class (CAPTURED, HULL).
+    /// Same settled non-SKY class (CAPTURED, HULL, TRAPPED).
     Agree,
     /// The same failure class in both columns: judged, never an agreement.
     Failed,
 }
 
 /// Whether a ray ended where the scene put it (the sky, the horizon, a
-/// hull, the ground) rather than in a failure of the integration or
-/// unfinished.
+/// hull, the ground, a warp bubble's trap) rather than in a failure of the
+/// integration or unfinished.
 pub fn settled(class: TerminationClass) -> bool {
     matches!(
         class,
@@ -119,6 +119,7 @@ pub fn settled(class: TerminationClass) -> bool {
             | TerminationClass::Captured
             | TerminationClass::Hull
             | TerminationClass::Ground
+            | TerminationClass::Trapped
     )
 }
 
@@ -1016,6 +1017,92 @@ mod tests {
         let (c, _) = compare_records(&g, &oracle, &gpu);
         assert_eq!((c.flips.edge_moved, c.flips.judged), (0, 2));
         assert!(!c.accepted());
+    }
+
+    // Value: protects=a warp bubble's TRAPPED rays are a settled class: alike in both columns they agree, and a flip to TRAPPED beside them is a moved edge, not a failure; fails_when=settled() drops TRAPPED: every trapped pixel then fails in both columns and no bubble comparison can be accepted; why_new=TRAPPED is new (T21) and no test reached settled() with it; seam=none; no_claim=real bubble renders (the ladder has not run on bubbles yet)
+    #[test]
+    fn trapped_rays_are_settled_like_captured_ones() {
+        // A flat slice: no photon sphere, no critical mask.
+        let g = Geometry {
+            width: 5,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 0.0,
+        };
+        let sky = record(TerminationClass::Sky, [1.0, 0.0, 0.0], 50.0);
+        let trapped = record(TerminationClass::Trapped, [0.0; 3], 5.0);
+        let oracle = [
+            sky.clone(),
+            sky.clone(),
+            trapped.clone(),
+            trapped.clone(),
+            trapped.clone(),
+        ];
+        // The bubble's shadow a pixel wider on the GPU.
+        let mut gpu = oracle.clone();
+        gpu[1] = trapped.clone();
+        let (c, outcomes) = compare_records(&g, &oracle, &gpu);
+        for o in &outcomes[2..] {
+            assert_eq!(o.kind, Outcome::Agree, "{o:?}");
+        }
+        assert!(outcomes[1].edge_moved && !outcomes[1].judged());
+        assert_eq!((c.failed, c.flips.edge_moved, c.flips.judged), (0, 1, 0));
+        assert!(c.accepted());
+    }
+
+    // Value: protects=settled() for every class: the scene's ends (SKY, CAPTURED, HULL, GROUND, TRAPPED) settle, the integration's failures, an unfinished ray and a cancelled one do not, so the same class in both columns agrees for the first and counts failed for the rest; fails_when=a class moves between the lists (GROUND unsettled fails every desert pixel, ACTIVE settled lets an unfinished render pass); why_new=state-matrix review: no test reached settled() with GROUND, OUT_OF_DOMAIN, INVALID_METRIC, ACTIVE or CANCELLED; seam=none; no_claim=which classes each column can produce
+    #[test]
+    fn only_the_scenes_ends_are_settled() {
+        use TerminationClass::*;
+        let g = Geometry {
+            width: 1,
+            height: 1,
+            vertical_fov_deg: 1.0,
+            mass: 0.0,
+        };
+        for class in TerminationClass::ALL {
+            let ends = matches!(class, Sky | Captured | Hull | Ground | Trapped);
+            assert_eq!(settled(class), ends, "{class:?}");
+            let r = record(class, [1.0, 0.0, 0.0], 5.0);
+            let (c, outcomes) =
+                compare_records(&g, std::slice::from_ref(&r), std::slice::from_ref(&r));
+            let expected = match class {
+                Sky => Outcome::Sky(0.0),
+                _ if ends => Outcome::Agree,
+                _ => Outcome::Failed,
+            };
+            assert_eq!(outcomes[0].kind, expected, "{class:?}");
+            assert_eq!(c.failed, usize::from(!ends), "{class:?}");
+        }
+    }
+
+    // Value: protects=the WGSL class_failed, which picks the diagnostics texel and flag colour a desert pixel keeps, names exactly the classes settled() calls failures, ACTIVE and CANCELLED aside (no finished still holds them); fails_when=a class joins one list and not the other (TRAPPED in class_failed would flag every trapped desert pixel, a new failure class missing from it would hide one); why_new=review: the two hand-kept lists had no tie; seam=render::shader::INTEGRATOR_WGSL's source text; no_claim=how the shader uses the list
+    #[test]
+    fn the_shaders_failure_list_is_what_settled_leaves() {
+        let source = render::shader::INTEGRATOR_WGSL;
+        let start = source.find("fn class_failed(").expect("class_failed");
+        let body = &source[start..start + source[start..].find('}').expect("its body")];
+        let named: std::collections::BTreeSet<&str> = body
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| w.starts_with("CLASS_"))
+            .collect();
+        let failures: Vec<String> = TerminationClass::ALL
+            .into_iter()
+            .filter(|&c| {
+                !settled(c) && c != TerminationClass::Active && c != TerminationClass::Cancelled
+            })
+            .map(|c| {
+                format!(
+                    "CLASS_{}",
+                    serde_json::to_value(c).unwrap().as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            failures.iter().map(String::as_str).collect(),
+            "class_failed in integrator.wgsl"
+        );
     }
 
     #[test]

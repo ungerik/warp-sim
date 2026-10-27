@@ -4,19 +4,21 @@
 //! validator runs all of them and never stops at the first. A rule whose
 //! inputs failed to parse returns without reporting (the parse error already
 //! names the path). Adding a check is adding a function to [`RULES`]: the
-//! milestone-3 "summed lapse not positive" check for lapse lobes is one such
-//! function (it cannot fail for milestone-1 entities, see the tests).
+//! "summed lapse not positive" check arrived that way with the warp bubbles'
+//! slow clocks (`warp_bubbles`, through `metric::FlatSlice::new`).
 //!
 //! Every comparison is written as `!(valid condition)` so a NaN produced by
 //! arithmetic on extreme inputs fails the check instead of passing it.
 
 use std::collections::HashMap;
 
+pub use metric::flat_slice::MAX_BUBBLES;
+use metric::{FlatSlice, MetricProvider};
 pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
 
 use crate::error::Issue;
 use crate::format_f64;
-use crate::model::{BlackHole, Doors, Entity, Environment, Hull, Site};
+use crate::model::{BlackHole, Doors, Entity, Environment, Hull, Site, WarpBubble};
 use crate::parse::{Draft, LocatedEntity};
 
 type Rule = fn(&Draft, &mut Vec<Issue>);
@@ -29,6 +31,7 @@ const RULES: &[Rule] = &[
     environment_entities,
     environment_parameters,
     hull_parameters,
+    warp_bubbles,
     camera_view,
     camera_image,
     camera_placement,
@@ -372,6 +375,171 @@ fn hull_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
+/// Largest coordinate of a warp bubble's centre and largest radius and
+/// wall, metres (the GPU packs them as f32).
+pub const MAX_BUBBLE_EXTENT: f64 = 1e5;
+
+/// Fastest flow through a warp bubble, in units of c.
+pub const MAX_BUBBLE_SPEED: f64 = 100.0;
+
+/// A warp bubble's clock rate, from the slowest to the fastest: below
+/// 10⁻³ the f32 GPU loses the core's lapse squared, α₀².
+pub const CLOCK_RATE_RANGE: (f64, f64) = (1e-3, 100.0);
+
+/// Showcase Demo 6's warp bubbles: at most [`MAX_BUBBLES`] (the GPU's entity
+/// slots), on flat spacetime (no black hole beside them), each dial in its
+/// range, and together a lapse that stays at least the slowest clock rate
+/// where they overlap and walls the f32 GPU can step through at the speed
+/// light crosses them, where they lie.
+fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
+    let bubbles: Vec<_> = warp_bubbles_of(draft).collect();
+    if let Some((bh, _)) = black_holes(draft).next() {
+        for (located, _) in &bubbles {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with a black hole (warp bubbles live on flat spacetime), have {}",
+                    bh.path()
+                ),
+            ));
+        }
+    }
+    for (located, _) in bubbles.iter().skip(MAX_BUBBLES) {
+        issues.push(Issue::new(
+            located.path(),
+            format!("at most {MAX_BUBBLES} warp_bubble entities per scene, the GPU's entity slots"),
+        ));
+    }
+    let mut fields_valid = true;
+    for (located, bubble) in &bubbles {
+        let found = bubble_issues(&located.path(), bubble);
+        fields_valid &= found.is_empty();
+        issues.extend(found);
+    }
+    if !fields_valid || bubbles.len() > MAX_BUBBLES {
+        return;
+    }
+    let slice = match flat_slice(draft) {
+        Some(Ok(slice)) => slice,
+        Some(Err(err)) => {
+            let path = err
+                .bubble
+                .map_or_else(|| "entities".to_owned(), |i| bubbles[i].0.path());
+            issues.push(Issue::new(path, err.message));
+            return;
+        }
+        None => return,
+    };
+    let (slowest, _) = CLOCK_RATE_RANGE;
+    let (i, lapse) = slice.lapse_floor();
+    if !(lapse >= slowest) {
+        issues.push(Issue::new(
+            bubbles[i].0.path(),
+            format!(
+                "the clock rates of the bubbles overlapping this one leave a lapse of {} \
+                 where they overlap; it must stay at least {slowest}, the slowest clock rate",
+                format_f64(lapse)
+            ),
+        ));
+    }
+    for (i, (located, bubble)) in bubbles.iter().enumerate() {
+        let thinnest = slice.thinnest_wall(i);
+        if !(bubble.wall >= thinnest) {
+            // Three significant digits, rounded up: the wall named passes.
+            let digits = 10f64.powi(2 - thinnest.log10().floor() as i32);
+            let shown = (thinnest * digits).ceil() / digits;
+            issues.push(Issue::new(
+                format!("{}.wall", located.path()),
+                format!(
+                    "must be at least {} m for these bubbles' flows and clocks and this one's \
+                     distance from the origin: a thinner wall needs GPU steps below f32's \
+                     resolution, got {}",
+                    format_f64(shown),
+                    format_f64(bubble.wall)
+                ),
+            ));
+        }
+    }
+}
+
+/// The issues of one bubble's own dials, under `path`.
+fn bubble_issues(path: &str, b: &WarpBubble) -> Vec<Issue> {
+    let mut found = Vec::new();
+    if !b.centre.iter().all(|c| c.abs() <= MAX_BUBBLE_EXTENT) {
+        found.push(Issue::new(
+            format!("{path}.centre"),
+            format!("must lie within {MAX_BUBBLE_EXTENT} m of the origin on every axis"),
+        ));
+    }
+    if !(b.radius >= MIN_LENGTH && b.radius <= MAX_BUBBLE_EXTENT) {
+        found.push(Issue::new(
+            format!("{path}.radius"),
+            format!(
+                "must be in [{}, {MAX_BUBBLE_EXTENT}], got {}",
+                format_f64(MIN_LENGTH),
+                format_f64(b.radius)
+            ),
+        ));
+    } else if !(b.wall >= b.radius * 1e-6 && b.wall <= MAX_BUBBLE_EXTENT) {
+        // σR ≤ 10⁶ (metric::FlatSlice::new): a thinner wall is a step at any
+        // resolution.
+        found.push(Issue::new(
+            format!("{path}.wall"),
+            format!(
+                "must be in [radius × 1e-6, {MAX_BUBBLE_EXTENT}] = [{}, {MAX_BUBBLE_EXTENT}], got {}",
+                format_f64(b.radius * 1e-6),
+                format_f64(b.wall)
+            ),
+        ));
+    }
+    if !(b.speed >= 0.0 && b.speed <= MAX_BUBBLE_SPEED) {
+        found.push(Issue::new(
+            format!("{path}.speed"),
+            format!(
+                "must be in [0, {MAX_BUBBLE_SPEED}] (units of c), got {}",
+                format_f64(b.speed)
+            ),
+        ));
+    }
+    let length = norm(&b.direction);
+    if !(length > 0.0 && length.is_finite()) {
+        found.push(Issue::new(
+            format!("{path}.direction"),
+            "must be a non-zero vector",
+        ));
+    }
+    let (slowest, fastest) = CLOCK_RATE_RANGE;
+    if !(b.clock_rate >= slowest && b.clock_rate <= fastest) {
+        found.push(Issue::new(
+            format!("{path}.clock_rate"),
+            format!(
+                "must be in [{slowest}, {fastest}], got {}",
+                format_f64(b.clock_rate)
+            ),
+        ));
+    }
+    found
+}
+
+/// The warp bubbles' spacetime, when the scene has bubbles: `None` without
+/// any, or when an entity failed to parse or a bubble's own dials are out
+/// of range (their rule reports them); `Err` when the bubbles' clocks stop
+/// where they overlap.
+fn flat_slice(draft: &Draft) -> Option<Result<FlatSlice, metric::BubbleError>> {
+    let bubbles: Vec<_> = warp_bubbles_of(draft).collect();
+    if bubbles.is_empty()
+        || !draft.entities_complete
+        || bubbles.len() > MAX_BUBBLES
+        || bubbles
+            .iter()
+            .any(|(l, b)| !bubble_issues(&l.path(), b).is_empty())
+    {
+        return None;
+    }
+    let metric: Vec<_> = bubbles.iter().map(|(_, b)| b.metric()).collect();
+    Some(FlatSlice::new(&metric))
+}
+
 /// View direction, up vector and field of view.
 fn camera_view(draft: &Draft, issues: &mut Vec<Issue>) {
     let Some(camera) = &draft.camera else {
@@ -430,8 +598,9 @@ fn camera_image(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
-/// The camera needs a static observer (strictly outside the horizon) and
-/// must start inside the sky sphere.
+/// The camera needs a static observer (strictly outside the horizon, and
+/// where no warp bubble's flow outruns light) and must start inside the sky
+/// sphere, which must enclose the bubbles.
 fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
     let (Some(camera), Some(sky)) = (&draft.camera, &draft.sky) else {
         return;
@@ -459,6 +628,30 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
                 format_f64(distance)
             ),
         ));
+    }
+    if let Some(Ok(slice)) = flat_slice(draft) {
+        let [x, y, z] = camera.position;
+        if slice.stationarity_frame(&[camera.time, x, y, z]).is_none() {
+            issues.push(Issue::new(
+                "camera.position",
+                "has no static observer: space in a warp bubble streams at least as fast as light here (|β| ≥ α), so no camera can stand still; move it out of the bubble's flow",
+            ));
+        }
+        // Beyond the support spheres spacetime is flat: the sky sphere
+        // must lie there.
+        let reach = warp_bubbles_of(draft)
+            .enumerate()
+            .map(|(i, (_, b))| radius(&b.centre) + slice.support_radius(i))
+            .fold(0.0, f64::max);
+        if !(reach < sky.r_sky) {
+            issues.push(Issue::new(
+                "sky.r_sky",
+                format!(
+                    "must exceed every warp bubble's reach from the origin, {} m",
+                    format_f64(reach)
+                ),
+            ));
+        }
     }
 }
 
@@ -572,6 +765,16 @@ fn hulls(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Hull)> {
         .iter()
         .filter_map(|located| match &located.entity {
             Entity::Hull(hull) => Some((located, hull)),
+            _ => None,
+        })
+}
+
+fn warp_bubbles_of(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &WarpBubble)> {
+    draft
+        .entities
+        .iter()
+        .filter_map(|located| match &located.entity {
+            Entity::WarpBubble(bubble) => Some((located, bubble)),
             _ => None,
         })
 }

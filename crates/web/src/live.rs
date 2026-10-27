@@ -31,14 +31,18 @@
 //!
 //! A view owns its GPU device: freeing it (the figure left the viewport,
 //! lost the live slot or failed) destroys the device, because wgpu's WebGPU
-//! objects release nothing when dropped.
+//! objects release nothing when dropped. The terrains it built outlive it:
+//! the page's next view takes them over (`BUILT`).
 
+use std::cell::RefCell;
+
+use diff::columns::DesertInputs;
 use render::{LiveRender, Presenter, RenderError, Renderer, SessionOptions};
 use scene::RevisionId;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::jobs::{Grounds, LiveJobs, PREVIEW_PIXELS, live_jobs, preview_budget};
+use crate::jobs::{Grounds, LiveJobs, PREVIEW_PIXELS, keep_built, live_jobs, preview_budget};
 
 /// Session steps one animation frame may take: the two previews' and the
 /// full image's (a session that can only wait for its readbacks takes no
@@ -48,6 +52,19 @@ pub const STEPS_PER_FRAME: u32 = 12;
 /// Frames in a row the canvas may give no texture before the view fails,
 /// about a second at 60 Hz.
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
+
+thread_local! {
+    /// The terrains the page's views built, kept when a view is freed or a
+    /// start fails ([`keep_built`]): a figure that starts again (scrolled
+    /// back into view, or a Retry) takes them over instead of decoding its
+    /// height assets again ([`Grounds::with_built`]).
+    static BUILT: RefCell<Vec<DesertInputs>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps `built` for the page's next view (BUILT).
+fn hand_back(built: Vec<DesertInputs>) {
+    BUILT.with_borrow_mut(|kept| *kept = keep_built(std::mem::take(kept), built));
+}
 
 fn js(err: impl std::fmt::Display) -> JsError {
     JsError::new(&err.to_string())
@@ -90,7 +107,7 @@ impl LiveView {
     /// and an `Error` when there is no WebGPU adapter or the device cannot
     /// be set up.
     pub async fn start(canvas: HtmlCanvasElement, scene_json: String) -> Result<LiveView, JsValue> {
-        Self::open(canvas, &scene_json, None, false, Grounds::default()).await
+        Self::open(canvas, &scene_json, None, false, &mut Grounds::default()).await
     }
 
     /// [`LiveView::start`] for a view the reader steers: every
@@ -116,19 +133,36 @@ impl LiveView {
         assets: Option<js_sys::Map>,
     ) -> Result<LiveView, JsValue> {
         let pixels = preview_pixels.map_or(PREVIEW_PIXELS, preview_budget);
-        let grounds = Grounds::new(assets.map(asset_bytes).transpose()?.unwrap_or_default());
-        Self::open(canvas, &scene_json, Some(pixels), preview_first, grounds).await
+        let assets = assets.map(asset_bytes).transpose()?.unwrap_or_default();
+        let mut grounds = Grounds::new(assets).with_built(BUILT.take());
+        let view = Self::open(
+            canvas,
+            &scene_json,
+            Some(pixels),
+            preview_first,
+            &mut grounds,
+        )
+        .await;
+        if view.is_err() {
+            // The terrains it took over, and any it built, wait for the next start.
+            hand_back(grounds.into_built());
+        }
+        view
     }
 
-    /// `preview`: the previews' pixel budget, for an interactive view.
+    /// `preview`: the previews' pixel budget, for an interactive view. The
+    /// view takes `grounds` over once it exists; a failed start leaves them,
+    /// with the scene's terrain built, to the caller.
     async fn open(
         canvas: HtmlCanvasElement,
         scene_json: &str,
         preview: Option<u64>,
         preview_first: bool,
-        mut grounds: Grounds,
+        grounds: &mut Grounds,
     ) -> Result<LiveView, JsValue> {
-        let jobs = live_jobs(scene_json, preview, &grounds).map_err(|err| scene_error(&err))?;
+        let jobs = live_jobs(scene_json, preview, grounds).map_err(|err| scene_error(&err))?;
+        // No view stands on any ground yet: the scene's is the first.
+        grounds.commit(&jobs);
         let LiveJobs {
             revision,
             full,
@@ -169,14 +203,13 @@ impl LiveView {
             renderer.destroy_device();
             js(err)
         })?;
-        grounds.commit(&jobs);
         Ok(LiveView {
             renderer,
             surface,
             presenter,
             live,
             preview_pixels: preview,
-            grounds,
+            grounds: std::mem::take(grounds),
             revision,
             done: false,
             frames_without_texture: 0,
@@ -412,8 +445,10 @@ fn asset_bytes(map: js_sys::Map) -> Result<render::environment::AssetBytes, JsVa
 }
 
 impl Drop for LiveView {
-    /// Freeing the view (`free()` from JavaScript) destroys its device.
+    /// Freeing the view (`free()` from JavaScript) destroys its device and
+    /// keeps its terrains for the page's next view.
     fn drop(&mut self) {
+        hand_back(std::mem::take(&mut self.grounds).into_built());
         self.renderer.destroy_device();
     }
 }
