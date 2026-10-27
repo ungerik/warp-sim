@@ -64,6 +64,13 @@
 // environment's marches on a step's chord count too, ENV_WORK_PER_RHS
 // iterations as one evaluation (decision R13); the shading of the surface a
 // ray ends on is bounded by the environment's own caps instead.
+//
+// Tiles. A GPU runs its threads in groups of 32 in lockstep, each group as
+// slow as its slowest ray, and rays through neighbouring pixels take
+// similar paths: 32 consecutive threads trace an 8 × 4 tile of pixels, not
+// 32 pixels of one row (ray_slot; 10% faster on Demo 6, docs/performance.md).
+// Only the order changes: the ray state stays in pixel order, so the
+// readback and the probes do not see it.
 
 const CLASS_ACTIVE: u32 = 0u;
 const CLASS_SKY: u32 = 1u;
@@ -684,6 +691,26 @@ fn finish_with(i: u32, ray: ptr<function, Ray>, code: u32, colour: vec3f) {
     atomicAdd(&finished, 1u);
 }
 
+// Rows of the bands of pixels ray_slot traces column by column.
+const TILE_ROWS: u32 = 4u;
+
+// The ray slot (pixel batch.offset + slot) thread j of the batch traces: in
+// a band of TILE_ROWS whole rows inside the batch its pixels column by
+// column, so that 32 consecutive threads take an 8 × 4 tile; in a band the
+// batch holds only in part, pixel j of the batch.
+fn ray_slot(j: u32) -> u32 {
+    let w = render.width;
+    let q = batch.offset + j;
+    let band = q / (TILE_ROWS * w);
+    let first = band * TILE_ROWS * w;
+    let rows = min(TILE_ROWS, render.height - band * TILE_ROWS);
+    if (first < batch.offset || first + rows * w > batch.offset + batch.count) {
+        return j;
+    }
+    let local = q - first;
+    return first + (local % rows) * w + local / rows - batch.offset;
+}
+
 fn add_rhs(count: u32, n: u32) -> u32 {
     if (count > 0xffffffffu - n) {
         return 0xffffffffu;
@@ -697,10 +724,10 @@ fn add_rhs(count: u32, n: u32) -> u32 {
 // evaluations).
 @compute @workgroup_size(64)
 fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
-    let i = gid.x;
-    if (i >= batch.count) {
+    if (gid.x >= batch.count) {
         return;
     }
+    let i = ray_slot(gid.x);
     let p = batch.offset + i;
     let px = p % render.width;
     let py = p / render.width;
@@ -768,8 +795,7 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
 // loop of integrate.rs `integrate` without t_end.
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) gid: vec3u) {
-    let i = gid.x;
-    if (i >= batch.count) {
+    if (gid.x >= batch.count) {
         return;
     }
     // Every ray of the batch has finished: the dispatches queued before the
@@ -777,6 +803,7 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     if (atomicLoad(&finished) - batch.base >= batch.count) {
         return;
     }
+    let i = ray_slot(gid.x);
     var ray = rays[i];
     if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
         return;

@@ -33,9 +33,9 @@
 // coarsest, all lowered by the planet's curvature. A chord is split where it
 // crosses the grids' boxes and each stretch is marched in the finest grid
 // holding it, over that grid's maximum pyramid (Tevs, Ihrke and Seidel
-// 2008, doi:10.1145/1342250.1342279): a node whose highest ground lies below
-// the chord inside it is skipped whole; in a cell the crossing is bracketed
-// and bisected.
+// 2008, doi:10.1145/1342250.1342279), from the level the stretch's length
+// calls for: a node whose highest ground lies below the chord inside it is
+// skipped whole; in a cell the crossing is bracketed and bisected.
 //
 // The sky: Hillaire's 2020 model (doi:10.1111/cgf.14050) through its
 // tables (atmosphere.wgsl, render::environment::atmosphere): the sky a ray
@@ -394,7 +394,13 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
     let top = layer.levels - 1u;
     // A point on a node's edge belongs to the node the chord moves into.
     let bias = sign(gd) * 1e-3;
-    var level = top;
+    // A short stretch (a step through a warp bubble's wall, half a metre)
+    // starts at the level whose nodes are a few times its length: from the
+    // top it would descend a level an iteration to reach the cells it
+    // crosses. Every level bounds the ground, so where the march starts
+    // changes its work only (7% faster on Demo 6, docs/performance.md).
+    let span = length(gd) * (t_end - t_start);
+    var level = min(top, u32(ceil(log2(max(span, 1.0)))) + 1u);
     var t = t_start;
     var near = NEAR_NONE;
     loop {
@@ -588,7 +594,7 @@ fn terrain_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>, cap: u32) -> March
 // the 2D profile's, rotated: sphere tracing finds the first hit.
 
 // The profile (ρ, z) in metres, counter-clockwise from the belly's centre.
-var<private> HULL_PROFILE: array<vec2f, 16> = array<vec2f, 16>(
+const HULL_PROFILE: array<vec2f, 16> = array<vec2f, 16>(
     vec2f(0.0, 0.0),
     vec2f(2.9, 0.0),
     vec2f(3.4, 0.2),
@@ -619,12 +625,15 @@ const HULL_RADIUS: f32 = 8.45;
 
 // Signed distance to a closed polygon (the winding rule decides inside).
 fn profile_sdf(p: vec2f) -> f32 {
-    var d = dot(p - HULL_PROFILE[0], p - HULL_PROFILE[0]);
+    // A copy of the constant, indexed by the loop; a module-scope private
+    // variable would stay live through the whole kernel instead.
+    var profile = HULL_PROFILE;
+    var d = dot(p - profile[0], p - profile[0]);
     var s = 1.0;
     var j = 15u;
     for (var i = 0u; i < 16u; i++) {
-        let vi = HULL_PROFILE[i];
-        let vj = HULL_PROFILE[j];
+        let vi = profile[i];
+        let vj = profile[j];
         let e = vj - vi;
         let w = p - vi;
         let q = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
@@ -870,11 +879,19 @@ fn plant_sdf(q: vec3f, plant: Plant) -> vec2f {
 fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     var cell = SHRUB_CELL;
     var salt = 101u;
+    // The chance in the densest patch.
+    var densest = 0.7;
     if (tree) {
         cell = TREE_CELL;
         salt = 202u;
+        densest = select(0.12, 0.3, desert.site == SITE_ARIZONA);
     }
     let seed = hash_u32(bitcast<u32>(ij.x) ^ hash_u32(bitcast<u32>(ij.y) ^ hash_u32(salt ^ desert.seed)));
+    let roll = unit_hash(seed, 8u);
+    // A roll no patch's chance reaches: no plant, before the costlier noise.
+    if (roll >= densest) {
+        return Plant(vec3f(0.0, 0.0, -1e9), 0.0, 0.0, seed, tree);
+    }
     let corner = vec2f(ij) * cell;
     // Denser in patches tens of metres across.
     let cluster = noise2((corner + 0.5 * cell) / 40.0, salt + 7u);
@@ -894,7 +911,7 @@ fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     }
     let jitter = vec2f(unit_hash(seed, 6u), unit_hash(seed, 7u));
     let centre = corner + radius + jitter * (cell - 2.0 * radius);
-    let exists = unit_hash(seed, 8u) < chance;
+    let exists = roll < chance;
     return Plant(vec3f(centre, select(-1e9, 0.0, exists)), radius, height, seed, tree);
 }
 
