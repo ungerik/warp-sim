@@ -12,8 +12,20 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { START_PREVIEW_PIXELS } from '../../src/live/budget';
-import { HANGAR_OPENING } from '../../src/live/ground';
-import { CAMERA_DISTANCE_RANGE } from '../../src/live/view';
+import type { World } from '../../src/live/camera';
+import {
+  CLOCK_RANGE,
+  clampView,
+  HANGAR_OPENING,
+  HOVER_RANGE,
+  RADIUS_RANGE,
+  SPEED_RANGE,
+  sceneFor,
+  TILT_RANGE,
+  viewOfScene,
+  WALL_RANGE,
+} from '../../src/live/ground';
+import { CAMERA_DISTANCE_RANGE, type SceneFile } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fixtures = join(site, '..', 'fixtures', 'scenes');
@@ -81,5 +93,38 @@ describe('hangar_opening', () => {
     const got = [...bindings.hangar_opening()];
     expect(got.length).toBe(HANGAR_OPENING.length);
     got.forEach((v, i) => expect(v, String(i)).toBeCloseTo(HANGAR_OPENING[i], 12));
+  });
+});
+
+// Value: protects=every corner of Demo 6's dials makes a scene the validator takes: the craft from the lowest to the highest hover (100 m) and tilt, the widest bubble with the thinnest wall, the fastest flow down and sideways, the slowest and fastest clocks, the camera moved out of the flow by the engine's helper; fails_when=a dial's range grows past what the validator allows (the wall bound grows with the bubble's height above the origin: at 100 m the 0.2 m wall keeps only 1.15 times its bound), or the helper leaves the camera in the flow; why_new=the hover range went from 20 m to 100 m at the owner's request; seam=the built bindings (scene_revision_id validates, camera_static_point moves the camera); no_claim=what the GPU draws there (the WebGPU tests)
+describe("Demo 6's dial corners", () => {
+  it('all make scenes the validator takes', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    const base = JSON.parse(readFileSync(join(site, 'public/demo/s4/papoose.json'), 'utf8')) as SceneFile;
+    const world: World = {
+      terrainHeight: () => Number.NaN,
+      staticPoint: (bubbles, point, direction) => {
+        const out = bindings.camera_static_point(Float64Array.from(bubbles), ...point, ...direction);
+        return [out[0], out[1], out[2]];
+      },
+    };
+    const start = viewOfScene(base);
+    let checked = 0;
+    for (const hover of HOVER_RANGE)
+      for (const tiltDeg of TILT_RANGE)
+        for (const flowDeg of [0, 90])
+          for (const clockRate of CLOCK_RANGE) {
+            const view = clampView({
+              ...start,
+              hover,
+              tiltDeg,
+              bubble: { radius: RADIUS_RANGE[1], wall: WALL_RANGE[0], speed: SPEED_RANGE[1], flowDeg, clockRate },
+            });
+            const json = sceneFor(base, view, 64, 36, world);
+            expect(() => bindings.scene_revision_id(json), `${JSON.stringify(view.bubble)} at ${hover} m, ${tiltDeg}°`).not.toThrow();
+            checked += 1;
+          }
+    expect(checked).toBe(16);
   });
 });

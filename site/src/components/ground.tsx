@@ -347,7 +347,7 @@ function SceneControls(props: ControlProps<GroundView>) {
         max={HOVER_RANGE[1]}
         step={0.5}
         text={`${view.hover.toFixed(1)} m`}
-        widest="20.0 m"
+        widest="100.0 m"
         onChange={(hover) => steer((v) => clampView({ ...v, hover }))}
       />
       <Dial
@@ -357,7 +357,7 @@ function SceneControls(props: ControlProps<GroundView>) {
         max={TILT_RANGE[1]}
         step={1}
         text={formatDegrees(view.tiltDeg)}
-        widest="−20°"
+        widest="−90°"
         onChange={(tiltDeg) => steer((v) => clampView({ ...v, tiltDeg }))}
       />
       <BubbleControls {...props} />

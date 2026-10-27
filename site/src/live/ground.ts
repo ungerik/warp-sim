@@ -37,8 +37,8 @@ export const EYE_HEIGHT = 1.7;
 export const FOV_RANGE = [20, 110] as const;
 export const MAX_PITCH_DEG = 85;
 export const HOUR_RANGE = [5.5, 19.5] as const;
-export const HOVER_RANGE = [0.5, 20] as const;
-export const TILT_RANGE = [-20, 20] as const;
+export const HOVER_RANGE = [0.5, 100] as const;
+export const TILT_RANGE = [-90, 90] as const;
 export const ORBIT_RANGE = [12, 600] as const;
 /** How far from the origin the reader may walk, metres: inside the near terrain grid. */
 export const WALK_RADIUS = 2500;
@@ -54,6 +54,40 @@ const CRAFT_RADIUS = 8.04;
 const CRAFT_HEIGHT = 4.88;
 /** How far a walker's eye keeps from the hull, metres. */
 const HULL_CLEARANCE = 0.5;
+/**
+ * The lower half of the hull's profile (ρ, z) at scale 1, metres, from the
+ * belly's centre out to the rim: env_desert.wgsl's HULL_PROFILE. Tilted, the
+ * hull's lowest point lies on the rim of one of these rings.
+ */
+export const HULL_LOWER_PROFILE: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [2.9, 0],
+  [3.4, 0.2],
+  [4.55, 0.6],
+  [4.75, 0.82],
+  [5.0, 0.86],
+  [7.85, 1.43],
+  [8.04, 1.53],
+];
+
+/**
+ * How far the hull, tilted by `tiltDeg` about its belly's centre (the
+ * scene's hull position), reaches below that point at scale 1: 0 level,
+ * 1.34 m at 20°, its 8.04 m radius on its side. The page lifts the hull by
+ * this much, so the hover stays its lowest point above the ground.
+ */
+export function tiltDrop(tiltDeg: number): number {
+  const s = Math.abs(Math.sin(rad(tiltDeg)));
+  const c = Math.cos(rad(tiltDeg));
+  return Math.max(0, ...HULL_LOWER_PROFILE.map(([rho, z]) => s * rho - c * z));
+}
+
+/** The middle of the hull whose belly's centre is `craft`, tilted by `tiltDeg` and scaled. */
+function craftMiddle(craft: Vec3, tiltDeg: number, scale: number): Vec3 {
+  const up = CRAFT_MIDDLE * scale;
+  const t = rad(tiltDeg);
+  return [craft[0], craft[1] - up * Math.sin(t), craft[2] + up * Math.cos(t)];
+}
 
 export type Mode = 'walk' | 'orbit';
 
@@ -135,7 +169,11 @@ export interface GroundView {
    * sun is only near the file's).
    */
   sun?: { elevationDeg: number; azimuthDeg: number };
-  /** The craft's lowest point above the scene's z = 0 (the ground at the origin), metres. */
+  /**
+   * The craft's lowest point above the scene's z = 0 (the ground at the
+   * origin), metres, at any tilt: the hull's position is lifted by its
+   * tilt's drop (`tiltDrop`).
+   */
   hover: number;
   tiltDeg: number;
   site: Site;
@@ -294,11 +332,25 @@ export function outsideHull(
   const rho = Math.hypot(lx, ly);
   const out = CRAFT_RADIUS + clearance;
   if (rho >= out) return [x, y];
-  // On the axis itself: out towards the hull's south, where the doors are not.
-  const [ox, oy] = rho < 1e-6 ? [0, -out] : [(lx * out) / rho, (ly * out) / rho];
-  // Back in the world at the eye's own height, so the eye itself lies on
-  // the pushed-out radius of the hull's frame.
-  return [craft[0] + scale * ox, craft[1] + (scale * oy - s * rz) / c];
+  // Moved at the eye's own height, the shortest way out: radially in the
+  // hull's frame (a hull near level), sideways along the tilt's axis (x,
+  // which leaves the frame's y alone), or along the hull's axis past a face
+  // (a tilted hull, under its lowered side; one on its side, past its face).
+  const ways: [number, number][] = [];
+  if (Math.abs(ly) < out) {
+    ways.push([craft[0] + scale * Math.sign(lx || 1) * Math.sqrt(out * out - ly * ly), y]);
+  }
+  if (Math.abs(c) > 1e-6) {
+    // On the axis itself: out towards the hull's south, where the doors are not.
+    const [ox, oy] = rho < 1e-6 ? [0, -out] : [(lx * out) / rho, (ly * out) / rho];
+    ways.push([craft[0] + scale * ox, craft[1] + (scale * oy - s * rz) / c]);
+  }
+  if (Math.abs(s) > 1e-6) {
+    for (const face of [-clearance, CRAFT_HEIGHT + clearance]) {
+      ways.push([x, craft[1] + (c * rz - scale * face) / s]);
+    }
+  }
+  return ways.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - y) < Math.hypot(a[0] - x, a[1] - y) ? b : a));
 }
 
 /** A warp bubble entity as sceneFor writes it. */
@@ -333,13 +385,11 @@ function dialsOf(b: BubbleEntity): Bubble {
 
 /** The bubble around the craft's middle (its lowest point `craft`, tilted and scaled), from the dials. */
 function bubbleEntity(bubble: Bubble, craft: Vec3, tiltDeg: number, scale: number): BubbleEntity & Record<string, unknown> {
-  const t = rad(tiltDeg);
-  const up = CRAFT_MIDDLE * scale;
   const flow = rad(bubble.flowDeg);
   return {
     kind: 'warp_bubble',
     id: 'bubble',
-    centre: [craft[0], craft[1] - up * Math.sin(t), craft[2] + up * Math.cos(t)].map(tidy) as Vec3,
+    centre: craftMiddle(craft, tiltDeg, scale).map(tidy) as Vec3,
     radius: round(bubble.radius, 2),
     wall: round(bubble.wall, 3),
     speed: round(bubble.speed, 3),
@@ -425,10 +475,13 @@ export function viewOfScene(scene: SceneFile): GroundView {
   const sun = environment?.sun;
   const craft = craftOf(scene) ?? [0, 0, 3];
   const hull = scene.entities.find(
-    (e): e is { kind: string; tilt_deg?: number } =>
+    (e): e is { kind: string; tilt_deg?: number; scale?: number } =>
       typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'hull',
   );
-  const toCraft = [c.position[0] - craft[0], c.position[1] - craft[1], c.position[2] - craft[2] - CRAFT_MIDDLE];
+  const tiltDeg = hull?.tilt_deg ?? 0;
+  const scale = hull?.scale ?? 1;
+  const middle = craftMiddle(craft, tiltDeg, scale);
+  const toCraft = [0, 1, 2].map((i) => c.position[i] - middle[i]);
   return clampView({
     mode: 'orbit',
     x: c.position[0],
@@ -444,8 +497,8 @@ export function viewOfScene(scene: SceneFile): GroundView {
     fovDeg: c.vertical_fov_deg,
     hour: sun ? hourOf(sun.elevation_deg, sun.azimuth_deg) : 15,
     sun: sun && { elevationDeg: sun.elevation_deg, azimuthDeg: sun.azimuth_deg },
-    hover: craft[2],
-    tiltDeg: hull?.tilt_deg ?? 0,
+    hover: craft[2] - scale * tiltDrop(tiltDeg),
+    tiltDeg,
     site: environment?.site === 'arizona' ? 'arizona' : 'papoose',
     doorsOpen: environment?.doors === 'open',
     bubble: bubblesOf(scene).map(dialsOf)[0],
@@ -495,7 +548,7 @@ function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbl
       const { at, moved } = orbitOutOfFlow([view.x, view.y, view.z].map(tidy) as Vec3, bubbles, world);
       return { pose: { position: at.map(tidy) as Vec3, look_at: view.aim, up: [0, 0, 1] }, outOfFlow: moved };
     }
-    const middle: Vec3 = [craft[0], craft[1], craft[2] + CRAFT_MIDDLE];
+    const middle = craftMiddle(craft, view.tiltDeg, scale);
     const along = direction(view.azimuthDeg, view.elevationDeg);
     const position: Vec3 = [
       middle[0] + view.distance * along[0],
@@ -536,9 +589,13 @@ function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbl
 /** The scene file `base` seen with `view` on `world`'s ground: its entities and the camera's place. */
 function compose(base: SceneFile, view: GroundView, world: World): { entities: unknown[]; placed: Placed } {
   const craftBase = craftOf(base) ?? [0, 0, 3];
-  const craft: Vec3 = [craftBase[0], craftBase[1], tidy(view.hover)];
-  const hullScale =
-    (base.entities.find((e) => (e as { kind?: unknown }).kind === 'hull') as { scale?: number })?.scale ?? 1;
+  const baseHull = base.entities.find((e) => (e as { kind?: unknown }).kind === 'hull') as
+    | { scale?: number; tilt_deg?: number }
+    | undefined;
+  const hullScale = baseHull?.scale ?? 1;
+  // The hull's position is its belly's centre, which tilting lowers the rim
+  // below: lifted by the tilt's drop, its lowest point stays at the hover.
+  const craft: Vec3 = [craftBase[0], craftBase[1], tidy(view.hover + hullScale * tiltDrop(view.tiltDeg))];
   const sun = view.sun ?? sunAt(view.hour);
   const bubbles = view.bubble ? [bubbleEntity(view.bubble, craft, view.tiltDeg, hullScale)] : [];
   const kept = base.entities.filter((e) => (e as { kind?: unknown }).kind !== 'warp_bubble');
@@ -561,10 +618,10 @@ function compose(base: SceneFile, view: GroundView, world: World): { entities: u
     return entity;
   }), ...bubbles];
   // The scene file's camera looks at a fixed point: an orbiting camera
-  // keeps the craft centred instead once it hovers elsewhere, from the
-  // place around the craft's middle the file's camera has.
-  const orbit =
-    view.mode === 'orbit' && view.aim && tidy(view.hover) !== tidy(craftBase[2]) ? { ...view, aim: undefined } : view;
+  // keeps the craft centred instead once it hovers or tilts otherwise, from
+  // the place around the craft's middle the file's camera has.
+  const moved = craft[2] !== tidy(craftBase[2]) || round(view.tiltDeg, 2) !== round(baseHull?.tilt_deg ?? 0, 2);
+  const orbit = view.mode === 'orbit' && view.aim && moved ? { ...view, aim: undefined } : view;
   return { entities, placed: place(orbit, craft, world, hullScale, bubbles) };
 }
 

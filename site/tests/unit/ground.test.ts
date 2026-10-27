@@ -20,12 +20,14 @@ import {
   HANGAR_OPENING,
   hourOf,
   HOVER_RANGE,
+  HULL_LOWER_PROFILE,
   movedOutOfFlow,
   outsideHangar,
   outsideHull,
   presetsFor,
   sceneFor,
   sunAt,
+  tiltDrop,
   turn,
   viewOfScene,
   walk,
@@ -134,8 +136,12 @@ describe('the S4 camera', () => {
       azimuth_deg: Number(sun.azimuthDeg.toFixed(2)),
     });
     expect(environment.doors).toBe('open');
-    expect((hull.position as number[])[2]).toBe(7.5);
+    // The hull's position is its belly's centre, lifted by the tilt's drop so
+    // that its lowest point stays at the hover; level, the hover itself.
+    expect((hull.position as number[])[2]).toBe(Number((7.5 + tiltDrop(-8)).toFixed(3)));
     expect(hull.tilt_deg).toBe(-8);
+    const level = parsed(sceneFor(base, { ...view, tiltDeg: 0 }, 64, 36, NO_WORLD));
+    expect((level.entities.find((e) => e.kind === 'hull')!.position as number[])[2]).toBe(7.5);
     const arizona = parsed(sceneFor(base, { ...view, site: 'arizona' }, 64, 36, NO_WORLD));
     const desert = arizona.entities.find((e) => e.kind === 'environment')!;
     expect([desert.site, desert.terrain, desert.doors]).toEqual(['arizona', [], 'closed']);
@@ -191,7 +197,7 @@ describe('the S4 camera', () => {
     expect(names('arizona')).toEqual(['Reset', 'Under the craft', 'Circle at 40 m']);
   });
 
-  // Value: protects=a walker never stands with the eye inside the hull (the canvas would turn flat grey): an eye within the hull's reach, in the hull's tilted and scaled frame, is moved out past its rim, while under a craft that clears the eye, or above the craft, it stays put; fails_when=outsideHull ignores the eye height, the hover, which side the tilt lowers or the hull's scale, or pushes the walker to the wrong side; why_new=red-team finding ('Under the craft' at hover 0.5 m put the camera inside the hull); seam=a World with a known ground; no_claim=the hull's exact profile (render's env_probe test)
+  // Value: protects=a walker never stands with the eye inside the hull (the canvas would turn flat grey): an eye within the hull's reach, in the hull's tilted and scaled frame, is moved out past its rim, while under a craft that clears the eye, or above the craft, it stays put; fails_when=outsideHull ignores the eye height, the hover, which side the tilt lowers or the hull's scale, pushes the walker to the wrong side or the long way round, or divides by the cosine of a hull on its side; why_new=red-team finding ('Under the craft' at hover 0.5 m put the camera inside the hull); seam=a World with a known ground; no_claim=the hull's exact profile (render's env_probe test)
   it('keeps the eye out of the hull', () => {
     const craft: [number, number, number] = [0, 0, 1];
     // Eye at 1.7 m, the belly at 1 m: inside, so out past the rim (8.04 m and half a metre).
@@ -203,15 +209,38 @@ describe('the S4 camera', () => {
     expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 0)).toEqual([1.5, -2.5]);
     expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 10)).toEqual([1.5, -2.5]);
     expect(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], -20)).toEqual([1.5, -2.5]);
-    // Pushed out, the eye itself lies on the rim and clearance in the
-    // hull's frame (where the rim of a tilted hull hangs lower).
-    const local = (p: [number, number], z: number, hover: number, tilt: number) => {
+    // Pushed out, the eye ends clear of the hull's bounding cylinder in the
+    // hull's frame (half a metre past its rim or a face), by the shortest
+    // move at its own height.
+    const frame = (p: [number, number], z: number, pivot: number, tilt: number) => {
       const t = (tilt * Math.PI) / 180;
-      const [ry, rz] = [p[1], z - hover];
-      return Math.hypot(p[0], Math.cos(t) * ry + Math.sin(t) * rz);
+      const [ry, rz] = [p[1], z - pivot];
+      return { rho: Math.hypot(p[0], Math.cos(t) * ry + Math.sin(t) * rz), lz: Math.cos(t) * rz - Math.sin(t) * ry };
     };
-    expect(local(outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 20), 1.7, 3, 20)).toBeCloseTo(8.54, 6);
-    expect(local(outsideHull(0, -1, 1.7, [0, 0, 2.5], 17), 1.7, 2.5, 17)).toBeCloseTo(8.54, 6);
+    const clear = ({ rho, lz }: { rho: number; lz: number }) =>
+      rho >= 8.54 - 1e-9 || lz <= -0.5 + 1e-9 || lz >= 4.88 + 0.5 - 1e-9;
+    // Tilted 20° its belly comes down over the walker: 0.39 m north the eye
+    // stands half a metre under the belly's plane (the rim is 6 m away).
+    const under20 = outsideHull(1.5, -2.5, 1.7, [0, 0, 3], 20);
+    expect(clear(frame(under20, 1.7, 3, 20))).toBe(true);
+    const t20 = (20 * Math.PI) / 180;
+    expect(under20[0]).toBe(1.5);
+    expect(under20[1]).toBeCloseTo((Math.cos(t20) * (1.7 - 3) + 0.5) / Math.sin(t20), 9);
+    expect(Math.hypot(under20[0] - 1.5, under20[1] + 2.5)).toBeLessThan(0.4);
+    // On its side (90°, lifted 8.04 m so its rim touches the hover at 0.5 m):
+    // 2 m south of its belly's centre, inside its face, the walker steps back
+    // 2.5 m north past the belly, with no division by the cosine.
+    const side = outsideHull(0, -2, 1.7, [0, 0, 8.54], 90);
+    expect(side.every(Number.isFinite)).toBe(true);
+    expect(clear(frame(side, 1.7, 8.54, 90))).toBe(true);
+    expect(side[0]).toBe(0);
+    expect(side[1]).toBeCloseTo(0.5, 9);
+    // Off to the side of a hull on its side, past its rim sideways (east,
+    // along the tilt's axis) is the shortest way.
+    const beside = outsideHull(4, -2, 1.7, [0, 0, 8.54], 90);
+    expect(clear(frame(beside, 1.7, 8.54, 90))).toBe(true);
+    expect(beside[1]).toBe(-2);
+    expect(beside[0]).toBeCloseTo(Math.sqrt(8.54 ** 2 - (1.7 - 8.54) ** 2), 9);
     // A hull at half size is half as wide (the clearance stays half a metre);
     // at twice the size it clears the eye.
     expect(Math.hypot(...outsideHull(1.5, -2.5, 1.7, craft, 0, 0.5))).toBeCloseTo(0.5 * 8.04 + 0.5, 6);
@@ -281,6 +310,35 @@ describe('the S4 camera', () => {
     }
     // Walking from the file's camera, the reader looks where the file looks.
     expect(camera(clampView({ ...start, mode: 'walk', hover: 12 })).look_at).toEqual(base.camera.look_at);
+    // Tilting moves the craft's middle (sideways, and up with the lift):
+    // the orbit follows it there too.
+    const t = (60 * Math.PI) / 180;
+    const tilted = camera(clampView({ ...start, tiltDeg: 60 }));
+    const pivot = Number((craft[2] + tiltDrop(60)).toFixed(3));
+    expect(tilted.look_at).toEqual([craft[0], -2.44 * Math.sin(t), pivot + 2.44 * Math.cos(t)].map((v) => Number(v.toFixed(3))));
+  });
+
+  // Value: protects=a tilted hull keeps its lowest point at the hover: the lift is the hull's real drop below its belly's centre, from the profile the GPU draws (env_desert.wgsl's HULL_PROFILE), 0 level, 8.04 m (its radius) on its side, the same either way; fails_when=the page's profile drifts from the shader's, the lift uses the bounding cylinder (1.3 m too high at 20°) or forgets the rim's height, or a tilt to one side drops less than the other; why_new=the tilt dial now reaches 90°, where the unlifted hull went 8 m into the ground; seam=the shader's source text; no_claim=the rounding of the hull's edges (3 cm)
+  it("lifts a tilted hull by its drop below the belly's centre", () => {
+    const wgsl = readFileSync(join(site, '..', 'crates/render/shaders/env_desert.wgsl'), 'utf8');
+    const block = wgsl.slice(wgsl.indexOf('HULL_PROFILE: array<vec2f, 16>'), wgsl.indexOf(');', wgsl.indexOf('HULL_PROFILE')));
+    const vertices = [...block.matchAll(/vec2f\(([\d.]+), ([\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(vertices).toHaveLength(16);
+    expect(HULL_LOWER_PROFILE).toEqual(vertices.slice(0, 8));
+    expect(tiltDrop(0)).toBe(0);
+    expect(tiltDrop(90)).toBeCloseTo(8.04, 9);
+    expect(tiltDrop(-90)).toBeCloseTo(8.04, 9);
+    // At 20° the lowest point is on the cone's outer ring (7.85 m out, 1.43 m up).
+    const t = (20 * Math.PI) / 180;
+    expect(tiltDrop(20)).toBeCloseTo(7.85 * Math.sin(t) - 1.43 * Math.cos(t), 9);
+    expect(tiltDrop(-20)).toBe(tiltDrop(20));
+    // Every ring of the profile, tilted and lifted, stays at or above the hover.
+    for (const tilt of [5, 20, 45, 70, 90]) {
+      const s = Math.sin((tilt * Math.PI) / 180);
+      const c = Math.cos((tilt * Math.PI) / 180);
+      const lowest = Math.min(...HULL_LOWER_PROFILE.map(([rho, z]) => c * z - s * rho));
+      expect(lowest + tiltDrop(tilt)).toBeCloseTo(0, 9);
+    }
   });
 
   // Value: protects=the bubble's dials reach the scene as the warp_bubble entity the validator checks: centred on the craft's middle at the dialled hover and tilt, its wall, flow and clock rate as set, the flow's direction tilted from down towards the west, and Off removes it; fails_when=a dial is dropped or reaches the wrong field, the centre stays at the file's hover, the direction's angle is off, or Off leaves the file's bubble in; why_new=the bubble's dials are new (T21); seam=none; no_claim=what the bubble looks like
@@ -295,7 +353,8 @@ describe('the S4 camera', () => {
     });
     const bubble = parsed(sceneFor(base, view, 64, 36, NO_WORLD)).entities.find((e) => e.kind === 'warp_bubble')!;
     const t = (10 * Math.PI) / 180;
-    expect(bubble.centre).toEqual([0, Number((-2.44 * Math.sin(t)).toFixed(3)), Number((7.5 + 2.44 * Math.cos(t)).toFixed(3))]);
+    const pivot = Number((7.5 + tiltDrop(10)).toFixed(3));
+    expect(bubble.centre).toEqual([0, Number((-2.44 * Math.sin(t)).toFixed(3)), Number((pivot + 2.44 * Math.cos(t)).toFixed(3))]);
     expect([bubble.radius, bubble.wall, bubble.speed, bubble.clock_rate]).toEqual([25, 0.4, 1.2, 0.05]);
     expect(bubble.direction).toEqual([-0.5, 0, Number((-Math.cos(Math.PI / 6)).toFixed(6))]);
     // Off: no bubble at all; the dials stop at their ranges.
