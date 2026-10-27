@@ -66,7 +66,7 @@ dials.
 | `+` / `-`, `[` / `]` | closer / farther, narrower / wider field of view (typed with Option or AltGr where the layout needs it; with Ctrl or Cmd the browser's shortcuts keep them) |
 | `Home` | back to the start view |
 | buttons, slider and checkboxes | preset views, field of view (30° to 150°, whole degrees), flat space, the numbered grid sky of the validation figures |
-| below the picture | Show FPS: a readout over the picture's corner (the new pictures the renderer puts on the canvas per second, the screen's rate and the longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 |
+| below the picture | Show FPS: a readout over the picture's corner (the new pictures the renderer puts on the canvas per second, the screen's rate and the longest frame, the resolution drawn); Min FPS: the new pictures a second the previews keep while you steer, 30, 60 or 120 (Demo 1 starts at 60, Demo 6 at 30) |
 
 The canvas shows a preview while the view changes and the full image once
 it rests; the line under the picture says which, and the revision id names

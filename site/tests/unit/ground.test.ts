@@ -14,6 +14,7 @@ import {
   BUBBLE_PRESETS,
   CLOCK_RANGE,
   clampView,
+  craftOf,
   EYE_HEIGHT,
   formatHour,
   HANGAR_OPENING,
@@ -260,6 +261,26 @@ describe('the S4 camera', () => {
     expect(camera(low, NO_WORLD).position[2]).toBeCloseTo(middle[2] - 40 * Math.sin(Math.PI / 18), 2);
     // Higher up, the ground does not move it.
     expect(camera(view, hill).position).toEqual(around.position);
+  });
+
+  // Value: protects=with Orbit the craft on, moving the craft keeps the camera on its middle: the scene file's camera, which looks at a fixed point, gives way to the orbit around the craft from the same place relative to it, and comes back exactly at the file's hover; fails_when=the file's look_at is kept while the craft hovers elsewhere (the craft slides out of the picture's centre), the camera stays where the file put it, or the file's own camera is lost at its own hover; why_new=the reader found the craft leaving the centre when moving the hover dial from the opening view; seam=none; no_claim=walking, where the reader looks where they look
+  it('keeps the orbiting camera on the craft when it hovers higher or lower', () => {
+    const start = viewOfScene(base);
+    expect(start.mode).toBe('orbit');
+    const camera = (v: typeof start) => parsed(sceneFor(base, v, 64, 36, NO_WORLD)).camera;
+    // At the file's hover: the file's camera, exactly.
+    expect(camera(start).position).toEqual(base.camera.position);
+    expect(camera(start).look_at).toEqual(base.camera.look_at);
+    const craft = craftOf(base)!;
+    const offset = base.camera.position.map((p, i) => p - [craft[0], craft[1], craft[2] + 2.44][i]);
+    for (const hover of [8, 12]) {
+      const moved = camera(clampView({ ...start, hover }));
+      const middle = [craft[0], craft[1], hover + 2.44];
+      expect(moved.look_at).toEqual(middle);
+      moved.position.forEach((p, i) => expect(p - middle[i]).toBeCloseTo(offset[i], 2));
+    }
+    // Walking from the file's camera, the reader looks where the file looks.
+    expect(camera(clampView({ ...start, mode: 'walk', hover: 12 })).look_at).toEqual(base.camera.look_at);
   });
 
   // Value: protects=the bubble's dials reach the scene as the warp_bubble entity the validator checks: centred on the craft's middle at the dialled hover and tilt, its wall, flow and clock rate as set, the flow's direction tilted from down towards the west, and Off removes it; fails_when=a dial is dropped or reaches the wrong field, the centre stays at the file's hover, the direction's angle is off, or Off leaves the file's bubble in; why_new=the bubble's dials are new (T21); seam=none; no_claim=what the bubble looks like

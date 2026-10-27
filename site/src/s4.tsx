@@ -44,6 +44,9 @@ function Page() {
         model={ground}
         prepareStart={prepareStart}
         preparingNote="loading the terrain, 2.7 MB"
+        // The desert's previews trace the ground, plants and hull: 30 a
+        // second keeps them larger on most GPUs.
+        previewTarget={30}
         alt="A metal disc hovering above a desert floor with low shrubs and Joshua trees, magnified inside a dome of bent light that refracts the desert behind it, a row of hangar doors cut into a hill on the right."
         caption={
           <>

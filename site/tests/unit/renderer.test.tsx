@@ -199,6 +199,40 @@ describe('Renderer', () => {
     expect(engine.starts).toBe(1);
   });
 
+  // Value: protects=a figure that comes back into view starts again from the scene file its first start fetched, without the network, and a Retry after a failed start fetches the file again; fails_when=every start refetches (a server gone since the page loaded fails a figure the reader merely scrolled back to: 'cannot be rendered live (Failed to fetch)'), or a Retry replays the cached file, so a fixed scene never loads; why_new=the reader found the figure failing to come back with the dev server stopped; seam=the global fetch, counted, and a fetch that rejects; no_claim=the browser's HTTP cache
+  it('starts again from the scene file it fetched, and fetches it afresh on Retry', async () => {
+    const engine = new FakeEngine();
+    const { figure } = mount(engine);
+    const scrolled = async (visible: boolean) =>
+      act(async () => {
+        intersect(pictureOf(figure), visible);
+        await settle();
+      });
+    await scrolled(true);
+    expect(figure.dataset.state).toBe('live');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // The server is gone: scrolling away and back still starts.
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    await scrolled(false);
+    await scrolled(true);
+    expect(figure.dataset.state).toBe('live');
+    expect(engine.starts).toBe(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // A failed start, then Retry: the file again, which the server serves again.
+    vi.mocked(fetch).mockResolvedValue(new Response('{"scene": 2}', { status: 200 }));
+    engine.failNext = new Error('device lost');
+    await scrolled(false);
+    await scrolled(true);
+    expect(figure.dataset.state).toBe('failed');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(engine.scenes.at(-1)).toBe('{"scene": 2}');
+  });
+
   // Value: protects=a figure goes live by the share of its picture in view, not of the whole figure, so a tall figure (Demo 1: controls and caption below the picture, about twice its height) neither needs half its picture in view to start nor keeps the slot while only its controls are on screen; fails_when=useLiveFigure observes the figure element again; why_new=red team, T14 third pass; seam=the IntersectionObserver stand-in reports only to observers of the element; no_claim=the browser's intersection geometry
   it('goes live by the share of its picture in view', async () => {
     const engine = new FakeEngine();

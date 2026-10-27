@@ -187,6 +187,7 @@ describe('OrbitView', () => {
     });
   });
 
+  // Value: protects=a figure without WebGPU offers no controls; out of view the controls still take moves (on a small screen the reader scrolls past the picture to reach them), and the figure back in view restarts on the newest view, previewed first, without fetching the scene file again; fails_when=the controls are disabled whenever the picture is off screen, a move made there is lost or refused by a stale notice, or every start refetches the file (a server gone meanwhile fails the figure); why_new=the reader found the dials disabled on a phone and the figure failing to come back with the dev server stopped; seam=the global fetch, counted; no_claim=what the browser shows while off screen
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
     const engine = new FakeEngine(false);
     render(
@@ -205,13 +206,21 @@ describe('OrbitView', () => {
     [1, 2, 3].forEach(() => act(() => scheduler.tick()));
     await act(async () => intersect(pictureOf(figure), false));
     expect(figure.dataset.state).toBe('poster');
-    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
+    // Out of view the controls still take moves; the next start renders them.
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(false);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+    expect(screen.getByText('r = 3.000 M')).toBeTruthy();
+    expect(live.starts).toBe(1);
+    const fetches = vi.mocked(fetch).mock.calls.length;
     await act(async () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
+    expect(live.starts).toBe(2);
     expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
-    expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(6, 9);
+    expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(3, 9);
+    // The scene file as the first start fetched it.
+    expect(vi.mocked(fetch).mock.calls.length).toBe(fetches);
   });
 
   // Value: protects=the controls and the FPS switches take their place before the figure is live, disabled, so the caption below does not jump when the scene file arrives; fails_when=the controls render only once the view exists (the old layout); why_new=design review (D3): the caption moved down by the controls' height at every page load; seam=none; no_claim=the layout's pixel heights (no layout in jsdom)
@@ -1119,5 +1128,38 @@ describe('OrbitView with the desert model', () => {
     });
     expect(prepareStart.mock.calls.map((call) => (call as unknown[])[2])).toEqual([false, true]);
     expect(figure.dataset.state).toBe('live');
+    // The Retry fetched the scene file again too, past the figure's copy.
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  // Value: protects=a page can start its figure's Min FPS elsewhere than 60 (Demo 6 starts at 30): the select shows it and the previews aim at it; fails_when=OrbitView ignores previewTarget, or the controller keeps DEFAULT_TARGET; why_new=the reader asked for 30 as the S4 page's default; seam=none; no_claim=the controller's budget at that rate (budget.test.ts), the rate a real GPU reaches (the WebGPU e2e test)
+  it('starts its Min FPS where the page says', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        previewTarget={30}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    const select = screen.getByLabelText('Min FPS', { exact: false }) as HTMLSelectElement;
+    expect(select.value).toBe('30');
   });
 });

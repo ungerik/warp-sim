@@ -118,7 +118,10 @@ export interface GroundView {
   /** Walking: where the reader looks. */
   headingDeg: number;
   pitchDeg: number;
-  /** The scene file's look_at, until the reader turns, walks or orbits. */
+  /**
+   * The scene file's look_at, until the reader turns, walks or orbits; an
+   * orbiting camera ignores it while the craft hovers elsewhere than the file's.
+   */
   aim?: Vec3;
   /** Orbiting: the camera around the craft's middle. */
   distance: number;
@@ -557,7 +560,12 @@ function compose(base: SceneFile, view: GroundView, world: World): { entities: u
     }
     return entity;
   }), ...bubbles];
-  return { entities, placed: place(view, craft, world, hullScale, bubbles) };
+  // The scene file's camera looks at a fixed point: an orbiting camera
+  // keeps the craft centred instead once it hovers elsewhere, from the
+  // place around the craft's middle the file's camera has.
+  const orbit =
+    view.mode === 'orbit' && view.aim && tidy(view.hover) !== tidy(craftBase[2]) ? { ...view, aim: undefined } : view;
+  return { entities, placed: place(orbit, craft, world, hullScale, bubbles) };
 }
 
 /** The scene file `base` seen with `view` at `width`×`height` on `world`'s ground. */
