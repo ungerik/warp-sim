@@ -31,8 +31,12 @@
 //!
 //! A view owns its GPU device: freeing it (the figure left the viewport,
 //! lost the live slot or failed) destroys the device, because wgpu's WebGPU
-//! objects release nothing when dropped.
+//! objects release nothing when dropped. The terrains it built outlive it:
+//! the page's next view takes them over (`BUILT`).
 
+use std::cell::RefCell;
+
+use diff::columns::DesertInputs;
 use render::{LiveRender, Presenter, RenderError, Renderer, SessionOptions};
 use scene::RevisionId;
 use wasm_bindgen::prelude::*;
@@ -48,6 +52,14 @@ pub const STEPS_PER_FRAME: u32 = 12;
 /// Frames in a row the canvas may give no texture before the view fails,
 /// about a second at 60 Hz.
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
+
+thread_local! {
+    /// The terrains the page's last view built, kept when it was freed: a
+    /// figure that starts again (scrolled back into view, or a Retry) takes
+    /// them over instead of decoding its height assets again
+    /// ([`Grounds::with_built`]).
+    static BUILT: RefCell<Vec<DesertInputs>> = const { RefCell::new(Vec::new()) };
+}
 
 fn js(err: impl std::fmt::Display) -> JsError {
     JsError::new(&err.to_string())
@@ -116,7 +128,8 @@ impl LiveView {
         assets: Option<js_sys::Map>,
     ) -> Result<LiveView, JsValue> {
         let pixels = preview_pixels.map_or(PREVIEW_PIXELS, preview_budget);
-        let grounds = Grounds::new(assets.map(asset_bytes).transpose()?.unwrap_or_default());
+        let assets = assets.map(asset_bytes).transpose()?.unwrap_or_default();
+        let grounds = Grounds::new(assets).with_built(BUILT.take());
         Self::open(canvas, &scene_json, Some(pixels), preview_first, grounds).await
     }
 
@@ -412,8 +425,10 @@ fn asset_bytes(map: js_sys::Map) -> Result<render::environment::AssetBytes, JsVa
 }
 
 impl Drop for LiveView {
-    /// Freeing the view (`free()` from JavaScript) destroys its device.
+    /// Freeing the view (`free()` from JavaScript) destroys its device and
+    /// keeps its terrains for the page's next view.
     fn drop(&mut self) {
+        BUILT.set(std::mem::take(&mut self.grounds).into_built());
         self.renderer.destroy_device();
     }
 }
