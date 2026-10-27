@@ -173,6 +173,9 @@ struct Pinned {
     /// `@group(2)` of a desert.
     environment: Option<wgpu::BindGroup>,
     integrator: Integrator,
+    /// What its batches bind as the stars' density map: the map, or for a
+    /// desert, which does not read it, the renderer's stand-in.
+    density_map: wgpu::TextureView,
     buffers: Vec<wgpu::Buffer>,
     /// A desert's sky-view table.
     textures: Vec<wgpu::Texture>,
@@ -602,7 +605,7 @@ impl Session {
         let mut buffers = vec![scene, render];
         let mut textures = Vec::new();
         let (width, height) = (self.width, self.height);
-        let (integrator, environment) = match &job.desert {
+        let (integrator, environment, density_map) = match &job.desert {
             Some(desert) => {
                 let integrator = self.renderer.desert_integrator().clone();
                 let terrain = self.renderer.terrain(&desert.terrain);
@@ -666,9 +669,16 @@ impl Session {
                 });
                 buffers.push(params);
                 textures.push(sky_table);
-                (integrator, Some(group))
+                (
+                    integrator,
+                    Some(group),
+                    self.renderer.no_density_map.clone(),
+                )
             }
-            None => (self.renderer.pipelines.stars.clone(), None),
+            None => {
+                let stars = self.renderer.stars();
+                (stars.integrator.clone(), None, stars.density_map.clone())
+            }
         };
         self.revisions.push(Pinned {
             generation,
@@ -676,6 +686,7 @@ impl Session {
             group,
             environment,
             integrator,
+            density_map,
             buffers,
             textures,
         });
@@ -877,7 +888,8 @@ impl Session {
                 // COPY_SRC: the resource test reads it to see it alive.
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
             });
-        let frame_group = self.frame_group(&params);
+        let frame_group =
+            self.frame_group(&params, &self.pinned(assignment.generation).density_map);
         let mut encoder = self.renderer.encoder();
         self.pass(
             &mut encoder,
@@ -900,8 +912,13 @@ impl Session {
         });
     }
 
-    /// The frame bind group of a batch with parameters `params`.
-    fn frame_group(&self, params: &wgpu::Buffer) -> wgpu::BindGroup {
+    /// The frame bind group of a batch with parameters `params` on a
+    /// revision that binds `density_map`.
+    fn frame_group(
+        &self,
+        params: &wgpu::Buffer,
+        density_map: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         let renderer = &self.renderer;
         renderer
             .device
@@ -939,7 +956,7 @@ impl Session {
                     },
                     wgpu::BindGroupEntry {
                         binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&renderer.density_map),
+                        resource: wgpu::BindingResource::TextureView(density_map),
                     },
                 ],
             })
