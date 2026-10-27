@@ -34,9 +34,9 @@
 //! (the showcase's star field, painted by the GPU column only).
 //!
 //! Showcase Demo 6 adds two entity kinds, painted by the GPU column only
-//! (the oracle traces flat space past them), in flat spacetime (no black
-//! hole beside them), at most one of each, a hull only beside an
-//! environment:
+//! (the oracle traces the scene's spacetime past them: flat, or the warp
+//! bubbles' below), in flat spacetime (no black hole beside them), at most
+//! one of each, a hull only beside an environment:
 //!
 //! ```json
 //! { "kind": "environment", "id": "site", "site": "papoose",

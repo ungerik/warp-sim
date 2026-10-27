@@ -327,6 +327,15 @@ fn sky_codes_match_the_shader() {
     assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
 }
 
+// Value: protects=the scene validator's thinnest warp-bubble wall rests on the GPU's own step floor: metric::flat_slice::GPU_STEP_FLOOR equals integrator.wgsl's STEP_FLOOR_ULPS · F32_EPSILON; fails_when=the shader's floor is raised without its mirror, so the validator lets through walls whose wall-shell steps end rays STEP_UNDERFLOW; why_new=the thinnest-wall rule is new (T21 review); seam=naga's constants; no_claim=that the floor is the right one (the GPU tests)
+#[test]
+fn the_step_floor_matches_the_thinnest_wall_rule() {
+    let m = integrator();
+    let floor =
+        f64::from(f32_constant(&m, "STEP_FLOOR_ULPS")) * f64::from(f32_constant(&m, "F32_EPSILON"));
+    assert_eq!(floor, metric::flat_slice::GPU_STEP_FLOOR);
+}
+
 /// The shader writes these codes into the diagnostics texture; renumbering
 /// one side would misreport every ray.
 #[test]

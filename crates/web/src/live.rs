@@ -372,30 +372,6 @@ impl LiveView {
         self.grounds.terrain().map_or(f64::NAN, |t| t.height(x, y))
     }
 
-    /// Where a camera at (x, y, z) stands once out of a warp bubble's flow
-    /// faster than [`crate::STATIC_MARGIN`] of light, moving along the unit
-    /// vector (dx, dy, dz) away from the bubble's centre: (x, y, z) itself
-    /// when it is out already ([`crate::static_point`]). `bubbles` holds
-    /// [`crate::BUBBLE_FIELDS`] numbers per bubble, the scene file's
-    /// fields: centre, radius, wall, speed, direction and clock rate.
-    #[wasm_bindgen(js_name = staticPoint)]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "plain numbers cross to JavaScript without allocating"
-    )]
-    pub fn static_point(
-        &self,
-        bubbles: &[f64],
-        x: f64,
-        y: f64,
-        z: f64,
-        dx: f64,
-        dy: f64,
-        dz: f64,
-    ) -> Vec<f64> {
-        crate::static_point(bubbles, [x, y, z], [dx, dy, dz]).to_vec()
-    }
-
     /// The revision id of the newest revision, as 64 lowercase hex digits.
     #[wasm_bindgen(getter)]
     pub fn revision(&self) -> String {

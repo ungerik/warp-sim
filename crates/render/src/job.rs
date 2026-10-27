@@ -377,11 +377,27 @@ pub(crate) mod tests {
         assert_eq!(stars.render_params().sky, 1);
     }
 
+    /// A flat slice of one bubble with these parameters (no flow, clocks at
+    /// 1): valid in f64, and what its f32 packing holds is the question.
+    fn bubble_slice(centre: [f64; 3], sigma: f64) -> Analytic {
+        Analytic::FlatSlice(
+            metric::FlatSlice::new(&[metric::WarpBubble {
+                centre,
+                radius: 1.0,
+                sigma,
+                speed: 0.0,
+                direction: [0.0, 0.0, 1.0],
+                lapse: 1.0,
+            }])
+            .expect("a valid bubble in f64"),
+        )
+    }
+
     /// Every rejection names its field.
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 13] = [
+        let cases: [(&str, Edit); 15] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -394,6 +410,9 @@ pub(crate) mod tests {
             ("metric", |j| {
                 j.metric = Analytic::Schwarzschild { mass: 1e-20 }
             }),
+            // Value: protects=a GpuJob whose warp bubble has no finite f32 packing (a centre past f32's range, a subnormal sigma) is refused under metric, not packed; fails_when=validate's flat-slice check is dropped: SceneParams::new then panics on the sigma or packs an infinite centre; why_new=the bubble branch is new (T21) and GpuJob is public, built by the CLI, the web crate and tests; seam=none; no_claim=the scene validator's ranges
+            ("metric", |j| j.metric = bubble_slice([1e39, 0.0, 0.0], 1.0)),
+            ("metric", |j| j.metric = bubble_slice([0.0; 3], 1e-39)),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),

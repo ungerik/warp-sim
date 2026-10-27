@@ -34,7 +34,7 @@ main > figure.warp-orbit {
 }
 
 /* The text under the wider picture keeps the column's measure. */
-main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label, .warp-preset-note) {
+main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label, .warp-preset-note, .warp-site-note) {
   max-width: var(--column);
 }
 

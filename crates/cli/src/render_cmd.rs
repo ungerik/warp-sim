@@ -314,9 +314,14 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         scene::Escaped(&scene_name),
     ));
     if inputs.desert.is_some() {
-        reporter.line(
-            "environment: the ground, the hull and the sky, painted by the GPU column only; the oracle traces flat space to its validation sky, the numbered grid",
-        );
+        // An environment shares its scene with warp bubbles or nothing.
+        let spacetime = match inputs.metric {
+            metric::Analytic::FlatSlice(_) => "the warp bubbles' spacetime",
+            _ => "flat space",
+        };
+        reporter.line(format_args!(
+            "environment: the ground, the hull and the sky, painted by the GPU column only; the oracle traces {spacetime} to its validation sky, the numbered grid"
+        ));
     } else if inputs.sky == render::Sky::Stars {
         reporter.line(
             "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
@@ -1149,7 +1154,8 @@ mod tests {
     }
 
     /// A desert scene says that only the GPU column paints its ground, hull
-    /// and sky, so an oracle-only still of plain sky is no surprise.
+    /// and sky, so an oracle-only still of plain sky is no surprise, and
+    /// which spacetime the oracle traces there.
     #[test]
     fn a_desert_is_noted_as_the_gpu_columns() {
         let dir = TempDir::new("cmd-desert");
@@ -1166,11 +1172,32 @@ mod tests {
         let log = run(&args(dir.path(), desert), &env());
         assert!(
             log.contains(
-                "environment: the ground, the hull and the sky, painted by the GPU column only"
+                "environment: the ground, the hull and the sky, painted by the GPU column only; the oracle traces flat space"
             ),
             "{log}"
         );
         assert!(!log.contains("sky: stars"), "{log}");
+        // Beside a warp bubble the oracle traces the bubble's spacetime.
+        let dir = TempDir::new("cmd-desert-bubble");
+        let bubble = tiny_scene(dir.path(), |v| {
+            v["entities"] = serde_json::json!([
+                {
+                    "kind": "environment",
+                    "site": "arizona",
+                    "sun": { "elevation_deg": 35.0, "azimuth_deg": 220.0 },
+                },
+                {
+                    "kind": "warp_bubble", "centre": [0.0, 0.0, 20.0], "radius": 5.0, "wall": 1.0,
+                    "speed": 0.5, "direction": [0.0, 0.0, -1.0], "clock_rate": 1.0
+                },
+            ]);
+            v["sky"]["r_sky"] = 2e5.into();
+        });
+        let log = run(&args(dir.path(), bubble), &env());
+        assert!(
+            log.contains("the oracle traces the warp bubbles' spacetime to its validation sky"),
+            "{log}"
+        );
     }
 
     #[test]

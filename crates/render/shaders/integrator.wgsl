@@ -260,6 +260,9 @@ const ERR_FLOOR: f32 = 1e-30;
 const MAX_STEP_OVER_R: f32 = 1.0;
 const F32_EPSILON: f32 = 1.1920929e-7;
 const STEP_FLOOR_ULPS: f32 = 64.0;
+// accept_state's allowance for f32 rounding in the null constraint where
+// space flows faster than light, in ulps of |β|²/α² − 1 = −g_tt g^tt.
+const DRIFT_ROUNDING_ULPS: f32 = 64.0;
 
 // The integrated state Y = (x^μ, k^μ), or its derivative dY/dt.
 struct Y {
@@ -398,7 +401,9 @@ fn chord_pieces(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> u32 {
     let a = h * f0.x.yzw - delta;
     let b = h * f1.x.yzw - delta;
     let bend = max(length(4.0 * a + 2.0 * b), length(2.0 * a + 4.0 * b));
-    let n = ceil(sqrt(bend / (8.0 * env_sag())));
+    // M/8 over the sag, not M over 8 sags: env_stars' sag of 3e38 times 8
+    // overflows f32, and a GPU compiled with fast math need not keep ∞.
+    let n = ceil(sqrt(bend * 0.125 / env_sag()));
     if (!(n > 1.0)) {
         return 1u;
     }
@@ -592,12 +597,16 @@ fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>
 // both of order (1 − 2M/r)^(−1/2), so the f32 rounding of the camera frame
 // alone can exceed the tolerance, and that rounding is not integration drift.
 //
-// The drift is judged against the null tolerance times (α² + |β|²)/α² =
-// 2 − g_tt g^tt: g(k, k) sums terms as large as (α² + |β|²)(kᵗ)² against the
-// drift's scale (α kᵗ)², so where space flows much faster than light
-// (|β| ≫ α in a warp bubble's slow core) f32 rounding alone reaches
-// ε₃₂ |β|²/α². In flat space the factor is 1; around a black hole in
-// Kerr-Schild coordinates 1 + (2M/r)², below 2 outside the horizon.
+// The drift is judged against the null tolerance plus what f32 rounding
+// alone leaves where space flows faster than light: g(k, k) sums terms as
+// large as (α² + |β|²)(kᵗ)² against the drift's scale (α kᵗ)², so where
+// |β| ≫ α (a warp bubble's slow core) rounding reaches ε₃₂ |β|²/α². The
+// allowance is DRIFT_ROUNDING_ULPS ε₃₂ max(|β|²/α² − 1, 0), and |β|²/α² − 1
+// = −g_tt g^tt; where the flow is slower than light rounding stays within
+// a few ε₃₂, far below any null tolerance. Added, not multiplied: a fast
+// flow loosens the check by its rounding, never by a multiple of the
+// tolerance. In flat space and around a black hole outside its horizon
+// the allowance is 0, and the check the null tolerance alone.
 fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>, at_camera: bool) -> u32 {
     if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
         return CLASS_INVALID_METRIC;
@@ -607,7 +616,8 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
     }
     let m = metric_at(x);
     let alpha2 = -1.0 / m.g_inv[0][0];
-    let tolerance = render.null_tolerance * max(2.0 - m.g[0][0] * m.g_inv[0][0], 1.0);
+    let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(-m.g[0][0] * m.g_inv[0][0], 0.0);
+    let tolerance = render.null_tolerance + rounding;
     if (at_camera && project_null(m.g, alpha2, tolerance, k) < 0.0) {
         return CLASS_NULL_DRIFT_EXCEEDED;
     }
@@ -763,7 +773,7 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     // Every ray of the batch has finished: the dispatches queued before the
-    // CPU learns so are no-ops, and this skips loading 96 bytes per ray.
+    // CPU learns so are no-ops, and this skips loading 112 bytes per ray.
     if (atomicLoad(&finished) - batch.base >= batch.count) {
         return;
     }

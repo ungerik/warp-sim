@@ -62,13 +62,6 @@ export interface LiveHandle {
    * keeps its eye above it.
    */
   terrainHeight?(x: number, y: number): number;
-  /**
-   * Where a camera at (x, y, z) stands once out of a warp bubble's flow
-   * faster than light, moving along the unit vector (dx, dy, dz): the point
-   * itself when it is out already (`web::static_point`). `bubbles` holds
-   * ten numbers per bubble: centre, radius, wall, speed, direction, clock rate.
-   */
-  staticPoint?(bubbles: Float64Array, x: number, y: number, z: number, dx: number, dy: number, dz: number): Float64Array;
   /** The full image's size, and the preview's shown (0 without one), in pixels. */
   readonly width: number;
   readonly height: number;
@@ -98,6 +91,24 @@ export interface Engine {
   available(): boolean;
   /** Loads the renderer ahead of `start`, while the scene file loads. */
   prepare?(): Promise<unknown>;
+  /**
+   * Where a camera at (x, y, z) stands once out of a warp bubble's flow
+   * past 0.9 of light's local speed (`web::STATIC_MARGIN`), moving along
+   * the unit vector (dx, dy, dz): the point itself when it is out already
+   * (`web::static_point`). `bubbles` holds
+   * ten numbers per bubble: centre, radius, wall, speed, direction, clock
+   * rate. Undefined until `prepare` has loaded the renderer; no live view
+   * is needed, so a figure that starts again moves its camera out first.
+   */
+  staticPoint?(
+    bubbles: Float64Array,
+    x: number,
+    y: number,
+    z: number,
+    dx: number,
+    dy: number,
+    dz: number,
+  ): Float64Array | undefined;
   /**
    * Starts rendering `sceneJson` onto `canvas`; a scene it cannot render
    * rejects with a `SceneError`. Aborting `signal` gives the start up: it
@@ -232,6 +243,8 @@ export function webgpuExposed(): boolean {
 }
 
 let wasm: Promise<typeof import('../wasm/warp_sim.js')> | undefined;
+/** The WASM module once `wasm` resolved, for its synchronous helpers. */
+let loaded: typeof import('../wasm/warp_sim.js') | undefined;
 
 /**
  * The WASM module, loaded and instantiated once; a failed load rejects with
@@ -242,6 +255,7 @@ function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
     wasm = import('../wasm/warp_sim.js')
       .then(async (module) => {
         await module.default();
+        loaded = module;
         return module;
       })
       .catch((err: unknown) => {
@@ -283,6 +297,8 @@ if (typeof window !== 'undefined') {
 export const wasmEngine: Engine = {
   available: webgpuExposed,
   prepare: loadWasm,
+  staticPoint: (bubbles, x, y, z, dx, dy, dz) =>
+    loaded?.camera_static_point(bubbles, x, y, z, dx, dy, dz),
   markCrashed() {
     crash(new RendererCrash('the live renderer crashed'));
   },

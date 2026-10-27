@@ -314,27 +314,18 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   /** prepareStart is running. */
   const [preparing, setPreparing] = useState(false);
 
-  const loadScene = useCallback(async () => {
+  const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
     const text = await fetchScene(scene);
     // Anything the view cannot make of the file (no JSON, no camera, a
     // camera without its vectors) is the scene's fault, not the GPU's.
+    const notAScene = (err: unknown) =>
+      new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     let file: SceneFile;
-    let view: V;
-    let json: string;
-    let canvas: [number, number];
     try {
       file = JSON.parse(text) as SceneFile;
       if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
-      view = viewRef.current ?? model.viewOf(file);
-      canvas = canvasSize(
-        frameWidth.current(),
-        globalThis.devicePixelRatio || 1,
-        file.camera.width,
-        file.camera.height,
-      );
-      json = model.sceneFor(file, view, ...canvas, world.current);
     } catch (err) {
-      throw new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
+      throw notAScene(err);
     }
     if (prepareStart) {
       const again = failedBefore.current;
@@ -347,6 +338,25 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       }
     } else {
       prepared.current = {};
+    }
+    // The renderer loaded while the file and its assets did: its helper
+    // moves a camera out of a flow too near light's speed (world.staticPoint),
+    // before the view that would refuse it exists.
+    await renderer;
+    let view: V;
+    let json: string;
+    let canvas: [number, number];
+    try {
+      view = viewRef.current ?? model.viewOf(file);
+      canvas = canvasSize(
+        frameWidth.current(),
+        globalThis.devicePixelRatio || 1,
+        file.camera.width,
+        file.camera.height,
+      );
+      json = model.sceneFor(file, view, ...canvas, world.current);
+    } catch (err) {
+      throw notAScene(err);
     }
     base.current = file;
     size.current = canvas;

@@ -12,8 +12,9 @@
 //!                  │ no
 //!                  ▼
 //!   walk along `direction` (away from the bubble's centre) in steps of a
-//!   quarter of the thinnest wall, then bisect to a millimetre: the nearest
-//!   such point on that line (beyond every support sphere space is flat)
+//!   quarter of the thinnest wall (at most MAX_WALK of them), then bisect to
+//!   a millimetre: the nearest such point on that line (beyond every support
+//!   sphere space is flat)
 //! ```
 
 use metric::{FlatSlice, MetricProvider, WarpBubble};
@@ -27,13 +28,25 @@ pub const STATIC_MARGIN: f64 = 0.9;
 /// wall, speed, direction (3) and clock rate, the scene file's fields.
 pub const BUBBLE_FIELDS: usize = 10;
 
+/// The most points the walk out tests, so a wide bubble with a thin wall
+/// cannot hold the page: past it the steps grow to the reach over this.
+const MAX_WALK: f64 = 1e5;
+
+/// The most halvings of the bisection: from any reach f64 holds, well
+/// below a millimetre.
+const MAX_HALVINGS: u32 = 64;
+
 /// Where a camera at `point` stands once out of a flow faster than
 /// [`STATIC_MARGIN`] of light: `point` itself when it is out already, else
 /// the nearest point beyond it along `direction` (a unit vector away from
 /// the bubble's centre), to a millimetre. `bubbles` holds
 /// [`BUBBLE_FIELDS`] numbers per bubble; a list the metric refuses, which
-/// the scene validator reports, leaves the point where it is.
+/// the scene validator reports, or a point or direction that is not
+/// finite leaves the point where it is.
 pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f64; 3] {
+    if !point.iter().chain(&direction).all(|c| c.is_finite()) {
+        return point;
+    }
     let list: Vec<WarpBubble> = bubbles
         .as_chunks::<BUBBLE_FIELDS>()
         .0
@@ -63,7 +76,8 @@ pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f
     let step = list
         .iter()
         .map(|b| 0.25 / b.sigma)
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, f64::min)
+        .max(reach / MAX_WALK);
     let (mut inside, mut outside) = (0.0, reach);
     let mut s = step;
     while s < reach {
@@ -74,7 +88,10 @@ pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f
         inside = s;
         s += step;
     }
-    while outside - inside > 1e-3 {
+    for _ in 0..MAX_HALVINGS {
+        if outside - inside <= 1e-3 {
+            break;
+        }
         let middle = 0.5 * (inside + outside);
         if comfortable(&slice, at(middle)) {
             outside = middle;
@@ -152,7 +169,32 @@ mod tests {
         );
     }
 
-    // Value: protects=a bubble list the metric refuses (the validator's to report) leaves the camera where it is instead of panicking in the browser; fails_when=static_point unwraps FlatSlice::new; why_new=the helper takes raw numbers from the page; seam=none; no_claim=none
+    // Value: protects=the page's ten numbers per bubble are read in the scene file's order, the wall as a thickness (sigma = 1/wall): the camera stops where that wall's profile drops the flow to 0.9c; fails_when=static_point reads the wall as sigma, or swaps two fields (wall and speed, speed and clock rate); why_new=the other tests use a 1 m wall and clocks at 1, which hide both; seam=none; no_claim=the page's order (site/tests/unit/ground.test.ts)
+    #[test]
+    fn the_fields_are_read_in_the_scene_files_order() {
+        // R = 10 m, a 2 m wall, 1.5c through the core, clocks at 1: |β| =
+        // 1.5 f falls to 0.9 where f = 0.6, which for a top hat that is
+        // 1/(1 + e^{2(r − R)/wall}) to a few 1e-4 m here lies at
+        // R + (wall/2) ln(2/3), 0.41 m inside R. A wall read as σ (0.1 m
+        // inside), speed and wall swapped (0.15 m outside), or wall and clock
+        // rate swapped (fast clocks: no move at all) stop elsewhere.
+        let fields = [0.0, 0.0, 0.0, 10.0, 2.0, 1.5, 0.0, 0.0, -1.0, 1.0];
+        let moved = static_point(&fields, [0.0; 3], [1.0, 0.0, 0.0]);
+        let edge = 10.0 + (2.0 / 3.0f64).ln();
+        assert!((moved[0] - edge).abs() < 5e-3, "{moved:?} vs {edge}");
+        assert_eq!((moved[1], moved[2]), (0.0, 0.0));
+        // Clocks at 0.5 lower light's speed to α, so the same flow leaves
+        // the camera farther out, where 1.5 f ≤ 0.9 (1 − 0.5 f): f ≤ 0.9/1.95,
+        // past R. A clock rate read from another field misses it.
+        let mut slow = fields;
+        slow[9] = 0.5;
+        let moved = static_point(&slow, [0.0; 3], [1.0, 0.0, 0.0]);
+        let f: f64 = 0.9 / 1.95;
+        let edge = 10.0 + (1.0 / f - 1.0).ln();
+        assert!((moved[0] - edge).abs() < 5e-3, "{moved:?} vs {edge}");
+    }
+
+    // Value: protects=a bubble list the metric refuses (the validator's to report), or a point or direction that is not finite, leaves the camera where it is instead of panicking or spinning in the browser; fails_when=static_point unwraps FlatSlice::new, or walks from a point at infinity, whose reach is infinite; why_new=the helper takes raw numbers from the page; seam=none; no_claim=none
     #[test]
     fn bubbles_the_metric_refuses_leave_the_camera_alone() {
         let mut zero_wall = bubble(2.0, 1.0);
@@ -163,5 +205,21 @@ mod tests {
                 [0.5, 0.0, 0.0]
             );
         }
+        let fast = bubble(2.0, 1.0);
+        let far = [f64::INFINITY, 0.0, 0.0];
+        assert_eq!(static_point(&fast, far, [1.0, 0.0, 0.0]), far);
+        let moved = static_point(&fast, [0.5, 0.0, 0.0], [f64::NAN, 0.0, 0.0]);
+        assert_eq!(moved, [0.5, 0.0, 0.0]);
+    }
+
+    // Value: protects=the walk out of a wide bubble with a thin wall stays bounded (MAX_WALK points, then longer steps) and still stops to a millimetre at the flow's edge; fails_when=the step cap is dropped (R = 10⁵ m with a 0.1 m wall would test 4 × 10⁶ points, seconds in the browser) or makes the walk skip the edge; why_new=red-team review of the helper's loops; seam=none; no_claim=how long the page waits (no timing asserted)
+    #[test]
+    fn a_wide_bubble_with_a_thin_wall_is_left_in_bounded_steps() {
+        // 2c through the core: |β| = 2f falls to 0.9 where f = 0.45, at
+        // R + (wall/2) ln(1/f − 1) on the line out.
+        let wide = [0.0, 0.0, 0.0, 1e5, 0.1, 2.0, 0.0, 0.0, -1.0, 1.0];
+        let moved = static_point(&wide, [0.0; 3], [1.0, 0.0, 0.0]);
+        let edge = 1e5 + 0.05 * (1.0f64 / 0.45 - 1.0).ln();
+        assert!((moved[0] - edge).abs() < 2e-3, "{moved:?} vs {edge}");
     }
 }

@@ -12,7 +12,8 @@ For each metric definition in referee/metrics/*.json this script
    (arXiv:gr-qc/0009013);
 2. differentiates the metric strings symbolically, evaluates the metric, its
    inverse, the Christoffel symbols and the geodesic acceleration
-   -Γ^μ_αβ k^α k^β at deterministic sample points in 40-digit arithmetic;
+   -Γ^μ_αβ k^α k^β at deterministic sample points in 40-digit arithmetic,
+   or the definition's "precision_digits" (120 for the warp bubbles);
 3. writes the values to referee/fixtures/<name>.<hash>.json, where <hash> is
    the first 16 hex digits of the SHA-256 of the metric definition file
    (decision D19.3 C). The Rust test crates/metric/tests/sympy_referee.rs

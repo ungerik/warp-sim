@@ -3,9 +3,11 @@
 // 6), f32. A hand-written mirror of crates/metric/src/schwarzschild.rs and
 // crates/metric/src/flat_slice.rs. Its interface and buffer layout are
 // checked on the CPU via naga (crates/metric/tests/wgsl_interface.rs); its
-// numeric drift from the f64 Rust copy is bounded by the GPU probe harness
-// (crates/render/tests/gpu.rs, relative 1e-5, local only) and the diff
-// ladder (task T5).
+// numeric drift from the f64 Rust copy is bounded by the GPU probe harnesses
+// (crates/render/tests/gpu.rs, relative 1e-5; the bubbles'
+// crates/render/tests/gpu_flat_slice.rs, 1e-5 plus what f32 cannot resolve
+// of a point's place in a wall; both local only) and the diff ladder (task
+// T5).
 //
 // Provider interface (decision D8). The render pipeline concatenates this
 // module with an integrator module; the milestone-2 compiler emits modules

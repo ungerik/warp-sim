@@ -38,6 +38,27 @@ pub fn default_preview_pixels() -> f64 {
     PREVIEW_PIXELS as f64
 }
 
+/// Where a camera at (x, y, z) stands once out of a warp bubble's flow
+/// faster than [`STATIC_MARGIN`] of light, moving along the unit vector
+/// (dx, dy, dz) away from the bubble's centre: (x, y, z) itself when it is
+/// out already ([`static_point`]). `bubbles` holds [`BUBBLE_FIELDS`]
+/// numbers per bubble, the scene file's fields: centre, radius, wall,
+/// speed, direction and clock rate. A function of the numbers alone, not of
+/// a live view: a figure that starts again builds its scene, the camera
+/// moved out, before its view exists.
+#[wasm_bindgen]
+pub fn camera_static_point(
+    bubbles: &[f64],
+    x: f64,
+    y: f64,
+    z: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+) -> Vec<f64> {
+    static_point(bubbles, [x, y, z], [dx, dy, dz]).to_vec()
+}
+
 /// The camera distances from a black hole, in units of its mass, that the
 /// live canvas renders: `[nearest, farthest]`
 /// ([`render::CAMERA_DISTANCE_RANGE`]). The site's camera controls stop

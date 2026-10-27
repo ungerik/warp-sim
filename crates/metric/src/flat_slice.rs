@@ -74,6 +74,12 @@ pub const TRAP_CROSSINGS: f64 = 50.0;
 /// they no longer advance it (`crates/render/tests/gpu_flat_slice.rs`).
 pub const TRAP_BLUESHIFT: f64 = 1e3;
 
+/// The GPU integrator's step floor, in units of the scene's length unit
+/// (the smallest bubble radius): a step no longer than this ends its ray
+/// STEP_UNDERFLOW (`STEP_FLOOR_ULPS · ε32` in integrator.wgsl). A wall
+/// thinner than [`FlatSlice::thinnest_wall`] needs shorter steps.
+pub const GPU_STEP_FLOOR: f64 = 64.0 * f32::EPSILON as f64;
+
 /// One warp bubble's parameters, the five dials of the design and the
 /// bubble's centre. Lengths in the scene's unit (metres in the Showcase
 /// Demo 6 scenes), speeds in units of c.
@@ -155,9 +161,38 @@ fn finite(v: &[f64]) -> bool {
     v.iter().all(|c| c.is_finite())
 }
 
+/// |v|, scaled by its largest component so that neither huge nor tiny
+/// components overflow or underflow the squares.
+fn length(v: &[f64; 3]) -> f64 {
+    let largest = v.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+    if largest == 0.0 || !largest.is_finite() {
+        return largest;
+    }
+    largest * v.iter().map(|c| (c / largest).powi(2)).sum::<f64>().sqrt()
+}
+
+/// 1 minus the positive clock deficits 1 − α₀ of the bubbles whose support
+/// spheres meet `a`'s (`a` itself included): a lower bound on α within
+/// `a`'s support sphere.
+fn lapse_bound(lobes: &[Lobe], a: &Lobe) -> f64 {
+    let deficit: f64 = lobes
+        .iter()
+        .filter(|b| {
+            let d = [
+                a.centre[0] - b.centre[0],
+                a.centre[1] - b.centre[1],
+                a.centre[2] - b.centre[2],
+            ];
+            dot(&d, &d).sqrt() < a.support + b.support
+        })
+        .map(|b| b.deficit.max(0.0))
+        .sum();
+    1.0 - deficit
+}
+
 impl Lobe {
     fn new(b: &WarpBubble) -> Self {
-        let n = dot(&b.direction, &b.direction).sqrt();
+        let n = length(&b.direction);
         let q = libm::exp(-2.0 * b.sigma * b.radius);
         let numerator = (1.0 + q) * (1.0 + q);
         Self {
@@ -338,7 +373,7 @@ impl FlatSlice {
                     format!("speed must be finite and not negative, got {}", b.speed),
                 );
             }
-            if dot(&b.direction, &b.direction) == 0.0 {
+            if length(&b.direction) == 0.0 {
                 return err(i, "direction must not be zero".to_owned());
             }
             if !(b.lapse.is_finite() && b.lapse > 0.0) {
@@ -353,25 +388,13 @@ impl FlatSlice {
             std::array::from_fn(|i| Lobe::new(bubbles.get(i).unwrap_or(&bubbles[0])));
         let lobes_in_use = &lobes[..bubbles.len()];
         for (i, a) in lobes_in_use.iter().enumerate() {
-            let deficit: f64 = lobes_in_use
-                .iter()
-                .filter(|b| {
-                    let d = [
-                        a.centre[0] - b.centre[0],
-                        a.centre[1] - b.centre[1],
-                        a.centre[2] - b.centre[2],
-                    ];
-                    dot(&d, &d).sqrt() < a.support + b.support
-                })
-                .map(|b| b.deficit.max(0.0))
-                .sum();
-            if !(1.0 - deficit > 0.0) {
+            let lapse = lapse_bound(lobes_in_use, a);
+            if !(lapse > 0.0) {
                 return err(
                     i,
                     format!(
                         "the clock rates of the bubbles overlapping this one leave a lapse of \
-                         {} where they overlap; it must stay positive",
-                        1.0 - deficit
+                         {lapse} where they overlap; it must stay positive"
                     ),
                 );
             }
@@ -408,6 +431,36 @@ impl FlatSlice {
                 [l.deficit, l.q, l.numerator, l.support],
             ]
         })
+    }
+
+    /// The least lapse the bubbles' overlaps leave, a lower bound on α
+    /// everywhere, and the bubble whose overlaps leave it: [`FlatSlice::new`]
+    /// requires it positive, the scene validator at least the slowest clock
+    /// rate the f32 GPU resolves.
+    pub fn lapse_floor(&self) -> (usize, f64) {
+        self.lobes()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, lapse_bound(self.lobes(), a)))
+            .fold(
+                (0, f64::INFINITY),
+                |low, x| if x.1 < low.1 { x } else { low },
+            )
+    }
+
+    /// The thinnest wall 1/σ the f32 GPU steps through. In a wall shell no
+    /// step is shorter than a WALL_CHORD/σ chord at light's fastest
+    /// coordinate speed, α + |β| ≤ 1 + Σ max(α₀ − 1, 0) + Σ v; that time
+    /// must stay at least twice the GPU's step floor, [`GPU_STEP_FLOOR`]
+    /// smallest radii.
+    pub fn thinnest_wall(&self) -> f64 {
+        let fastest = 1.0
+            + self
+                .lobes()
+                .iter()
+                .map(|l| (-l.deficit).max(0.0) + length(&l.flow))
+                .sum::<f64>();
+        2.0 * GPU_STEP_FLOOR * self.smallest_radius() * fastest / WALL_CHORD
     }
 
     /// The smallest bubble radius: the scene's unit of length for the
@@ -918,6 +971,79 @@ mod tests {
         assert!(FlatSlice::new(&[slow(0.0), fast]).is_ok());
     }
 
+    // Value: protects=the lapse floor the validator holds at the slowest clock rate: the least, over the bubbles, of 1 minus the slow clocks' deficits among each one's overlaps, at the bubble whose overlaps leave it, fast clocks counting for nothing; fails_when=lapse_floor takes the first bubble, counts a fast clock's negative deficit, or adds bubbles that do not meet; why_new=review found two concentric slow bubbles leaving α ≈ 1e-8, which FlatSlice::new accepts and f32 rounds to 0; seam=none; no_claim=the validator's message (crates/scene/tests/validate.rs)
+    #[test]
+    fn the_lapse_floor_is_the_least_overlap() {
+        // R = 5, σ = 1: support spheres of about 13.3, so bubbles 20 apart
+        // meet and 40 apart do not.
+        let at = |x: f64, lapse: f64| WarpBubble {
+            centre: [x, 0.0, 0.0],
+            lapse,
+            ..bubble(5.0, 1.0)
+        };
+        assert_eq!(slice(&[at(0.0, 0.7)]).lapse_floor(), (0, 0.7));
+        // The middle one meets both ends: 1 − 0.3 − 0.2 − 0.4.
+        let (i, lapse) = slice(&[at(0.0, 0.7), at(20.0, 0.8), at(40.0, 0.6)]).lapse_floor();
+        assert_eq!(i, 1);
+        assert!((lapse - 0.1).abs() < 1e-12, "{lapse}");
+        // A fast clock in the middle neither lowers nor raises it: 1 − 0.3
+        // − 0.4 (its −2 deficit counted would give 2.3).
+        let (i, lapse) = slice(&[at(0.0, 0.7), at(20.0, 3.0), at(40.0, 0.6)]).lapse_floor();
+        assert_eq!(i, 1);
+        assert!((lapse - 0.3).abs() < 1e-12, "{lapse}");
+        // Concentric, at 0.5 and 0.5000001: positive, far below 1e-3.
+        let (_, lapse) = slice(&[at(0.0, 0.5), at(0.0, 0.5000001)]).lapse_floor();
+        assert!(lapse > 0.0 && lapse < 2e-7, "{lapse}");
+    }
+
+    // Value: protects=the thinnest wall the validator lets through keeps every wall-shell step of the f32 GPU above twice its step floor: GPU_STEP_FLOOR smallest radii, over the quarter-wall chord, at light's fastest coordinate speed 1 + Σ max(α₀ − 1, 0) + Σ v; fails_when=the bound drops the flows or the fast clocks, counts slow clocks, takes the largest radius or the unnormalised direction, or forgets WALL_CHORD; why_new=review found walls of radius × 1e-6 accepted, whose wall-shell steps fall below the GPU's floor and end rays STEP_UNDERFLOW where the oracle goes on; seam=none; no_claim=the floor itself (integrator.wgsl's STEP_FLOOR_ULPS, mirrored in crates/render/tests/shader.rs)
+    #[test]
+    fn the_thinnest_wall_grows_with_the_flows_and_the_clocks() {
+        let at_rest = slice(&[bubble(10.0, 1.0)]);
+        assert_eq!(
+            at_rest.thinnest_wall(),
+            2.0 * GPU_STEP_FLOOR * 10.0 / WALL_CHORD
+        );
+        let busy = slice(&[
+            WarpBubble {
+                speed: 2.0,
+                lapse: 3.0,
+                ..bubble(10.0, 1.0)
+            },
+            WarpBubble {
+                centre: [100.0, 0.0, 0.0],
+                speed: 0.5,
+                direction: [3.0, 4.0, 0.0],
+                lapse: 0.5,
+                ..bubble(4.0, 1.0)
+            },
+        ]);
+        // 1 + (2 + 2) + 0.5: the slow clocks add nothing; radii 10 and 4.
+        let expected = 2.0 * GPU_STEP_FLOOR * 4.0 * 5.5 / WALL_CHORD;
+        assert!(
+            (busy.thinnest_wall() - expected).abs() < 1e-15 * expected,
+            "{} vs {expected}",
+            busy.thinnest_wall()
+        );
+    }
+
+    // Value: protects=a flow direction of huge or tiny components (the validator's scaled norm takes both) streams at the bubble's speed, not 0 or NaN; fails_when=Lobe::new or the zero check squares the components, so 1e300 overflows the length to ∞ (no flow at all) and 1e-200 underflows it to 0 (refused as zero); why_new=red-team review; seam=none; no_claim=the validator's own norm (crates/scene)
+    #[test]
+    fn huge_and_tiny_directions_keep_the_flow() {
+        for scale in [1e300, 1e-200] {
+            let b = WarpBubble {
+                speed: 0.5,
+                direction: [0.0, 3.0 * scale, 4.0 * scale],
+                ..bubble(10.0, 1.0)
+            };
+            let flow = slice(&[b]).lobes[0].flow;
+            assert!(
+                (flow[1] - 0.3).abs() < 1e-15 && (flow[2] - 0.4).abs() < 1e-15,
+                "{scale}: {flow:?}"
+            );
+        }
+    }
+
     /// The caps of decision D20 A for a bubble at the origin, R = 10,
     /// σ = 2 (shell 8 to 12, chord 0.125).
     #[test]
@@ -953,6 +1079,34 @@ mod tests {
         assert!((t - 0.125).abs() < 1e-15, "{t}");
         // A ray at rest in the shell is not limited: the trap rule ends it.
         assert_eq!(cap([10.0, 0.0, 0.0], [0.0; 3]), f64::INFINITY);
+    }
+
+    // Value: protects=with two bubbles a step is capped by the nearer limit of either: the bubble it is in, or the next one's support sphere ahead; fails_when=step_cap takes only the first bubble's cap, or the largest, so a step from beside one bubble skips the next one's wall; why_new=coverage review: every step-cap test had one bubble, though scenes take eight; seam=none; no_claim=the WGSL loop (gpu_flat_slice's overlapping pair)
+    #[test]
+    fn the_nearest_bubble_caps_the_step() {
+        // R = 10, σ = 2: shell 8 to 12, support about 14.16. From x = 13 at
+        // speed 1 along +x, the first bubble allows the 1 m gap to its shell.
+        let second = |x: f64| WarpBubble {
+            centre: [x, 0.0, 0.0],
+            ..bubble(10.0, 2.0)
+        };
+        let support = slice(&[bubble(10.0, 2.0)]).support_radius(0);
+        let cap = |bubbles: &[WarpBubble]| {
+            slice(bubbles)
+                .step_cap(&[0.0, 13.0, 0.0, 0.0], &[1.0, 0.0, 0.0])
+                .unwrap()
+        };
+        assert!((cap(&[bubble(10.0, 2.0)]) - 1.0).abs() < 1e-12);
+        // A second bubble whose support sphere lies 0.84 m ahead caps it
+        // there, in either order; one 12.84 m ahead leaves the first's cap.
+        let near = 28.0 - support - 13.0;
+        for pair in [
+            [bubble(10.0, 2.0), second(28.0)],
+            [second(28.0), bubble(10.0, 2.0)],
+        ] {
+            assert!((cap(&pair) - near).abs() < 1e-12, "{}", cap(&pair));
+        }
+        assert!((cap(&[bubble(10.0, 2.0), second(40.0)]) - 1.0).abs() < 1e-12);
     }
 
     /// The blueshift ratio α kᵗ/|k_t| = 1/(α + β·n̂) of a null ray: 1 in flat

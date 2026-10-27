@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -24,6 +24,7 @@ import {
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
 import { SceneError } from '../../src/live/engine';
+import { BUBBLE_PRESETS } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
@@ -691,6 +692,35 @@ describe('OrbitView with the desert model', () => {
   };
   const turned = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 
+  /**
+   * A renderer whose flow of 1c or more (the bubble's speed, its sixth
+   * number) reaches 70 m from the bubble's centre, and whose helper answers
+   * only once prepare has resolved, a macrotask after it is called, as the
+   * WASM module's does once loaded.
+   */
+  class FlowEngine extends FakeEngine {
+    asked: number[][] = [];
+    private loaded = false;
+    override async prepare(): Promise<void> {
+      await super.prepare();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      this.loaded = true;
+    }
+    staticPoint(bubbles: Float64Array, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+      if (!this.loaded) return undefined;
+      const fields = [...bubbles];
+      this.asked.push(fields);
+      const point = [x, y, z];
+      const direction = [dx, dy, dz];
+      const away = point.map((p, i) => p - fields[i]);
+      const r = Math.hypot(...away);
+      if (fields[5] < 1 || r >= 70) return Float64Array.from(point);
+      const b = away.reduce((sum, a, i) => sum + a * direction[i], 0);
+      const s = -b + Math.sqrt(b * b - (r * r - 70 * 70));
+      return Float64Array.from(point.map((p, i) => p + s * direction[i]));
+    }
+  }
+
   // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
   it("starts on the fetched assets and walks and turns the reader as Demo 6's legend says", async () => {
     vi.stubGlobal(
@@ -855,6 +885,158 @@ describe('OrbitView with the desert model', () => {
     expect(eye()).toBeCloseTo(55 + 1.7, 6);
     expect(engine.handles[1].updates).toHaveLength(1);
     expect(sent).toBeGreaterThan(0);
+  });
+
+  // Value: protects=the bubble's presets and five dials go out as the scene's warp_bubble (Off drops it, a dial moved while off starts from Hover, the wall dial is logarithmic in 100 steps), a flow past 0.9c at the camera moves it with a note, in later starts too (the figure left the viewport and came back), and both notes keep their place (the longest text under them) while the preset's is announced; fails_when=a preset or dial reaches the wrong field, LogDial maps linearly, the controls lose the live world, the controller drops staticPoint's answer, asks a live view that a restart has not made yet, or a note mounts or resizes with its text; why_new=only the local WebGPU test drove the bubble's controls, and red-team review found the restart refused; seam=none (a FlowEngine with a staticPoint); no_claim=static_point's search (crates/web)
+  it("sends the bubble's presets and dials as the scene's bubble, and keeps the camera out of its flow", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const engine = new FlowEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    type Entity = { kind?: string } & Record<string, unknown>;
+    const bubbleSent = () => (lastCamera(engine).entities as Entity[]).find((e) => e.kind === 'warp_bubble');
+    const presets = within(screen.getByRole('group', { name: 'Warp bubble' }));
+    const pressed = () =>
+      presets
+        .getAllByRole('button')
+        .filter((b) => b.getAttribute('aria-pressed') === 'true')
+        .map((b) => b.textContent);
+    const slider = (label: string) => screen.getByLabelText(label, { exact: true }) as HTMLInputElement;
+    const slide = (label: string, value: number) =>
+      act(async () => fireEvent.change(slider(label), { target: { value: String(value) } }));
+    const note = 'the camera stands just outside that flow';
+    // The file's own bubble is Time distortion. Both notes keep the place
+    // of their longest text (the out-of-flow one while empty), the preset
+    // note is announced, and "preview" links to the page's paragraph on it.
+    expect(pressed()).toEqual(['Time distortion']);
+    const bubbleNote = figure.querySelector('.warp-bubble-note')!;
+    const longest = BUBBLE_PRESETS.map((p) => p.description).reduce((a, b) => (b.length > a.length ? b : a));
+    expect(bubbleNote.getAttribute('data-longest')).toBe(longest);
+    expect(bubbleNote.querySelector('[aria-live="polite"]')!.textContent).toMatch(/clocks inside run at 30 %/);
+    const flowNote = figure.querySelector('.warp-flow-note')!;
+    expect(flowNote.getAttribute('data-longest')).toContain(note);
+    expect(flowNote.textContent).toBe('');
+    expect(presets.getByRole('link', { name: 'preview' }).getAttribute('href')).toBe('#bubble-preview');
+
+    // Travel: space streams sideways, west, at 0.85c around the craft's middle.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Travel' })));
+    expect(bubbleSent()).toMatchObject({
+      centre: [0, 0, 5.44],
+      radius: 16,
+      wall: 1.5,
+      speed: 0.85,
+      direction: [-1, 0, 0],
+      clock_rate: 1,
+    });
+    expect(pressed()).toEqual(['Travel']);
+    expect(screen.getByText(/Space streams sideways, west, at 0\.85c/)).toBeTruthy();
+    expect(slider('Flow direction').getAttribute('aria-valuetext')).toBe('sideways');
+    // The wall's slider is logarithmic: 1.5 m sits at ln(7.5)/ln(50) of
+    // its 100 steps, and its middle is √(0.2 × 10) m.
+    expect(slider('Wall').value).toBe('52');
+    await slide('Wall', 50);
+    expect(bubbleSent()!.wall).toBe(1.414);
+    expect(pressed()).toEqual([]);
+    expect(screen.getByText('Your own bubble.')).toBeTruthy();
+
+    // Off: no bubble, the dials dimmed; moving one starts from Hover's.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Off' })));
+    expect(bubbleSent()).toBeUndefined();
+    expect(figure.querySelector('.warp-bubble-dials')!.getAttribute('data-off')).toBe('true');
+    await slide('Radius', 30);
+    expect(bubbleSent()).toMatchObject({ radius: 30, wall: 1.5, speed: 0.6, direction: [0, 0, -1], clock_rate: 0.7 });
+
+    // Hover at 0.6c leaves the camera 58 m out where the file puts it; at
+    // 2c the live view moves it out of the flow along the line from the
+    // bubble's centre, still looking where the file looks, and says so.
+    await act(async () => fireEvent.click(presets.getByRole('button', { name: 'Hover' })));
+    expect(lastCamera(engine).camera.position).toEqual(s4.camera.position);
+    expect(screen.queryByText(note, { exact: false })).toBeNull();
+    await slide('Flow', 2);
+    const camera = lastCamera(engine).camera;
+    const centre = [0, 0, 5.44];
+    const from = (p: number[]) => p.map((c, i) => c - centre[i]);
+    expect(Math.hypot(...from(camera.position))).toBeCloseTo(70, 2);
+    const [a, b] = [from(camera.position), from(s4.camera.position)];
+    const cosine = a.reduce((sum, c, i) => sum + c * b[i], 0) / (Math.hypot(...a) * Math.hypot(...b));
+    expect(cosine).toBeCloseTo(1, 6);
+    expect(camera.look_at).toEqual(s4.camera.look_at);
+    expect(engine.asked.at(-1)).toEqual([0, 0, 5.44, 16, 1.5, 2, 0, 0, -1, 0.7]);
+    expect(screen.getByText(note, { exact: false })).toBeTruthy();
+    // Scrolled away and back: the new start's own scene stands out of the
+    // flow too (the live view that would refuse it does not exist yet).
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(engine.starts).toBe(2);
+    const restarted = (JSON.parse(engine.scenes.at(-1)!) as SceneFile).camera.position;
+    expect(Math.hypot(...from(restarted))).toBeCloseTo(70, 2);
+    // Back below light: the camera returns and the note goes.
+    await slide('Flow', 0.5);
+    expect(lastCamera(engine).camera.position).toEqual(s4.camera.position);
+    expect(screen.queryByText(note, { exact: false })).toBeNull();
+  });
+
+  // Value: protects=a scene file whose camera stands in a flow past 0.9c (the validator takes up to 1c) starts with the camera already moved out: the scene is built once the renderer, whose helper moves it, has loaded; fails_when=loadScene builds the scene before the renderer's promise resolves, so the first start shows the camera in the flow; why_new=the restart fix passes the renderer's load to loadScene; seam=FlowEngine, whose helper answers only once prepare has resolved (a macrotask after the scene file); no_claim=the real module's load
+  it('places the camera with the renderer once it has loaded', async () => {
+    const inFlow = JSON.parse(s4Text) as SceneFile;
+    const bubble = (inFlow.entities as { kind?: string; speed?: number }[]).find((e) => e.kind === 'warp_bubble')!;
+    bubble.speed = 1;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(inFlow), { status: 200 })),
+    );
+    const engine = new FlowEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+      await settle();
+    });
+    expect(engine.starts).toBe(1);
+    const started = (JSON.parse(engine.scenes[0]) as SceneFile).camera.position;
+    const centre = [0, 0, 5.44];
+    expect(Math.hypot(...started.map((c, i) => c - centre[i]))).toBeCloseTo(70, 2);
+    expect(screen.getByText('the camera stands just outside that flow', { exact: false })).toBeTruthy();
   });
 
   // Value: protects=a start after one that failed prepares afresh (Retry fetches the height assets again past every cache), the first does not; fails_when=OrbitView stops telling prepareStart a start follows a failure; why_new=review finding (an asset that failed its hash stayed cached across Retry); seam=none; no_claim=the fetch itself (assets.test.ts)

@@ -682,4 +682,54 @@ mod tests {
         );
         assert_eq!(*d.terrain, render::environment::arizona::terrain(7));
     }
+
+    // Value: protects=a scene's warp bubbles reach both columns as the flat slice its dials say (sigma = 1/wall), unmasked, and a desert over them is a valid GPU job; fails_when=inputs() drops the bubbles (flat space, silently), the wall goes in as sigma, geometry masks a bubble, or GpuJob::validate refuses a desert over bubbles; why_new=no CPU test maps a bubble scene: cli's bubble_scenes is GPU-only and passes on flat space too; seam=none; no_claim=the pixels
+    #[test]
+    fn warp_bubble_scenes_map_onto_a_flat_slice() {
+        use metric::{FlatSlice, WarpBubble};
+
+        let mut v: serde_json::Value = serde_json::from_str(&fixture("warp-bubble.json")).unwrap();
+        // A half-metre wall: σ = 2, which a wall passed as σ would miss.
+        v["entities"][0]["wall"] = 0.5.into();
+        let (scene, revision) = scene::parse_with_revision(&v.to_string()).unwrap();
+        let inputs = inputs(&scene);
+        let expected = FlatSlice::new(&[WarpBubble {
+            centre: [0.0; 3],
+            radius: 20.0,
+            sigma: 2.0,
+            speed: 0.3,
+            direction: [0.0, 0.0, -1.0],
+            lapse: 0.5,
+        }])
+        .unwrap();
+        assert_eq!(inputs.metric, Analytic::FlatSlice(expected));
+        assert_eq!(geometry(&inputs).mass, 0.0, "no photon sphere to mask");
+        assert_eq!(oracle_job(&inputs, revision).unwrap().length_unit(), 20.0);
+        let gpu = gpu_job(&inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        let params = gpu.scene_params();
+        assert_eq!(params.entity_count, 1);
+        assert_eq!(params.entities[0].kind, metric::wgsl::ENTITY_WARP_BUBBLE);
+
+        // Demo 6's scene, its bubble around the craft, on the procedural
+        // site: the GPU job holds both the desert and the bubble.
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/public/demo/s4");
+        let text = std::fs::read_to_string(dir.join("papoose.json")).expect("the S4 scene");
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["entities"][0]["site"] = "arizona".into();
+        v["entities"][0]["terrain"] = serde_json::json!([]);
+        let (scene, revision) = scene::parse_with_revision(&v.to_string()).unwrap();
+        let mut desert = super::inputs(&scene);
+        assert!(
+            matches!(desert.metric, Analytic::FlatSlice(_)),
+            "{:?}",
+            desert.metric
+        );
+        load_terrain(&mut desert, &AssetBytes::new()).unwrap();
+        let gpu = gpu_job(&desert, revision, GpuSettings::default()).unwrap();
+        assert!(gpu.desert.is_some());
+        gpu.validate()
+            .unwrap_or_else(|err| panic!("a desert over a bubble is refused: {err}"));
+    }
 }

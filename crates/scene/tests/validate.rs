@@ -336,9 +336,10 @@ fn every_failure_is_reported_not_just_the_first() {
 /// "Summed lapse not positive" (the design's third named scene error)
 /// cannot occur with milestone-1 entities: the only metric is Schwarzschild
 /// in Kerr-Schild form, whose lapse 1/sqrt(1 + 2M/r) is positive everywhere
-/// for M > 0. The check arrives with lapse lobes in milestone 3, as one more
-/// function in the validator's rule list. Until then a heavy black hole
-/// with the camera just outside its horizon validates.
+/// for M > 0. The check arrived with T21's warp bubbles (`warp_bubbles` in
+/// the validator, tested by `overlapping_slow_clocks_must_leave_a_positive_lapse`)
+/// and still cannot fire for a black-hole scene: a heavy black hole with
+/// the camera just outside its horizon validates.
 #[test]
 fn no_lapse_rule_is_needed_in_milestone_1() {
     let json = with(|v| {
@@ -791,13 +792,15 @@ fn bubble_with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
 // Value: protects=a warp bubble beside the S4 environment and hull parses, its accessor finds it and its spacetime is the one its dials say (σ = 1/wall); fails_when=the kind is not dispatched, a field is renamed or the wall is passed as σ; why_new=the kind is new (T21); seam=none; no_claim=the bubble's rendering
 #[test]
 fn a_warp_bubble_parses_beside_the_environment_and_the_hull() {
-    let scene = scene::parse(&bubble_with(|_| {})).expect("valid bubble scene");
+    // A half-metre wall, σ = 2: a wall passed as σ would give 0.5.
+    let json = bubble_with(|v| v["entities"][2]["wall"] = json!(0.5));
+    let scene = scene::parse(&json).expect("valid bubble scene");
     let bubbles: Vec<_> = scene.warp_bubbles().collect();
     assert_eq!(bubbles.len(), 1);
     let metric = bubbles[0].metric();
     assert_eq!(
         (metric.radius, metric.sigma, metric.lapse),
-        (20.0, 1.0, 1.0)
+        (20.0, 2.0, 1.0)
     );
     let slice = scene.flat_slice().expect("a flat slice");
     assert_eq!(slice.len(), 1);
@@ -858,6 +861,43 @@ fn overlapping_slow_clocks_must_leave_a_positive_lapse() {
         entities.push(slow(500.0, "b"));
     });
     assert!(scene::parse(&apart).is_ok());
+}
+
+// Value: protects=the bubbles' overlaps leave a lapse of at least the slowest clock rate (0.001), not just a positive one, and every wall is thick enough for the f32 GPU's steps at the speed light crosses the bubbles, each refused at its own path with the wall it needs; fails_when=the validator stops at FlatSlice::new's positive lapse (two concentric bubbles at 0.5 and 0.50000001 leave 1e-8, which f32 rounds to 0: the GPU ends rays INVALID_METRIC where the oracle traces them) or checks walls only against radius × 1e-6; why_new=red-team review and the QA probe of /ship (exploration-005..007); seam=metric::FlatSlice::{lapse_floor, thinnest_wall}; no_claim=the bounds' derivation (metric's unit tests)
+#[test]
+fn overlapping_clocks_and_thin_walls_must_suit_the_gpu() {
+    let concentric = |second: f64| {
+        s4_with(|v| {
+            let entities = v["entities"].as_array_mut().unwrap();
+            for (id, rate) in [("a", 0.5), ("b", second)] {
+                entities.push(json!({
+                    "kind": "warp_bubble", "id": id, "centre": [0.0, 0.0, 5.0], "radius": 10.0,
+                    "wall": 1.0, "speed": 0.0, "direction": [0.0, 0.0, -1.0], "clock_rate": rate
+                }));
+            }
+        })
+    };
+    assert_only_issue(
+        &concentric(0.500_000_01),
+        "entities[2] (a)",
+        "must stay at least 0.001, the slowest clock rate",
+    );
+    assert!(scene::parse(&concentric(0.502)).is_ok());
+    // R = 20 m in a 100c flow: light crosses at up to 101c, so a wall
+    // needs 2 × 64 ε32 × 20 m × 101 / 0.25 ≈ 0.123 m.
+    let fast = |wall: f64| {
+        bubble_with(|v| {
+            v["entities"][2]["speed"] = json!(100.0);
+            v["entities"][2]["wall"] = json!(wall);
+            v["camera"]["position"] = json!([-60.0, -18.0, 1.7]);
+        })
+    };
+    assert_only_issue(
+        &fast(0.1),
+        "entities[2] (bubble).wall",
+        "must be at least 0.124 m for these bubbles' flows and clocks",
+    );
+    assert!(scene::parse(&fast(0.124)).is_ok());
 }
 
 // Value: protects=a warp bubble shares no scene with a black hole and a scene holds at most the GPU's eight; fails_when=either rule is dropped (the flat-slice provider has no black hole, the WGSL loop no ninth slot); why_new=the kind is new (T21); seam=none; no_claim=none

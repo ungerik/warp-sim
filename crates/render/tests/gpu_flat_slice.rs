@@ -209,13 +209,22 @@ fn bubble_job(metric: FlatSlice, distance: f64, side: u32, fov: f64) -> oracle::
 /// Every pixel's final GPU ray for the oracle job's scene, at the f32
 /// integrator's default settings.
 fn gpu_rays(r: &Renderer, job: &oracle::Job) -> Vec<render::GpuRay> {
+    gpu_rays_with(r, job, render::SessionOptions::default())
+}
+
+/// [`gpu_rays`] in sessions of `options` (their rays read back).
+fn gpu_rays_with(
+    r: &Renderer,
+    job: &oracle::Job,
+    options: render::SessionOptions,
+) -> Vec<render::GpuRay> {
     let gpu = gpu_job_for(job);
     let mut rays = vec![render::GpuRay::default(); gpu.pixel_count() as usize];
     r.render(
         &gpu,
         render::SessionOptions {
             read_back_rays: true,
-            ..Default::default()
+            ..options
         },
         |batch: render::BatchReadback| {
             for (i, ray) in batch.rays.into_iter().enumerate() {
@@ -253,7 +262,7 @@ fn gpu_job_for(job: &oracle::Job) -> render::GpuJob {
     }
 }
 
-// Value: protects=decision D20 A's proof in the f32 integrator: the wall-shell caps and both parts of the trap rule end every ray of the extreme bubble TRAPPED or SKY within 2,000 accepted steps, from near and far, and rays caught at the horizon pair end TRAPPED; fails_when=the WGSL caps, the trap clock or the horizon rule are dropped or skip a wall (rays end MAX_STEPS or NULL_DRIFT_EXCEEDED), the horizon rule's threshold rises (rays settling onto the horizon end STEP_UNDERFLOW), the step floor grows with τ again (600 m: STEP_UNDERFLOW), the drift allowance loses its flow factor (NULL_DRIFT_EXCEEDED in the slow core) or the entering step counts as time in the bubble (2.5 km: slow-core rays TRAPPED); why_new=the GPU integrator traces bubbles from T21's render part on; seam=none; no_claim=the oracle's agreement (the next test)
+// Value: protects=decision D20 A's proof in the f32 integrator: the wall-shell caps and both parts of the trap rule end every ray of the extreme bubble TRAPPED or SKY within 2,000 accepted steps, from near and far, and rays caught at the horizon pair end TRAPPED; fails_when=the WGSL caps, the trap clock or the horizon rule are dropped or skip a wall (rays end MAX_STEPS or NULL_DRIFT_EXCEEDED), the horizon rule's threshold rises (rays settling onto the horizon end STEP_UNDERFLOW), the step floor grows with τ again (600 m: STEP_UNDERFLOW), the drift allowance loses its rounding term (NULL_DRIFT_EXCEEDED in the slow core) or the entering step counts as time in the bubble (2.5 km: slow-core rays TRAPPED); why_new=the GPU integrator traces bubbles from T21's render part on; seam=none; no_claim=the oracle's agreement (the next test)
 /// Decision D20 A's proof on the GPU, as the f64 integrator's
 /// `extreme_bubble_rays_end_trapped_or_sky_within_2000_steps`: over the
 /// bubble and past its edge (the support sphere's ±20.3° from 120 m, with
@@ -299,7 +308,46 @@ fn extreme_bubbles_end_every_gpu_ray_trapped_or_sky_within_2000_steps() {
     }
 }
 
-// Value: protects=the support-sphere and wall-shell caps never let a GPU step skip a wall or the profile's tail beside it: rays bent through thin and thick walls, by flow, by slow clocks and both, leave in the exit direction of the oracle's ray through the same pixel to a twentieth of a pixel of start direction, and the same pixels end SKY; fails_when=a WGSL cap is lost where a step lands on a sphere (the ray crosses the wall unbent: off by the whole bend), the gap cap beside the shell is dropped (0.14 px of start direction where rays skirt the shell), the caps' f32 sphere crossing rounds outwards, or the curved-chord cut moves a ray off its path; why_new=the GPU integrator traces bubbles from T21's render part on (the ladder's D20 A guard: probe rays aimed through the wall agree with the oracle); seam=none; no_claim=rays at a horizon, where both integrators end TRAPPED by a rule, not by geometry
+// Value: protects=a bubble ray's trap clock and start energy (Ray.trapped, Ray.energy) carry across dispatches: a budget of one trial per dispatch and batches of 7 rays end every ray of the extreme bubble in the same state, bit for bit, as unbounded dispatches, TRAPPED rays included; fails_when=advance restarts the trap clock or re-takes the start energy at a dispatch boundary (rays then end TRAPPED later or not at all under a small budget), or the ray layout drops a field between dispatches; why_new=state-matrix review: budget_and_batch_size_do_not_change_any_ray (tests/gpu.rs) runs only a Schwarzschild job, whose trap budget is 0; seam=none; no_claim=which class each ray should end in (the extreme test above)
+/// The extreme bubble's rays, unbounded, one trial per dispatch and in
+/// batches of 7, are the same bit for bit.
+#[test]
+fn budget_and_batch_size_do_not_change_a_bubble_ray() {
+    let Some(r) = renderer() else { return };
+    let job = bubble_job(bubble_at_origin(40.0, 0.2, 2.0, 0.02), 120.0, 23, 50.0);
+    let rays_with = |budget, batch| {
+        gpu_rays_with(
+            r,
+            &job,
+            render::SessionOptions {
+                rhs_budget: budget,
+                batch_size: batch,
+                rounds_per_submit: 8,
+                ..Default::default()
+            },
+        )
+    };
+    let rays = rays_with(u32::MAX, None);
+    let one_trial = rays_with(1, None);
+    let batched = rays_with(6 * 3, Some(7));
+    let trapped = rays
+        .iter()
+        .filter(|ray| ray.class() == Some(TerminationClass::Trapped))
+        .count();
+    assert!(trapped > 10, "{trapped} rays trapped");
+    for (i, ((a, b), c)) in rays.iter().zip(&one_trial).zip(&batched).enumerate() {
+        assert!(
+            bytemuck::bytes_of(a) == bytemuck::bytes_of(b),
+            "pixel {i}: budget 1 differs\n{a:?}\n{b:?}"
+        );
+        assert!(
+            bytemuck::bytes_of(a) == bytemuck::bytes_of(c),
+            "pixel {i}: batches of 7 differ\n{a:?}\n{c:?}"
+        );
+    }
+}
+
+// Value: protects=the support-sphere and wall-shell caps never let a GPU step skip a wall or the profile's tail beside it: rays bent through thin and thick walls, by flow, by slow clocks and both, leave in the exit direction of the oracle's ray through the same pixel to a twentieth of a pixel of start direction, and the same pixels end SKY; fails_when=a WGSL cap is lost where a step lands on a sphere (the ray crosses the wall unbent: off by the whole bend), the gap cap beside the shell is dropped (0.14 px of start direction where rays skirt the shell), the caps' f32 sphere crossing rounds outwards, the curved-chord cut moves a ray off its path, or the caps of a second bubble are not taken (its wall crossed unbent); why_new=the GPU integrator traces bubbles from T21's render part on (the ladder's D20 A guard: probe rays aimed through the wall agree with the oracle); seam=none; no_claim=rays at a horizon, where both integrators end TRAPPED by a rule, not by geometry
 /// Rays through bubble walls against the oracle, from 120 m: no pixel ends
 /// SKY in one column and otherwise in the other, and every GPU exit
 /// direction is the oracle's for a start direction within a twentieth of a
@@ -314,20 +362,39 @@ fn extreme_bubbles_end_every_gpu_ray_trapped_or_sky_within_2000_steps() {
 fn gpu_rays_through_bubble_walls_agree_with_the_oracle() {
     let Some(r) = renderer() else { return };
     let side = 101u32;
-    // The support spheres from 120 m: ±10.7° (R = 20 m, wall 0.2 m and
-    // 0.5 m) and ±14.4° (wall 1 m, which reaches 28 m).
+    // The support spheres from 120 m, asin(ρ/120): ±10.4° and ±11.6°
+    // (R = 20 m, wall 0.2 m and 0.5 m) and ±13.6° (wall 1 m, which reaches
+    // 28 m); the overlapping pair's reach 24 m and 28 m sideways, 22 m up.
     let fov = 32.0;
-    for (radius, wall, speed, lapse) in [
-        (20.0, 0.2, 0.3, 0.5),
-        (20.0, 1.0, 0.0, 0.3),
-        (20.0, 0.5, 0.8, 1.0),
+    // Two bubbles overlapping, their flows at right angles: α ≥ 0.7 and
+    // |β| ≤ 0.5 where both cores meet, so no horizon there either.
+    let overlapping = FlatSlice::new(&[
+        WarpBubble {
+            direction: [0.0, 0.0, -1.0],
+            ..bubble([-8.0, 0.0, 0.0], 12.0, 0.5, 0.3, 0.8)
+        },
+        WarpBubble {
+            direction: [1.0, 0.0, 0.0],
+            ..bubble([10.0, 0.0, 4.0], 10.0, 1.0, 0.2, 0.9)
+        },
+    ])
+    .expect("valid bubbles");
+    for (scene, metric) in [
+        (
+            "R = 20 m, wall 0.2 m, v = 0.3, α₀ = 0.5",
+            bubble_at_origin(20.0, 0.2, 0.3, 0.5),
+        ),
+        (
+            "R = 20 m, wall 1 m, v = 0, α₀ = 0.3",
+            bubble_at_origin(20.0, 1.0, 0.0, 0.3),
+        ),
+        (
+            "R = 20 m, wall 0.5 m, v = 0.8, α₀ = 1",
+            bubble_at_origin(20.0, 0.5, 0.8, 1.0),
+        ),
+        ("two overlapping bubbles", overlapping),
     ] {
-        let job = bubble_job(
-            bubble_at_origin(radius, wall, speed, lapse),
-            120.0,
-            side,
-            fov,
-        );
+        let job = bubble_job(metric, 120.0, side, fov);
         let rays = gpu_rays(r, &job);
         let pixel_angle = (fov.to_radians() / 2.0).tan() * 2.0 / f64::from(side);
         let references: Vec<oracle::PixelRecord> = (0..side * side)
@@ -362,8 +429,8 @@ fn gpu_rays_through_bubble_walls_agree_with_the_oracle() {
             }
         }
         eprintln!(
-            "R = {radius}, wall {wall}, v = {speed}, α₀ = {lapse}: {bent} pixels magnified, \
-             worst {worst:.3e} px of start ({worst_raw:.3e} px of exit), {flips} class flips"
+            "{scene}: {bent} pixels magnified, worst {worst:.3e} px of start \
+             ({worst_raw:.3e} px of exit), {flips} class flips"
         );
         assert!(bent > 100, "the bubble magnifies too few pixels: {bent}");
         assert_eq!(flips, 0);

@@ -24,10 +24,11 @@ export interface World {
    */
   terrainHeight(x: number, y: number): number;
   /**
-   * Where a camera at `point` stands once out of a warp bubble's flow
-   * faster than light, moving along the unit vector `direction` away from
-   * the bubble's centre (`web::static_point`; decision R14): `point` itself
-   * when it is out already, undefined before the figure is live. `bubbles`
+   * Where a camera at `point` stands once out of a warp bubble's flow past
+   * 0.9 of light's local speed (`web::STATIC_MARGIN`), moving along the
+   * unit vector `direction` away from the bubble's centre
+   * (`web::static_point`; decision R14): `point` itself when it is out
+   * already, undefined before the renderer has loaded. `bubbles`
    * holds ten numbers per bubble, the scene file's fields: centre, radius,
    * wall, speed, direction and clock rate.
    */

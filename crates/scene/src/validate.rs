@@ -388,7 +388,9 @@ pub const CLOCK_RATE_RANGE: (f64, f64) = (1e-3, 100.0);
 
 /// Showcase Demo 6's warp bubbles: at most [`MAX_BUBBLES`] (the GPU's entity
 /// slots), on flat spacetime (no black hole beside them), each dial in its
-/// range, and together a lapse that stays positive where they overlap.
+/// range, and together a lapse that stays at least the slowest clock rate
+/// where they overlap and walls the f32 GPU can step through at the speed
+/// light crosses them.
 fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
     let bubbles: Vec<_> = warp_bubbles_of(draft).collect();
     if let Some((bh, _)) = black_holes(draft).next() {
@@ -414,14 +416,48 @@ fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
         fields_valid &= found.is_empty();
         issues.extend(found);
     }
-    if fields_valid
-        && bubbles.len() <= MAX_BUBBLES
-        && let Some(Err(err)) = flat_slice(draft)
-    {
-        let path = err
-            .bubble
-            .map_or_else(|| "entities".to_owned(), |i| bubbles[i].0.path());
-        issues.push(Issue::new(path, err.message));
+    if !fields_valid || bubbles.len() > MAX_BUBBLES {
+        return;
+    }
+    let slice = match flat_slice(draft) {
+        Some(Ok(slice)) => slice,
+        Some(Err(err)) => {
+            let path = err
+                .bubble
+                .map_or_else(|| "entities".to_owned(), |i| bubbles[i].0.path());
+            issues.push(Issue::new(path, err.message));
+            return;
+        }
+        None => return,
+    };
+    let (slowest, _) = CLOCK_RATE_RANGE;
+    let (i, lapse) = slice.lapse_floor();
+    if !(lapse >= slowest) {
+        issues.push(Issue::new(
+            bubbles[i].0.path(),
+            format!(
+                "the clock rates of the bubbles overlapping this one leave a lapse of {} \
+                 where they overlap; it must stay at least {slowest}, the slowest clock rate",
+                format_f64(lapse)
+            ),
+        ));
+    }
+    let thinnest = slice.thinnest_wall();
+    // Three significant digits, rounded up: the wall named passes.
+    let digits = 10f64.powi(2 - thinnest.log10().floor() as i32);
+    let shown = (thinnest * digits).ceil() / digits;
+    for (located, bubble) in &bubbles {
+        if !(bubble.wall >= thinnest) {
+            issues.push(Issue::new(
+                format!("{}.wall", located.path()),
+                format!(
+                    "must be at least {} m for these bubbles' flows and clocks: a thinner wall \
+                     needs GPU steps below f32's resolution, got {}",
+                    format_f64(shown),
+                    format_f64(bubble.wall)
+                ),
+            ));
+        }
     }
 }
 

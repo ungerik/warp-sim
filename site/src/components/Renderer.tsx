@@ -143,8 +143,11 @@ export interface LiveFigureElement extends HTMLElement {
 export interface LiveFigureOptions {
   /** URL of the scene file (a new URL is a new figure). */
   scene: string;
-  /** The scene the next start renders; the file as it is by default. */
-  loadScene?: () => Promise<string>;
+  /**
+   * The scene the next start renders; the file as it is by default.
+   * `renderer` is the engine loading, for a scene placed with its helpers.
+   */
+  loadScene?: (renderer?: Promise<unknown>) => Promise<string>;
   /** How the next start starts the renderer. */
   startOptions?: () => StartOptions;
   engine?: Engine;
@@ -194,7 +197,7 @@ export function useLiveFigure({
         engine,
         slot,
         scheduler,
-        loadScene: () => (load.current ? load.current() : fetchScene(scene)),
+        loadScene: (renderer) => (load.current ? load.current(renderer) : fetchScene(scene)),
         startOptions: () => options.current?.() ?? {},
         frame: () => frame.current,
         onChange: (s) => setSnapshot(s),

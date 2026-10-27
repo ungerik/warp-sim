@@ -164,8 +164,12 @@ export interface ControllerOptions {
   id: string;
   engine: Engine;
   slot: LiveSlot;
-  /** The scene file's text. */
-  loadScene: () => Promise<string>;
+  /**
+   * The scene file's text. `renderer` is the engine loading
+   * (`Engine.prepare`): a scene placed with the engine's helpers (its
+   * `staticPoint`) waits for it.
+   */
+  loadScene: (renderer?: Promise<unknown>) => Promise<string>;
   /** The element each start puts a fresh live canvas in (mounted before the figure becomes visible). */
   frame: () => HTMLElement | null;
   /** How each start starts the renderer (an interactive view). */
@@ -302,9 +306,10 @@ export class FigureController {
   }
 
   /**
-   * Where a camera at `point` stands once out of a warp bubble's flow
-   * faster than light, along `direction` (the live view's `staticPoint`);
-   * undefined before the figure is live.
+   * Where a camera at `point` stands once out of a warp bubble's flow past
+   * 0.9 of light's speed, along `direction` (the engine's `staticPoint`);
+   * undefined until the renderer has loaded. A start asks it before its
+   * view exists.
    */
   staticPoint(
     bubbles: readonly number[],
@@ -312,7 +317,7 @@ export class FigureController {
     direction: [number, number, number],
   ): [number, number, number] | undefined {
     try {
-      const out = this.handle?.staticPoint?.(Float64Array.from(bubbles), ...point, ...direction);
+      const out = this.options.engine.staticPoint?.(Float64Array.from(bubbles), ...point, ...direction);
       return out && out.length === 3 ? [out[0], out[1], out[2]] : undefined;
     } catch {
       return undefined;
@@ -429,8 +434,10 @@ export class FigureController {
     /** Whether this start is a view the reader steers, with a preview budget. */
     let interactive = false;
     try {
-      // The renderer loads while the scene file does.
-      const [scene] = await Promise.all([this.options.loadScene(), engine.prepare?.()]);
+      // The renderer loads while the scene file does; a scene placed with
+      // the renderer's helpers waits for it.
+      const renderer = engine.prepare?.();
+      const [scene] = await Promise.all([this.options.loadScene(renderer), renderer]);
       const frame = this.options.frame();
       if (!frame) throw new Error('the figure has no frame for its canvas');
       if (this.run !== run) return;

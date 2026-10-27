@@ -132,8 +132,12 @@ function Dial({
   );
 }
 
-/** Steps of a dial on a logarithmic scale. */
-const LOG_STEPS = 1000;
+/**
+ * Steps of a dial on a logarithmic scale: each arrow press moves the wall
+ * about 4 % and the clock rate about 5 %, so the value shown and announced
+ * changes with every press.
+ */
+const LOG_STEPS = 100;
 
 /** A Dial whose slider moves `value` along a logarithmic scale from `range[0]` to `range[1]`. */
 function LogDial({
@@ -167,13 +171,28 @@ function formatFlow(flowDeg: number): string {
   return d === 0 ? 'down' : d === 90 ? 'sideways' : `${d}° from down`;
 }
 
+/** The bubble note for a bubble that is no preset. */
+const OWN_BUBBLE = 'Your own bubble.';
+
+/** The longest bubble note: its place is kept for every note. */
+const LONGEST_BUBBLE_NOTE = [OWN_BUBBLE, ...BUBBLE_PRESETS.map((p) => p.description)].reduce((a, b) =>
+  b.length > a.length ? b : a,
+);
+
+/** The note when the camera was moved out of the bubble's flow. */
+const FLOW_NOTE =
+  'Where you stood, space streams at more than nine tenths of the speed of light (past it no one can stand still): the camera stands just outside that flow.';
+
 /**
  * The warp bubble: its presets, its five dials (dimmed while it is off,
  * showing Hover's values), the preview label (its metric passed the SymPy
- * check, not yet the validation ladder) and a note when the camera stands
- * outside the flow because no one could stand still in it.
+ * check, not yet the validation ladder; it links to the page's paragraph
+ * that says so) and a note when the camera stands outside the flow because
+ * it streams too near light's speed there. Both notes keep their place at
+ * every width, so the controls below never move.
  */
 function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) {
+  const nameId = useId();
   const shown = view.bubble ?? BUBBLE_PRESETS[1].bubble!;
   const off = !view.bubble;
   const set = (patch: Partial<Bubble>) =>
@@ -182,8 +201,10 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
   const moved = file ? movedOutOfFlow(file, view, world) : false;
   return (
     <div className="warp-bubble">
-      <div className="warp-presets" role="group" aria-label="Warp bubble">
-        <span className="warp-bubble-name">Warp bubble</span>
+      <div className="warp-presets" role="group" aria-labelledby={nameId}>
+        <span className="warp-bubble-name" id={nameId}>
+          Warp bubble
+        </span>
         {BUBBLE_PRESETS.map((p) => (
           <button
             key={p.name}
@@ -194,15 +215,16 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
             {p.name}
           </button>
         ))}
-        <span
+        <a
           className="warp-preview-label"
+          href="#bubble-preview"
           title="The bubble's spacetime passes its SymPy check; the validation ladder that checks the renderer pixel by pixel has not run on it yet."
         >
           preview
-        </span>
+        </a>
       </div>
-      <span className="warp-site-note warp-bubble-note">
-        {chosen ? chosen.description : 'Your own bubble.'}
+      <span className="warp-site-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
+        <span aria-live="polite">{chosen ? chosen.description : OWN_BUBBLE}</span>
       </span>
       <span className="warp-bubble-dials" data-off={off}>
         <Dial
@@ -252,12 +274,9 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
           onChange={(clockRate) => set({ clockRate })}
         />
       </span>
-      {moved && (
-        <span className="warp-site-note" role="status">
-          Space streams faster than light where you stood, and no one can stand still there: the camera
-          stands just outside that flow.
-        </span>
-      )}
+      <span className="warp-site-note warp-flow-note" role="status" data-longest={FLOW_NOTE}>
+        <span>{moved ? FLOW_NOTE : ''}</span>
+      </span>
     </div>
   );
 }

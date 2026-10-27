@@ -57,6 +57,22 @@ describe('the live view the controller drives', () => {
   });
 });
 
+// Value: protects=the engine's camera helper exists in the built module as a free function of seven arguments (no live view needed, so a restart can ask it before its view exists) and moves a camera in a 2c flow out past the wall while leaving one out of the flow where it is; fails_when=the binding is renamed, moved back onto LiveView, or takes its numbers in another order (the bindings take numbers without a type check); why_new=red-team review found restarts refused while the helper lived on LiveView; seam=the built bindings; no_claim=the search itself (crates/web/src/flow.rs)
+describe('camera_static_point', () => {
+  it('moves a camera out of a flow faster than light without a live view', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    expect(bindings.camera_static_point.length).toBe(7);
+    // R = 10 m, a 1 m wall, 2c downwards, clocks at 1.
+    const bubble = Float64Array.from([0, 0, 0, 10, 1, 2, 0, 0, -1, 1]);
+    const [x, y, z] = bindings.camera_static_point(bubble, 0, 0, 0, 1, 0, 0);
+    expect(x).toBeGreaterThan(10);
+    expect(x).toBeLessThan(11);
+    expect([y, z]).toEqual([0, 0]);
+    expect([...bindings.camera_static_point(bubble, 30, 0, 0, 1, 0, 0)]).toEqual([30, 0, 0]);
+  });
+});
+
 // Value: protects=the walking camera stops at the open hangar's door plane where the renderer draws it; fails_when=the door row moves in render::environment::doors and HANGAR_OPENING does not follow (the walker would stop in the yard or climb onto the hill above the hangar); why_new=the open hangar is new (T20, decision R11); seam=the built bindings; no_claim=what the walker sees
 describe('hangar_opening', () => {
   it("is the door plane the renderer's hangar opens in", async () => {

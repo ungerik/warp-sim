@@ -17,10 +17,12 @@
 //   bubble around the craft's middle with the five dials
 //
 // Where the bubble's space streams faster than light no camera can stand
-// still, and the scene validator refuses it there: every scene the view
-// makes asks the live view (world.staticPoint) and moves the camera out
-// along a fixed line in the same revision (decision R14), away from the
-// bubble's centre, level for a walker (who then stands on the ground there).
+// still, and the scene validator refuses it there; next to that its frame,
+// and every ray, stretches without bound. Every scene the view makes asks
+// the renderer (world.staticPoint) and moves the camera out of a flow past
+// 0.9 of light's local speed (web::STATIC_MARGIN) along a fixed line in the
+// same revision (decision R14), away from the bubble's centre, level for a
+// walker (who then stands on the ground there).
 //
 // Coordinates are the scene's: metres, x east, y north, z up, the origin on
 // the ground under the craft. Headings are degrees clockwise from north.
@@ -81,7 +83,7 @@ export const CLOCK_RANGE = [0.02, 3] as const;
 
 /** The bubble presets: what each sets the dials to (Off: no bubble). */
 export const BUBBLE_PRESETS: readonly { name: string; description: string; bubble?: Bubble }[] = [
-  { name: 'Off', description: 'No bubble: flat space, light in straight lines.' },
+  { name: 'Off', description: 'No bubble: flat space, light in straight lines. Move a dial to turn one on.' },
   {
     name: 'Hover',
     description: 'Space streams down through the bubble at 0.6c and clocks inside run at 70 %: the craft hangs in a lens of dragged light.',
@@ -349,9 +351,10 @@ function bubbleFields(bubbles: BubbleEntity[]): number[] {
 }
 
 /**
- * `position` moved out of the bubbles' flow faster than light along the
- * line away from the nearest bubble's centre, level when `level` (a
- * walker); undefined when it stays (or the live view cannot say yet).
+ * `position` moved out of the bubbles' flow past 0.9 of light's local
+ * speed along the line away from the nearest bubble's centre, level when
+ * `level` (a walker); undefined when it stays (or the renderer has not
+ * loaded yet).
  */
 function outOfFlow(position: Vec3, bubbles: BubbleEntity[], world: World, level: boolean): Vec3 | undefined {
   if (bubbles.length === 0 || !world.staticPoint) return undefined;
@@ -449,41 +452,57 @@ export function viewOfScene(scene: SceneFile): GroundView {
 /** A coordinate rounded to millimetres (12 digits at most), so one camera is one scene. */
 const tidy = (v: number) => round(v, 3);
 
-/** The camera of `view` and whether it was moved out of a bubble's flow faster than light. */
+/** The camera of `view` and whether it was moved out of a bubble's flow past 0.9 of light's speed. */
 interface Placed {
   pose: CameraPose;
   outOfFlow: boolean;
 }
 
 /**
- * The camera of `view`, standing on `world`'s ground, out of a hull scaled
- * by `scale` and out of the flow of `bubbles` faster than light.
+ * An orbiting camera at `position` out of the flow of `bubbles` past 0.9 of
+ * light's speed, never under a metre above the ground where it is put (a
+ * few times, as lifting it may put it back in the flow); whether it moved
+ * out.
  */
-export function poseOf(view: GroundView, craft: Vec3, world: World, scale = 1, bubbles: readonly BubbleEntity[] = []): CameraPose {
-  return place(view, craft, world, scale, [...bubbles]).pose;
+function orbitOutOfFlow(position: Vec3, bubbles: BubbleEntity[], world: World): { at: Vec3; moved: boolean } {
+  const floored = (p: Vec3): Vec3 => [
+    p[0],
+    p[1],
+    Math.max(p[2], groundAt(world, p[0], p[1], Number.NEGATIVE_INFINITY) + 1),
+  ];
+  let at = position;
+  let moved = false;
+  for (let k = 0; k < 3; k++) {
+    const out = outOfFlow(at, bubbles, world, false);
+    if (!out) break;
+    moved = true;
+    at = floored(out);
+  }
+  return { at, moved };
 }
 
+/**
+ * The camera of `view`, standing on `world`'s ground, out of a hull scaled
+ * by `scale` and out of the flow of `bubbles` past 0.9 of light's speed.
+ */
 function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbles: BubbleEntity[]): Placed {
   if (view.mode === 'orbit') {
     // The scene file's own camera (the poster's), until the reader moves.
     if (view.aim) {
-      const position = [view.x, view.y, view.z].map(tidy) as Vec3;
-      const moved = outOfFlow(position, bubbles, world, false);
-      return { pose: { position: (moved ?? position).map(tidy) as Vec3, look_at: view.aim, up: [0, 0, 1] }, outOfFlow: !!moved };
+      const { at, moved } = orbitOutOfFlow([view.x, view.y, view.z].map(tidy) as Vec3, bubbles, world);
+      return { pose: { position: at.map(tidy) as Vec3, look_at: view.aim, up: [0, 0, 1] }, outOfFlow: moved };
     }
     const middle: Vec3 = [craft[0], craft[1], craft[2] + CRAFT_MIDDLE];
-    const at = direction(view.azimuthDeg, view.elevationDeg);
-    let position: Vec3 = [
-      middle[0] + view.distance * at[0],
-      middle[1] + view.distance * at[1],
-      middle[2] + view.distance * at[2],
+    const along = direction(view.azimuthDeg, view.elevationDeg);
+    const position: Vec3 = [
+      middle[0] + view.distance * along[0],
+      middle[1] + view.distance * along[1],
+      middle[2] + view.distance * along[2],
     ];
     // Never below the ground.
-    const floor = groundAt(world, position[0], position[1], Number.NEGATIVE_INFINITY) + 1;
-    position[2] = Math.max(position[2], floor);
-    const moved = outOfFlow(position, bubbles, world, false);
-    position = moved ?? position;
-    return { pose: { position: position.map(tidy) as Vec3, look_at: middle.map(tidy) as Vec3, up: [0, 0, 1] }, outOfFlow: !!moved };
+    position[2] = Math.max(position[2], groundAt(world, position[0], position[1], Number.NEGATIVE_INFINITY) + 1);
+    const { at, moved } = orbitOutOfFlow(position, bubbles, world);
+    return { pose: { position: at.map(tidy) as Vec3, look_at: middle.map(tidy) as Vec3, up: [0, 0, 1] }, outOfFlow: moved };
   }
   const eyeAt = (x: number, y: number) =>
     view.grounded ? groundAt(world, x, y, view.z - EYE_HEIGHT) + EYE_HEIGHT : view.z;
@@ -566,7 +585,7 @@ export function sceneFor(
 
 /**
  * Whether the scene `view` makes of `base` moved the camera out of the
- * bubble's flow faster than light: the figure says so.
+ * bubble's flow past 0.9 of light's speed: the figure says so.
  */
 export function movedOutOfFlow(base: SceneFile, view: GroundView, world: World): boolean {
   return compose(base, view, world).placed.outOfFlow;

@@ -228,7 +228,7 @@ describe('the S4 camera', () => {
     expect(cz).toBeCloseTo(EYE_HEIGHT, 6);
   });
 
-  // Value: protects=orbiting circles the craft's middle (2.44 m above its lowest point, at the dialled hover) at the set distance, turning moves it around and the wheel nearer within ORBIT_RANGE, and the camera never goes below a metre above the ground the GPU draws; fails_when=poseOf's orbit drops the ground floor (a low orbit puts the eye inside the hill), aims at the craft's foot or the file's hover, turn or walk move the wrong value in orbit mode, or the distance is not clamped; why_new=only the walking mode had tests; seam=a World with a known ground; no_claim=the hull's own size against the 12 m nearest orbit
+  // Value: protects=orbiting circles the craft's middle (2.44 m above its lowest point, at the dialled hover) at the set distance, turning moves it around and the wheel nearer within ORBIT_RANGE, and the camera never goes below a metre above the ground the GPU draws; fails_when=place's orbit drops the ground floor (a low orbit puts the eye inside the hill), aims at the craft's foot or the file's hover, turn or walk move the wrong value in orbit mode, or the distance is not clamped; why_new=only the walking mode had tests; seam=a World with a known ground; no_claim=the hull's own size against the 12 m nearest orbit
   it('orbits the craft, never under the ground', () => {
     const start = viewOfScene(base);
     const orbit = presetsFor(start).find((p) => p.name === 'Circle at 40 m')!;
@@ -284,7 +284,7 @@ describe('the S4 camera', () => {
     expect(wild.bubble).toEqual({ radius: 5, wall: 10, speed: 2, flowDeg: 0, clockRate: CLOCK_RANGE[0] });
   });
 
-  // Value: protects=decision R14 on the page: every scene the view makes asks the live view where a camera in a flow faster than light may stand and puts it there, along the line from the bubble's centre in orbit and level on the ground for a walker, and says so; a camera out of the flow, or a scene without a bubble, is left as it was and the live view is not asked about it; fails_when=sceneFor skips the helper, sends the wrong bubble numbers or direction, a walker is lifted off the ground or pushed through it, or the note shows when nothing moved; why_new=the camera helper is new (T21); seam=a World whose staticPoint moves any point within 30 m of the bubble's centre out to 30 m; no_claim=the helper's own search (web crate)
+  // Value: protects=decision R14 on the page: every scene the view makes asks the live view where a camera in a flow faster than light may stand and puts it there, along the line from the bubble's centre in orbit and level on the ground for a walker, and says so; a camera out of the flow, or a scene without a bubble, is left as it was and the live view is not asked about it; fails_when=sceneFor skips the helper, sends the wrong bubble numbers or direction, a walker is lifted off the ground or pushed through it, an orbiting camera moved out along a falling line ends under the ground, or the note shows when nothing moved; why_new=the camera helper is new (T21); seam=a World whose staticPoint moves any point within 30 m of the bubble's centre out to 30 m; no_claim=the helper's own search (web crate)
   it('keeps the camera out of a flow faster than light', () => {
     const calls: { bubbles: readonly number[]; point: number[]; direction: number[] }[] = [];
     const flowing: World = {
@@ -312,6 +312,11 @@ describe('the S4 camera', () => {
     expect(camera.look_at).toEqual(middle);
     expect(calls.at(-1)!.bubbles).toEqual([0, 0, 5.44, 20, 1, 2, 0, 0, -1, 1]);
     expect(movedOutOfFlow(base, near, flowing)).toBe(true);
+    // Low, the line out runs into the ground (at 0 m here): the camera
+    // stops a metre above it, still out of the flow.
+    const low = parsed(sceneFor(base, { ...near, elevationDeg: -12 }, 64, 36, flowing)).camera;
+    expect(low.position[2]).toBeGreaterThanOrEqual(1);
+    expect(Math.hypot(...low.position.map((p, i) => p - middle[i]))).toBeGreaterThan(29.9);
     // Walking under the craft: out along the ground, the eye on it there.
     const under = presetsFor(start).find((p) => p.name === 'Under the craft')!.apply(start, base);
     const walker = parsed(sceneFor(base, under, 64, 36, flowing)).camera;

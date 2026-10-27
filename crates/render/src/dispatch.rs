@@ -16,8 +16,9 @@
 //!         │   step cap, step floor, PI control, sky crossing,                  │
 //!         │   state checks with null re-projection, FSAL refresh               │
 //!         ▼                                                                    │
-//!   class ∈ {SKY, CAPTURED, HULL, GROUND, MAX_STEPS, STEP_UNDERFLOW,            │
-//!            NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN, INVALID_METRIC}?              │
+//!   class ∈ {SKY, CAPTURED, HULL, GROUND, TRAPPED, MAX_STEPS,                  │
+//!            STEP_UNDERFLOW, NULL_DRIFT_EXCEEDED, OUT_OF_DOMAIN,               │
+//!            INVALID_METRIC}?                                                  │
 //!         │ yes: image + diagnostics texel (class, steps, rhs, rev),           │ no: ACTIVE,
 //!         │      finished += 1                                                 │ state kept
 //!         └────────────────────────────────────────────────────────────────────┘
@@ -45,7 +46,7 @@ use crate::shader::WORKGROUP_SIZE;
 use crate::staging::StagingRing;
 use crate::{GpuJob, RenderError, Renderer};
 
-/// Largest default batch: about 100 MB of ray state.
+/// Largest default batch: about 117 MB of ray state (112 bytes a ray).
 pub const DEFAULT_MAX_BATCH: u32 = 1 << 20;
 
 /// Right-hand-side evaluations one trial step costs at most: six stages

@@ -86,7 +86,8 @@
 }
 
 .warp-bubble > .warp-presets,
-.warp-bubble-note {
+.warp-bubble-note,
+.warp-flow-note {
   flex-basis: 100%;
 }
 
@@ -105,7 +106,7 @@
 }
 
 /* "preview": the bubble's metric passed its SymPy check, not yet the
-   validation ladder (premise 11). */
+   validation ladder (premise 11); a link to the paragraph that says so. */
 .warp-preview-label {
   padding: 0.05rem 0.45rem;
   border: 1px solid #8a6d00;
@@ -114,7 +115,7 @@
   background: #fff8db;
   font-size: 0.8rem;
   letter-spacing: 0.02em;
-  cursor: help;
+  text-decoration: none;
 }
 
 /* A switch the scene does not have (the hangar door in Arizona) is dimmed
@@ -246,6 +247,26 @@
 
 .warp-preset-note::before,
 .warp-preset-note > span {
+  grid-area: 1 / 1;
+}
+
+/* The bubble's notes the same way: the chosen bubble's over the longest,
+   and the out-of-flow note over itself, its place kept while it is empty. */
+.warp-bubble-note,
+.warp-flow-note {
+  display: grid;
+}
+
+.warp-bubble-note::before,
+.warp-flow-note::before {
+  content: attr(data-longest);
+  visibility: hidden;
+}
+
+.warp-bubble-note::before,
+.warp-bubble-note > span,
+.warp-flow-note::before,
+.warp-flow-note > span {
   grid-area: 1 / 1;
 }
 

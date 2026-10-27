@@ -56,7 +56,8 @@ function Page() {
           </>
         }
       />
-      <p>
+      {/* The bubble's "preview" label links here. */}
+      <p id="bubble-preview">
         The bubble is Miguel Alcubierre's warp bubble (
         <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) with its centre held
         still: space streams through it instead of carrying it along, and clocks inside may run at
@@ -72,7 +73,7 @@ function Page() {
         Sunlit surfaces keep their colours: the ground, the hangar and the hull are at rest, so
         sunlight shifted on its way into the bubble is shifted back on its way out to the camera;
         what changes is where things appear. Where space streams faster than light no one can stand
-        still, so the camera stays outside that flow. And Lazar's &ldquo;the craft just turned into
+        still, so the camera stays where it streams at under nine tenths of light&rsquo;s speed. And Lazar's &ldquo;the craft just turned into
         sky&rdquo;, seen from right below it, would need a cloaking shell of bent space, which this
         bubble is not.
       </p>
