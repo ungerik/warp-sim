@@ -15,7 +15,8 @@
 //! `--save` before a change and `--compare` after it tell an optimisation
 //! that keeps every pixel from one that does not; `--budget N` traces with
 //! another right-hand-side budget per dispatch, `--runs N` takes the fastest
-//! of N (the GPU is shared with the desktop: the spread is a few per cent).
+//! of N previews and of at most three full images (the GPU is shared with
+//! the desktop: the spread is a few per cent).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -30,15 +31,17 @@ mod profile {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
+    use diff::heatmap::{LogRamp, ramp};
     use render::environment::AssetBytes;
     use render::{GpuJob, Renderer, SessionOptions};
     use serde_json::{Value, json};
-    use web::{Grounds, live_jobs};
+    use web::{Grounds, PREVIEW_PIXELS, live_jobs};
 
     const DEMO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../site/public/demo/s4");
 
-    /// The preview size the profile times: `web::PREVIEW_PIXELS`, 421×237.
-    const PREVIEW_PIXELS: u64 = 100_000;
+    /// The most renders a full image is timed over, whatever `--runs` says:
+    /// each takes a few hundred milliseconds.
+    const FULL_RUNS: usize = 3;
 
     /// The doc's figures: 640×360.
     const FIGURE_PIXELS: u64 = 640 * 360;
@@ -192,11 +195,19 @@ mod profile {
     }
 
     /// Pixels whose colour differs from the frame saved at `path`, and the
-    /// largest difference in a channel.
+    /// largest difference in a channel; a frame of another size differs
+    /// whole.
     fn differences(path: &Path, rgba: &[u8]) -> String {
         let Ok(saved) = std::fs::read(path) else {
             return format!("no frame at {}", path.display());
         };
+        if saved.len() != rgba.len() {
+            return format!(
+                "another size: {} saved bytes against {} now",
+                saved.len(),
+                rgba.len()
+            );
+        }
         let pixels = saved
             .chunks(4)
             .zip(rgba.chunks(4))
@@ -273,7 +284,7 @@ mod profile {
             let mut frames = vec![("preview", frame.rgba)];
             if o.full {
                 let full = job(json, &grounds, None);
-                let tf = fastest(&r, &full, &session, o.runs.min(3));
+                let tf = fastest(&r, &full, &session, o.runs.min(FULL_RUNS));
                 fulls += tf;
                 line += &format!(
                     " | full {}×{} {:7.2} ms",
@@ -313,9 +324,12 @@ mod profile {
         }
     }
 
-    /// Lowest and highest right-hand-side evaluations a ray of the figures'
-    /// heatmaps shows, black to pale yellow on a logarithmic scale.
-    const HEAT_RANGE: (f64, f64) = (10.0, 3000.0);
+    /// The figures' heatmaps: right-hand-side evaluations on the validation
+    /// page's logarithmic viridis ramp, 10 and below to 3000 and above.
+    const HEAT: LogRamp = LogRamp {
+        floor: 10.0,
+        ceiling: 3000.0,
+    };
 
     /// The doc's figures at 640×360: the scene file's view, and the
     /// heatmaps of the right-hand-side evaluations its rays took with and
@@ -326,13 +340,11 @@ mod profile {
             let job = job(&all[k].1, grounds, Some(FIGURE_PIXELS));
             let frame = r.render(&job, options.clone(), |_| {}).expect("GPU render");
             let (w, h) = (frame.width, frame.height);
-            let (lo, hi) = (HEAT_RANGE.0.ln(), HEAT_RANGE.1.ln());
             let heat: Vec<u8> = frame
                 .diagnostics
                 .iter()
                 .flat_map(|d| {
-                    let t = ((f64::from(d[2].max(1)).ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
-                    let [r, g, b] = inferno(t);
+                    let [r, g, b] = ramp(HEAT.position(f64::from(d[2])));
                     [r, g, b, 255]
                 })
                 .collect();
@@ -342,52 +354,6 @@ mod profile {
             write_png(&dir.join(format!("{file}-rhs.png")), w, h, &heat);
             println!("wrote {}/{file}-rhs.png ({w}×{h})", dir.display());
         }
-    }
-
-    /// Matt Zucker's polynomial fit of matplotlib's inferno colour map
-    /// (CC0, <https://www.shadertoy.com/view/WlfXRN>), t in [0, 1].
-    fn inferno(t: f64) -> [u8; 3] {
-        const C: [[f64; 3]; 7] = [
-            [
-                0.000_218_940_369_119_226_5,
-                0.001_651_004_631_001_012,
-                -0.019_480_898_437_091_84,
-            ],
-            [
-                0.106_513_419_485_611_6,
-                0.563_956_436_788_409_1,
-                3.932_712_388_889_277,
-            ],
-            [
-                11.602_493_082_471_87,
-                -3.972_853_965_665_698,
-                -15.942_394_106_291_4,
-            ],
-            [
-                -41.703_996_131_394_59,
-                17.436_398_882_053_13,
-                44.354_145_198_728_13,
-            ],
-            [
-                77.162_935_699_427,
-                -33.402_358_942_100_92,
-                -81.807_309_257_389_93,
-            ],
-            [
-                -71.319_428_244_992_14,
-                32.626_064_263_977_23,
-                73.209_519_858_032_02,
-            ],
-            [
-                25.131_126_224_773_41,
-                -12.242_668_952_385_67,
-                -23.070_325_002_871_72,
-            ],
-        ];
-        std::array::from_fn(|c| {
-            let v = C.iter().rev().fold(0.0, |acc, row| acc * t + row[c]);
-            (v.clamp(0.0, 1.0) * 255.0).round() as u8
-        })
     }
 
     fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {

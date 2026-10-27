@@ -146,6 +146,19 @@ impl Grounds {
     }
 }
 
+/// The terrains a page keeps for its next view: those `kept` and then
+/// `built` by a view freed or a start that failed, one per terrain, the
+/// newest [`GROUNDS_KEPT`]. A view that built none (one not steered, which
+/// takes no assets) leaves the page's terrains as they were.
+pub fn keep_built(mut kept: Vec<DesertInputs>, built: Vec<DesertInputs>) -> Vec<DesertInputs> {
+    for inputs in built {
+        kept.retain(|k| !k.same_terrain(&inputs));
+        kept.push(inputs);
+    }
+    kept.drain(..kept.len().saturating_sub(GROUNDS_KEPT));
+    kept
+}
+
 /// Maps `json` onto the live canvas's jobs, with a preview job of at most
 /// `preview` pixels when asked for ([`render::live::preview_size`]), on
 /// `grounds` (a scene with a desert environment needs its height assets
@@ -399,7 +412,7 @@ mod tests {
         assert!(grounds.terrain().is_none());
     }
 
-    // Value: protects=a figure that starts again (a new view, new Grounds) finds the terrain the page's last view built instead of decoding the assets again, and takes over at most GROUNDS_KEPT of them; fails_when=with_built drops the terrains or attach ignores them (the start decodes again: here, without assets, it fails), into_built loses the newest, or more than GROUNDS_KEPT are kept; why_new=the hand-over is new (docs/performance.md: the decode cost 18 to 38 ms at every start); seam=none; no_claim=the hand-over between two LiveViews (web::live, a browser only)
+    // Value: protects=a figure that starts again (a new view, new Grounds) finds the terrain the page's last view built instead of decoding the assets again, takes over at most GROUNDS_KEPT of them, and the page keeps one per terrain, untouched by a view that built none; fails_when=with_built drops the terrains or attach ignores them (the start decodes again: here, without assets, it fails), into_built loses the newest, more than GROUNDS_KEPT are kept, keep_built keeps a terrain twice or lets an empty hand-back wipe the page's; why_new=the hand-over is new (docs/performance.md: the decode cost 18 to 38 ms at every start); seam=none; no_claim=the hand-over between two LiveViews (web::live, a browser only)
     #[test]
     fn a_new_view_takes_over_the_terrains_the_last_one_built() {
         use std::sync::Arc;
@@ -435,6 +448,19 @@ mod tests {
         let kept = Grounds::default().with_built(built).into_built();
         let newest: Vec<u32> = (1..=3).skip(3 - GROUNDS_KEPT).collect();
         assert_eq!(kept.iter().map(|b| b.seed).collect::<Vec<_>>(), newest);
+
+        // What a page keeps: a view that built nothing (not steered) keeps
+        // the page's terrains; one that built a terrain kept already moves
+        // it to the newest end instead of keeping it twice.
+        let seeds = |kept: &[DesertInputs]| kept.iter().map(|b| b.seed).collect::<Vec<_>>();
+        let page = keep_built(Vec::new(), vec![arizona(1)]);
+        let page = keep_built(page, Vec::new());
+        assert_eq!(seeds(&page), [1]);
+        let page = keep_built(page, vec![arizona(2), arizona(1)]);
+        assert_eq!(seeds(&page), [2, 1]);
+        let page = keep_built(page, vec![arizona(3)]);
+        assert_eq!(seeds(&page).len(), GROUNDS_KEPT);
+        assert_eq!(seeds(&page).last(), Some(&3));
     }
 
     /// Cameras outside the range the GPU column renders cleanly are the

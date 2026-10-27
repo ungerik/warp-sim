@@ -20,11 +20,12 @@ import {
   OrbitView,
   OWN_VIEW,
   openingNote,
+  PENDING_NOTE,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
-import { BUBBLE_PRESETS } from '../../src/live/ground';
+import { BUBBLE_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
@@ -187,7 +188,7 @@ describe('OrbitView', () => {
     });
   });
 
-  // Value: protects=a figure without WebGPU offers no controls; out of view the controls still take moves (on a small screen the reader scrolls past the picture to reach them), and the figure back in view restarts on the newest view, previewed first, without fetching the scene file again; fails_when=the controls are disabled whenever the picture is off screen, a move made there is lost or refused by a stale notice, or every start refetches the file (a server gone meanwhile fails the figure); why_new=the reader found the dials disabled on a phone and the figure failing to come back with the dev server stopped; seam=the global fetch, counted; no_claim=what the browser shows while off screen
+  // Value: protects=a figure without WebGPU offers no controls; out of view the controls still take moves (on a small screen the reader scrolls past the picture to reach them), and the note says the move shows once the picture is back in view, and the figure back in view restarts on the newest view, previewed first, without fetching the scene file again; fails_when=the controls are disabled whenever the picture is off screen, a move made there is lost or refused by a stale notice, gives no word of when it shows, the word outlives the start that renders it, or every start refetches the file (a server gone meanwhile fails the figure); why_new=the reader found the dials disabled on a phone and the figure failing to come back with the dev server stopped (the note: design review at /ship); seam=the global fetch, counted; no_claim=what the browser shows while off screen
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
     const engine = new FakeEngine(false);
     render(
@@ -210,6 +211,8 @@ describe('OrbitView', () => {
     expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(false);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
     expect(screen.getByText('r = 3.000 M')).toBeTruthy();
+    // The note says when the move shows, in place of the preset's.
+    expect(screen.getByText(PENDING_NOTE)).toBeTruthy();
     expect(live.starts).toBe(1);
     const fetches = vi.mocked(fetch).mock.calls.length;
     await act(async () => {
@@ -217,6 +220,7 @@ describe('OrbitView', () => {
       await settle();
     });
     expect(live.starts).toBe(2);
+    expect(screen.queryByText(PENDING_NOTE)).toBeNull();
     expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
     expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(3, 9);
     // The scene file as the first start fetched it.
@@ -1184,8 +1188,8 @@ describe('OrbitView with the desert model', () => {
     expect(camera().disabled).toBe(false);
   });
 
-  // Value: protects=the Hover dial, orbiting, leaves the camera where it stands and turns it to the craft (the view reaches moveCraft through the controls), after an orbit drag as from the opening view; fails_when=the dial sets the hover alone, so the orbit carries the camera up and down with the craft; why_new=the reader asked for the camera to keep its height when the hover changes; seam=none; no_claim=moveCraft's geometry (ground.test.ts)
-  it('keeps the orbiting camera in place when the Hover dial moves the craft', async () => {
+  // Value: protects=the Hover and Tilt dials, orbiting, leave the camera where it stands and turn it to the craft (the view reaches moveCraft through the controls), after an orbit drag as from the opening view; fails_when=a dial sets the hover or the tilt alone, so the orbit carries the camera with the craft (up and down with the hover, up to 8 m up and sideways with the tilt, which lifts and leans the hull); why_new=the reader asked for the camera to keep its height when the craft moves, and only the Hover dial was driven; seam=none; no_claim=moveCraft's geometry (ground.test.ts)
+  it('keeps the orbiting camera in place when the Hover and Tilt dials move the craft', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(s4Text, { status: 200 })),
@@ -1211,12 +1215,23 @@ describe('OrbitView with the desert model', () => {
     await act(async () => fireEvent.keyDown(figure.querySelector<HTMLElement>('.warp-frame')!, { key: 'ArrowLeft' }));
     const before = lastCamera(engine).camera;
     await act(async () =>
-      fireEvent.change(screen.getByLabelText('Hover', { exact: true }), { target: { value: '60' } }),
+      // The logarithmic dial's last step: the top of the range, 100 m.
+      fireEvent.change(screen.getByLabelText('Hover', { exact: true }), { target: { value: '100' } }),
     );
     const after = lastCamera(engine).camera;
     after.position.forEach((p, i) => expect(p).toBeCloseTo(before.position[i], 2));
-    expect(after.look_at).toEqual([0, 0, 62.44]);
-    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, 60]);
+    expect(after.look_at).toEqual([0, 0, 102.44]);
+    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, 100]);
+    // Tilted 45°, the hull is lifted by its drop and its middle leans south.
+    await act(async () =>
+      fireEvent.change(screen.getByLabelText('Tilt', { exact: true }), { target: { value: '45' } }),
+    );
+    const tilted = lastCamera(engine).camera;
+    tilted.position.forEach((p, i) => expect(p).toBeCloseTo(before.position[i], 2));
+    const pivot = Number((100 + tiltDrop(45)).toFixed(3));
+    const s = Math.SQRT1_2;
+    tilted.look_at.forEach((v, i) => expect(v).toBeCloseTo([0, -2.44 * s, pivot + 2.44 * s][i], 2));
+    expect((lastCamera(engine).entities as { kind?: string; position?: number[] }[]).find((e) => e.kind === 'hull')!.position).toEqual([0, 0, pivot]);
   });
 
   // Value: protects=a page can start its figure's Min FPS elsewhere than 60 (Demo 6 starts at 30): the select shows it and the previews aim at it; fails_when=OrbitView ignores previewTarget, or the controller keeps DEFAULT_TARGET; why_new=the reader asked for 30 as the S4 page's default; seam=none; no_claim=the controller's budget at that rate (budget.test.ts), the rate a real GPU reaches (the WebGPU e2e test)

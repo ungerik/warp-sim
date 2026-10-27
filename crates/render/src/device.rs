@@ -126,9 +126,9 @@ pub(crate) struct Stars {
     pub density_map: wgpu::TextureView,
 }
 
-/// A GPU device with the integrator and probe pipelines built: headless for
-/// the CLI and the diff harness, or created for a canvas on the web
-/// ([`Renderer::create`]). Cloning is cheap and shares the device, its
+/// A GPU device whose pipelines are built when a scene first needs them:
+/// headless for the CLI and the diff harness, or created for a canvas on
+/// the web ([`Renderer::create`]). Cloning is cheap and shares the device, its
 /// pipelines and its error reporting (wgpu's handles are reference
 /// counted), so a [`crate::Session`] owns a clone and can outlive the
 /// borrow it was started from.
@@ -1000,6 +1000,96 @@ mod tests {
             quarters[0] > 4 * others.max(10),
             "{quarters:?}: the dense quarter is the top left"
         );
+    }
+
+    // Value: protects=a page's device builds no pipeline, a desert's session builds only the desert's integrator (Demo 6 never compiles the black-hole scenes' integrator, their star map or the metric probe: 869 ms of every start on a cold shader cache, docs/performance.md), and stars built after a desert on the same renderer draw what a fresh renderer's do; fails_when=Renderer::create or Pipelines::new builds a pipeline again, a desert's session binds the stars' density map (stars()) instead of the stand-in, or stars built after a desert read an unfilled map or the stand-in; why_new=the pipelines are built on first use since this branch, and every image test passes whether or not a pipeline was built early; seam=none (the pipelines' cells, read in the crate); no_claim=the compile times (docs/performance.md measures them)
+    /// A fresh renderer builds no pipeline; a desert builds only its own; the
+    /// stars, built after it, draw as on a fresh renderer.
+    #[test]
+    fn a_desert_builds_only_its_own_pipelines() {
+        use crate::environment::{Desert, Layer, Site, sun_direction};
+        use crate::{CameraRays, GpuJob, SessionOptions, Sky};
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        // Whether the stars', the desert's and the probe's pipelines exist.
+        let built = |r: &Renderer| {
+            let p = &r.pipelines;
+            [
+                p.stars.get().is_some(),
+                p.desert.get().is_some(),
+                p.probe.get().is_some(),
+            ]
+        };
+        assert_eq!(built(&r), [false; 3], "built with the device");
+
+        // Ten metres above flat ground, looking down at 53°.
+        let base = crate::job::tests::job();
+        let layer = Layer {
+            west: -500.0,
+            north: 500.0,
+            cell: 1000.0,
+            columns: 2,
+            rows: 2,
+            heights: vec![0.0; 4],
+        };
+        let ground = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0, 0.0, -30.0, 10.0],
+                forward: [0.0, 0.0, 0.6, -0.8],
+                up: [0.0, 0.0, 0.8, 0.6],
+                ..base.camera.clone()
+            },
+            desert: Some(Desert {
+                site: Site::Papoose,
+                terrain: Arc::new(Terrain::new(vec![layer], 0.0)),
+                sun: sun_direction(35.0, 220.0),
+                hull: None,
+                seed: 1,
+                doors: None,
+                doors_open: false,
+                altitude: 1000.0,
+                samples: 1,
+            }),
+            ..base.clone()
+        };
+        let options = SessionOptions {
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        r.render(&ground, options.clone(), |_| {})
+            .expect("the desert");
+        assert_eq!(built(&r), [false, true, false], "after the desert");
+
+        // Along the Milky Way, whose faint stars the density map places
+        // (with the map zeroed, 5067 bytes of this picture differ): from the
+        // renderer that drew the desert first as from a fresh one.
+        let (fx, fy) = (0.310, 0.951);
+        let sky = GpuJob {
+            metric: metric::Analytic::Minkowski,
+            camera: CameraRays {
+                position: [0.0; 4],
+                forward: [0.0, fx, fy, 0.0],
+                right: [0.0, fy, -fx, 0.0],
+                up: [0.0, 0.0, 0.0, 1.0],
+                tan_half_fov: 20f64.to_radians().tan(),
+                aspect: 1.0,
+                width: 128,
+                height: 128,
+                ..base.camera
+            },
+            sky: Sky::Stars,
+            ..base
+        };
+        let after = r.render(&sky, options.clone(), |_| {}).expect("the stars");
+        assert_eq!(built(&r), [true, true, false], "after the stars");
+        let fresh = crate::present::tests::renderer()
+            .expect("a second renderer")
+            .render(&sky, options, |_| {})
+            .expect("the stars");
+        assert_eq!(after.rgba, fresh.rgba);
     }
 
     // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration

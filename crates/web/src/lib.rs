@@ -12,7 +12,8 @@ mod live;
 
 pub use flow::{BUBBLE_FIELDS, STATIC_MARGIN, static_point};
 pub use jobs::{
-    GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, live_jobs,
+    GROUNDS_KEPT, Grounds, LiveJobs, MAX_LIVE_HEIGHT, MAX_LIVE_WIDTH, PREVIEW_PIXELS, keep_built,
+    live_jobs,
 };
 #[cfg(target_arch = "wasm32")]
 pub use live::{LiveView, STEPS_PER_FRAME};

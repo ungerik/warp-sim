@@ -344,12 +344,12 @@ function SceneControls(props: ControlProps<GroundView>) {
         widest="19:30"
         onChange={(hour) => steer((v) => clampView({ ...v, hour, sun: undefined }))}
       />
-      <Dial
+      {/* Logarithmic, as the wall and the clocks: steps of about 5%, fine
+          at the few metres the account is about, coarse at 100 m. */}
+      <LogDial
         label="Hover"
+        range={HOVER_RANGE}
         value={view.hover}
-        min={HOVER_RANGE[0]}
-        max={HOVER_RANGE[1]}
-        step={0.5}
         text={`${view.hover.toFixed(1)} m`}
         widest="100.0 m"
         onChange={(hover) => steer((v) => moveCraftIn(v, { hover }))}

@@ -179,6 +179,9 @@ export function fpsLines(snapshot: Snapshot, target: number): string[] {
 /** The preset note once the reader has steered away from every preset. */
 export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset above.';
 
+/** The preset note after a move made while the picture is not live. */
+export const PENDING_NOTE = 'Shown once the picture is back in view.';
+
 /** The preset note before the reader first steers: where the figure opens. */
 export function openingNote(start?: View): string {
   return start
@@ -308,6 +311,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [showFps, setShowFps] = useState(false);
   /** The reader has steered once: the hint below the picture goes. */
   const [steered, setSteered] = useState(false);
+  /**
+   * The reader moved while the figure was not live (the picture scrolled
+   * away): the next start renders the move, and the note says so until then.
+   */
+  const [pending, setPending] = useState(false);
   /** New previews per second aimed for while the reader steers. */
   const [target, setTarget] = useState<number>(previewTarget);
   /** The live view's ground, for a model that walks on it. */
@@ -404,6 +412,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     staticPoint: (bubbles, point, direction) => controller.staticPoint(bubbles, point, direction),
   };
   const active = snapshot.state === 'live' || snapshot.state === 'done';
+  useEffect(() => {
+    if (active) setPending(false);
+  }, [active]);
   /**
    * The controls take moves once a start has built its scene, also while
    * the picture is off screen, until the figure fails.
@@ -417,7 +428,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
   const longestNote = useMemo(
     () =>
-      [OWN_VIEW, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
+      [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
         (a, b) => (b.length > a.length ? b : a),
       ),
     [model, presets, start],
@@ -482,6 +493,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       edited.current = true;
       // Off the screen the move waits for the next start, which renders it.
       const rendered = controller.current.state === 'live' || controller.current.state === 'done';
+      if (!rendered) setPending(true);
       controller.update(json);
       // A view the renderer refused (its notice says why) does not stay:
       // the controls and the next start keep the view shown.
@@ -699,7 +711,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               line's height at every width. */}
           <p className="warp-preset-note" data-longest={longestNote}>
             <span aria-live="polite">
-              {preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+              {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
             </span>
           </p>
           <div className="warp-view-controls">

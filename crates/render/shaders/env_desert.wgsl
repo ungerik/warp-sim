@@ -398,7 +398,10 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
     // starts at the level whose nodes are a few times its length: from the
     // top it would descend a level an iteration to reach the cells it
     // crosses. Every level bounds the ground, so where the march starts
-    // changes its work only (7% faster on Demo 6, docs/performance.md).
+    // changes no crossing, only the work and how tightly the stretch near
+    // the ground is marked for the plants (finer nodes have lower bounds,
+    // within the margin PLANT_REACH leaves over the tallest plant; 7% faster
+    // on Demo 6, docs/performance.md).
     let span = length(gd) * (t_end - t_start);
     var level = min(top, u32(ceil(log2(max(span, 1.0)))) + 1u);
     var t = t_start;
@@ -879,7 +882,8 @@ fn plant_sdf(q: vec3f, plant: Plant) -> vec2f {
 fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     var cell = SHRUB_CELL;
     var salt = 101u;
-    // The chance in the densest patch.
+    // The chance a plant stands in the densest patch: the patch's own
+    // chance below scales it by the cluster's noise.
     var densest = 0.7;
     if (tree) {
         cell = TREE_CELL;
@@ -895,16 +899,16 @@ fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     let corner = vec2f(ij) * cell;
     // Denser in patches tens of metres across.
     let cluster = noise2((corner + 0.5 * cell) / 40.0, salt + 7u);
-    var chance = 0.7 * smoothstep(0.2, 0.7, cluster);
+    var chance = densest * smoothstep(0.2, 0.7, cluster);
     var height = 0.22 + 0.5 * unit_hash(seed, 3u) * unit_hash(seed, 4u);
     var radius = height * (1.0 + 0.7 * unit_hash(seed, 5u));
     if (tree && desert.site == SITE_ARIZONA) {
         // Saguaros: columns 4 to 10 m tall, arms out to 1.1 m.
-        chance = 0.3 * smoothstep(0.2, 0.7, cluster);
+        chance = densest * smoothstep(0.2, 0.7, cluster);
         height = 4.0 + 6.0 * unit_hash(seed, 3u);
         radius = 1.5;
     } else if (tree) {
-        chance = 0.12 * smoothstep(0.3, 0.75, cluster);
+        chance = densest * smoothstep(0.3, 0.75, cluster);
         height = 3.0 + 4.0 * unit_hash(seed, 3u);
         // Arms tilt at most 0.85 rad: they reach (height − fork) · tan.
         radius = 0.6 * height + 0.7;

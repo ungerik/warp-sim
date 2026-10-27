@@ -648,7 +648,11 @@ function compose(base: SceneFile, view: GroundView, world: World): { entities: u
 /**
  * `view` with the craft moved (its hover or tilt): an orbiting camera stays
  * where it stands and turns to the craft's new middle, looking up or down
- * after it, from where the orbit goes on; a walker stays as they are.
+ * after it, from where the orbit goes on; a walker stays as they are. Past
+ * the orbit's limits the camera moves after all: out to the nearest orbit
+ * (ORBIT_RANGE) when the craft comes nearer than it, and down to the
+ * highest elevation (ORBIT_ELEVATION_RANGE) when the craft sinks below it,
+ * the limits that keep the camera out of the hull and its bubble's flow.
  */
 export function moveCraft(
   view: GroundView,

@@ -24,6 +24,7 @@ import {
   moveCraft,
   movedOutOfFlow,
   ORBIT_ELEVATION_RANGE,
+  ORBIT_RANGE,
   outsideHangar,
   outsideHull,
   presetsFor,
@@ -324,7 +325,6 @@ describe('the S4 camera', () => {
     expect(raised.look_at).toEqual(middleOf(100, 0));
     expect(up.elevationDeg).toBeLessThan(-50);
     // Dragging on from there orbits the new middle without a jump.
-    turn(up, 0, 0);
     camera(turn(up, 0, 0)).position.forEach((p, i) => expect(p).toBeCloseTo(raised.position[i], 2));
     // Back down and tilted: still in place, looking at the tilted middle.
     const tilted = moveCraft(moveCraft(up, { hover: 5 }, base, NO_WORLD), { tiltDeg: 60 }, base, NO_WORLD);
@@ -359,6 +359,46 @@ describe('the S4 camera', () => {
       const lowest = Math.min(...HULL_LOWER_PROFILE.map(([rho, z]) => c * z - s * rho));
       expect(lowest + tiltDrop(tilt)).toBeCloseTo(0, 9);
     }
+  });
+
+  // Value: protects=a scene file whose hull is tilted and scaled opens on its own scene: the hover dial reads the hull's lowest point, the first scene sent keeps the hull and the camera where the file put them, and the first drag orbits the tilted, scaled hull's middle from where the camera stands, without a jump; fails_when=viewOfScene's hover forgets the tilt's drop or the hull's scale (the first scene moves the hull and turns the camera to it), or it measures the orbit from a level or unscaled middle, as before this branch (the first drag jumps); why_new=papoose.json's hull is level at scale 1, so no test reached viewOfScene's tilt and scale; seam=none; no_claim=a file whose camera stands in the hull or the flow (place moves it)
+  it('opens a tilted, scaled hull on its own scene and orbits its middle', () => {
+    const file: SceneFile = {
+      ...base,
+      entities: base.entities
+        .filter((e) => (e as { kind?: unknown }).kind !== 'warp_bubble')
+        .map((e) =>
+          (e as { kind?: unknown }).kind === 'hull' ? { ...(e as object), position: [0, 0, 12], tilt_deg: 30, scale: 2 } : e,
+        ),
+    };
+    const view = viewOfScene(file);
+    expect(view.tiltDeg).toBe(30);
+    expect(view.hover).toBeCloseTo(12 - 2 * tiltDrop(30), 9);
+    const sent = parsed(sceneFor(file, view, 64, 36, NO_WORLD));
+    expect(sent.entities.find((e) => e.kind === 'hull')!.position).toEqual([0, 0, 12]);
+    expect([sent.camera.position, sent.camera.look_at]).toEqual([base.camera.position, base.camera.look_at]);
+    // The first drag: the camera stays and looks at the middle, 2.44 m up
+    // the hull's axis at scale 1, tilted 30° towards the south.
+    const t = (30 * Math.PI) / 180;
+    const dragged = parsed(sceneFor(file, turn(view, 0, 0), 64, 36, NO_WORLD)).camera;
+    dragged.position.forEach((p, i) => expect(p).toBeCloseTo(base.camera.position[i], 2));
+    expect(dragged.look_at).toEqual([0, -4.88 * Math.sin(t), 12 + 4.88 * Math.cos(t)].map((v) => Number(v.toFixed(3))));
+  });
+
+  // Value: protects=moving the craft keeps the orbiting camera where it stands only within the orbit's limits: a craft raised nearer than the nearest orbit pushes the camera out onto it, still looking at the middle, and a craft sunk below the highest elevation brings the camera down to it; fails_when=moveCraft keeps a distance or elevation past the limits (the camera ends in the hull's reach or straight overhead), or the push-out loses the middle; why_new=the testing review at /ship found the limits untested (a 3.9 m move at the nearest orbit); seam=none; no_claim=the hull and flow clearances themselves (place, outsideHull)
+  it('moves the orbiting camera out to the orbit\'s limits when the craft passes them', () => {
+    const orbit = turn(viewOfScene(base), 0, 0);
+    // On the nearest orbit, 60° up: raising the craft 5 m brings it nearer.
+    const near = clampView({ ...orbit, distance: ORBIT_RANGE[0], elevationDeg: 60 });
+    const raised = moveCraft(near, { hover: near.hover + 5 }, base, NO_WORLD);
+    expect(raised.distance).toBe(ORBIT_RANGE[0]);
+    const pose = parsed(sceneFor(base, raised, 64, 36, NO_WORLD)).camera;
+    expect(Math.hypot(...pose.position.map((p, i) => p - pose.look_at[i]))).toBeCloseTo(ORBIT_RANGE[0], 2);
+    expect(pose.look_at[2]).toBeCloseTo(near.hover + 5 + 2.44, 2);
+    // At the highest elevation: lowering the craft would put it past it.
+    const high = clampView({ ...orbit, elevationDeg: ORBIT_ELEVATION_RANGE[1] });
+    const lowered = moveCraft(high, { hover: HOVER_RANGE[0] }, base, NO_WORLD);
+    expect(lowered.elevationDeg).toBe(ORBIT_ELEVATION_RANGE[1]);
   });
 
   // Value: protects=the bubble's dials reach the scene as the warp_bubble entity the validator checks: centred on the craft's middle at the dialled hover and tilt, its wall, flow and clock rate as set, the flow's direction tilted from down towards the west, and Off removes it; fails_when=a dial is dropped or reaches the wrong field, the centre stays at the file's hover, the direction's angle is off, or Off leaves the file's bubble in; why_new=the bubble's dials are new (T21); seam=none; no_claim=what the bubble looks like
