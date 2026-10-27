@@ -427,6 +427,8 @@ describe('OrbitView', () => {
     });
     expect(figure.dataset.state).toBe('failed');
     expect(figure.querySelectorAll('.warp-controls')).toHaveLength(1);
+    // In place but not taking moves: no start has built a scene to move.
+    expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(true);
     await act(async () => {
       release();
       await settle();
@@ -747,6 +749,27 @@ describe('OrbitView with the desert model', () => {
   const turned = (a: number, b: number) => ((a - b + 540) % 360) - 180;
 
   /**
+   * Scrolls `figure` into view and lets its start finish, live or failed:
+   * the desert's starts wait for the scene file, prepareStart and, with a
+   * FlowEngine, a renderer that loads a macrotask late, so one settle is
+   * not always enough.
+   */
+  const finished = async (figure: HTMLElement) => {
+    for (let i = 0; i < 20 && figure.dataset.state === 'starting'; i++) await act(settle);
+  };
+  const started = async (figure: HTMLElement) => {
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    await finished(figure);
+  };
+  const goLive = async (figure: HTMLElement) => {
+    await started(figure);
+    expect(figure.dataset.state).toBe('live');
+  };
+
+  /**
    * A renderer whose flow of 1c or more (the bubble's speed, its sixth
    * number) reaches 70 m from the bubble's centre, and whose helper answers
    * only once prepare has resolved, a macrotask after it is called, as the
@@ -800,10 +823,7 @@ describe('OrbitView with the desert model', () => {
     );
     const figure = view.container.querySelector('figure')!;
     const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(prepareStart).toHaveBeenCalledWith('demo/s4/papoose.json', s4Text, false);
     expect(engine.options).toEqual([{ assets, interactive: true, previewFirst: false }]);
     expect(JSON.parse(engine.scenes[0]).camera).toEqual(s4.camera);
@@ -908,10 +928,7 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(screen.getByRole('group', { name: 'The site, the craft and its warp bubble' })).toBeTruthy();
     const eye = () => lastCamera(engine).camera.position[2];
     // Opening at the file's own camera: nothing to send again.
@@ -931,10 +948,7 @@ describe('OrbitView with the desert model', () => {
       intersect(pictureOf(figure), false);
       await settle();
     });
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(engine.handles).toHaveLength(2);
     expect(eye()).toBeCloseTo(55 + 1.7, 6);
     expect(engine.handles[1].updates).toHaveLength(1);
@@ -963,10 +977,7 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await goLive(figure);
     type Entity = { kind?: string } & Record<string, unknown>;
     const bubbleSent = () => (lastCamera(engine).entities as Entity[]).find((e) => e.kind === 'warp_bubble');
     const presets = within(screen.getByRole('group', { name: 'Warp bubble' }));
@@ -1043,10 +1054,7 @@ describe('OrbitView with the desert model', () => {
       intersect(pictureOf(figure), false);
       await settle();
     });
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await goLive(figure);
     expect(engine.starts).toBe(2);
     const restarted = (JSON.parse(engine.scenes.at(-1)!) as SceneFile).camera.position;
     expect(Math.hypot(...from(restarted))).toBeCloseTo(70, 2);
@@ -1081,11 +1089,7 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-      await settle();
-    });
+    await goLive(figure);
     expect(engine.starts).toBe(1);
     const started = (JSON.parse(engine.scenes[0]) as SceneFile).camera.position;
     const centre = [0, 0, 5.44];
@@ -1117,19 +1121,63 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     expect(figure.dataset.state).toBe('failed');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
       await settle();
     });
+    await finished(figure);
     expect(prepareStart.mock.calls.map((call) => (call as unknown[])[2])).toEqual([false, true]);
     expect(figure.dataset.state).toBe('live');
     // The Retry fetched the scene file again too, past the figure's copy.
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  // Value: protects=the controls take no moves until a start has built its scene: while the renderer still loads, a move would find no scene file to build its own from and be dropped; fails_when=the controls are enabled as soon as the view exists (a click on a preset during the first load does nothing, which CI's slower runner hit); why_new=the controls now stay usable off screen; seam=a FakeEngine whose prepare is held open; no_claim=the controls' look
+  it('takes moves only once a start has built its scene', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    class Held extends FakeEngine {
+      release = () => {};
+      override prepare(): Promise<void> {
+        return new Promise((resolve) => {
+          this.release = resolve;
+        });
+      }
+    }
+    const engine = new Held();
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={async () => ({})}
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    const camera = () => screen.getByRole('group', { name: 'Camera and scene' }) as HTMLFieldSetElement;
+    expect(figure.dataset.state).toBe('starting');
+    expect(camera().disabled).toBe(true);
+    await act(async () => {
+      engine.release();
+      await settle();
+    });
+    await started(figure);
+    expect(figure.dataset.state).toBe('live');
+    expect(camera().disabled).toBe(false);
   });
 
   // Value: protects=a page can start its figure's Min FPS elsewhere than 60 (Demo 6 starts at 30): the select shows it and the previews aim at it; fails_when=OrbitView ignores previewTarget, or the controller keeps DEFAULT_TARGET; why_new=the reader asked for 30 as the S4 page's default; seam=none; no_claim=the controller's budget at that rate (budget.test.ts), the rate a real GPU reaches (the WebGPU e2e test)
@@ -1155,10 +1203,7 @@ describe('OrbitView with the desert model', () => {
       />,
     );
     const figure = view.container.querySelector('figure')!;
-    await act(async () => {
-      intersect(pictureOf(figure), true);
-      await settle();
-    });
+    await started(figure);
     const select = screen.getByLabelText('Min FPS', { exact: false }) as HTMLSelectElement;
     expect(select.value).toBe('30');
   });

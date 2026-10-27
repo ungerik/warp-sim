@@ -322,6 +322,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const failedBefore = useRef(false);
   /** The scene file as the first start fetched it, for the later ones. */
   const [sceneText] = useState(() => new SceneText());
+  /** A start has built its scene: moves have a file to build theirs from. */
+  const [ready, setReady] = useState(false);
   /** prepareStart is running. */
   const [preparing, setPreparing] = useState(false);
 
@@ -381,6 +383,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     base.current = file;
     size.current = canvas;
     sent.current = json;
+    setReady(true);
     return json;
   }, [scene, model, prepareStart, sceneText]);
 
@@ -401,8 +404,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     staticPoint: (bubbles, point, direction) => controller.staticPoint(bubbles, point, direction),
   };
   const active = snapshot.state === 'live' || snapshot.state === 'done';
-  /** The controls take moves: the view exists and the figure has not failed. */
-  const usable = view !== undefined && snapshot.state !== 'failed';
+  /**
+   * The controls take moves once a start has built its scene, also while
+   * the picture is off screen, until the figure fails.
+   */
+  const usable = ready && snapshot.state !== 'failed';
   useEffect(() => {
     if (snapshot.state === 'failed') failedBefore.current = true;
   }, [snapshot.state]);

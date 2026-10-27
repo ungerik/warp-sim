@@ -47,6 +47,10 @@ pub const SKY_VIEW_LUT: &str = "sky_view_lut";
 /// The desert environment module: the atmosphere's functions and the
 /// desert's own.
 pub fn desert_environment() -> String {
+    if let Ok(dir) = std::env::var("ZZ_SHADER_DIR") {
+        let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+        return format!("{}\n{}", read("atmosphere.wgsl"), read("env_desert.wgsl"));
+    }
     format!("{ATMOSPHERE_WGSL}\n{ENV_DESERT_WGSL}")
 }
 
@@ -72,6 +76,11 @@ pub const WORKGROUP_SIZE: u32 = 64;
 /// [`metric::wgsl::METRIC_WGSL`]) in the surroundings of `environment` (for
 /// example [`ENV_STARS_WGSL`]).
 pub fn integrator_source(metric: &str, environment: &str) -> String {
+    if let Ok(dir) = std::env::var("ZZ_SHADER_DIR") {
+        let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+        let metric = if metric == metric::wgsl::METRIC_WGSL { read("metric.wgsl") } else { metric.to_owned() };
+        return format!("{metric}\n{environment}\n{}", read("integrator.wgsl"));
+    }
     format!("{metric}\n{environment}\n{INTEGRATOR_WGSL}")
 }
 
