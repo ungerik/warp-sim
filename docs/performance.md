@@ -8,7 +8,8 @@ the site renders live, with every part of the GPU column in it (the
 integrator in a warp bubble's curved spacetime, the ground's height field,
 the plants, the hull, the sky). The lessons about the GPU hold for every
 scene. All numbers are from the Apple M5 Pro (Metal, native wgpu), measured
-on 2026-10-27; [`validation.md`](validation.md#speed) has the speed of the
+on 2026-10-27, except the two lessons from T22, measured in Chrome on
+2026-11-21; [`validation.md`](validation.md#speed) has the speed of the
 black-hole scenes and the live canvas in Chrome.
 
 ## Measuring
@@ -183,7 +184,7 @@ start builds therefore matters as much as what it traces:
 
 | At every start | Before | Now |
 |---|---|---|
-| the black-hole scenes' integrator, their star map and the metric probe's pipeline, which Demo 6 never uses | built with the device: 869 ms on a cold shader cache, 15 ms warm | built when a scene first needs them; the device takes 9 to 14 ms |
+| the black-hole scenes' integrator, their star map and the metric probe's pipeline, which Demo 6 does not use by day (at night, since T22, it fills the star map with a module of its own) | built with the device: 869 ms on a cold shader cache, 15 ms warm | built when a scene first needs them; the device takes 9 to 14 ms |
 | the terrain: hashing and decoding 2.7 MB of height PNGs | 18 to 38 ms of the page's main thread (WASM in Node) | once a page: the view freed hands its terrains to the next (`Grounds::with_built`) |
 | the terrain's maximum pyramids | 6 to 9 ms (WASM) at every upload | once a terrain (`Terrain::pyramid`), kept with it: about 9.5 MB of the page's memory beside the terrain's 7 MB of heights, for each of the two terrains a page keeps |
 | the desert's integrator, the sky's tables, the terrain's textures | about 1.2 s on a cold shader cache, 29 ms warm | unchanged: a new device needs them |
