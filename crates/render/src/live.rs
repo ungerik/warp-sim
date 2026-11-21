@@ -164,10 +164,11 @@ impl LiveRender {
                     // finish a preview sooner but cost every preview the
                     // rounds its rays no longer need (an M5 Pro's previews
                     // settled 23% smaller at 8 than at the default 2). The
-                    // budget is the full image's batch's: a preview spends
-                    // as many times more per ray as it has fewer rays, so
-                    // its slowest rays end in a dispatch or two, and its
-                    // dispatch does at most the work of one of the image's
+                    // budget is the full image's batch's, counted as at most
+                    // PREVIEW_BUDGET_BATCH rays: a preview spends as many
+                    // times more per ray as it has fewer rays, so its
+                    // slowest rays end in a few dispatches, and its dispatch
+                    // does at most the work of one of the image's
                     // (SessionOptions::budget_batch).
                     options: SessionOptions {
                         budget_batch: Some(preview_budget_batch(full_session.batch_size())),
@@ -1476,13 +1477,16 @@ mod tests {
         );
         assert_eq!(reference(&live), [(small, image)]);
         // A quarter of the rays: four times the budget for each.
-        let options = live
+        let previewing = live
             .preview
             .as_ref()
             .expect("a preview tier")
             .options
             .clone();
-        assert_eq!(options.batch_budget(image, small), 4 * options.rhs_budget);
+        assert_eq!(
+            previewing.batch_budget(image, small),
+            4 * previewing.rhs_budget
+        );
         // A preview of another size replaces the session, same reference.
         until_done(&mut live);
         live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (16, 9), 2)))
@@ -1502,6 +1506,21 @@ mod tests {
         batched.frame(0).expect("frame");
         assert_eq!(batched.full.budget_batch(), 256);
         assert_eq!(reference(&batched), [(256, 256)]);
+
+        // An image of more rays than the cap: the cap, not its batch.
+        let large = (640, 412);
+        assert!(large.0 * large.1 > PREVIEW_BUDGET_BATCH);
+        let mut capped = LiveRender::new(
+            &r,
+            &job_at(A, large, 1),
+            Some(&job_at(A, SMALL, 1)),
+            true,
+            options(),
+        )
+        .expect("live render");
+        capped.frame(0).expect("frame");
+        assert_eq!(capped.full.budget_batch(), large.0 * large.1);
+        assert_eq!(reference(&capped), [(small, PREVIEW_BUDGET_BATCH)]);
     }
 
     #[test]

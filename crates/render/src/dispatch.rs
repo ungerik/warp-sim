@@ -90,12 +90,14 @@ pub struct SessionOptions {
     /// the session's own batch ([`Session::batch_size`]), so none of its
     /// dispatches does more work than a full batch at the budget, and only a
     /// last, shorter batch spends more per ray. A live view gives its
-    /// previews the batch of the image they preview ([`crate::LiveRender`]):
-    /// a preview's dispatch then does at most the work of one of that
-    /// image's, whatever the scene costs. A reference above that is not
-    /// safe: with a million rays as the reference, Showcase Demo 6's
-    /// previews of 150,000 rays and more held frames of 33 to 100 ms in
-    /// Chrome where a bubble bends the shadow rays (`docs/performance.md`).
+    /// previews the batch of the image they preview, counted as at most
+    /// [`crate::PREVIEW_BUDGET_BATCH`] rays ([`crate::LiveRender`],
+    /// [`crate::preview_budget_batch`]): a preview's dispatch then does at
+    /// most the work of one of that image's, whatever the scene costs. A
+    /// reference above that is not safe: with a million rays as the
+    /// reference, Showcase Demo 6's previews of 150,000 rays and more held
+    /// frames of 33 to 100 ms in Chrome where a bubble bends the shadow rays
+    /// (`docs/performance.md`).
     pub budget_batch: Option<u32>,
     /// Most times over [`SessionOptions::rhs_budget`] a smaller batch's
     /// dispatch may spend per ray, at least 1; 1 keeps every dispatch at the
@@ -133,7 +135,7 @@ impl SessionOptions {
     /// The budget bounds a dispatch's work, rays times budget. A preview has
     /// a third to a thirtieth of its image's rays, so its dispatch may spend
     /// as many times the budget on each within the work of one of the
-    /// image's dispatches: its slowest rays then end in a dispatch or two
+    /// image's dispatches: its slowest rays then end in a few dispatches
     /// instead of ten, which is what a browser's frames wait for
     /// (`docs/performance.md`, "A budget is for a dispatch, not for a ray").
     /// The result does not depend on the budget.
@@ -1588,7 +1590,7 @@ mod tests {
         assert_eq!(unbounded.batch_budget(DEFAULT_MAX_BATCH, 100), u32::MAX);
     }
 
-    // Value: protects=a session given a smaller batch for a weaker device keeps the dispatch work its batch size and budget were qualified with; fails_when=the budget scales against DEFAULT_MAX_BATCH instead of the session's own full batch (a 65 536-ray session then gets 16 times its budget on every full batch, and can hit the GPU watchdog); why_new=/code-review 2026-11-21; seam=SessionOptions::batch_budget (Session::begin_batch calls it with the unshortened batch size); no_claim=how a device's limits pick the default batch
+    // Value: protects=a session given a smaller batch for a weaker device keeps the dispatch work its batch size and budget were qualified with; fails_when=the budget scales against DEFAULT_MAX_BATCH instead of the session's own full batch (a 65 536-ray session then gets the scale cap's times its budget on every full batch, and can hit the GPU watchdog); why_new=/code-review 2026-11-21; seam=SessionOptions::batch_budget (Session::begin_batch calls it with the unshortened batch size); no_claim=how a device's limits pick the default batch
     #[test]
     fn the_budget_scales_against_the_sessions_own_batch() {
         let options = SessionOptions {
@@ -1725,7 +1727,7 @@ mod tests {
     }
 
     // Value: protects=a desert's image and diagnostics do not depend on the budget: a ray that meets the ground is shaded once, after advance's loop, with the surface and chord of the step that met it, whether the dispatch made one trial or all of them, and whether the shading is done there or handed on (a bubble's resumable shading); fails_when=the shading after the loop reads a state the loop moved on from, a ray that ends in a later dispatch is shaded twice or not at all, or a scaled budget changes a pixel; why_new=the budget tests render Schwarzschild and bubble jobs without an environment, where nothing is shaded; seam=none; no_claim=that the colours are right (the validation page's references)
-    /// One trial a dispatch, sixteen, or every trial in one: the same desert,
+    /// One trial a dispatch, four, or every trial in one: the same desert,
     /// byte for byte, without a bubble and with one.
     #[test]
     fn the_budget_does_not_change_a_deserts_image() {
@@ -1736,7 +1738,9 @@ mod tests {
         let bubble = GpuJob {
             metric: metric::Analytic::FlatSlice(
                 metric::FlatSlice::new(&[metric::WarpBubble {
-                    centre: [0.0, 30.0, 10.0],
+                    // On the shadow rays of the ground in view (the sun at
+                    // azimuth 220°), so their shading is the resumable one.
+                    centre: [-15.8, -41.3, 17.2],
                     radius: 5.0,
                     sigma: 1.0,
                     speed: 0.0,
@@ -1749,6 +1753,7 @@ mod tests {
             revision: [42; 32],
             ..plain.clone()
         };
+        let mut most = Vec::new();
         for (name, job) in [("plain", &plain), ("bubble", &bubble)] {
             let pixels = job.pixel_count() as u32;
             let frame = |options: SessionOptions| r.render(job, options, |_| {}).expect("render");
@@ -1765,13 +1770,12 @@ mod tests {
                 max_budget_scale: 1,
                 ..Default::default()
             });
-            let sixteen = frame(SessionOptions {
+            let four = frame(SessionOptions {
                 rhs_budget: TRIAL_COST,
-                budget_batch: Some(16 * pixels),
-                max_budget_scale: 16,
+                budget_batch: Some(4 * pixels),
                 ..Default::default()
             });
-            for (budget, other) in [("one trial", &one_trial), ("sixteen", &sixteen)] {
+            for (budget, other) in [("one trial", &one_trial), ("four", &four)] {
                 assert!(whole.rgba == other.rgba, "{name}: the image at {budget}");
                 assert!(
                     whole.diagnostics == other.diagnostics,
@@ -1780,8 +1784,17 @@ mod tests {
             }
             // Rays that took more trials than one dispatch at either budget.
             let trials = whole.diagnostics.iter().map(|d| d[1]).max().unwrap();
-            assert!(trials > 1, "{name}: {trials} steps at most");
+            assert!(trials > 4, "{name}: {trials} steps at most");
+            most.push(whole.diagnostics.iter().map(|d| d[2]).max().unwrap());
         }
+        // The bubble's lensed shadow rays cost their rays evaluations the
+        // plain desert's never spend: the resumable shading ran.
+        assert!(
+            most[1] > 3 * most[0],
+            "{} evaluations at most with the bubble against {} without",
+            most[1],
+            most[0]
+        );
     }
 
     // Value: protects=a desert session makes its resumable shadings (160 bytes a ray slot) only once a revision with a warp bubble is pinned, binds the renderer's one-Shade stand-in before, and its Drop destroys them (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes); fails_when=Session's Drop stops destroying `shades`, a bubble-less desert allocates them, or they are sized for fewer slots than a batch; why_new=review finding (the drop test's Schwarzschild job never made them, and a dropped desert session leaked up to 168 MB); seam=natively a destroyed buffer fails validation when bound, and the probe is checked to work before the drop; no_claim=the browser's own accounting
