@@ -536,8 +536,25 @@ fn chords_find_the_first_crossing_across_nested_grids_and_peaks() {
     // band: over it, and into its flank.
     chords.push(([250.0, 0.0, 15.0], [350.0, 0.0, 15.0]));
     chords.push(([250.0, 0.0, -5.0], [350.0, 0.0, -5.0]));
+    // Value: protects=a chord with both ends inside the finest grid (terrain_hit's one-march fast path) meets the same blended ground as one cut at every grid's box, and a chord that only starts inside still leaves the grid; fails_when=the fast path is taken on one end's inset alone, marches another layer, or skips the band's blend with the coarser grid; why_new=every chord above starts 250 m out, outside the fine grid's ±100 m, so none took the fast path across nested grids; seam=none; no_claim=how much faster the one march is (docs/performance.md)
+    // Inside the fine grid whole, band to band, then from inside it out
+    // into the coarse grid: all end below every ground.
+    let inside = chords.len();
+    for k in 0..12 {
+        let a = f64::from(k) * 15f64.to_radians();
+        let z = -16.0 + f64::from(k % 5);
+        chords.push((
+            [-95.0 * a.cos(), -95.0 * a.sin(), z],
+            [95.0 * a.cos(), 95.0 * a.sin(), -40.0],
+        ));
+        chords.push((
+            [-60.0 * a.cos(), -60.0 * a.sin(), z],
+            [220.0 * a.cos(), 220.0 * a.sin(), -40.0],
+        ));
+    }
     let mut checked = 0;
-    for (hit, (a, b)) in p.hits(&chords).iter().zip(&chords) {
+    let mut from_inside = 0;
+    for (n, (hit, (a, b))) in p.hits(&chords).iter().zip(&chords).enumerate() {
         let want = first_crossing(&rust, *a, *b);
         let len = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt();
         match want {
@@ -549,11 +566,13 @@ fn chords_find_the_first_crossing_across_nested_grids_and_peaks() {
                     hit.s
                 );
                 checked += 1;
+                from_inside += u32::from(n >= inside);
             }
             None => assert_eq!(hit.status, 0, "{a:?} → {b:?}: {hit:?}"),
         }
     }
-    assert!(checked > 30, "{checked} crossings");
+    assert!(checked - from_inside > 30, "{checked} crossings");
+    assert_eq!(from_inside, 24, "every chord from inside the fine grid");
 }
 
 // Value: protects=the walking camera's ground, the Rust terrain's height rule, is the GPU's to within f32 resolution in every grid, every band and on the plain beyond (decision R15: terrain_height uses the same blend); fails_when=either side changes the bilinear rule, the band's weight or the curvature; why_new=the walking camera stands on Terrain::height (T20); seam=env_probe; no_claim=none
@@ -675,7 +694,7 @@ fn a_seeded_plant_stands_in_its_cell_and_rays_meet_it() {
     );
 }
 
-// Value: protects=the ground's march marks every stretch of a chord a shrub can reach (March.low), however steep the ground beside it: a shrub on a cliff whose crown hangs over the ground below is met; fails_when=the shrub stretch is cut at a fixed height above a node's highest ground (the 4 m SHRUB_REACH of 5c8a377 drops these shrubs), shrub_rise is not uploaded, march_layer leaves a stretch out of low, or plants_hit starts or ends the shrub walk outside it; why_new=/code-review 2026-11-21 (no test covered the shrub stretch); seam=env_probe's plant_walk against env_hit; no_claim=how the shrubs look, the trees' PLANT_REACH
+// Value: protects=the ground's march marks every stretch of a chord a shrub can reach (March.low), on ground as steep as a cliff beside it, within the plants' reach (PLANT_REACH) of the ground below: a shrub on a cliff whose crown hangs over the ground below is met; fails_when=the shrub stretch is cut at a fixed height above a node's highest ground (the 4 m SHRUB_REACH of 5c8a377 drops these shrubs), shrub_rise is not uploaded, march_layer leaves a stretch out of low, or plants_hit starts or ends the shrub walk outside it; why_new=/code-review 2026-11-21 (no test covered the shrub stretch); seam=env_probe's plant_walk against env_hit; no_claim=how the shrubs look, the trees' PLANT_REACH
 /// Chords over the foot of a 20:1 cliff, below the crowns of the shrubs
 /// standing on its face, meet every shrub a walk of all their cells meets.
 #[test]

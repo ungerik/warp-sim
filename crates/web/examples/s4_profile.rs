@@ -18,7 +18,7 @@
 //! another right-hand-side budget per dispatch of the full image's batch (a
 //! preview is traced as the live canvas traces it: with that batch as its
 //! budget's reference, it spends as many times more per ray as it has fewer
-//! rays, up to 16 times, `SessionOptions::budget_batch`), `--budget-scale N`
+//! rays, up to 8 times, `SessionOptions::budget_batch`), `--budget-scale N`
 //! caps that at N times (1: every dispatch at the budget, as before the
 //! scaling), `--runs N` takes the fastest
 //! of N previews and of at most three full images (the GPU is shared with
@@ -293,7 +293,9 @@ mod profile {
             let full = job(json, &mut grounds, None);
             // As render::LiveRender traces a preview: its budget is for the
             // batch of the image it previews.
-            let image_batch = (full.camera.width * full.camera.height).min(DEFAULT_MAX_BATCH);
+            let image_batch = render::preview_budget_batch(
+                (full.camera.width * full.camera.height).min(DEFAULT_MAX_BATCH),
+            );
             let previewing = |options: &SessionOptions| SessionOptions {
                 budget_batch: Some(image_batch),
                 ..options.clone()

@@ -50,7 +50,7 @@ pub use job::{
     CAMERA_DISTANCE_RANGE, CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE, Sky,
 };
 pub use layout::GpuRay;
-pub use live::LiveRender;
+pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};
 pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};

@@ -337,8 +337,11 @@ const PLANT_REACH: f32 = 16.5;
 const SHRUB_BASE_HEIGHT: f32 = 0.22;
 const SHRUB_HEIGHT_RANGE: f32 = 0.5;
 const SHRUB_SPREAD: f32 = 0.7;
-// Room over the shrubs' bound for the curvature and rounding.
-const SHRUB_ROOM: f32 = 0.25;
+// Room over a shrub's nominal height: its clumps, lumps and twigs reach to
+// 1.43 times it (plant_sdf: a clump's centre at 0.4, its radius 0.7, the
+// smooth union 0.1, lumps and twigs 0.23), 0.31 m for the tallest, and the
+// rest is for the curvature and rounding.
+const SHRUB_ROOM: f32 = 0.5;
 
 // How far above layer l's ground a chord may meet a shrub: the tallest
 // shrub's height over ground that rises from the node the chord crosses to
@@ -347,8 +350,11 @@ const SHRUB_ROOM: f32 = 0.25;
 // next to it). Higher above the ground only the trees' cells are walked, a
 // sixth as many a metre (Demo 6's full images 12% faster,
 // docs/performance.md). Above every hill no ground rises beside a node.
+// Never beyond PLANT_REACH: the shrubs' stretch lies within the plants'
+// (plants_hit), whose fixed reach assumes ground less steep than a cliff,
+// for trees as for shrubs (docs/performance.md, "What would help next").
 fn shrub_reach(rise: f32) -> f32 {
-    return SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE + rise + SHRUB_ROOM;
+    return min(SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE + rise + SHRUB_ROOM, PLANT_REACH);
 }
 const NEAR_NONE: vec2f = vec2f(3.0e38, -3.0e38);
 

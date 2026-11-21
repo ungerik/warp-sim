@@ -57,10 +57,12 @@ pub const TRIAL_COST: u32 = 7;
 /// Default right-hand-side budget per ray and dispatch: 32 trial steps.
 pub const DEFAULT_RHS_BUDGET: u32 = TRIAL_COST * 32;
 
-/// Default for [`SessionOptions::max_budget_scale`]: beyond 16 times a
-/// preview gains nothing, at 16 times the default budget Showcase Demo 6's
-/// previews trace as fast as in one dispatch (`docs/performance.md`).
-pub const MAX_BUDGET_SCALE: u32 = 16;
+/// Default for [`SessionOptions::max_budget_scale`]. Beyond it a preview
+/// gains nothing: at four times the default budget Showcase Demo 6's
+/// previews trace within a tenth of one dispatch's time, at sixteen times
+/// as fast (`docs/performance.md`). It bounds what the smallest previews
+/// spend a dispatch, the previews of a GPU too slow for larger ones.
+pub const MAX_BUDGET_SCALE: u32 = 8;
 
 /// Most advance dispatches one submission may queue: every queued dispatch
 /// is recorded on the CPU, and a batch finishes within a handful.
@@ -1558,9 +1560,9 @@ mod tests {
         assert_eq!(budget(DEFAULT_MAX_BATCH), b);
         // A 1280×720 image: one batch of nearly a million rays.
         assert_eq!(budget(1280 * 720), b);
-        // Demo 6's canvas in the site's tests, 748×421, and its previews.
+        // A third and a quarter of a full batch.
         assert_eq!(budget(748 * 421), 3 * b);
-        assert_eq!(budget(421 * 237), 10 * b);
+        assert_eq!(budget(1 << 18), 4 * b);
         // The smallest preview, 133×75, and anything smaller: the cap.
         assert_eq!(budget(133 * 75), MAX_BUDGET_SCALE * b);
         assert_eq!(budget(1), MAX_BUDGET_SCALE * b);
@@ -1719,6 +1721,66 @@ mod tests {
                 samples,
             }),
             ..base
+        }
+    }
+
+    // Value: protects=a desert's image and diagnostics do not depend on the budget: a ray that meets the ground is shaded once, after advance's loop, with the surface and chord of the step that met it, whether the dispatch made one trial or all of them, and whether the shading is done there or handed on (a bubble's resumable shading); fails_when=the shading after the loop reads a state the loop moved on from, a ray that ends in a later dispatch is shaded twice or not at all, or a scaled budget changes a pixel; why_new=the budget tests render Schwarzschild and bubble jobs without an environment, where nothing is shaded; seam=none; no_claim=that the colours are right (the validation page's references)
+    /// One trial a dispatch, sixteen, or every trial in one: the same desert,
+    /// byte for byte, without a bubble and with one.
+    #[test]
+    fn the_budget_does_not_change_a_deserts_image() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let plain = flat_desert_job(1);
+        let bubble = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::new(&[metric::WarpBubble {
+                    centre: [0.0, 30.0, 10.0],
+                    radius: 5.0,
+                    sigma: 1.0,
+                    speed: 0.0,
+                    direction: [0.0, 0.0, 1.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }])
+                .expect("a valid bubble"),
+            ),
+            revision: [42; 32],
+            ..plain.clone()
+        };
+        for (name, job) in [("plain", &plain), ("bubble", &bubble)] {
+            let pixels = job.pixel_count() as u32;
+            let frame = |options: SessionOptions| r.render(job, options, |_| {}).expect("render");
+            let whole = frame(SessionOptions {
+                rhs_budget: u32::MAX,
+                ..Default::default()
+            });
+            assert!(
+                whole.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+                "{name}: every pixel is drawn"
+            );
+            let one_trial = frame(SessionOptions {
+                rhs_budget: TRIAL_COST,
+                max_budget_scale: 1,
+                ..Default::default()
+            });
+            let sixteen = frame(SessionOptions {
+                rhs_budget: TRIAL_COST,
+                budget_batch: Some(16 * pixels),
+                max_budget_scale: 16,
+                ..Default::default()
+            });
+            for (budget, other) in [("one trial", &one_trial), ("sixteen", &sixteen)] {
+                assert!(whole.rgba == other.rgba, "{name}: the image at {budget}");
+                assert!(
+                    whole.diagnostics == other.diagnostics,
+                    "{name}: the diagnostics at {budget}"
+                );
+            }
+            // Rays that took more trials than one dispatch at either budget.
+            let trials = whole.diagnostics.iter().map(|d| d[1]).max().unwrap();
+            assert!(trials > 1, "{name}: {trials} steps at most");
         }
     }
 
