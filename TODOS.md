@@ -206,7 +206,7 @@
 
 **Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
 
-**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
+**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
 
 **Effort:** M
 **Priority:** P3
@@ -218,7 +218,7 @@
 
 **Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
 
-**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
+**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
 
 **Effort:** S
 **Priority:** P2
