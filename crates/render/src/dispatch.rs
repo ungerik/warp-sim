@@ -57,23 +57,49 @@ pub const TRIAL_COST: u32 = 7;
 /// Default right-hand-side budget per ray and dispatch: 32 trial steps.
 pub const DEFAULT_RHS_BUDGET: u32 = TRIAL_COST * 32;
 
+/// Most times over a small batch's dispatch may spend
+/// [`SessionOptions::rhs_budget`] per ray ([`batch_budget`]). Beyond it a
+/// preview gains nothing: at 16 times the default budget Showcase Demo 6's
+/// previews trace as fast as in one dispatch (`docs/performance.md`).
+pub const MAX_BUDGET_SCALE: u32 = 16;
+
+/// The right-hand-side budget per ray of one advance dispatch over a batch
+/// of `count` rays: `rhs_budget` for a batch of [`DEFAULT_MAX_BATCH`] rays,
+/// and as many times more as a smaller batch has fewer rays, at most
+/// [`MAX_BUDGET_SCALE`] times.
+///
+/// The budget bounds a dispatch's work, rays times budget, and was
+/// qualified on a full batch. A preview has a tenth of the rays and less, so
+/// its dispatch may spend ten times the budget on each within the same
+/// bound: its slowest rays then end in a dispatch or two instead of ten,
+/// which is what a browser's frames wait for, and the preview takes a
+/// quarter less of the GPU's time (`docs/performance.md`, "The tail sets
+/// the pace"). The result does not depend on the budget.
+pub fn batch_budget(rhs_budget: u32, count: u32) -> u32 {
+    let scale = (DEFAULT_MAX_BATCH / count.max(1)).clamp(1, MAX_BUDGET_SCALE);
+    rhs_budget.saturating_mul(scale)
+}
+
 /// Most advance dispatches one submission may queue: every queued dispatch
 /// is recorded on the CPU, and a batch finishes within a handful.
 pub const MAX_ROUNDS_PER_SUBMIT: u32 = 64;
 
 /// How a session uses the device; the batch size and the budget are qualified
-/// together on the target device (they bound one dispatch's duration).
+/// together on the target device (their product bounds one dispatch's
+/// duration).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionOptions {
     /// Rays per batch (the ray-state buffer's length); `None` takes as many
     /// as the device's storage-binding limit allows, at most
     /// [`DEFAULT_MAX_BATCH`].
     pub batch_size: Option<u32>,
-    /// Right-hand-side evaluations one advance dispatch may spend per ray
-    /// (an attempted step costs at most [`TRIAL_COST`], rejected ones
-    /// included); at least one trial is made whatever the budget.
-    /// `u32::MAX` traces every ray to its end in one dispatch, with no bound
-    /// on the dispatch's duration (tests, not a browser).
+    /// Right-hand-side evaluations one advance dispatch over a batch of
+    /// [`DEFAULT_MAX_BATCH`] rays may spend per ray (an attempted step costs
+    /// at most [`TRIAL_COST`], rejected ones included); a smaller batch
+    /// spends more per ray, the same work a dispatch ([`batch_budget`]). At
+    /// least one trial is made whatever the budget. `u32::MAX` traces every
+    /// ray to its end in one dispatch, with no bound on the dispatch's
+    /// duration (tests, not a browser).
     pub rhs_budget: u32,
     /// Advance dispatches per queue submission. With the counter ring three
     /// submissions deep, two rounds keep the GPU busy without queuing many
@@ -934,7 +960,7 @@ impl Session {
         let params = BatchParams {
             offset: range.start,
             count,
-            rhs_budget: self.options.rhs_budget,
+            rhs_budget: batch_budget(self.options.rhs_budget, count),
             probe_count: self.probe_count,
             base,
             sample: self.sample,
@@ -1453,6 +1479,43 @@ mod tests {
     #[test]
     fn default_budget_is_whole_trials() {
         assert_eq!(DEFAULT_RHS_BUDGET % TRIAL_COST, 0);
+        // And every batch's, whatever its size.
+        for count in [1, 9_975, 99_777, 315_000, DEFAULT_MAX_BATCH] {
+            assert_eq!(batch_budget(DEFAULT_RHS_BUDGET, count) % TRIAL_COST, 0);
+        }
+    }
+
+    /// A dispatch's work, rays times budget, is at most a full batch's:
+    /// a full batch keeps the budget, a batch of 1/n of its rays gets n
+    /// times as much up to the cap, and no budget overflows.
+    #[test]
+    fn a_smaller_batch_spends_the_same_work_a_dispatch() {
+        let b = DEFAULT_RHS_BUDGET;
+        let full = u64::from(DEFAULT_MAX_BATCH) * u64::from(b);
+        assert_eq!(batch_budget(b, DEFAULT_MAX_BATCH), b);
+        // A 1280×720 image: one batch of nearly a million rays.
+        assert_eq!(batch_budget(b, 1280 * 720), b);
+        // Demo 6's canvas in the site's tests, 748×421, and its previews.
+        assert_eq!(batch_budget(b, 748 * 421), 3 * b);
+        assert_eq!(batch_budget(b, 421 * 237), 10 * b);
+        // The smallest preview, 133×75, and anything smaller: the cap.
+        assert_eq!(batch_budget(b, 133 * 75), MAX_BUDGET_SCALE * b);
+        assert_eq!(batch_budget(b, 1), MAX_BUDGET_SCALE * b);
+        assert_eq!(batch_budget(b, 0), MAX_BUDGET_SCALE * b);
+        for count in [
+            1u32,
+            4096,
+            65_536,
+            99_777,
+            315_000,
+            921_600,
+            DEFAULT_MAX_BATCH,
+        ] {
+            let work = u64::from(count) * u64::from(batch_budget(b, count));
+            assert!(work <= full, "{count} rays spend {work} > {full}");
+        }
+        // The unbounded budget of the tests stays unbounded.
+        assert_eq!(batch_budget(u32::MAX, 100), u32::MAX);
         let options = SessionOptions::default();
         assert!(!options.read_back_rays && options.probes.is_empty());
     }

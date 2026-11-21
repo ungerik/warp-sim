@@ -55,7 +55,9 @@
 // projection), and max_drift is the largest of those.
 //
 // Budget. One advance dispatch spends at most `batch.rhs_budget`
-// right-hand-side evaluations per ray, counting rejected trials (Codex #6); a
+// right-hand-side evaluations per ray (the session's budget for a full
+// batch, more for a smaller one: render::batch_budget), counting rejected
+// trials (Codex #6); a
 // trial costs at most TRIAL_COST (six stages, FSAL, plus the re-evaluation
 // after an accepted step's projection), and every dispatch makes at least one
 // trial, so a budget below TRIAL_COST means one trial per dispatch. The ray
@@ -71,6 +73,12 @@
 // 32 pixels of one row (ray_slot; 10% faster on Demo 6, docs/performance.md).
 // Only the order changes: the ray state stays in pixel order, so the
 // readback and the probes do not see it.
+//
+// Shading last. A ray that meets a surface leaves the loop and is shaded
+// after it. Shaded inside the loop, a group would run the shading once for
+// every iteration at which one of its rays ends, the others idle each time;
+// after the loop it runs once for all the rays of the group that ended in
+// this dispatch (4% faster on Demo 6, docs/performance.md).
 
 const CLASS_ACTIVE: u32 = 0u;
 const CLASS_SKY: u32 = 1u;
@@ -822,10 +830,12 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let i = ray_slot(gid.x);
-    var ray = rays[i];
-    if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
+    // A finished ray is told by its status: one word read, not the ray's
+    // 112 bytes, in the dispatches the batch's slowest rays still need.
+    if ((rays[i].status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
         return;
     }
+    var ray = rays[i];
     if (ray.revision != scene.revision.x) {
         // Advanced with another revision's parameters: never mix two
         // revisions in one ray.
@@ -851,11 +861,11 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     var f = Y(ray.fx, ray.fk);
     var code = CLASS_ACTIVE;
     var used = 0u;
-    // A surface's colour, when the ray ends on one.
-    var colour = vec3f(0.0);
+    // The surface the ray ends on, when it does, and the direction of the
+    // chord that met it: shaded after the loop (see "Shading last").
     var shaded = false;
-    // Its shading handed to the environment (STATUS_SHADING).
-    var shading = false;
+    var met: EnvHit;
+    var met_along = vec3f(0.0);
     let trap_budget = metric_trap_budget();
     loop {
         if (used > 0u && (used >= batch.rhs_budget || batch.rhs_budget - used < TRIAL_COST)) {
@@ -971,13 +981,9 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         }
         if (surface.status == ENV_SURFACE) {
             code = surface.code;
-            let d = normalize(chord);
-            if (env_shade_begin(i, surface, y.x.yzw, d)) {
-                shading = true;
-            } else {
-                colour = env_shade(surface, y.x.yzw, d);
-                shaded = true;
-            }
+            met = surface;
+            met_along = normalize(chord);
+            shaded = true;
             break;
         }
         if (sky) {
@@ -998,9 +1004,13 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     ray.fx = f.x;
     ray.fk = f.k;
     if (shaded) {
-        finish_with(i, &ray, code, colour);
-    } else if (shading) {
-        ray.status |= STATUS_SHADING;
+        // Its shading handed to the environment (STATUS_SHADING), or done
+        // here.
+        if (env_shade_begin(i, met, y.x.yzw, met_along)) {
+            ray.status |= STATUS_SHADING;
+        } else {
+            finish_with(i, &ray, code, env_shade(met, y.x.yzw, met_along));
+        }
     } else if (code != CLASS_ACTIVE) {
         finish(i, &ray, code);
     }

@@ -134,7 +134,7 @@
 
 **Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
 
-**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in a few milliseconds and 3840×2160 in about a tenth of a second on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks).
+**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in a few milliseconds and 3840×2160 in about a tenth of a second on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks). Measured on Demo 6's warp bubble (2026-11-21, docs/performance.md, "Measured and set aside"): the 8 × 4 pixel tiles already keep the thread groups 89 to 96% busy, so compaction could save a tenth of the integration there at most, and a finished ray's thread reads one word; not worth building for that scene.
 
 **Effort:** M
 **Priority:** P3

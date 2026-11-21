@@ -43,8 +43,8 @@ pub use device::{
     DENSITY_MAP_SIZE, DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice,
 };
 pub use dispatch::{
-    BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_ROUNDS_PER_SUBMIT, Progress,
-    Session, SessionOptions, TRIAL_COST,
+    BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_BUDGET_SCALE,
+    MAX_ROUNDS_PER_SUBMIT, Progress, Session, SessionOptions, TRIAL_COST, batch_budget,
 };
 pub use job::{
     CAMERA_DISTANCE_RANGE, CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE, Sky,

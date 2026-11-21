@@ -10,13 +10,17 @@
 //! cargo run --release -p web --example s4_profile -- --save DIR      # keep the frames
 //! cargo run --release -p web --example s4_profile -- --compare DIR   # pixels against them
 //! cargo run --release -p web --example s4_profile -- --figures docs/performance
+//! cargo run --release -p web --example s4_profile -- --scene FILE    # another scene's view
 //! ```
 //!
 //! `--save` before a change and `--compare` after it tell an optimisation
 //! that keeps every pixel from one that does not; `--budget N` traces with
 //! another right-hand-side budget per dispatch, `--runs N` takes the fastest
 //! of N previews and of at most three full images (the GPU is shared with
-//! the desktop: the spread is a few per cent).
+//! the desktop: the spread is a few per cent). `--scene FILE` (repeatable)
+//! profiles the views of other scene files after the six, a desert whose
+//! height assets are the S4 page's or none (the Arizona site): the six are
+//! all Papoose's.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -53,6 +57,7 @@ mod profile {
         save: Option<PathBuf>,
         compare: Option<PathBuf>,
         figures: Option<PathBuf>,
+        scenes: Vec<PathBuf>,
     }
 
     fn options() -> Options {
@@ -63,6 +68,7 @@ mod profile {
             save: None,
             compare: None,
             figures: None,
+            scenes: Vec::new(),
         };
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -74,6 +80,7 @@ mod profile {
                 "--save" => o.save = Some(value().into()),
                 "--compare" => o.compare = Some(value().into()),
                 "--figures" => o.figures = Some(value().into()),
+                "--scene" => o.scenes.push(value().into()),
                 other => panic!("unknown option {other} (see the example's header)"),
             }
         }
@@ -134,8 +141,8 @@ mod profile {
     /// without the bubble and with the "Hover" preset's, the page's
     /// "Outside the hangar" preset with and without the bubble, and "Under
     /// the craft".
-    fn views(grounds: &Grounds) -> Vec<(&'static str, String)> {
-        vec![
+    fn views(grounds: &Grounds) -> Vec<(String, String)> {
+        let views = [
             ("start (time distortion)", scene(|_| {})),
             ("start, no bubble", scene(without_bubble)),
             (
@@ -165,7 +172,18 @@ mod profile {
                 "under the craft",
                 scene(|v| walking(grounds, v, (1.5, -2.5), 20.0, 70.0, 90.0)),
             ),
-        ]
+        ];
+        views
+            .into_iter()
+            .map(|(name, json)| (name.to_owned(), json))
+            .collect()
+    }
+
+    /// The view of the scene file at `path`, named after the file.
+    fn scene_file(path: &Path) -> (String, String) {
+        let name = path.file_stem().expect("a scene file").to_string_lossy();
+        let json = std::fs::read_to_string(path).expect("a readable scene file");
+        (name.into_owned(), json)
     }
 
     /// The view's job at about `pixels` pixels (the full image when it
@@ -254,7 +272,9 @@ mod profile {
             std::fs::create_dir_all(dir).expect("an output folder");
         }
         let (mut previews, mut fulls) = (Duration::ZERO, Duration::ZERO);
-        for (k, (name, json)) in views(&grounds).iter().enumerate() {
+        let mut all = views(&grounds);
+        all.extend(o.scenes.iter().map(|path| scene_file(path)));
+        for (k, (name, json)) in all.iter().enumerate() {
             let preview = job(json, &grounds, Some(PREVIEW_PIXELS));
             let frame = r
                 .render(&preview, diagnosed.clone(), |_| {})
