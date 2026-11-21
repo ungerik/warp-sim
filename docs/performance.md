@@ -118,7 +118,7 @@ long everyone waits, as the next section explains.
 **The GPU runs threads 32 at a time, in lockstep.** A group of 32 threads
 executes one instruction for all of them; where their paths differ it runs
 each path in turn with the others idle, and it finishes when its slowest
-thread does (Aila and Laine 2009). Two consequences:
+thread does (Aila and Laine 2009). Three consequences:
 
 - *Neighbouring pixels belong together.* The integrator used to give a group
   32 pixels of one row; rays through an 8 × 4 tile of pixels take more similar
@@ -392,7 +392,7 @@ takes 1.4 ms at 320×180, 7.8 ms at 960×540 and 31.6 ms at 1920×1080 with
 either. Its rays need 526 evaluations at most, three dispatches at the old
 budget. (The page's
 own times are of whole stills with the readback, taken a month apart: up
-to 8% apart from 960×540 up, and 2.3 ms against 3.7 at 320×180.)
+to 8% apart from 960×540 up, and 1.4 ms against 3.7 at 320×180.)
 
 **On an average laptop.** The [validation page](validation.md#speed)
 scales the M5 Pro's times to typical laptop GPUs by a cross-vendor compute
