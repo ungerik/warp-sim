@@ -18,9 +18,10 @@
 //! another right-hand-side budget per dispatch, `--runs N` takes the fastest
 //! of N previews and of at most three full images (the GPU is shared with
 //! the desktop: the spread is a few per cent). `--scene FILE` (repeatable)
-//! profiles the views of other scene files after the six, a desert whose
-//! height assets are the S4 page's or none (the Arizona site): the six are
-//! all Papoose's.
+//! profiles the views of other scene files after the six: the six are all
+//! Papoose's, so the Arizona site's for a change to the ground or the
+//! plants (a desert's height assets are the S4 page's or none), a black
+//! hole's for one to the integrator or the dispatches.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -194,7 +195,9 @@ mod profile {
             Some(_) => jobs.preview.expect("a preview"),
             None => jobs.full,
         };
-        job.desert.as_mut().expect("a desert").samples = 1;
+        if let Some(desert) = job.desert.as_mut() {
+            desert.samples = 1;
+        }
         job
     }
 

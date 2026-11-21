@@ -587,8 +587,9 @@ tracing every ray and reading the colours back to the CPU, at the step
 tolerance the image's pixel size calls for
 ([the error atlas](#image-size-and-tolerance)). The GPU column
 traces rays in batches of about a million and spends a fixed budget of
-integration work per ray and dispatch, so no dispatch runs long enough for a
-browser to kill it, whatever the scene.
+integration work per ray and dispatch (a smaller batch, such as a preview,
+spends more per ray, the same work a dispatch), so no dispatch runs long
+enough for a browser to kill it, whatever the scene.
 
 <!-- generated:begin laptop-estimate -->
 **On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 86 to 160 ms there (6 to 12 frames per second), and a 960×540 frame roughly 22 to 41 ms (25 to 46 frames per second): frames of about half of full-HD resolution reach about real time (24 frames per second, within the timing's noise) on the slower and more on the faster.

@@ -35,7 +35,8 @@ of several renders, and prints the rays' mean steps and right-hand-side
 evaluations (RHS: one evaluation of the geodesic equation, the integrator's
 unit of work) from the diagnostics texture. The six views are all of the
 Papoose site: `--scene FILE` adds the view of another scene file, the
-Arizona site's for a change to the ground or the plants.
+Arizona site's for a change to the ground or the plants, a black hole's for
+one to the integrator.
 
 Five habits made the measurements below trustworthy:
 
@@ -331,11 +332,13 @@ a dispatch, not for a ray": at Min FPS 60 the bubble's previews hold 57 to
 60 a second at four to six times the pixels.
 
 The black-hole scenes of the [validation page](validation.md#speed),
-regenerated, kept every pixel. Their times are as before from 960×540 up
-(within 5%, on a machine busier than at the last measurement: the oracle's
-CPU times rose by a quarter), and the 320×180 image, a batch of 57,600 rays
-that now spends 16 times the budget a dispatch, takes 1.5 ms instead of
-3.7.
+regenerated, kept every pixel, and their times: traced with the old build
+and the new in turn (`--scene`, the validation page's black hole), an image
+takes 1.4 ms at 320×180, 7.8 ms at 960×540 and 31.6 ms at 1920×1080 with
+either. Its rays need 526 evaluations at most, three dispatches at the old
+budget. (The page's
+own times are of whole stills with the readback, taken a month apart: up
+to 8% apart from 960×540 up, and 2.3 ms against 3.7 at 320×180.)
 
 **On an average laptop.** The [validation page](validation.md#speed)
 scales the M5 Pro's times to typical laptop GPUs by a cross-vendor compute
