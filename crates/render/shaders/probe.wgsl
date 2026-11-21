@@ -12,12 +12,14 @@ struct ProbeIn {
 // render::layout::ProbeOut: g_μν, g^μν, −Γ^μ_αβ k^α k^β and the four flags
 // (metric_valid, metric_in_domain, metric_inside_horizon and
 // metric_trapped_at_horizon for a ray of Killing energy 1, a camera ray's
-// outside any bubble) as 0 or 1.
+// outside any bubble) as 0 or 1, and metric_step_cap moving by k⃗ (x; the
+// rest 0).
 struct ProbeOut {
     g: mat4x4f,
     g_inv: mat4x4f,
     accel: vec4f,
     flags: vec4u,
+    step_cap: vec4f,
 }
 
 @group(0) @binding(0) var<storage, read> probe_in: array<ProbeIn>;
@@ -41,5 +43,6 @@ fn probe_metric(@builtin(global_invocation_id) gid: vec3u) {
             u32(metric_inside_horizon(q.x)),
             u32(metric_trapped_at_horizon(q.x, q.k, 1.0)),
         ),
+        vec4f(metric_step_cap(q.x, q.k.yzw), 0.0, 0.0, 0.0),
     );
 }

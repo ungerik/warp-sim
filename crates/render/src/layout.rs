@@ -192,6 +192,8 @@ pub struct ProbeOut {
     /// metric_valid, metric_in_domain, metric_inside_horizon and
     /// metric_trapped_at_horizon (for a ray of Killing energy 1) as 0 or 1.
     pub flags: [u32; 4],
+    /// metric_step_cap moving by k⃗ (x; the rest 0).
+    pub step_cap: [f32; 4],
 }
 
 #[cfg(test)]
@@ -204,7 +206,7 @@ mod tests {
         assert_eq!(size_of::<RenderParams>(), 128);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
-        assert_eq!(size_of::<ProbeOut>(), 160);
+        assert_eq!(size_of::<ProbeOut>(), 176);
         assert_eq!(size_of::<TerrainLayer>(), 32);
         assert_eq!(size_of::<DesertParams>(), 320);
     }

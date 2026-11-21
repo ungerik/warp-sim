@@ -166,6 +166,7 @@ fn probe_layouts_match_rust() {
             ("g_inv", offset_of!(ProbeOut, g_inv)),
             ("accel", offset_of!(ProbeOut, accel)),
             ("flags", offset_of!(ProbeOut, flags)),
+            ("step_cap", offset_of!(ProbeOut, step_cap)),
         ],
     );
 }

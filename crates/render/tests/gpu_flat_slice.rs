@@ -326,35 +326,113 @@ fn extreme_bubbles_end_every_gpu_ray_trapped_or_sky_within_2000_steps() {
     }
 }
 
-// Value: protects=the validator's thinnest wall (FlatSlice::thinnest_wall, WALL_FLOOR_MARGIN step floors per wall chord) is one the GPU steps through: a 20 m bubble in a 100c flow with a wall at the bound ends no ray STEP_UNDERFLOW at the default tolerance, and a wall a quarter as thick ends many, so the bound is where the floor starts to bite; fails_when=the margin drops back towards 2 (hundreds of rays STEP_UNDERFLOW at the bound), the shader's step floor or wall chord rises without the mirror, or the step control cuts wall steps further; why_new=pass-2 review: the first margin, 2, was never run on the GPU and fails there; seam=none; no_claim=slow cores, horizons and tolerances near f32's resolution, which can end rays STEP_UNDERFLOW in thicker walls
+// Value: protects=the WGSL step cap's heart branch (the wall shell in r_s, the chord shortened by the steepness, the gaps to the shell over the largest |∇r_s|, the dimple's hollow and the support sphere) is flat_slice.rs Lobe::step_cap's, as the sphere's is; fails_when=the shader tests the shell by spheres in r again, drops the steepness from the chord, divides the gaps by the wrong bound or mixes up the inner and outer spheres; why_new=/ship review of T22: no test ran the heart's WGSL cap (the GPU rays' agreement with the oracle does not notice a longer chord through a 1 m wall); seam=the probe harness's step_cap; no_claim=how the integrator uses the cap (the thinnest-wall and oracle tests)
+/// metric_step_cap against the f64 provider's step_cap at the same f32
+/// inputs, for the page's heart and the sphere of the same radius: in the
+/// wall on and off the axis, beside it outside and in the hollow, inside
+/// the inner sphere and outside the support sphere, moving in several
+/// directions.
+#[test]
+fn the_wgsl_step_cap_is_the_f64_one_for_the_heart_and_the_sphere() {
+    let Some(r) = renderer() else { return };
+    let k = metric::HEART_DIMPLE;
+    for shape in [metric::BubbleShape::Heart, metric::BubbleShape::Sphere] {
+        let metric = FlatSlice::new(&[WarpBubble {
+            centre: [1.0, -2.0, 3.0],
+            radius: 13.0,
+            sigma: 1.0 / 1.5,
+            speed: 0.0,
+            direction: [0.0, 0.0, -1.0],
+            lapse: 2.5,
+            shape,
+        }])
+        .expect("a valid bubble");
+        let params = SceneParams::new(
+            &Analytic::FlatSlice(metric),
+            TracingDirection::BackwardNull,
+            1e4,
+            0.01,
+            [0; 32],
+        );
+        // Offsets from the centre. The flow is along −z, so the heart's
+        // axis, against it, is +z: its dimple is there, at R(1 − k)/(1 + k),
+        // and its wall reaches R opposite it, at −z.
+        let offsets = [
+            [0.0, 0.0, -13.0],                        // opposite the dimple, on the wall
+            [0.0, 0.0, 13.0 * (1.0 - k) / (1.0 + k)], // the dimple's wall
+            [13.0 / (1.0 + k), 0.0, 0.0],             // the heart's wall at the side
+            [9.0, 0.0, 0.0],                          // the sphere's wall, the heart's outside
+            [4.0, 0.0, 0.0],                          // the heart's hollow
+            [0.0, 1.0, -1.0],                         // inside the inner sphere
+            [0.0, 30.0, 0.0],                         // outside the support sphere
+            [3.0, -12.0, 8.0],
+        ];
+        let motions = [[1.0, 0.0, 0.0], [0.0, 0.6, -0.8], [-0.36, 0.48, 0.8]];
+        let mut points = Vec::new();
+        for d in offsets {
+            for m in motions {
+                let x = [0.0, 1.0 + d[0], -2.0 + d[1], 3.0 + d[2]].map(|c: f64| c as f32);
+                points.push((x, [1.0, m[0] as f32, m[1] as f32, m[2] as f32]));
+            }
+        }
+        let samples = r.probe_metric(&params, &points).expect("probe");
+        for ((x, kv), s) in points.iter().zip(&samples) {
+            let x64 = x.map(f64::from);
+            let m64 = [kv[1], kv[2], kv[3]].map(f64::from);
+            let want = metric.step_cap(&x64, &m64);
+            let got = f64::from(s.step_cap);
+            match want {
+                None => assert!(
+                    got >= 1e38,
+                    "{shape:?} at {x:?} along {m64:?}: {got}, want none"
+                ),
+                Some(want) => assert!(
+                    (got - want).abs() <= 1e-4 * want.max(1.0),
+                    "{shape:?} at {x:?} along {m64:?}: {got}, want {want}"
+                ),
+            }
+        }
+    }
+}
+
+// Value: protects=the validator's thinnest wall (FlatSlice::thinnest_wall, WALL_FLOOR_MARGIN step floors per wall chord) is one the GPU steps through, for the sphere and for Lazar's heart (whose wall bound is its steepness, 4, times the sphere's): a 20 m bubble in a 100c flow with a wall at the bound ends no ray STEP_UNDERFLOW at the default tolerance, and a wall a quarter as thick ends many, so the bound is where the floor starts to bite; fails_when=the margin drops back towards 2 (hundreds of rays STEP_UNDERFLOW at the bound), the shader's step floor or wall chord rises without the mirror, the step control cuts wall steps further, or the validator's heart bound loses its steepness; why_new=pass-2 review: the first margin, 2, was never run on the GPU and fails there; /ship review of T22: the heart's bound had never run on the GPU; seam=none; no_claim=slow cores, horizons and tolerances near f32's resolution, which can end rays STEP_UNDERFLOW in thicker walls
 /// A wall at the validator's bound and one a quarter as thick, in a 100c
-/// flow, from 120 m.
+/// flow, from 120 m, for a sphere and a heart. The heart's wall is four
+/// times as steep only near its axis, so fewer rays meet the steepest part
+/// (18 of 6,561 underflow at a quarter of its bound, the sphere's 836).
 #[test]
 fn the_thinnest_wall_the_validator_takes_ends_no_gpu_ray_step_underflow() {
     let Some(r) = renderer() else { return };
-    let with_wall = |wall: f64| {
-        FlatSlice::new(&[WarpBubble {
-            centre: [0.0; 3],
-            radius: 20.0,
-            sigma: 1.0 / wall,
-            speed: 100.0,
-            direction: [0.0, 0.0, -1.0],
-            lapse: 1.0,
-            shape: metric::BubbleShape::Sphere,
-        }])
-        .expect("valid bubble")
-    };
-    let bound = with_wall(1.0).thinnest_wall(0);
-    let underflows = |wall: f64| {
-        let rays = gpu_rays(r, &bubble_job(with_wall(wall), 120.0, 81, 32.0));
-        rays.iter()
-            .filter(|ray| ray.class() == Some(TerminationClass::StepUnderflow))
-            .count()
-    };
-    let (at, below) = (underflows(bound), underflows(0.25 * bound));
-    eprintln!("wall {bound:.4} m: {at} rays STEP_UNDERFLOW; a quarter as thick: {below}");
-    assert_eq!(at, 0);
-    assert!(below > 100, "{below}");
+    for (shape, least) in [
+        (metric::BubbleShape::Sphere, 100),
+        (metric::BubbleShape::Heart, 10),
+    ] {
+        let with_wall = |wall: f64| {
+            FlatSlice::new(&[WarpBubble {
+                centre: [0.0; 3],
+                radius: 20.0,
+                sigma: 1.0 / wall,
+                speed: 100.0,
+                direction: [0.0, 0.0, -1.0],
+                lapse: 1.0,
+                shape,
+            }])
+            .expect("valid bubble")
+        };
+        let bound = with_wall(1.0).thinnest_wall(0);
+        let underflows = |wall: f64| {
+            let rays = gpu_rays(r, &bubble_job(with_wall(wall), 120.0, 81, 32.0));
+            rays.iter()
+                .filter(|ray| ray.class() == Some(TerminationClass::StepUnderflow))
+                .count()
+        };
+        let (at, below) = (underflows(bound), underflows(0.25 * bound));
+        eprintln!(
+            "{shape:?}, wall {bound:.4} m: {at} rays STEP_UNDERFLOW; a quarter as thick: {below}"
+        );
+        assert_eq!(at, 0, "{shape:?}");
+        assert!(below > least, "{shape:?}: {below}");
+    }
 }
 
 // Value: protects=a bubble ray's trap clock and start energy (Ray.trapped, Ray.energy) carry across dispatches: a budget of one trial per dispatch and batches of 7 rays end every ray of the extreme bubble in the same state, bit for bit, as unbounded dispatches, TRAPPED rays included; fails_when=advance restarts the trap clock or re-takes the start energy at a dispatch boundary (rays then end TRAPPED later or not at all under a small budget), or the ray layout drops a field between dispatches; why_new=state-matrix review: budget_and_batch_size_do_not_change_any_ray (tests/gpu.rs) runs only a Schwarzschild job, whose trap budget is 0; seam=none; no_claim=which class each ray should end in (the extreme test above)
@@ -396,7 +474,7 @@ fn budget_and_batch_size_do_not_change_a_bubble_ray() {
     }
 }
 
-// Value: protects=the support-sphere and wall-shell caps never let a GPU step skip a wall or the profile's tail beside it: rays bent through thin and thick walls, by flow, by slow clocks and both, leave in the exit direction of the oracle's ray through the same pixel to a twentieth of a pixel of start direction, and the same pixels end SKY; fails_when=a WGSL cap is lost where a step lands on a sphere (the ray crosses the wall unbent: off by the whole bend), the gap cap beside the shell is dropped (0.14 px of start direction where rays skirt the shell), the caps' f32 sphere crossing rounds outwards, the curved-chord cut moves a ray off its path, or the caps of a second bubble are not taken (its wall crossed unbent); why_new=the GPU integrator traces bubbles from T21's render part on (the ladder's D20 A guard: probe rays aimed through the wall agree with the oracle); seam=none; no_claim=rays at a horizon, where both integrators end TRAPPED by a rule, not by geometry
+// Value: protects=the support-sphere and wall-shell caps never let a GPU step skip a wall or the profile's tail beside it: rays bent through thin and thick walls, by flow, by slow clocks and both, leave in the exit direction of the oracle's ray through the same pixel to a twentieth of a pixel of start direction, and the same pixels end SKY; fails_when=a WGSL cap is lost where a step lands on a sphere (or, for the heart, on its shell in r_s) (the ray crosses the wall unbent: off by the whole bend), the gap cap beside the shell is dropped (0.14 px of start direction where rays skirt the shell), the caps' f32 sphere crossing rounds outwards, the curved-chord cut moves a ray off its path, or the caps of a second bubble are not taken (its wall crossed unbent); why_new=the GPU integrator traces bubbles from T21's render part on (the ladder's D20 A guard: probe rays aimed through the wall agree with the oracle); seam=none; no_claim=rays at a horizon, where both integrators end TRAPPED by a rule, not by geometry
 /// Rays through bubble walls against the oracle, from 120 m: no pixel ends
 /// SKY in one column and otherwise in the other, and every GPU exit
 /// direction is the oracle's for a start direction within a twentieth of a
@@ -428,6 +506,12 @@ fn gpu_rays_through_bubble_walls_agree_with_the_oracle() {
         },
     ])
     .expect("valid bubbles");
+    let heart = FlatSlice::new(&[WarpBubble {
+        shape: metric::BubbleShape::Heart,
+        // The page's Heart preset's clocks: a diverging lens, no horizon.
+        ..bubble([0.0; 3], 20.0, 1.0, 0.0, 2.5)
+    }])
+    .expect("a valid heart");
     for (scene, metric) in [
         (
             "R = 20 m, wall 0.2 m, v = 0.3, α₀ = 0.5",
@@ -442,6 +526,10 @@ fn gpu_rays_through_bubble_walls_agree_with_the_oracle() {
             bubble_at_origin(20.0, 0.5, 0.8, 1.0),
         ),
         ("two overlapping bubbles", overlapping),
+        // Lazar's heart, its wall four times as steep on its axis: the WGSL
+        // cap's own branch (the chord in the wall, the gaps in r_s outside
+        // it, the dimple's hollow inside the inner sphere).
+        ("heart, R = 20 m, wall 1 m, v = 0, α₀ = 2.5", heart),
     ] {
         let job = bubble_job(metric, 120.0, side, fov);
         let rays = gpu_rays(r, &job);

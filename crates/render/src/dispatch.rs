@@ -342,6 +342,28 @@ fn check_means(limits: &wgpu::Limits, width: u32, height: u32) -> Result<(), Ren
     Ok(())
 }
 
+/// Whether a job has warp bubbles: only they start a resumable shading
+/// (env_desert.wgsl's env_shade_begin).
+fn has_bubbles(job: &GpuJob) -> bool {
+    matches!(&job.metric, metric::Analytic::FlatSlice(b) if !b.is_empty())
+}
+
+/// Refuses resumable shadings (one Shade a ray slot, in one binding) that
+/// would not fit the device's binding limit: a session started without a
+/// desert sized its batches for its rays alone.
+fn check_shades(limits: &wgpu::Limits, batch_size: u32) -> Result<(), RenderError> {
+    let shades = crate::environment::SHADE_BYTES * u64::from(batch_size);
+    let most = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size);
+    if shades > most {
+        return Err(RenderError::Limit(format!(
+            "batches of {batch_size} rays need {shades} bytes of shadings for a desert's warp bubbles, over the device's {most}-byte binding limit"
+        )));
+    }
+    Ok(())
+}
+
 impl Session {
     fn new(
         renderer: &Renderer,
@@ -642,9 +664,7 @@ impl Session {
                     })
                 });
                 let slots = u64::from(self.batch_size);
-                let bubbles =
-                    matches!(&job.metric, metric::Analytic::FlatSlice(b) if !b.is_empty());
-                let shades = if bubbles {
+                let shades = if has_bubbles(job) {
                     self.shades.get_or_insert_with(|| {
                         device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("warp-sim shades"),
@@ -776,6 +796,9 @@ impl Session {
         }
         if job.desert.is_some() {
             check_means(&self.renderer.limits(), self.width, self.height)?;
+            if has_bubbles(job) {
+                check_shades(&self.renderer.limits(), self.batch_size)?;
+            }
         }
         let (generation, cancelled) = self.schedule.publish(policy);
         self.sample = 0;
@@ -1637,6 +1660,20 @@ mod tests {
             Err(RenderError::Limit(_))
         ));
         assert!(check_means(&limits, 8, 16).is_ok());
+    }
+
+    // Value: protects=a desert with warp bubbles published into a session whose batches were sized for its rays alone is refused as RenderError::Limit when one 160-byte Shade a slot passes the binding limit, not left to fail bind-group validation; fails_when=check_shades compares the wrong size or limit; why_new=review finding (/ship p1: a stars session's batches can hold 1<<20 slots, 168 MB of shadings); seam=check_shades on chosen limits; no_claim=that publish calls it (no GPU with small limits here)
+    #[test]
+    fn oversized_shadings_are_a_limit_error() {
+        let limits = wgpu::Limits {
+            max_storage_buffer_binding_size: 1600,
+            ..Default::default()
+        };
+        assert!(matches!(
+            check_shades(&limits, 11),
+            Err(RenderError::Limit(_))
+        ));
+        assert!(check_shades(&limits, 10).is_ok());
     }
 
     #[test]

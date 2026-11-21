@@ -36,8 +36,12 @@
 //! that axis: as wide as the sphere of the same radius opposite the axis,
 //! (1 − k)/(1 + k) of it on the axis, where they dimple (k > ½), so the
 //! surface folds over the top into a heart. As r_s ≥ r the heart lies
-//! inside its sphere's support, and its wall is at most
-//! [`BubbleShape::steepness`] times as steep.
+//! inside its sphere's support. Its wall is [`BubbleShape::steepness`] = 4
+//! times as steep as the sphere's on the axis and up to
+//! [`BubbleShape::gradient_bound`] = 4.06 times just off it; the wall chord
+//! and the validator's wall bound scale by the first, as
+//! [`WALL_FLOOR_MARGIN`] holds the 1.5 % between them, and the step cap's gaps
+//! to the shell by the second.
 //!
 //! The metric is static, so ∂_t is a Killing vector; it is timelike, and a
 //! static observer exists, where |β| < α. Two hand-written paths must agree,
@@ -376,7 +380,8 @@ impl Lobe {
         let d = self.offset(x);
         let r = dot(&d, &d).sqrt();
         let speed = dot(motion, motion).sqrt();
-        // A heart's wall is up to steepness() times as steep as a sphere's.
+        // A heart's wall is steepness() times as steep as a sphere's on its
+        // axis (up to 1.5 % more off it, inside WALL_FLOOR_MARGIN's slack).
         let steep = self.steepness();
         let chord_time = WALL_CHORD / (self.sigma * steep) / speed;
         if r >= self.support {

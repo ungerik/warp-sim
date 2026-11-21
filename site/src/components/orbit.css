@@ -44,7 +44,7 @@
 
 /* Until the figure is live only the controls are dimmed; the legend and the
    preset note keep their contrast. */
-.warp-controls:disabled :is(.warp-presets button, .warp-check, .warp-fov) {
+.warp-controls:disabled :is(.warp-presets button, .warp-night, .warp-check, .warp-fov) {
   opacity: 0.55;
 }
 
@@ -69,6 +69,11 @@
 
 .warp-scene-controls select {
   padding: 0.1rem 0.3rem;
+}
+
+/* The Night button beside the time of day: the selects' size and style. */
+.warp-night {
+  padding: 0.1rem 0.6rem;
 }
 
 .warp-site-note {
@@ -134,8 +139,9 @@
   padding: 0 0.75rem;
 }
 
-/* The presets and the selects: one control style. */
+/* The presets, the Night button and the selects: one control style. */
 .warp-presets button,
+.warp-night,
 .warp-fps-bar select,
 .warp-scene-controls select {
   border: 1px solid #8c959f;
@@ -147,12 +153,14 @@
 }
 
 .warp-presets button:enabled:hover,
+.warp-night:enabled:hover,
 .warp-fps-bar select:enabled:hover,
 .warp-scene-controls select:enabled:hover {
   background: #eaeef2;
 }
 
 .warp-presets button:focus-visible,
+.warp-night:focus-visible,
 .warp-fps-bar select:focus-visible,
 .warp-scene-controls select:focus-visible {
   outline: 2px solid #1a1a1a;
@@ -167,7 +175,7 @@
   background: #1a1a1a;
 }
 
-.warp-controls:disabled .warp-presets button {
+.warp-controls:disabled :is(.warp-presets button, .warp-night) {
   cursor: default;
 }
 
@@ -335,6 +343,7 @@
 }
 
 @media (pointer: coarse) {
+  .warp-night,
   .warp-fps-bar select,
   .warp-scene-controls select {
     min-height: 2.75rem;
