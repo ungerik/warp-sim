@@ -2,7 +2,7 @@
   "provenance": {
     "date": "2026-11-21",
     "fingerprint": {
-      "commit": "06ff0897b5a2b4f462804913e47e681a8d457515",
+      "commit": "512c287ad1e9f03adc592fbd5abe320933acb00e",
       "trees": [
         [
           "crates/metric",
@@ -18,7 +18,7 @@
         ],
         [
           "crates/render",
-          "f4f4a6ca6403a430b11ed92c4d282317d28cc458"
+          "573fde362eabaff6f4ae80b560f972474eabb678"
         ],
         [
           "crates/diff",
@@ -100,7 +100,7 @@
         "oracle_mean_rhs": 104.0,
         "gpu_mean_rhs": 120.36628472222222
       },
-      "oracle_seconds": 0.007253541
+      "oracle_seconds": 0.00711575
     },
     {
       "name": "black-hole",
@@ -151,7 +151,7 @@
         "oracle_mean_rhs": 2099.2095833333333,
         "gpu_mean_rhs": 246.07340277777777
       },
-      "oracle_seconds": 0.206646125
+      "oracle_seconds": 0.206347667
     },
     {
       "name": "photon-sphere",
@@ -202,7 +202,7 @@
         "oracle_mean_rhs": 1498.8504166666667,
         "gpu_mean_rhs": 168.53008680555556
       },
-      "oracle_seconds": 0.157568792
+      "oracle_seconds": 0.148261
     },
     {
       "name": "near-horizon",
@@ -253,7 +253,7 @@
         "oracle_mean_rhs": 938.8529166666667,
         "gpu_mean_rhs": 104.81685763888889
       },
-      "oracle_seconds": 0.093132958
+      "oracle_seconds": 0.094440917
     }
   ],
   "referees": {
@@ -605,7 +605,7 @@
           "oracle_mean_rhs": 2611.5433333333335,
           "gpu_mean_rhs": 405.3557465277778
         },
-        "oracle_seconds": 0.260973209
+        "oracle_seconds": 0.260232417
       }
     },
     "sizes": [
@@ -963,7 +963,7 @@
             "oracle_mean_rhs": 2327.7226041666668,
             "gpu_mean_rhs": 463.15553819444443
           },
-          "oracle_seconds": 0.230354708
+          "oracle_seconds": 0.230868791
         },
         "distance": 1000.0,
         "weak": {
@@ -1024,7 +1024,7 @@
             "oracle_mean_rhs": 2459.1714583333332,
             "gpu_mean_rhs": 520.9698090277777
           },
-          "oracle_seconds": 0.242182417
+          "oracle_seconds": 0.241792917
         },
         "distance": 5000.0,
         "weak": {
@@ -1087,7 +1087,7 @@
             "oracle_mean_rhs": 2099.2095833333333,
             "gpu_mean_rhs": 246.07340277777777
           },
-          "oracle_seconds": 0.214887875
+          "oracle_seconds": 0.208259917
         },
         {
           "name": "pan/frame-1",
@@ -1138,7 +1138,7 @@
             "oracle_mean_rhs": 2099.0113541666665,
             "gpu_mean_rhs": 246.02423611111112
           },
-          "oracle_seconds": 0.21105075
+          "oracle_seconds": 0.210800584
         },
         {
           "name": "pan/frame-2",
@@ -1189,7 +1189,7 @@
             "oracle_mean_rhs": 2099.0579166666666,
             "gpu_mean_rhs": 246.0309201388889
           },
-          "oracle_seconds": 0.205346709
+          "oracle_seconds": 0.206395917
         },
         {
           "name": "pan/frame-3",
@@ -1240,7 +1240,7 @@
             "oracle_mean_rhs": 2099.1345833333335,
             "gpu_mean_rhs": 246.04067708333332
           },
-          "oracle_seconds": 0.207518875
+          "oracle_seconds": 0.207211958
         },
         {
           "name": "pan/frame-4",
@@ -1291,7 +1291,7 @@
             "oracle_mean_rhs": 2099.186458333333,
             "gpu_mean_rhs": 246.07015625
           },
-          "oracle_seconds": 0.206123292
+          "oracle_seconds": 0.205860459
         },
         {
           "name": "pan/frame-5",
@@ -1342,7 +1342,7 @@
             "oracle_mean_rhs": 2099.15875,
             "gpu_mean_rhs": 246.0093576388889
           },
-          "oracle_seconds": 0.2058635
+          "oracle_seconds": 0.205258417
         },
         {
           "name": "pan/frame-6",
@@ -1393,7 +1393,7 @@
             "oracle_mean_rhs": 2099.0880208333333,
             "gpu_mean_rhs": 246.0623090277778
           },
-          "oracle_seconds": 0.205473125
+          "oracle_seconds": 0.206303875
         },
         {
           "name": "pan/frame-7",
@@ -1444,7 +1444,7 @@
             "oracle_mean_rhs": 2098.959375,
             "gpu_mean_rhs": 246.03965277777777
           },
-          "oracle_seconds": 0.206108625
+          "oracle_seconds": 0.208257
         },
         {
           "name": "pan/frame-8",
@@ -1495,7 +1495,7 @@
             "oracle_mean_rhs": 2099.208125,
             "gpu_mean_rhs": 246.0639409722222
           },
-          "oracle_seconds": 0.205353875
+          "oracle_seconds": 0.21570925
         }
       ],
       "pan_px_per_frame": 0.125,
@@ -1535,28 +1535,28 @@
         "width": 320,
         "height": 180,
         "gpu_tolerance": 1e-6,
-        "gpu_seconds": 0.002125542
+        "gpu_seconds": 0.001436208
       },
       {
         "width": 960,
         "height": 540,
         "gpu_tolerance": 5.033744324909016e-7,
-        "gpu_seconds": 0.007321625
+        "gpu_seconds": 0.007331291
       },
       {
         "width": 1920,
         "height": 1080,
         "gpu_tolerance": 1.6837082553130917e-7,
-        "gpu_seconds": 0.029880625
+        "gpu_seconds": 0.029905708
       },
       {
         "width": 3840,
         "height": 2160,
         "gpu_tolerance": 1.1920928955078125e-7,
-        "gpu_seconds": 0.111369458
+        "gpu_seconds": 0.111668375
       }
     ],
-    "oracle_seconds": 0.206646125,
+    "oracle_seconds": 0.206347667,
     "oracle_tolerance": 1e-12,
     "oracle_mean_steps": 347.6094444444444,
     "gpu_mean_steps": 34.04423611111111,
