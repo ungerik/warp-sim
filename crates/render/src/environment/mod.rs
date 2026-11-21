@@ -60,12 +60,25 @@ impl Site {
     }
 }
 
+/// Bytes of one resumable shading (WGSL `Shade`, env_desert.wgsl): a desert
+/// session keeps one per ray slot, so its batches are sized to fit them in
+/// one binding too.
+pub const SHADE_BYTES: u64 = 160;
+
 /// `DesertParams.flags`: the scene has a hull (WGSL `DESERT_HULL`).
 pub const FLAG_HULL: u32 = 1;
 /// `DesertParams.flags`: the hangar door is open (WGSL `DESERT_DOORS_OPEN`).
 pub const FLAG_DOORS_OPEN: u32 = 2;
 /// `DesertParams.flags`: the site has the door row (WGSL `DESERT_DOORS`).
 pub const FLAG_DOORS: u32 = 4;
+/// `DesertParams.flags`: the hull glows with Lazar's corona, a non-GR layer
+/// (WGSL `DESERT_CORONA`).
+pub const FLAG_CORONA: u32 = 8;
+
+/// The sine of the sun's elevation below which the desert's sky shows the
+/// stars, fading in until the sun is 6° below the horizon (WGSL
+/// `NIGHT_SUN_Z`): 2° above it, where Hillaire's sky still outshines them.
+pub const NIGHT_SUN_Z: f64 = 0.034_899_496_702_500_97;
 
 /// Where the hull stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +89,8 @@ pub struct HullPose {
     pub tilt_deg: f64,
     /// Scale of the Sport Model's nominal 16.08 m by 4.88 m.
     pub scale: f64,
+    /// Lazar's blue corona on its underside (a non-GR layer).
+    pub corona: bool,
 }
 
 /// A desert environment as one revision renders it.
@@ -149,6 +164,13 @@ impl Desert {
         Ok(())
     }
 
+    /// Whether the sun stands low enough for the stars to show
+    /// (env_desert.wgsl's NIGHT_SUN_Z, where its night sky starts to fade
+    /// in).
+    pub fn night(&self) -> bool {
+        self.sun[2] < NIGHT_SUN_Z
+    }
+
     /// The `@group(2) @binding(0)` parameters.
     pub(crate) fn params(&self) -> DesertParams {
         let terrain = &self.terrain;
@@ -178,6 +200,9 @@ impl Desert {
                 v4([0.0, -s, c], 0.0),
             ];
             flags |= FLAG_HULL;
+            if hull.corona {
+                flags |= FLAG_CORONA;
+            }
         }
         if self.doors_open {
             flags |= FLAG_DOORS_OPEN;
@@ -239,6 +264,7 @@ mod tests {
                 position: [0.0, 0.0, 3.0],
                 tilt_deg: 0.0,
                 scale: 2.0,
+                corona: false,
             }),
             seed: 1,
             doors: Some(DoorRow::papoose()),
@@ -283,7 +309,7 @@ mod tests {
         }
     }
 
-    // Value: protects=the desert's flags and frames reach the GPU as the shader reads them: the hull bit with 1/scale in hull_origin.w, the door row's bit and the open door's bit each set only when the scene has them; fails_when=a flag is set from the wrong field, a bit is dropped, or the hull's scale is packed instead of its inverse; why_new=review finding (no test packed a desert's flags; tests/shader.rs pins the bits' values only); seam=none; no_claim=what the shader does with them (env_probe)
+    // Value: protects=the desert's flags and frames reach the GPU as the shader reads them: the hull bit with 1/scale in hull_origin.w, the door row's bit, the open door's bit and the corona's each set only when the scene has them; fails_when=a flag is set from the wrong field, a bit is dropped, or the hull's scale is packed instead of its inverse; why_new=review finding (no test packed a desert's flags; tests/shader.rs pins the bits' values only); seam=none; no_claim=what the shader does with them (env_probe)
     #[test]
     fn the_desert_packs_its_flags_and_hull_frame() {
         let all = desert().params();
@@ -297,6 +323,12 @@ mod tests {
         let mut closed = desert();
         closed.doors_open = false;
         assert_eq!(closed.params().flags, FLAG_HULL | FLAG_DOORS);
+        let mut glowing = closed.clone();
+        glowing.hull.as_mut().unwrap().corona = true;
+        assert_eq!(glowing.params().flags, FLAG_HULL | FLAG_DOORS | FLAG_CORONA);
+        // No hull, no corona.
+        glowing.hull = None;
+        assert_eq!(glowing.params().flags, FLAG_DOORS);
     }
 
     #[test]

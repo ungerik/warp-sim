@@ -15,14 +15,19 @@ import {
   CLOCK_RANGE,
   clampView,
   craftOf,
+  dialRanges,
   EYE_HEIGHT,
   formatHour,
   HANGAR_OPENING,
   hourOf,
+  HOUR_RANGE,
   HOVER_RANGE,
   HULL_LOWER_PROFILE,
+  LAZAR_PRESETS,
+  LOBE_LAYOUT,
   moveCraft,
   movedOutOfFlow,
+  NIGHT_HOUR,
   ORBIT_ELEVATION_RANGE,
   ORBIT_RANGE,
   outsideHangar,
@@ -424,6 +429,83 @@ describe('the S4 camera', () => {
     expect(wild.bubble).toEqual({ radius: 5, wall: 10, speed: 2, flowDeg: 0, clockRate: CLOCK_RANGE[0] });
   });
 
+  // Value: protects=Lazar's configurations reach the scene as his amplifiers' lobes: Omicron one lobe on the craft's axis under the belly, Delta three on a ring 120° apart whose flows meet at one focus below them, both in the tilted craft's frame, each lobe with the dials' radius, wall, flow and clocks, and Delta's dials kept where three overlapping lobes leave the lapse positive; fails_when=a lobe sits in the hull or off the axis, the ring ignores the tilt, the flows miss a common focus, Delta's clocks can reach a summed lapse the validator refuses, or the arrangement is lost when the dials are clamped or its scene file is opened again (a review found Delta reopened as one 5 m bubble); why_new=Lazar's presets are new (T22); seam=none; no_claim=what the lobes look like (the WebGPU tests)
+  it("puts Lazar's lobes under the belly", () => {
+    const start = viewOfScene(base);
+    type Lobe = { id: string; centre: number[]; direction: number[]; radius: number; wall: number; speed: number; clock_rate: number };
+    const at = (tiltDeg: number, bubble: (typeof LAZAR_PRESETS)[number]['bubble']) => {
+      const view = clampView({ ...start, hover: 7, tiltDeg, bubble });
+      return parsed(sceneFor(base, view, 64, 36, NO_WORLD)).entities.filter((e) => e.kind === 'warp_bubble') as unknown as Lobe[];
+    };
+    const [omicron, delta] = LAZAR_PRESETS.map((p) => p.bubble);
+    for (const tiltDeg of [0, 30]) {
+      const t = (tiltDeg * Math.PI) / 180;
+      const down = [0, Math.sin(t), -Math.cos(t)];
+      const belly = [0, 0, 7 + tiltDrop(tiltDeg)];
+      // Omicron: on the axis, its surface LOBE_LAYOUT.gap below the belly, flowing down the axis.
+      const [one] = at(tiltDeg, omicron);
+      const depth = omicron.radius + LOBE_LAYOUT.gap.omicron;
+      one.centre.forEach((c, i) => expect(c, `centre ${i}`).toBeCloseTo(belly[i] + depth * down[i], 3));
+      one.direction.forEach((c, i) => expect(c, `direction ${i}`).toBeCloseTo(down[i], 6));
+      expect([one.radius, one.wall, one.speed, one.clock_rate]).toEqual([2.2, 0.3, 0.8, 0.3]);
+      // Delta: three on the ring, in the craft's tilted plane, all flowing at one focus.
+      const three = at(tiltDeg, delta);
+      expect(three.map((e) => e.id)).toEqual(['delta-1', 'delta-2', 'delta-3']);
+      const middle = belly.map((b, i) => b + (delta.radius + LOBE_LAYOUT.gap.delta) * down[i]);
+      const focus = middle.map((m, i) => m + LOBE_LAYOUT.focus * down[i]);
+      for (const lobe of three) {
+        const off = lobe.centre.map((c, i) => c - middle[i]);
+        expect(Math.hypot(...off)).toBeCloseTo(LOBE_LAYOUT.ring, 2);
+        expect(off.reduce((a, o, i) => a + o * down[i], 0)).toBeCloseTo(0, 3);
+        const toFocus = focus.map((f, i) => f - lobe.centre[i]);
+        const n = Math.hypot(...toFocus);
+        lobe.direction.forEach((c, i) => expect(c).toBeCloseTo(toFocus[i] / n, 4));
+      }
+    }
+    // A scene file of the lobes opens with them again, flows and all, tilted
+    // or not: not as one bubble around the craft.
+    for (const tiltDeg of [0, 30]) {
+      for (const bubble of [omicron, delta, { ...omicron, flowDeg: 40 }, { ...delta, flowDeg: 25 }]) {
+        const view = clampView({ ...start, hover: 7, tiltDeg, bubble });
+        const reopened = viewOfScene(JSON.parse(sceneFor(base, view, 64, 36, NO_WORLD)) as SceneFile).bubble!;
+        expect(reopened.lobes, `${bubble.lobes} at ${tiltDeg}°`).toBe(bubble.lobes);
+        expect(reopened.shape).toBeUndefined();
+        // The file keeps centres to millimetres, the flow to a few thousandths of a degree.
+        expect(reopened.flowDeg, `${bubble.lobes} at ${tiltDeg}°`).toBeCloseTo(bubble.flowDeg, 2);
+        expect([reopened.radius, reopened.wall, reopened.speed, reopened.clockRate]).toEqual([
+          bubble.radius,
+          bubble.wall,
+          bubble.speed,
+          bubble.clockRate,
+        ]);
+      }
+    }
+    // The arrangement survives the clamp, and each keeps its own ranges.
+    const wild = clampView({ ...start, bubble: { ...delta, radius: 30, speed: 2, clockRate: 0.02 } });
+    expect(wild.bubble).toEqual({ ...delta, radius: dialRanges({ lobes: 'delta' }).radius[1], speed: 1, clockRate: dialRanges({ lobes: 'delta' }).clock[0] });
+    // Three lobes on top of each other at the slowest clocks leave the validator's lapse floor, 10⁻³.
+    expect(1 - 3 * (1 - dialRanges({ lobes: 'delta' }).clock[0])).toBeGreaterThan(1e-3);
+  });
+
+  // Value: protects=the corona reaches the scene as the hull's `corona` only while it is on (so the scene without it keeps its revision id), a file's corona opens with it on, and the hour dial reaches the night, whose sun stands well below the horizon; fails_when=the switch is dropped, writes corona: false (a new revision id for every scene), is not read back from the file, or the hour range stops before night; why_new=the corona and the night are new (T22); seam=none; no_claim=what the GPU paints (env_probe and the WebGPU tests)
+  it('turns the corona on and the sun down', () => {
+    const start = viewOfScene(base);
+    expect(start.corona).toBe(false);
+    const hullOf = (json: string) => parsed(json).entities.find((e) => e.kind === 'hull')!;
+    const off = sceneFor(base, start, 64, 36, NO_WORLD);
+    expect('corona' in hullOf(off)).toBe(false);
+    const on = sceneFor(base, clampView({ ...start, corona: true }), 64, 36, NO_WORLD);
+    expect(hullOf(on).corona).toBe(true);
+    expect(viewOfScene(JSON.parse(on) as SceneFile).corona).toBe(true);
+    // Turned off again: the key goes, not false.
+    const again = sceneFor(JSON.parse(on) as SceneFile, clampView({ ...start, corona: false }), 64, 36, NO_WORLD);
+    expect('corona' in hullOf(again)).toBe(false);
+    // The Night button's hour: the sun 35° under the horizon, as its title says.
+    expect(sunAt(NIGHT_HOUR).elevationDeg).toBeCloseTo(-35, 0);
+    expect(clampView({ ...start, hour: NIGHT_HOUR }).hour).toBe(NIGHT_HOUR);
+    expect(HOUR_RANGE[0]).toBe(0);
+  });
+
   // Value: protects=decision R14 on the page: every scene the view makes asks the live view where a camera in a flow faster than light may stand and puts it there, along the line from the bubble's centre in orbit and level on the ground for a walker, and says so; a camera out of the flow, or a scene without a bubble, is left as it was and the live view is not asked about it; fails_when=sceneFor skips the helper, sends the wrong bubble numbers or direction, a walker is lifted off the ground or pushed through it, an orbiting camera moved out along a falling line ends under the ground, or the note shows when nothing moved; why_new=the camera helper is new (T21); seam=a World whose staticPoint moves any point within 30 m of the bubble's centre out to 30 m; no_claim=the helper's own search (web crate)
   it('keeps the camera out of a flow faster than light', () => {
     const calls: { bubbles: readonly number[]; point: number[]; direction: number[] }[] = [];
@@ -450,7 +532,7 @@ describe('the S4 camera', () => {
     const middle = [0, 0, 5.44];
     expect(Math.hypot(...camera.position.map((p, i) => p - middle[i]))).toBeCloseTo(30, 2);
     expect(camera.look_at).toEqual(middle);
-    expect(calls.at(-1)!.bubbles).toEqual([0, 0, 5.44, 20, 1, 2, 0, 0, -1, 1]);
+    expect(calls.at(-1)!.bubbles).toEqual([0, 0, 5.44, 20, 1, 2, 0, 0, -1, 1, 0]);
     expect(movedOutOfFlow(base, near, flowing)).toBe(true);
     // Low, the line out runs into the ground (at 0 m here): the camera
     // stops a metre above it, on the flow's edge to a fraction of a

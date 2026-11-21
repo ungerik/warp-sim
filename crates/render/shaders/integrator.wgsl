@@ -118,14 +118,27 @@ struct EnvHit {
     work: u32,
 }
 
+// One dispatch's work on a resumable shading (env_shade_continue): done
+// once the colour is known, with the class the ray ends in.
+struct ShadeStep {
+    done: bool,
+    code: u32,
+    colour: vec3f,
+    // Right-hand-side evaluations spent.
+    used: u32,
+}
+
 // Right-hand-side evaluations of one trial, at most: six stages and the FSAL
 // re-evaluation after an accepted step's null re-projection.
 const TRIAL_COST: u32 = 7u;
 
 // Ray.status: the class in the low byte, the controller's "last trial was
-// rejected" flag above it.
+// rejected" flag above it, and the flag of a ray that met its surface and
+// waits for the environment's resumable shading (env_shade_begin), still
+// ACTIVE.
 const STATUS_CLASS_MASK: u32 = 0xffu;
 const STATUS_REJECTED: u32 = 0x100u;
+const STATUS_SHADING: u32 = 0x200u;
 
 // One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
@@ -159,8 +172,10 @@ struct Ray {
     // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
     // conserves in a static metric (the TRAPPED rule, part two).
     energy: f32,
-    _pad0: f32,
-    _pad1: f32,
+    // Light the environment's glowing air gave the ray on its way
+    // (env_glow), and the same weighted by its shift: (∫ g⁴ ε ds, ∫ g⁵ ε ds).
+    glow: f32,
+    glow_shift: f32,
 }
 
 // Per-revision render parameters, mirrored by render::layout::RenderParams.
@@ -684,7 +699,8 @@ fn finish_with(i: u32, ray: ptr<function, Ray>, code: u32, colour: vec3f) {
     (*ray).status = ((*ray).status & ~STATUS_CLASS_MASK) | code;
     let p = batch.offset + i;
     let texel = vec2u(p % render.width, p / render.width);
-    textureStore(image, texel, vec4f(env_resolve(p, code, colour), 1.0));
+    let lit = env_add_glow(code, colour, vec2f((*ray).glow, (*ray).glow_shift));
+    textureStore(image, texel, vec4f(env_resolve(p, code, lit), 1.0));
     if (batch.sample == 0u || class_failed(code)) {
         textureStore(diagnostics, texel, vec4u(code, (*ray).steps, (*ray).rhs, (*ray).revision));
     }
@@ -756,6 +772,8 @@ fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
     ray.revision = scene.revision.x;
     ray.trapped = 0.0;
     ray.energy = 0.0;
+    ray.glow = 0.0;
+    ray.glow_shift = 0.0;
 
     var code = CLASS_ACTIVE;
     if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
@@ -815,6 +833,18 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         rays[i] = ray;
         return;
     }
+    if ((ray.status & STATUS_SHADING) != 0u) {
+        // The ray met its surface: the environment's shading goes on within
+        // this dispatch's budget, and the ray ends once it is done.
+        let step = env_shade_continue(i, batch.rhs_budget);
+        ray.rhs = add_rhs(ray.rhs, step.used);
+        if (step.done) {
+            ray.status &= ~STATUS_SHADING;
+            finish_with(i, &ray, step.code, step.colour);
+        }
+        rays[i] = ray;
+        return;
+    }
     let direction = sign(ray.k.x);
     let unit = render.length_unit;
     var y = Y(ray.x, ray.k);
@@ -824,6 +854,8 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     // A surface's colour, when the ray ends on one.
     var colour = vec3f(0.0);
     var shaded = false;
+    // Its shading handed to the environment (STATUS_SHADING).
+    var shading = false;
     let trap_budget = metric_trap_budget();
     loop {
         if (used > 0u && (used >= batch.rhs_budget || batch.rhs_budget - used < TRIAL_COST)) {
@@ -913,6 +945,10 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
             h_taken = surface.s * h_taken;
             sky = false;
         }
+        // Light from glowing air along the step's chord.
+        let glow = env_glow(y.x.yzw, y1.x.yzw);
+        ray.glow += glow.x;
+        ray.glow_shift += glow.y;
         if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
             ray.trapped += abs(h_taken);
         }
@@ -935,8 +971,13 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
         }
         if (surface.status == ENV_SURFACE) {
             code = surface.code;
-            colour = env_shade(surface, y.x.yzw, normalize(chord));
-            shaded = true;
+            let d = normalize(chord);
+            if (env_shade_begin(i, surface, y.x.yzw, d)) {
+                shading = true;
+            } else {
+                colour = env_shade(surface, y.x.yzw, d);
+                shaded = true;
+            }
             break;
         }
         if (sky) {
@@ -958,6 +999,8 @@ fn advance(@builtin(global_invocation_id) gid: vec3u) {
     ray.fk = f.k;
     if (shaded) {
         finish_with(i, &ray, code, colour);
+    } else if (shading) {
+        ray.status |= STATUS_SHADING;
     } else if (code != CLASS_ACTIVE) {
         finish(i, &ray, code);
     }

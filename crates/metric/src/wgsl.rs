@@ -34,7 +34,7 @@ pub const ENTITY_NONE: u32 = 0;
 pub const ENTITY_SCHWARZSCHILD: u32 = 1;
 pub const ENTITY_WARP_BUBBLE: u32 = 2;
 
-/// One metric source, mirroring WGSL `EntityParams` (64 bytes).
+/// One metric source, mirroring WGSL `EntityParams` (80 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct EntityParams {
@@ -43,10 +43,11 @@ pub struct EntityParams {
     pub p0: [f32; 4],
     pub p1: [f32; 4],
     pub p2: [f32; 4],
+    pub p3: [f32; 4],
 }
 
 /// The scene-parameter uniform buffer at `@group(1) @binding(0)`, mirroring
-/// WGSL `SceneParams` byte for byte (544 bytes).
+/// WGSL `SceneParams` byte for byte (672 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SceneParams {
@@ -105,7 +106,8 @@ impl SceneParams {
             }
             Analytic::FlatSlice(bubbles) => {
                 params.entity_count = bubbles.len() as u32;
-                for (slot, [p0, p1, p2]) in params.entities.iter_mut().zip(bubbles.entity_params())
+                for (slot, [p0, p1, p2, p3]) in
+                    params.entities.iter_mut().zip(bubbles.entity_params())
                 {
                     let (radius, sigma) = (p0[3], p1[3]);
                     assert!(
@@ -118,6 +120,7 @@ impl SceneParams {
                         p0: f32s(p0),
                         p1: f32s(p1),
                         p2: f32s(p2),
+                        p3: f32s(p3),
                         ..Default::default()
                     };
                 }

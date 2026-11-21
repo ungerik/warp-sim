@@ -15,16 +15,23 @@
 //! `metric_trapped_at_horizon`, `@group(1) @binding(0) scene`, declared in
 //! `metric.wgsl`), so the milestone-2 compiler swaps the metric piece alone,
 //! and the environment interface (`env_sky`, `env_hit`, `env_shade`,
-//! `env_max_step`, `env_sag`, `env_pixel`, `env_resolve`, declared in each
-//! environment module), so a scene's surroundings change without touching
+//! `env_max_step`, `env_sag`, `env_pixel`, `env_resolve`, `env_glow`,
+//! `env_add_glow`, `env_shade_begin`, `env_shade_continue`, declared in
+//! each environment module), so a scene's surroundings change without touching
 //! the integrator.
 
 /// The f32 integrator: entry points [`INIT_RAYS`], [`ADVANCE`], [`CANCEL`]
 /// and [`GATHER_PROBES`].
 pub const INTEGRATOR_WGSL: &str = include_str!("../shaders/integrator.wgsl");
 
+/// The star-sky piece: the numbered grid and the star sky as functions of a
+/// ray's exit direction, reading the Milky Way's density map. Both
+/// environment modules read it.
+pub const SKY_STARS_WGSL: &str = include_str!("../shaders/sky_stars.wgsl");
+
 /// The "stars" environment: the numbered grid and the star sky, for scenes
-/// without ground; entry point [`FILL_DENSITY_MAP`].
+/// without ground; it reads the star-sky piece, so it is used as
+/// [`stars_environment`].
 pub const ENV_STARS_WGSL: &str = include_str!("../shaders/env_stars.wgsl");
 
 /// The "desert" environment of Showcase Demo 6: ground, hull, sun and sky,
@@ -44,10 +51,25 @@ pub const TRANSMITTANCE_LUT: &str = "transmittance_lut";
 pub const MULTI_SCATTERING_LUT: &str = "multi_scattering_lut";
 pub const SKY_VIEW_LUT: &str = "sky_view_lut";
 
-/// The desert environment module: the atmosphere's functions and the
-/// desert's own.
+/// The density map's fill pass, after the star-sky piece: entry point
+/// [`FILL_DENSITY_MAP`] ([`density_map_source`]).
+pub const DENSITY_MAP_WGSL: &str = include_str!("../shaders/density_map.wgsl");
+
+/// The density map's own small module: the star-sky piece and its fill
+/// pass, so that filling the map compiles no integrator.
+pub fn density_map_source() -> String {
+    format!("{SKY_STARS_WGSL}\n{DENSITY_MAP_WGSL}")
+}
+
+/// The stars environment module: the star-sky piece and the stars' own.
+pub fn stars_environment() -> String {
+    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}")
+}
+
+/// The desert environment module: the atmosphere's functions, the star-sky
+/// piece (its night sky) and the desert's own.
 pub fn desert_environment() -> String {
-    format!("{ATMOSPHERE_WGSL}\n{ENV_DESERT_WGSL}")
+    format!("{ATMOSPHERE_WGSL}\n{SKY_STARS_WGSL}\n{ENV_DESERT_WGSL}")
 }
 
 /// The module of the sky's table passes.
@@ -70,7 +92,7 @@ pub const WORKGROUP_SIZE: u32 = 64;
 
 /// The integrator module over `metric` (for example
 /// [`metric::wgsl::METRIC_WGSL`]) in the surroundings of `environment` (for
-/// example [`ENV_STARS_WGSL`]).
+/// example [`stars_environment`]).
 pub fn integrator_source(metric: &str, environment: &str) -> String {
     format!("{metric}\n{environment}\n{INTEGRATOR_WGSL}")
 }

@@ -36,7 +36,10 @@ export const EYE_HEIGHT = 1.7;
 /** Where the controls stop. */
 export const FOV_RANGE = [20, 110] as const;
 export const MAX_PITCH_DEG = 85;
-export const HOUR_RANGE = [5.5, 19.5] as const;
+/** The whole day: by night the desert's sky shows Demo 1's stars. */
+export const HOUR_RANGE = [0, 23.75] as const;
+/** The hour the Night button sets: the sun 35° below the horizon (sunAt), the sky dark. */
+export const NIGHT_HOUR = 23;
 export const HOVER_RANGE = [0.5, 100] as const;
 export const TILT_RANGE = [-90, 90] as const;
 export const ORBIT_RANGE = [12, 600] as const;
@@ -100,8 +103,27 @@ export type Mode = 'walk' | 'orbit';
 /** The desert's landscapes: Papoose Lake's real ground, or a procedural Arizona one. */
 export type Site = 'papoose' | 'arizona';
 
+/**
+ * Lazar's configurations of the craft's three gravity amplifiers
+ * (docs/research/lazar-s4-optical-claims.md, C1–C8): Omicron, one in use,
+ * the craft "standing on a pedestal of gravity"; Delta, all three, focused
+ * on the point the craft wants to go to. Each amplifier's field is a small
+ * bubble, a lobe, under the belly.
+ */
+export type Lobes = 'omicron' | 'delta';
+
 /** The warp bubble's dials (docs/designs/s4-demo.md, The bubble). */
 export interface Bubble {
+  /**
+   * One bubble around the craft (none), or Lazar's lobes under its belly,
+   * each with these dials.
+   */
+  lobes?: Lobes;
+  /**
+   * The bubble around the craft shaped as Lazar's heart (B5): dimpled on
+   * the axis against the flow, folding over the top of the craft.
+   */
+  shape?: 'heart';
   /** Radius R of the top hat, metres. */
   radius: number;
   /** The wall's thickness 1/σ, metres. */
@@ -121,6 +143,46 @@ export const SPEED_RANGE = [0, 2] as const;
 export const FLOW_RANGE = [0, 90] as const;
 export const CLOCK_RANGE = [0.02, 3] as const;
 
+/** Where each dial stops. */
+export interface DialRanges {
+  radius: readonly [number, number];
+  wall: readonly [number, number];
+  speed: readonly [number, number];
+  flow: readonly [number, number];
+  clock: readonly [number, number];
+}
+
+/**
+ * The dials' ranges for one bubble around the craft and for Lazar's lobes.
+ * A lobe is a few metres across. Delta's three lobes may overlap, and where
+ * they do their clocks' deficits add (metric::FlatSlice::new): at two
+ * thirds each the three leave a lapse of 0.01, above the validator's 10⁻³.
+ * Their flows add up in the validator's wall bound too (FlatSlice::
+ * thinnest_wall grows with 1 + Σ max(α₀ − 1, 0) + Σ v): with flows up to
+ * 1c and clocks up to 1.5 the 0.2 m wall keeps 1.2 times its bound with
+ * the craft 100 m up and tilted 90° (tests/unit/revision-id.test.ts).
+ */
+export function dialRanges(bubble?: Pick<Bubble, 'lobes' | 'shape'>): DialRanges {
+  const around = { radius: RADIUS_RANGE, wall: WALL_RANGE, speed: SPEED_RANGE, flow: FLOW_RANGE, clock: CLOCK_RANGE };
+  const lobes = bubble?.lobes;
+  // The heart's wall is up to four times as steep as the sphere's
+  // (metric::BubbleShape::steepness), and so is the validator's wall bound:
+  // 0.8 m keeps 1.1 times it at the dials' corners.
+  if (!lobes) return bubble?.shape === 'heart' ? { ...around, wall: [0.8, 10] as const } : around;
+  const lobe = { ...around, radius: [1, 8] as const, wall: [0.2, 4] as const };
+  return lobes === 'omicron' ? lobe : { ...lobe, speed: [0, 1] as const, clock: [0.67, 1.5] as const };
+}
+
+/** Lazar's lobes in the craft's frame, at scale 1, metres. */
+export const LOBE_LAYOUT = {
+  /** Delta's amplifiers on a ring about the craft's axis, 120° apart. */
+  ring: 3.5,
+  /** How far each lobe's surface keeps below the belly (its centre sits its radius deeper). */
+  gap: { omicron: 0.8, delta: 0.2 },
+  /** Delta: how far below the lobes' centres their flows meet. */
+  focus: 8,
+} as const;
+
 /** The bubble presets: what each sets the dials to (Off: no bubble). */
 export const BUBBLE_PRESETS: readonly { name: string; description: string; bubble?: Bubble }[] = [
   { name: 'Off', description: 'No bubble: flat space, light in straight lines. Move a dial to turn one on.' },
@@ -138,6 +200,35 @@ export const BUBBLE_PRESETS: readonly { name: string; description: string; bubbl
     name: 'Time distortion',
     description: 'No flow, but clocks inside run at 30 %: light slows there, and the bubble magnifies the craft like a glass sphere.',
     bubble: { radius: 16, wall: 2, speed: 0, flowDeg: 0, clockRate: 0.3 },
+  },
+];
+
+/**
+ * Lazar's configurations as presets (docs/research/lazar-s4-optical-claims.md,
+ * C2, C4, C7, B8, B5). Each also lifts the craft to its `hover`, so the
+ * lobes or the heart under it clear the ground.
+ */
+export const LAZAR_PRESETS: readonly { name: string; description: string; bubble: Bubble; hover: number }[] = [
+  {
+    name: 'Omicron',
+    description:
+      'One amplifier in use, as Lazar says the craft hovers: a lobe under the belly whose space streams down faster than its slowed light, so light that enters never leaves. A small black disk, the craft on a pedestal of gravity.',
+    bubble: { lobes: 'omicron', radius: 2.2, wall: 0.3, speed: 0.8, flowDeg: 0, clockRate: 0.3 },
+    hover: 7,
+  },
+  {
+    name: 'Delta',
+    description:
+      'All three amplifiers, as Lazar says the craft travels: three lobes under the belly whose flows meet at a point below it. Each holds a horizon, and the ground and the hangar behind them are pulled aside.',
+    bubble: { lobes: 'delta', radius: 1.6, wall: 0.3, speed: 0.8, flowDeg: 0, clockRate: 0.7 },
+    hover: 7,
+  },
+  {
+    name: 'Heart',
+    description:
+      'Lazar’s maximum distortion: a field all around the craft that folds over its top into a heart. Its clocks run 2.5 times as fast as outside, so it spreads light like a diverging lens: the craft shrinks almost out of sight, and the sky it draws in outlines the heart.',
+    bubble: { shape: 'heart', radius: 13, wall: 1.5, speed: 0, flowDeg: 0, clockRate: 2.5 },
+    hover: 14,
   },
 ];
 
@@ -185,6 +276,8 @@ export interface GroundView {
   site: Site;
   /** The big hangar's door open (Papoose only). */
   doorsOpen: boolean;
+  /** Lazar's blue corona under the craft, a non-GR layer (the hull's `corona`). */
+  corona: boolean;
   /** The warp bubble around the craft; none when off. */
   bubble?: Bubble;
 }
@@ -227,13 +320,21 @@ export function clampView(view: GroundView): GroundView {
     hour: clamp(view.hour, HOUR_RANGE[0], HOUR_RANGE[1]),
     hover: clamp(view.hover, HOVER_RANGE[0], HOVER_RANGE[1]),
     tiltDeg: clamp(view.tiltDeg, TILT_RANGE[0], TILT_RANGE[1]),
-    bubble: view.bubble && {
-      radius: clamp(view.bubble.radius, RADIUS_RANGE[0], RADIUS_RANGE[1]),
-      wall: clamp(view.bubble.wall, WALL_RANGE[0], WALL_RANGE[1]),
-      speed: clamp(view.bubble.speed, SPEED_RANGE[0], SPEED_RANGE[1]),
-      flowDeg: clamp(view.bubble.flowDeg, FLOW_RANGE[0], FLOW_RANGE[1]),
-      clockRate: clamp(view.bubble.clockRate, CLOCK_RANGE[0], CLOCK_RANGE[1]),
-    },
+    bubble: view.bubble && clampBubble(view.bubble),
+  };
+}
+
+/** `bubble` with every dial inside its arrangement's range. */
+function clampBubble(bubble: Bubble): Bubble {
+  const r = dialRanges(bubble);
+  return {
+    ...(bubble.lobes && { lobes: bubble.lobes }),
+    ...(!bubble.lobes && bubble.shape === 'heart' && { shape: 'heart' as const }),
+    radius: clamp(bubble.radius, ...r.radius),
+    wall: clamp(bubble.wall, ...r.wall),
+    speed: clamp(bubble.speed, ...r.speed),
+    flowDeg: clamp(bubble.flowDeg, ...r.flow),
+    clockRate: clamp(bubble.clockRate, ...r.clock),
   };
 }
 
@@ -361,12 +462,14 @@ export function outsideHull(
 
 /** A warp bubble entity as sceneFor writes it. */
 interface BubbleEntity {
+  id?: string;
   centre: Vec3;
   radius: number;
   wall: number;
   speed: number;
   direction: Vec3;
   clock_rate: number;
+  shape?: 'sphere' | 'heart';
 }
 
 /** The scene file's warp bubbles. */
@@ -381,6 +484,7 @@ function dialsOf(b: BubbleEntity): Bubble {
   const [dx, dy, dz] = b.direction;
   const length = Math.hypot(dx, dy, dz) || 1;
   return {
+    ...(b.shape === 'heart' && { shape: 'heart' as const }),
     radius: b.radius,
     wall: b.wall,
     speed: b.speed,
@@ -389,24 +493,119 @@ function dialsOf(b: BubbleEntity): Bubble {
   };
 }
 
-/** The bubble around the craft's middle (its lowest point `craft`, tilted and scaled), from the dials. */
-function bubbleEntity(bubble: Bubble, craft: Vec3, tiltDeg: number, scale: number): BubbleEntity & Record<string, unknown> {
+/**
+ * The dials of a scene file's bubbles, the craft tilted `tiltDeg`: Lazar's
+ * lobes when they are the ones bubbleEntities writes (ids `omicron`, or
+ * `delta-1` to `delta-3`), their flow measured from the craft's down (to
+ * Delta's focus, where the lines of their flows meet); else the first
+ * bubble's, around the craft.
+ */
+function dialsOfScene(bubbles: BubbleEntity[], tiltDeg: number): Bubble | undefined {
+  const first = bubbles[0];
+  if (!first) return undefined;
+  const t = rad(tiltDeg);
+  const down: Vec3 = [0, Math.sin(t), -Math.cos(t)];
+  const fromDown = (v: Vec3) => deg(Math.acos(clamp(dotOf(v, down) / (Math.hypot(...v) || 1), -1, 1)));
+  // A lobe is a sphere.
+  const { radius, wall, speed, clockRate } = dialsOf(first);
+  const dials = { radius, wall, speed, clockRate };
+  if (bubbles.length === 1 && first.id === 'omicron') {
+    return { lobes: 'omicron', ...dials, flowDeg: fromDown(first.direction) };
+  }
+  if (bubbles.length === 3 && bubbles.every((b, k) => b.id === `delta-${k + 1}`)) {
+    const middle = [0, 1, 2].map((i) => (bubbles[0].centre[i] + bubbles[1].centre[i] + bubbles[2].centre[i]) / 3) as Vec3;
+    return { lobes: 'delta', ...dials, flowDeg: fromDown(minus(nearestMeeting(bubbles[0], bubbles[1]), middle)) };
+  }
+  return dialsOf(first);
+}
+
+const dotOf = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const minus = (a: Vec3, b: Vec3) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]] as Vec3;
+
+/** Where the lines of two bubbles' flows come nearest each other (midway between them). */
+function nearestMeeting(a: BubbleEntity, b: BubbleEntity): Vec3 {
+  const w = minus(a.centre, b.centre);
+  const [u, v] = [a.direction, b.direction];
+  const [uu, uv, vv, uw, vw] = [dotOf(u, u), dotOf(u, v), dotOf(v, v), dotOf(u, w), dotOf(v, w)];
+  const det = uu * vv - uv * uv;
+  const s = det > 1e-12 ? (uv * vw - vv * uw) / det : 0;
+  const r = det > 1e-12 ? (uu * vw - uv * uw) / det : 0;
+  return [0, 1, 2].map((i) => (a.centre[i] + s * u[i] + b.centre[i] + r * v[i]) / 2) as Vec3;
+}
+
+/**
+ * The warp bubble entities of the dials, with the craft's belly at `craft`,
+ * tilted and scaled: one bubble around the craft's middle, its flow tilted
+ * from straight down towards the west; or Lazar's lobes under the belly in
+ * the craft's frame, their flows tilted from the craft's down towards the
+ * west (Omicron), or aimed at a focus below them that the flow dial tilts
+ * the same way (Delta).
+ */
+function bubbleEntities(bubble: Bubble, craft: Vec3, tiltDeg: number, scale: number): (BubbleEntity & Record<string, unknown>)[] {
   const flow = rad(bubble.flowDeg);
-  return {
+  const dials = {
     kind: 'warp_bubble',
-    id: 'bubble',
-    centre: craftMiddle(craft, tiltDeg, scale).map(tidy) as Vec3,
     radius: round(bubble.radius, 2),
     wall: round(bubble.wall, 3),
     speed: round(bubble.speed, 3),
-    direction: [round(-Math.sin(flow), 6), 0, round(-Math.cos(flow), 6)],
     clock_rate: round(bubble.clockRate, 4),
   };
+  const unit = (v: Vec3): Vec3 => {
+    const n = Math.hypot(...v);
+    return v.map((c) => round(c / n, 6)) as Vec3;
+  };
+  if (!bubble.lobes) {
+    return [
+      {
+        ...dials,
+        id: 'bubble',
+        centre: craftMiddle(craft, tiltDeg, scale).map(tidy) as Vec3,
+        direction: unit([-Math.sin(flow), 0, -Math.cos(flow)]),
+        // A sphere is the scene's default, left out.
+        ...(bubble.shape === 'heart' && { shape: 'heart' }),
+      },
+    ];
+  }
+  // The craft's frame: x east, y its tilted north, z its axis (hull tilt
+  // about x, as craftMiddle).
+  const t = rad(tiltDeg);
+  const ey: Vec3 = [0, Math.cos(t), Math.sin(t)];
+  const down: Vec3 = [0, Math.sin(t), -Math.cos(t)];
+  // Down the axis, tilted towards the west.
+  const aim: Vec3 = [-Math.sin(flow), Math.cos(flow) * down[1], Math.cos(flow) * down[2]];
+  const depth = bubble.radius + scale * LOBE_LAYOUT.gap[bubble.lobes];
+  const at = (across: Vec3, out: number, deeper: number): Vec3 =>
+    [0, 1, 2].map((i) => craft[i] + out * across[i] + deeper * down[i]) as Vec3;
+  if (bubble.lobes === 'omicron') {
+    return [{ ...dials, id: 'omicron', centre: at([1, 0, 0], 0, depth).map(tidy) as Vec3, direction: unit(aim) }];
+  }
+  const centreOfThree = at([1, 0, 0], 0, depth);
+  const focus = centreOfThree.map((c, i) => c + LOBE_LAYOUT.focus * aim[i]) as Vec3;
+  return [0, 1, 2].map((k) => {
+    // The first lobe towards the craft's north, the others 120° on.
+    const a = Math.PI / 2 + (2 * Math.PI * k) / 3;
+    const across: Vec3 = [Math.cos(a), Math.sin(a) * ey[1], Math.sin(a) * ey[2]];
+    const centre = at(across, scale * LOBE_LAYOUT.ring, depth);
+    return {
+      ...dials,
+      id: `delta-${k + 1}`,
+      centre: centre.map(tidy) as Vec3,
+      direction: unit(focus.map((f, i) => f - centre[i]) as Vec3),
+    };
+  });
 }
 
-/** The ten numbers per bubble world.staticPoint takes. */
+/** The eleven numbers per bubble world.staticPoint takes (web::BUBBLE_FIELDS): the last its shape, 1 for the heart. */
 function bubbleFields(bubbles: BubbleEntity[]): number[] {
-  return bubbles.flatMap((b) => [...b.centre, b.radius, b.wall, b.speed, ...b.direction, b.clock_rate]);
+  return bubbles.flatMap((b) => [
+    ...b.centre,
+    b.radius,
+    b.wall,
+    b.speed,
+    ...b.direction,
+    b.clock_rate,
+    b.shape === 'heart' ? 1 : 0,
+  ]);
 }
 
 /**
@@ -507,7 +706,8 @@ export function viewOfScene(scene: SceneFile): GroundView {
     tiltDeg,
     site: environment?.site === 'arizona' ? 'arizona' : 'papoose',
     doorsOpen: environment?.doors === 'open',
-    bubble: bubblesOf(scene).map(dialsOf)[0],
+    corona: (hull as { corona?: unknown } | undefined)?.corona === true,
+    bubble: dialsOfScene(bubblesOf(scene), tiltDeg),
   });
 }
 
@@ -619,12 +819,14 @@ function craftIn(base: SceneFile, view: GroundView): { craft: Vec3; scale: numbe
 function compose(base: SceneFile, view: GroundView, world: World): { entities: unknown[]; placed: Placed } {
   const { craft, scale: hullScale, middle, asFiled } = craftIn(base, view);
   const sun = view.sun ?? sunAt(view.hour);
-  const bubbles = view.bubble ? [bubbleEntity(view.bubble, craft, view.tiltDeg, hullScale)] : [];
+  const bubbles = view.bubble ? bubbleEntities(view.bubble, craft, view.tiltDeg, hullScale) : [];
   const kept = base.entities.filter((e) => (e as { kind?: unknown }).kind !== 'warp_bubble');
   const entities = [...kept.map((e) => {
     const entity = e as Record<string, unknown>;
     if (entity.kind === 'hull') {
-      return { ...entity, position: craft, tilt_deg: round(view.tiltDeg, 2) };
+      // The corona only when on: a hull without it keeps its revision id.
+      const { corona: _, ...hull } = entity;
+      return { ...hull, position: craft, tilt_deg: round(view.tiltDeg, 2), ...(view.corona && { corona: true }) };
     }
     if (entity.kind === 'environment') {
       // The base file's own site, or the other one in its place.

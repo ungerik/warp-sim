@@ -73,9 +73,11 @@ near-horizon cameras, that no ray ends in a failure class anywhere in the
 live canvas's camera range, that the star sky changes no ray and a preview
 shows the same stars as the full image, as bright and in the same places,
 Demo 6's ground, hull, plants and sky tables against analytic answers and
-the Rust terrain (`env_probe`, `crates/render/src/environment/probe.rs`),
+the Rust terrain, and shadow rays that find the sun through a lens and stay
+blocked by the hull (`env_probe`, `crates/render/src/environment/probe.rs`),
 curved steps that find the hull's rim and a trunk their chords miss, the
-WGSL warp bubbles and their horizon rule against f64, the extreme bubbles
+WGSL warp bubbles (the heart-shaped one too), their step caps and their
+horizon rule against f64, the extreme bubbles
 ending every ray SKY or TRAPPED within 2,000 steps from near and far, rays
 through bubble walls against the oracle
 (`crates/render/tests/gpu_flat_slice.rs`), the null bubble and bubbles
@@ -109,7 +111,7 @@ cd site
 npm ci
 npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera, bubble dials and terrain fetch, Rust/WASM id parity
+npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera, bubble dials, Lazar's lobes, corona and night, and terrain fetch, Rust/WASM id parity
 npm run dev           # http://localhost:5173/
 npm run build         # dist/, the static site
 npx playwright install chromium
@@ -126,7 +128,7 @@ showcase's scenes and their posters are the site's own, in `site/public/demo/`
 file, which `cargo test -p web --test demo_files` checks, and of today's
 shader, which the GPU lane's `crates/cli/tests/demo_posters.rs` checks on the
 adapter the poster records. After editing a demo scene or the star sky's
-shader, render its poster again:
+shader (`sky_stars.wgsl`), render its poster again:
 
 ```sh
 cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
@@ -166,8 +168,11 @@ the open hangar door are new revisions while the same view gives the same
 frame byte for byte, that the page keeps painting (no frame longer than
 50 ms) while the reader looks along the ground, with Min FPS at its
 starting 30 and at least 27 new pictures a second, that a flow past the
-horizon renders black without stalling the page, and that a camera
-standing in that flow is moved out of it.
+horizon renders black without stalling the page, that a camera
+standing in that flow is moved out of it, and that Lazar's Omicron, Delta
+and Heart, the night and the corona each render live as a revision of
+their own (Omicron's horizon black under the craft) with no frame longer
+than 50 ms.
 
 ## Releases
 

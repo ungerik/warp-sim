@@ -22,12 +22,16 @@ pub struct MetricSample {
     pub inside_horizon: bool,
     /// `metric_trapped_at_horizon` for a ray of Killing energy 1.
     pub trapped_at_horizon: bool,
+    /// `metric_step_cap` moving by the point's k⃗ (dx⃗/d|t|): the largest
+    /// |Δt|, 3e38 when no bubble limits it, negative without bubbles.
+    pub step_cap: f32,
 }
 
 impl Renderer {
-    /// Evaluates `metric_at`, `geodesic_accel` and the four flags of the
-    /// WGSL metric module under `params` at every (x, k) in `points`. Waits
-    /// for the readback, so not in a browser ([`RenderError::Unsupported`]).
+    /// Evaluates `metric_at`, `geodesic_accel`, the four flags and the step
+    /// cap of the WGSL metric module under `params` at every (x, k) in
+    /// `points`. Waits for the readback, so not in a browser
+    /// ([`RenderError::Unsupported`]).
     pub fn probe_metric(
         &self,
         params: &SceneParams,
@@ -128,6 +132,7 @@ impl Renderer {
                 in_domain: o.flags[1] != 0,
                 inside_horizon: o.flags[2] != 0,
                 trapped_at_horizon: o.flags[3] != 0,
+                step_cap: o.step_cap[0],
             })
             .collect())
     }

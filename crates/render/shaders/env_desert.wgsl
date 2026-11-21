@@ -18,14 +18,19 @@
 //                                        stray from a curved step's path
 //   fn env_pixel(px, py: u32) -> vec2f   where in the pixel the ray goes
 //   fn env_resolve(p, code, c) -> vec3f  the mean of the pixel's samples
+//   fn env_glow(x0, x1) -> vec2f         Lazar's corona along a chord
+//   fn env_add_glow(code, c, glow)       a ray's colour with its corona
+//   fn env_shade_begin(i, hit, p, d)     a shading a bubble bends, resumable
+//   fn env_shade_continue(i, budget)     its next dispatch's worth
 //
 // Colours are sRGB values / 255 like the stars' (the image texture's
 // contract), from linear radiance through an exposure and a filmic curve.
 //
 // Coordinates are metres, x east, y north, z up, the origin on the ground
-// under the craft. Everything this module draws is at rest in flat space,
-// and its secondary rays (the shadow ray towards the sun, the hull's
-// reflection) are straight lines (decision D8 A: "lighting: flat space").
+// under the craft. Everything this module draws is at rest, and its
+// secondary rays (the shadow ray towards the sun, the hull's reflection)
+// are straight lines where no warp bubble bends them and geodesics where
+// one does (decision D8 A, T22: "Lensed light" below).
 //
 // The ground (render::environment::terrain, whose height rule this module
 // mirrors in f32): nested height grids, finest first, each blended into
@@ -50,8 +55,10 @@
 // known clear, so the integrator resumes there on its next dispatch
 // (decision R13, D24 A); the shadow ray at a hit marches its hull and ground
 // within SHADOW_MARCH_CAP and each plant walk within SHADOW_PLANT_CAP, and
-// one that runs out counts as shadowed: a shading, the ray's last act, is
-// bounded by them.
+// one that runs out counts as shadowed; the hull's straight reflection
+// marches within env_hit's caps (the shadow ray's left grazing reflections
+// of the far ground showing sky): a shading, the ray's last act, is bounded
+// by them.
 
 const SITE_PAPOOSE: u32 = 0u;
 const SITE_ARIZONA: u32 = 1u;
@@ -65,7 +72,7 @@ const DESERT_DOORS: u32 = 4u;
 const MAX_LAYERS: u32 = 4u;
 
 const PLANET_RADIUS: f32 = 6360000.0;
-const PI: f32 = 3.14159265;
+// PI and srgb_encode are the star-sky piece's (sky_stars.wgsl).
 
 // March iterations env_hit may spend on one chord's ground and on each of
 // its two plant walks, and the shadow ray on its hull and ground and on each
@@ -742,6 +749,196 @@ fn hull_normal(p: vec3f) -> vec3f {
     return normalize(hull_world_direction(n));
 }
 
+// ---- Lazar's corona (a non-GR layer, off by default) ----
+//
+// The blue glow Lazar describes at the bottom of the craft (docs/research/
+// lazar-s4-optical-claims.md, A1, A2, A5, A7): not general relativity but
+// air made to glow, painted only when the hull asks for it (DESERT_CORONA)
+// and labelled so on the page. A flat layer of glowing air under the belly,
+// an oblate Gaussian in the hull's frame, CORONA_RADIUS across and
+// CORONA_THICKNESS thick about CORONA_Z, whose light each step's chord
+// collects in closed form (env_glow); the belly's own skin glows too
+// (corona_skin), and the layer lights the ground below it as a lamp would
+// (corona_lamp), with straight light and no shadow.
+//
+// The one thing general relativity adds: light emitted where clocks run
+// otherwise reaches the camera shifted. A static source's light arrives at
+// a static camera with its frequency scaled by g = N_source / N_camera,
+// N = √(−g_tt) = √(α² − |β|²), its radiance by g⁴. The glow is a line at
+// CORONA_WAVELENGTH, seen at CORONA_WAVELENGTH / g: in a slow-clock lobe it
+// reddens, dims and leaves the visible; where space streams faster than
+// light (N imaginary) nothing at rest can glow.
+
+const DESERT_CORONA: u32 = 8u;
+// The layer in the hull's frame (metres at scale 1): its radius and half
+// thickness (1/e), and its middle's height, just under the belly.
+const CORONA_RADIUS: f32 = 4.2;
+const CORONA_THICKNESS: f32 = 0.45;
+const CORONA_Z: f32 = -0.3;
+// Radiance per metre of layer at its middle, in the sky's units: faint by
+// day against the shaded belly, the brightest thing in the scene at night.
+const CORONA_EMISSION: f32 = 0.006;
+// The skin's radiance and the lamp's intensity (irradiance at 1 m).
+const CORONA_SKIN: f32 = 0.005;
+const CORONA_LAMP: f32 = 0.5;
+// Bluish purple, nm (A5: "bluish-purple"; air's nitrogen lines at 391 and
+// 428 nm, and violet-blue, are what a corona discharge shows).
+const CORONA_WAVELENGTH: f32 = 450.0;
+
+fn corona_on() -> bool {
+    return (desert.flags & (DESERT_HULL | DESERT_CORONA)) == (DESERT_HULL | DESERT_CORONA);
+}
+
+// erf(x), Abramowitz and Stegun 7.1.26 (error below 1.5e-7).
+fn erf_approx(x: f32) -> f32 {
+    let t = 1.0 / (1.0 + 0.3275911 * abs(x));
+    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return sign(x) * (1.0 - poly * exp(-x * x));
+}
+
+// √(−g_tt) at p: the rate of a clock at rest there; 0 where nothing can
+// stay at rest.
+fn static_rate(p: vec3f) -> f32 {
+    return sqrt(max(-metric_at(vec4f(0.0, p)).g[0][0], 0.0));
+}
+
+// The shift g = N_source / N_camera of light from a source at rest at p.
+fn shift_from(p: vec3f) -> f32 {
+    let camera = static_rate(render.origin.yzw);
+    if (!(camera > 0.0)) {
+        return 1.0;
+    }
+    return static_rate(p) / camera;
+}
+
+// The layer's light along the chord from x0 to x1: (∫ g⁴ ε ds, ∫ g⁵ ε ds),
+// g taken where the chord passes nearest the layer's middle; the
+// integrator sums it per ray (Ray.glow), the second over the first being
+// the light's mean shift.
+fn env_glow(x0: vec3f, x1: vec3f) -> vec2f {
+    if (!corona_on()) {
+        return vec2f(0.0);
+    }
+    let q0 = hull_local(x0);
+    let dq = hull_local(x1) - q0;
+    let inv_a2 = 1.0 / (CORONA_RADIUS * CORONA_RADIUS);
+    let inv_b2 = 1.0 / (CORONA_THICKNESS * CORONA_THICKNESS);
+    let c0 = vec3f(q0.xy, q0.z - CORONA_Z);
+    // The exponent along the chord, A t² + B t + C, t ∈ [0, 1].
+    let a = dot(dq.xy, dq.xy) * inv_a2 + dq.z * dq.z * inv_b2;
+    let b = 2.0 * (dot(c0.xy, dq.xy) * inv_a2 + c0.z * dq.z * inv_b2);
+    let c = dot(c0.xy, c0.xy) * inv_a2 + c0.z * c0.z * inv_b2;
+    if (!(a > 1e-12)) {
+        return vec2f(0.0);
+    }
+    let vertex = -b / (2.0 * a);
+    let least = c - b * b / (4.0 * a);
+    if (least > 30.0) {
+        return vec2f(0.0);
+    }
+    let root = sqrt(a);
+    let integral = 0.5 * sqrt(PI) / root * exp(-least)
+        * (erf_approx(root * (1.0 - vertex)) - erf_approx(root * (0.0 - vertex)));
+    let length_world = length(x1 - x0);
+    let light = CORONA_EMISSION * integral * length_world;
+    if (!(light > 1e-9)) {
+        return vec2f(0.0);
+    }
+    let g = shift_from(mix(x0, x1, clamp(vertex, 0.0, 1.0)));
+    let g4 = g * g * g * g;
+    return vec2f(light * g4, light * g4 * g);
+}
+
+// Linear sRGB of a spectral line at wavelength nm, from Wyman, Sloan and
+// Shirley's fit of the CIE 1931 observer (JCGT 2(2), 2013,
+// https://jcgt.org/published/0002/02/01/), negative channels (colours
+// outside sRGB) dropped; black outside the visible.
+fn line_rgb(nm: f32) -> vec3f {
+    let x = 1.056 * lobe(nm, 599.8, 37.9, 31.0) + 0.362 * lobe(nm, 442.0, 16.0, 26.7) - 0.065 * lobe(nm, 501.1, 20.4, 26.2);
+    let y = 0.821 * lobe(nm, 568.8, 46.9, 40.5) + 0.286 * lobe(nm, 530.9, 16.3, 31.1);
+    let z = 1.217 * lobe(nm, 437.0, 11.8, 36.0) + 0.681 * lobe(nm, 459.0, 26.0, 13.8);
+    return max(mat3x3f(
+        vec3f(3.2406, -0.9689, 0.0557),
+        vec3f(-1.5372, 1.8758, -0.2040),
+        vec3f(-0.4986, 0.0415, 1.0570),
+    ) * vec3f(x, y, z), vec3f(0.0));
+}
+
+// line_rgb scaled so the corona's own line has 1 in its brightest channel:
+// the same light shifted to another wavelength keeps its scale.
+fn line_colour(nm: f32) -> vec3f {
+    let own = line_rgb(CORONA_WAVELENGTH);
+    return line_rgb(nm) / max(max(own.r, own.g), own.b);
+}
+
+// One lobe of the fit: a Gaussian with its own width either side of mu.
+fn lobe(nm: f32, mu: f32, below: f32, above: f32) -> f32 {
+    let t = (nm - mu) / select(above, below, nm < mu);
+    return exp(-0.5 * t * t);
+}
+
+// The corona's colour at shift g, per unit of its light.
+fn corona_colour(g: f32) -> vec3f {
+    if (!(g > 0.0)) {
+        return vec3f(0.0);
+    }
+    return line_colour(CORONA_WAVELENGTH / g);
+}
+
+// A ray's colour c (sRGB) with the glow it collected on its way, (∫ g⁴ ε ds,
+// ∫ g⁵ ε ds), added in linear light: its brightest channel through the
+// tone curve and the others in proportion, so an overexposed glow stays
+// its hue instead of washing out to magenta and white. Failure classes keep
+// their flag colours.
+fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
+    if (!(glow.x > 0.0) || class_failed(code)) {
+        return c;
+    }
+    let radiance = glow.x * corona_colour(glow.y / glow.x);
+    let peak = max(max(radiance.r, radiance.g), radiance.b);
+    if (!(peak > 0.0)) {
+        return c;
+    }
+    let added = radiance / peak * srgb_decode(tone_map(vec3f(peak))).r;
+    return srgb_encode(min(srgb_decode(c) + added, vec3f(1.0)));
+}
+
+// The belly's skin glowing at p (radiance, shifted), fading up the hull.
+fn corona_skin(p: vec3f, n: vec3f) -> vec3f {
+    if (!corona_on()) {
+        return vec3f(0.0);
+    }
+    let q = hull_local(p);
+    let fade = exp(-max(q.z, 0.0) / 0.35) * smoothstep(CORONA_RADIUS + 1.5, CORONA_RADIUS - 0.5, length(q.xy));
+    if (fade < 1e-4) {
+        return vec3f(0.0);
+    }
+    let g = shift_from(p);
+    return CORONA_SKIN * fade * g * g * g * g * corona_colour(g);
+}
+
+// The layer's light on a surface at p with normal n: a lamp at the layer's
+// middle, straight light, no shadow.
+fn corona_lamp(p: vec3f, n: vec3f) -> vec3f {
+    if (!corona_on()) {
+        return vec3f(0.0);
+    }
+    let scale = 1.0 / desert.hull_origin.w;
+    let source = desert.hull_origin.xyz + hull_world_direction(vec3f(0.0, 0.0, CORONA_Z)) * scale;
+    let to = source - p;
+    let d2 = dot(to, to);
+    let l = to * inverseSqrt(max(d2, 1e-6));
+    // A disc of light: softened inside its radius, facing down the hull.
+    let facing = max(dot(-l, -hull_world_direction(vec3f(0.0, 0.0, 1.0))), 0.0);
+    let reach = CORONA_RADIUS * scale;
+    let irradiance = CORONA_LAMP * scale * scale * max(dot(n, l), 0.0) * (0.3 + 0.7 * facing) / (d2 + reach * reach);
+    if (irradiance < 1e-8) {
+        return vec3f(0.0);
+    }
+    let g = shift_from(source);
+    return irradiance * g * g * g * g * corona_colour(g);
+}
+
 // ---- Plants ----
 //
 // Hashed instances on two jittered grids, nothing stored (decision D6 A):
@@ -1184,12 +1381,6 @@ fn sky_radiance(d: vec3f) -> vec3f {
 
 // ---- Shading ----
 
-fn srgb_encode(c: vec3f) -> vec3f {
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055;
-    return select(hi, lo, c <= vec3f(0.0031308));
-}
-
 // Exposure, then a filmic curve (Narkowicz's fit of ACES), then sRGB.
 fn tone_map(radiance: vec3f) -> vec3f {
     let x = max(radiance * desert.exposure, vec3f(0.0));
@@ -1197,8 +1388,31 @@ fn tone_map(radiance: vec3f) -> vec3f {
     return srgb_encode(mapped);
 }
 
+// The sine of the sun's elevation where the stars start to show, 2°, and
+// where the night is full, 6° below the horizon (render::environment::
+// NIGHT_SUN_Z: below it the renderer binds the stars' density map).
+const NIGHT_SUN_Z: f32 = 0.034899497;
+const DEEP_NIGHT_SUN_Z: f32 = -0.104528463;
+
+// How much of the night has fallen: 0 by day, 1 from 6° below the horizon.
+fn nightfall() -> f32 {
+    return smoothstep(NIGHT_SUN_Z, DEEP_NIGHT_SUN_Z, desert.sun.z);
+}
+
+// The sky along d: Hillaire's, and at night Demo 1's star sky
+// (sky_stars.wgsl) above the horizon, dimmed by the air it shines through
+// and added in linear light, so twilight outshines it. The stars are shown
+// at their own exposure, as Demo 1's, not the scene's: a camera exposed for
+// a night desert shows them so.
 fn env_sky(d: vec3f) -> vec3f {
-    return tone_map(sky_radiance(d));
+    let sky = tone_map(sky_radiance(d));
+    let night = nightfall();
+    if (night <= 0.0 || d.z <= 0.0) {
+        return sky;
+    }
+    let air = atmo_transmittance_at(length(planet_km(render.origin.yzw)), d.z);
+    let stars = srgb_decode(star_sky(d)) * air * night * smoothstep(0.0, 0.03, d.z);
+    return srgb_encode(min(srgb_decode(sky) + stars, vec3f(1.0)));
 }
 
 fn linear(srgb: vec3f) -> vec3f {
@@ -1396,14 +1610,532 @@ fn hangar_surface(p: vec3f) -> vec4f {
     return vec4f(n, 1.0);
 }
 
-// Whether the sun shines on p (a straight shadow ray towards it).
-fn sun_visible(p: vec3f) -> f32 {
+// ---- Lensed light: secondary rays through the bubbles ----
+//
+// Decision D8 A, R12 (D23 A): where a bubble bends light, the shadow ray
+// towards the sun and the hull's reflection are geodesics too, traced with
+// the integrator's own Dormand-Prince step, step caps and surfaces on its
+// (sub-)chords. A ray that never meets a bubble's support sphere stays a
+// straight line, as before. Only the sun's primary image is looked for: the
+// shadow ray starts towards the sun, and while its exit direction misses
+// the solar disk its start is corrected by Broyden's method, the secant
+// method in two dimensions, at most SUN_CORRECTIONS times; the point is lit
+// when the ray converges onto the disk unblocked, shadowed when it meets a
+// surface, is trapped or does not converge.
+//
+// Such a shading takes hundreds of trials, far more than a dispatch's
+// budget, so it is resumable: a camera ray that ends on a surface whose
+// shadow ray or reflection a bubble bends hands its shading to the
+// environment (env_shade_begin), which keeps the state in `shades`, one
+// Shade per ray slot, and advances it within each later dispatch's budget
+// (env_shade_continue) until the colour is known; only then does the ray
+// finish. Every other surface is shaded at once, with straight secondary
+// rays (env_shade).
+//
+// Measured on the Time distortion bubble (R = 16 m, wall 2 m, clocks at
+// 0.3) seen from above: the lens maps aims to exits far from the identity
+// Broyden starts from: after three corrections (D23 A's plan) 7.5 % of the
+// picture's shading points had not converged and stood wrongly in shadow,
+// after five 1.7 %, after eight 0.07 % (most converge in two). Behind a
+// strong converging bubble most of the ground has no primary image of the
+// sun at all, and stands in the lens's shadow ring: the lens squeezes the
+// sunlight through it into a narrower beam.
+
+// Trials one secondary ray may take, and the shadow ray's corrections.
+const SECONDARY_TRIALS: u32 = 400u;
+const SUN_CORRECTIONS: u32 = 8u;
+// A secondary ray's step tolerance (the camera's is 10⁻⁶ or finer): it
+// needs its exit direction to a fraction of the sun's 0.27°, so its steps
+// are judged against this instead, and may be SECONDARY_CAP_SCALE times the
+// metric's step cap, which is sized for the camera rays' surface hits.
+const SECONDARY_TOL: f32 = 3e-4;
+const SECONDARY_CAP_SCALE: f32 = 4.0;
+// The null drift a secondary ray's step may leave before its momentum is
+// put back on the light cone: its looser steps drift more than the
+// camera's null tolerance allows.
+const SECONDARY_DRIFT: f32 = 1e-2;
+// tan 0.27°, the sun's radius.
+const SUN_DISK_TAN: f32 = 0.0047124;
+// How far a straight reflected ray is tested against the surfaces, metres.
+const REFLECTION_REACH: f32 = 2000.0;
+// The right-hand-side evaluations a straight shadow ray's marches are
+// charged as (SHADOW_MARCH_CAP and two plant walks, ENV_WORK_PER_RHS each).
+const STRAIGHT_SHADOW_COST: u32 = 176u;
+
+// How a secondary ray's trial ended.
+const SEC_FREE: u32 = 0u;    // left every bubble: straight on from x along dir
+const SEC_SKY: u32 = 1u;
+const SEC_SURFACE: u32 = 2u; // met a surface at x
+const SEC_LOST: u32 = 3u;    // trapped, failed, no static frame, or out of trials
+const SEC_GOING: u32 = 4u;   // still in flight
+
+// What a shading does next (Shade.state's low byte).
+const SHADE_SHADOW_AIM: u32 = 0u;
+const SHADE_SHADOW: u32 = 1u;
+const SHADE_REFLECT_AIM: u32 = 2u;
+const SHADE_REFLECT: u32 = 3u;
+const SHADE_DONE: u32 = 4u;
+// Shade.state's flags above the phase and the shadow ray's traces so far.
+const SHADE_WANTS_REFLECTION: u32 = 0x10000u;
+
+// A resumable shading, 160 bytes (render::environment::SHADE_BYTES). Its
+// integers are u32 members, not bit patterns in an f32: small integers are
+// denormal floats, which a backend may flush to zero on a move or a load.
+struct Shade {
+    // The surface: the hit point, and its class code | material << 8.
+    p: vec3f,
+    hit: u32,
+    // The camera ray's direction there; phase | traces << 8 | flags.
+    d: vec3f,
+    state: u32,
+    // The normal facing the camera ray; the sun's visibility once known.
+    n: vec4f,
+    // The secondary ray in flight: (x, k), and its step h, ln of the last
+    // accepted error and its Killing energy, and trials | rejected << 31.
+    x: vec4f,
+    k: vec4f,
+    ctl: vec3f,
+    trials: u32,
+    // Broyden's state: the aim a and the previous a_prev, the Jacobian
+    // (columns), and the previous miss; the reflection's radiance.
+    aim: vec4f,
+    jac: vec4f,
+    miss: vec4f,
+    reflected: vec4f,
+}
+
+@group(2) @binding(8) var<storage, read_write> shades: array<Shade>;
+
+// One trial's end: its status, and at a surface the hit and its point; at
+// an exit, where and along which direction.
+struct SecStep {
+    status: u32,
+    hit: EnvHit,
+    x: vec3f,
+    dir: vec3f,
+    // Right-hand-side evaluations and marches spent, in RHS units.
+    used: u32,
+}
+
+// Whether a ray from p along v meets a bubble: the metric's step cap is
+// finite inside a support sphere or on a line that reaches one, and
+// unlimited (or the integrator's own, negative) elsewhere.
+fn bends_light(p: vec3f, v: vec3f) -> bool {
+    let cap = metric_step_cap(vec4f(0.0, p), v);
+    return cap >= 0.0 && cap < 1e38;
+}
+
+// The unit vector along the coordinate direction v in the rest frame of the
+// static observer u at a point with metric g: (0, v) made orthogonal to u.
+// Its spatial part is v itself, as u has none.
+fn static_unit(g: mat4x4f, u: vec4f, v: vec3f) -> vec4f {
+    let e = vec4f(0.0, v);
+    let n = e + dot(u, g * e) * u;
+    return n * inverseSqrt(max(dot(n, g * n), 1e-30));
+}
+
+// A secondary ray's state checks: finite, a valid metric, its momentum
+// put back on the light cone within SECONDARY_DRIFT.
+fn accept_secondary(x: vec4f, k: ptr<function, vec4f>) -> bool {
+    if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x) || !metric_in_domain(x)) {
+        return false;
+    }
+    let m = metric_at(x);
+    let alpha2 = -1.0 / m.g_inv[0][0];
+    return project_null(m.g, alpha2, SECONDARY_DRIFT, k) >= 0.0;
+}
+
+// The static observer's four-velocity at p, ∂_t/N; zero where no observer
+// can stay at rest.
+fn static_observer(g: mat4x4f) -> vec4f {
+    let n2 = -g[0][0];
+    if (!(n2 > 1e-6)) {
+        return vec4f(0.0);
+    }
+    return vec4f(inverseSqrt(n2), 0.0, 0.0, 0.0);
+}
+
+// Starts a secondary ray in s from p towards dir (the light arriving at p
+// from dir, a backward ray like the camera's): false where no observer
+// can stay at rest or the momentum is not finite.
+fn sec_start(s: ptr<function, Shade>, p: vec3f, dir: vec3f) -> bool {
+    let x0 = vec4f(0.0, p);
+    let m = metric_at(x0);
+    let u = static_observer(m.g);
+    if (u.x == 0.0) {
+        return false;
+    }
+    var k = static_unit(m.g, u, dir) - u;
+    if (!accept_secondary(x0, &k)) {
+        return false;
+    }
+    let y = Y(x0, k);
+    let f = rhs(y);
+    let direction = sign(k.x);
+    let h = initial_step(y, f, direction, step_cap(radius(y.x), y, f, direction), render.length_unit);
+    (*s).x = x0;
+    (*s).k = k;
+    (*s).ctl = vec3f(h, LN_FACOLD_FLOOR, dot(m.g[0], k));
+    (*s).trials = 0u;
+    return true;
+}
+
+// One trial of the secondary ray in s.
+fn sec_trial(s: ptr<function, Shade>) -> SecStep {
+    var res = SecStep(SEC_GOING, EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u), (*s).x.yzw, vec3f(0.0), 0u);
+    var y = Y((*s).x, (*s).k);
+    let ctl = (*s).ctl;
+    let bits = (*s).trials;
+    let trials = bits & 0x7fffffffu;
+    let rejected = (bits & 0x80000000u) != 0u;
+    let v = normalize(y.k.yzw);
+    res.dir = v;
+    if (!bends_light(y.x.yzw, v)) {
+        res.status = SEC_FREE;
+        return res;
+    }
+    if (trials >= SECONDARY_TRIALS) {
+        res.status = SEC_LOST;
+        return res;
+    }
+    let f = rhs(y);
+    let direction = sign(y.k.x);
+    let h_try = min(abs(ctl.x), SECONDARY_CAP_SCALE * step_cap(radius(y.x), y, f, direction)) * direction;
+    res.used = TRIAL_COST;
+    if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * render.length_unit) {
+        res.status = SEC_LOST;
+        return res;
+    }
+    let t = dp_step(y, f, h_try);
+    // A rejected trial keeps the state, with the step it gives.
+    (*s).trials = (trials + 1u) | 0x80000000u;
+    if (!t.finite) {
+        (*s).ctl.x = h_try * FACC2;
+        return res;
+    }
+    // dp_step's error is judged against the camera's tolerance, and scales
+    // as its inverse.
+    let err = t.err * render.rtol / SECONDARY_TOL;
+    let ln_err = log(max(err, ERR_FLOOR));
+    if (err > 1.0) {
+        (*s).ctl.x = h_try / min(FACC1, exp(EXPO1 * ln_err) / SAFE);
+        return res;
+    }
+    let fac = clamp(exp(EXPO1 * ln_err - BETA * ctl.y) / SAFE, FACC2, FACC1);
+    var h_next = h_try / fac;
+    if (rejected && abs(h_next) > abs(h_try)) {
+        h_next = h_try;
+    }
+    let next = vec3f(h_next, select(LN_FACOLD_FLOOR, ln_err, err > FACOLD_FLOOR), ctl.z);
+    var chord: vec3f;
+    let pieces = chord_pieces(y, f, t.y, t.f, h_try);
+    let surface = step_hit(y, f, t.y, t.f, h_try, pieces, &chord);
+    res.used += (surface.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
+    if (surface.status == ENV_INCOMPLETE) {
+        res.status = SEC_LOST;
+        return res;
+    }
+    if (surface.status == ENV_SURFACE) {
+        res.status = SEC_SURFACE;
+        res.hit = surface;
+        res.x = hermite_at(y, f, t.y, t.f, h_try, surface.s).x.yzw;
+        res.dir = normalize(chord);
+        return res;
+    }
+    if (radius(t.y.x) >= scene.r_sky && dot(t.y.x.yzw, t.y.k.yzw) > 0.0) {
+        res.status = SEC_SKY;
+        res.x = t.y.x.yzw;
+        res.dir = normalize(t.y.k.yzw);
+        return res;
+    }
+    var k1 = t.y.k;
+    if (!accept_secondary(t.y.x, &k1) || metric_trapped_at_horizon(t.y.x, k1, ctl.z)) {
+        res.status = SEC_LOST;
+        return res;
+    }
+    (*s).x = t.y.x;
+    (*s).k = k1;
+    (*s).ctl = next;
+    (*s).trials = trials + 1u;
+    res.x = t.y.x.yzw;
+    return res;
+}
+
+// The plane across the sun the shadow ray's aim and miss live in.
+fn sun_plane(sun: vec3f) -> mat2x3f {
+    var side = vec3f(0.0, 0.0, 1.0);
+    if (abs(sun.z) > 0.9) {
+        side = vec3f(1.0, 0.0, 0.0);
+    }
+    let t1 = normalize(cross(sun, side));
+    return mat2x3f(t1, cross(sun, t1));
+}
+
+fn shade_phase(s: ptr<function, Shade>) -> u32 {
+    return (*s).state & 0xffu;
+}
+
+// Moves s to `phase`, keeping its traces and flags.
+fn shade_set_phase(s: ptr<function, Shade>, phase: u32) {
+    (*s).state = ((*s).state & ~0xffu) | phase;
+}
+
+// The shadow ray's answer is known: on to the reflection or done.
+fn shade_lit(s: ptr<function, Shade>, visible: f32) {
+    (*s).n.w = visible;
+    let wants = ((*s).state & SHADE_WANTS_REFLECTION) != 0u;
+    shade_set_phase(s, select(SHADE_DONE, SHADE_REFLECT_AIM, wants));
+}
+
+// The shadow ray in s ended with `step`: lit, shadowed, or aimed again by
+// Broyden's update (J += (ΔF − J Δa) Δaᵀ / |Δa|², a −= J⁻¹ F).
+fn shade_shadow_ended(s: ptr<function, Shade>, step: SecStep, used: ptr<function, u32>) {
     let sun = desert.sun.xyz;
+    if (step.status == SEC_SURFACE || step.status == SEC_LOST) {
+        shade_lit(s, 0.0);
+        return;
+    }
+    let along = dot(step.dir, sun);
+    if (along <= 0.0) {
+        shade_lit(s, 0.0);
+        return;
+    }
+    let plane = sun_plane(sun);
+    let miss = vec2f(dot(step.dir, plane[0]), dot(step.dir, plane[1])) / along;
+    if (length(miss) < SUN_DISK_TAN) {
+        if (step.status == SEC_SKY) {
+            shade_lit(s, 1.0);
+        } else {
+            *used += STRAIGHT_SHADOW_COST;
+            shade_lit(s, straight_visible(step.x, step.dir));
+        }
+        return;
+    }
+    let bits = (*s).state;
+    let traces = (bits >> 8u) & 0xffu;
+    if (traces >= SUN_CORRECTIONS) {
+        shade_lit(s, 0.0);
+        return;
+    }
+    let a = (*s).aim.xy;
+    var jac = mat2x2f((*s).jac.xy, (*s).jac.zw);
+    if (traces > 0u) {
+        let da = a - (*s).aim.zw;
+        let dd = dot(da, da);
+        if (dd > 0.0) {
+            let c = (miss - (*s).miss.xy - jac * da) / dd;
+            jac += mat2x2f(c * da.x, c * da.y);
+        }
+    }
+    let det = determinant(jac);
+    if (!(abs(det) > 1e-6)) {
+        shade_lit(s, 0.0);
+        return;
+    }
+    let next = a - mat2x2f(vec2f(jac[1][1], -jac[0][1]), vec2f(-jac[1][0], jac[0][0])) * miss / det;
+    (*s).aim = vec4f(next, a);
+    (*s).jac = vec4f(jac[0], jac[1]);
+    (*s).miss = vec4f(miss, 0.0, 0.0);
+    (*s).state = (bits & ~0xff00u & ~0xffu) | ((traces + 1u) << 8u) | SHADE_SHADOW_AIM;
+}
+
+// The reflected ray in s ended with `step`: what it shows.
+fn shade_reflection_ended(s: ptr<function, Shade>, step: SecStep, used: ptr<function, u32>) {
+    var colour = vec3f(0.0);
+    if (step.status == SEC_SURFACE) {
+        colour = reflected_surface(step.hit, step.x, step.dir);
+    } else if (step.status != SEC_LOST) {
+        // Light that a horizon keeps, or a trace that ran out, is black.
+        // The straight rest is charged what its marches did, up to env_hit's
+        // caps, more than a shadow ray's.
+        var work = 0u;
+        colour = straight_reflection(step.x, step.dir, &work);
+        *used += (work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
+    }
+    (*s).reflected = vec4f(colour, 1.0);
+    shade_set_phase(s, SHADE_DONE);
+}
+
+// Advances the shading in s by at most `budget` right-hand-side
+// evaluations (at least one action); returns those it spent.
+fn shade_run(s: ptr<function, Shade>, budget: u32) -> u32 {
+    var used = 0u;
+    loop {
+        let phase = shade_phase(s);
+        if (phase == SHADE_DONE || (used > 0u && used + TRIAL_COST > budget)) {
+            break;
+        }
+        let p = (*s).p;
+        let n = (*s).n.xyz;
+        switch phase {
+            case SHADE_SHADOW_AIM: {
+                let sun = desert.sun.xyz;
+                let plane = sun_plane(sun);
+                let a = (*s).aim.xy;
+                used += 2u;
+                if (sec_start(s, p + 0.05 * n, normalize(sun + a.x * plane[0] + a.y * plane[1]))) {
+                    shade_set_phase(s, SHADE_SHADOW);
+                } else {
+                    shade_lit(s, 0.0);
+                }
+            }
+            case SHADE_SHADOW: {
+                let step = sec_trial(s);
+                used += step.used;
+                if (step.status != SEC_GOING) {
+                    shade_shadow_ended(s, step, &used);
+                }
+            }
+            case SHADE_REFLECT_AIM: {
+                // The mirror direction in the static observer's frame.
+                let m = metric_at(vec4f(0.0, p));
+                let u = static_observer(m.g);
+                used += 2u;
+                if (u.x == 0.0) {
+                    (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
+                    shade_set_phase(s, SHADE_DONE);
+                } else {
+                    let incoming = static_unit(m.g, u, (*s).d);
+                    let normal = static_unit(m.g, u, n);
+                    let r = normalize((incoming - 2.0 * dot(incoming, m.g * normal) * normal).yzw);
+                    if (sec_start(s, p + 0.02 * n, r)) {
+                        shade_set_phase(s, SHADE_REFLECT);
+                    } else {
+                        (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
+                        shade_set_phase(s, SHADE_DONE);
+                    }
+                }
+            }
+            case SHADE_REFLECT: {
+                let step = sec_trial(s);
+                used += step.used;
+                if (step.status != SEC_GOING) {
+                    shade_reflection_ended(s, step, &used);
+                }
+            }
+            default: {}
+        }
+    }
+    return used;
+}
+
+// The normal of a hit facing a ray that arrives along d.
+fn facing(normal: vec3f, d: vec3f) -> vec3f {
+    return select(normal, -normal, dot(normal, d) > 0.0);
+}
+
+// A shading for the hit at p of a ray along d, when a bubble bends its
+// shadow ray or (on the hull) its reflection; its phase is SHADE_DONE when
+// neither bends.
+fn shade_new(hit: EnvHit, p: vec3f, d: vec3f) -> Shade {
+    let n = facing(hit.normal, d);
+    let sun = desert.sun.xyz;
+    let lit = sun.z > 0.0 && dot(n, sun) > 0.0;
+    let wants_shadow = lit && bends_light(p + 0.05 * n, sun);
+    let wants_reflection = hit.code == CLASS_HULL && bends_light(p, reflect(d, n));
+    var s: Shade;
+    s.p = p;
+    s.hit = hit.code | (hit.material << 8u);
+    var phase = SHADE_DONE;
+    if (wants_shadow) {
+        phase = SHADE_SHADOW_AIM;
+    } else if (wants_reflection) {
+        phase = SHADE_REFLECT_AIM;
+    }
+    s.d = d;
+    s.state = phase | select(0u, SHADE_WANTS_REFLECTION, wants_reflection);
+    var visible = 0.0;
+    if (lit && !wants_shadow && phase != SHADE_DONE) {
+        visible = straight_visible(p + 0.05 * n, sun);
+    }
+    s.n = vec4f(n, visible);
+    s.aim = vec4f(0.0);
+    s.jac = vec4f(1.0, 0.0, 0.0, 1.0);
+    s.miss = vec4f(0.0);
+    s.reflected = vec4f(0.0);
+    return s;
+}
+
+// The hit a shading stands for.
+fn shade_hit(s: ptr<function, Shade>) -> EnvHit {
+    let bits = (*s).hit;
+    return EnvHit(1.0, ENV_SURFACE, bits & 0xffu, bits >> 8u, (*s).n.xyz, 0u);
+}
+
+// The environment interface's resumable shading (see above): true when the
+// hit's shading continues in later dispatches.
+fn env_shade_begin(i: u32, hit: EnvHit, p: vec3f, d: vec3f) -> bool {
+    if (!has_bubbles()) {
+        return false;
+    }
+    var s = shade_new(hit, p, d);
+    if (shade_phase(&s) == SHADE_DONE) {
+        return false;
+    }
+    shades[i] = s;
+    return true;
+}
+
+fn env_shade_continue(i: u32, budget: u32) -> ShadeStep {
+    var s = shades[i];
+    let used = shade_run(&s, budget);
+    if (shade_phase(&s) != SHADE_DONE) {
+        shades[i] = s;
+        return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), used);
+    }
+    let hit = shade_hit(&s);
+    return ShadeStep(true, hit.code, shade_surface(hit, s.p, s.d, s.n.w, s.reflected), used);
+}
+
+// The colour of a surface a reflected ray met, shaded simply: its albedo
+// in the sun's and the sky's light, no shadow, no reflection of its own.
+fn reflected_surface(hit: EnvHit, x: vec3f, d: vec3f) -> vec3f {
+    var n = hit.normal;
+    if (dot(n, d) > 0.0) {
+        n = -n;
+    }
+    let sun = desert.sun.xyz;
+    var albedo: vec3f;
+    if (hit.code == CLASS_HULL) {
+        albedo = hull_material(x).rgb * 0.6;
+    } else if (hit.material == MATERIAL_HANGAR) {
+        albedo = linear(vec3f(130.0, 128.0, 122.0));
+    } else if (hit.material >= MATERIAL_SHRUB) {
+        albedo = linear(vec3f(92.0, 96.0, 70.0));
+    } else {
+        albedo = ground_albedo(x, n);
+    }
+    let light = desert.sun_light.rgb * max(dot(n, sun), 0.0) + desert.sky_light.rgb * (0.5 + 0.5 * n.z)
+        + corona_lamp(x, n);
+    return albedo / PI * light;
+}
+
+// The straight reflection from `start` along r: the first surface within
+// REFLECTION_REACH, else the sky (and the ground's light below the
+// horizon), within env_hit's caps; adds the march's work to `work`.
+fn straight_reflection(start: vec3f, r: vec3f, work: ptr<function, u32>) -> vec3f {
+    let ground_light = desert.sun_light.rgb * max(desert.sun.z, 0.0) * 0.25 + desert.sky_light.rgb * 0.25;
+    // A march that runs out (ENV_INCOMPLETE) shows the sky beyond.
+    let hit = env_hit(start, start + REFLECTION_REACH * r);
+    *work += hit.work;
+    if (hit.status == ENV_SURFACE) {
+        return reflected_surface(hit, start + hit.s * REFLECTION_REACH * r, r);
+    }
+    var reflected = sky_radiance(normalize(vec3f(r.xy, max(r.z, 0.02))));
+    if (r.z < 0.0) {
+        reflected = mix(reflected, ground_light * 0.3 / PI, smoothstep(0.0, -0.1, r.z));
+    }
+    return reflected;
+}
+
+// Whether nothing stands between p and the sky along the unit sun (a
+// straight shadow ray, in flat space).
+fn straight_visible(p: vec3f, sun: vec3f) -> f32 {
     if (sun.z <= 0.0) {
         return 0.0;
     }
-    // Far enough to rise above every hill, at most 60 km.
-    let len = clamp((desert.top + 10.0 - p.z) / sun.z, 1.0, 60000.0);
+    // Far enough to rise above every hill and the hull, at most 60 km.
+    let len = clamp((max(desert.top, hull_top()) + 10.0 - p.z) / sun.z, 1.0, 60000.0);
     let d = sun * len;
     // A trace that runs out counts as shadowed (at a low sun the march is
     // long, and light leaking into a hill's shadow shows more than a little
@@ -1429,16 +2161,24 @@ fn sun_visible(p: vec3f) -> f32 {
     return select(1.0, 0.0, shrubs.t <= low || shrubs.clear < low);
 }
 
+// A surface shaded at once, its shadow ray and reflection straight (no
+// bubble bends them, env_shade_begin).
 fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
-    var n = hit.normal;
-    if (dot(n, d) > 0.0) {
-        n = -n;
-    }
+    let n = facing(hit.normal, d);
     let sun = desert.sun.xyz;
     var visible = 0.0;
     if (dot(n, sun) > 0.0) {
-        visible = sun_visible(p + 0.05 * n);
+        visible = straight_visible(p + 0.05 * n, sun);
     }
+    return shade_surface(hit, p, d, visible, vec4f(0.0));
+}
+
+// The colour of a surface hit at p by a ray along d, with the sun's
+// visibility there and the hull's reflection when it is given (w = 1; else
+// the straight one).
+fn shade_surface(hit: EnvHit, p: vec3f, d: vec3f, visible: f32, given: vec4f) -> vec3f {
+    var n = facing(hit.normal, d);
+    let sun = desert.sun.xyz;
     // Sunlight thrown back by the ground lights what faces down.
     let ground_light = desert.sun_light.rgb * max(sun.z, 0.0) * 0.25 + desert.sky_light.rgb * 0.25;
     var radiance: vec3f;
@@ -1490,7 +2230,7 @@ fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
         let ambient = desert.sky_light.rgb * (0.5 + 0.5 * n.z) + ground_light * (0.5 - 0.5 * n.z);
         // Leaves let some sunlight through.
         let through = desert.sun_light.rgb * max(dot(-n, sun), 0.0) * 0.25 * visible;
-        radiance = albedo / PI * (sun_light + ambient * 0.8 + through);
+        radiance = albedo / PI * (sun_light + ambient * 0.8 + through + corona_lamp(p, n));
     } else if (hit.code == CLASS_HULL) {
         let material = hull_material(p);
         let albedo = material.rgb;
@@ -1498,19 +2238,22 @@ fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
         let cos_sun = max(dot(n, sun), 0.0);
         let sun_light = desert.sun_light.rgb * cos_sun * visible;
         let ambient = desert.sky_light.rgb * (0.5 + 0.5 * n.z) + ground_light * (0.5 - 0.5 * n.z);
-        let diffuse = albedo / PI * (sun_light + ambient) * (1.0 - 0.6 * metal);
-        // A rough metal reflects the sky (straight, flat space) and a soft
-        // highlight of the sun.
-        let r = reflect(d, n);
+        let diffuse = albedo / PI * (sun_light + ambient + corona_lamp(p, n)) * (1.0 - 0.6 * metal);
+        // A rough metal reflects what lies in the mirror direction (traced
+        // through the bubbles when one bends it) and a soft highlight of
+        // the sun.
         let f0 = mix(0.04, 0.6, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(-d, n), 0.0), 5.0);
-        var reflected = sky_radiance(normalize(vec3f(r.xy, max(r.z, 0.02))));
-        if (r.z < 0.0) {
-            reflected = mix(reflected, ground_light * 0.3 / PI, smoothstep(0.0, -0.1, r.z));
+        var reflected = given.rgb;
+        if (given.w == 0.0) {
+            // The shading at once, a ray's last act: bounded by env_hit's
+            // caps, past the dispatch's budget like the shadow ray's.
+            var work = 0u;
+            reflected = straight_reflection(p + 0.02 * n, reflect(d, n), &work);
         }
         let h = normalize(sun - d);
         let highlight = desert.sun_light.rgb * visible * pow(max(dot(n, h), 0.0), 60.0) * 2.0 * metal;
-        radiance = diffuse + fresnel * reflected * 0.7 + highlight * cos_sun;
+        radiance = diffuse + fresnel * reflected * 0.7 + highlight * cos_sun + corona_skin(p, n);
     } else {
         var albedo = ground_albedo(p, n);
         // Gravel and small stones near the camera (shading only, decision
@@ -1558,7 +2301,7 @@ fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
         let cos_sun = max(dot(n, sun), 0.0);
         let sun_light = desert.sun_light.rgb * cos_sun * visible;
         let ambient = desert.sky_light.rgb * (0.5 + 0.5 * n.z) + ground_light * (0.5 - 0.5 * n.z);
-        radiance = albedo / PI * (sun_light + ambient);
+        radiance = albedo / PI * (sun_light + ambient + corona_lamp(p, n));
     }
     // The haze between the camera and the surface (aerial perspective).
     let camera = render.origin.yzw;

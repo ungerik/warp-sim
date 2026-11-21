@@ -52,10 +52,12 @@ http://localhost:5173/s4.html: Bob Lazar's "Sport Model" in a warp bubble
 over the desert in front of the S4 hangar doors at Papoose Lake, on the real
 USGS elevation, to orbit (it opens orbiting: drag to fly around the craft,
 the wheel to come closer) or to walk around (Orbit the craft off: drag to
-look, the wheel, the arrows or W, A, S, D to walk), with the time of day,
-the craft's height and tilt, the hangar door, a second, made-up Arizona
-desert and the bubble (its presets, radius, wall, flow and clock rate) as
-dials.
+look, the wheel, the arrows or W, A, S, D to walk), with the time of day
+(into the night, and a Night button), the craft's height and tilt, the
+hangar door, a second, made-up Arizona desert, the bubble (its presets,
+radius, wall, flow and clock rate), Lazar's configurations (Omicron, Delta
+and the heart-shaped bubble) and his corona under the craft (a labelled
+non-GR layer) as dials.
 
 | Input | Does |
 |---|---|
@@ -114,7 +116,7 @@ The still is the GPU column of `site/public/demo/black-hole.json`, rendered
 by `warp-sim render` (how to render it again: `crates/web/tests/demo_files.rs`;
 `crates/cli/tests/demo_posters.rs` checks it against today's shader).
 
-Demo 6 (`site/s4.html`, tasks T20 and T21 of `docs/designs/warp-sim.md`,
+Demo 6 (`site/s4.html`, tasks T20 to T22 of `docs/designs/warp-sim.md`,
 planned in `docs/designs/s4-demo.md`) puts the craft in a warp bubble:
 Alcubierre's top hat ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013))
 with its centre held still, space streaming through it and its clocks
@@ -125,7 +127,9 @@ elevation with the doors cut into them, the lakebed's and the hill's colours
 after Sentinel-2 imagery of the site (contains modified Copernicus Sentinel
 data 2026), plants as hashed instances, Hillaire's sky
 ([doi:10.1111/cgf.14050](https://doi.org/10.1111/cgf.14050)) and 16
-anti-aliasing samples while the view rests. It opens with clocks inside the
+anti-aliasing samples while the view rests. The shadow ray from each point
+towards the sun and the hull's reflection are traced through the bubbles
+too, and by night the sky is Demo 1's star field. It opens with clocks inside the
 bubble running at 30 %, which makes the bubble a lens that magnifies the
 craft:
 

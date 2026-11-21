@@ -9,26 +9,24 @@ import { type CameraModel, type ControlProps, WHEEL_ZOOM } from '../live/camera'
 import {
   type Bubble,
   BUBBLE_PRESETS,
-  CLOCK_RANGE,
   clampView,
-  FLOW_RANGE,
+  dialRanges,
   formatHour,
   FOV_RANGE,
   type GroundView,
   HOUR_RANGE,
   HOVER_RANGE,
+  NIGHT_HOUR,
+  LAZAR_PRESETS,
   moveCraft,
   movedOutOfFlow,
   presetsFor,
-  RADIUS_RANGE,
   sceneFor,
   type Site,
-  SPEED_RANGE,
   TILT_RANGE,
   turn,
   viewOfScene,
   walk,
-  WALL_RANGE,
 } from '../live/ground';
 
 export const GROUND_LEGEND =
@@ -87,6 +85,7 @@ const PLACEHOLDER: GroundView = {
   tiltDeg: 0,
   site: 'papoose',
   doorsOpen: false,
+  corona: false,
 };
 
 /** A labelled slider of the scene's dials; its value keeps the place of `widest`. */
@@ -157,11 +156,22 @@ function LogDial({
   return <Dial {...dial} min={0} max={LOG_STEPS} step={1} value={u} onChange={(t) => onChange(at(t))} />;
 }
 
+/** Every bubble preset: the page's four, then Lazar's configurations. */
+const ALL_PRESETS: readonly { name: string; description: string; bubble?: Bubble }[] = [
+  ...BUBBLE_PRESETS,
+  ...LAZAR_PRESETS,
+];
+
+/** The dials of a bubble that are numbers. */
+const NUMERIC_DIALS = ['radius', 'wall', 'speed', 'flowDeg', 'clockRate'] as const;
+
 /** The preset `bubble` is (Off for none). */
-function presetOf(bubble: Bubble | undefined) {
-  return BUBBLE_PRESETS.find((p) =>
+export function presetOf(bubble: Bubble | undefined) {
+  return ALL_PRESETS.find((p) =>
     p.bubble && bubble
-      ? (Object.keys(p.bubble) as (keyof Bubble)[]).every((k) => Math.abs(p.bubble![k] - bubble[k]) < 1e-9)
+      ? p.bubble.lobes === bubble.lobes &&
+        p.bubble.shape === bubble.shape &&
+        NUMERIC_DIALS.every((k) => Math.abs(p.bubble![k] - bubble[k]) < 1e-9)
       : p.bubble === bubble,
   );
 }
@@ -176,7 +186,7 @@ function formatFlow(flowDeg: number): string {
 const OWN_BUBBLE = 'Your own bubble.';
 
 /** The longest bubble note: its place is kept for every note. */
-const LONGEST_BUBBLE_NOTE = [OWN_BUBBLE, ...BUBBLE_PRESETS.map((p) => p.description)].reduce((a, b) =>
+const LONGEST_BUBBLE_NOTE = [OWN_BUBBLE, ...ALL_PRESETS.map((p) => p.description)].reduce((a, b) =>
   b.length > a.length ? b : a,
 );
 
@@ -185,8 +195,10 @@ const FLOW_NOTE =
   'Where you stood, space streams at more than nine tenths of the speed of light (past it no one can stand still): the camera stands just outside that flow.';
 
 /**
- * The warp bubble: its presets, its five dials (dimmed while it is off,
- * showing Hover's values), the preview label (its metric passed the SymPy
+ * The warp bubble: its presets and Lazar's configurations (which also lift
+ * the craft, so the lobes and the heart clear the ground), its five dials
+ * (dimmed while it is off, showing Hover's values; their ranges are the
+ * arrangement's), the preview label (its metric passed the SymPy
  * check, not yet the validation ladder; it links to the page's paragraph
  * that says so) and a note when the camera stands outside the flow because
  * it streams too near light's speed there. Both notes keep their place at
@@ -194,12 +206,17 @@ const FLOW_NOTE =
  */
 function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) {
   const nameId = useId();
+  const lazarId = useId();
   const shown = view.bubble ?? BUBBLE_PRESETS[1].bubble!;
+  const ranges = dialRanges(shown);
   const off = !view.bubble;
   const set = (patch: Partial<Bubble>) =>
     steer((v) => clampView({ ...v, bubble: { ...(v.bubble ?? shown), ...patch } }));
   const chosen = presetOf(view.bubble);
   const moved = file ? movedOutOfFlow(file, view, world) : false;
+  // Lazar's presets lift the craft (an orbiting camera turns after it).
+  const lift = (v: GroundView, hover: number): GroundView =>
+    file ? moveCraft(v, { hover }, file, world) : clampView({ ...v, hover });
   return (
     <div className="warp-bubble">
       <div className="warp-presets" role="group" aria-labelledby={nameId}>
@@ -224,6 +241,21 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
           preview
         </a>
       </div>
+      <div className="warp-presets" role="group" aria-labelledby={lazarId}>
+        <span className="warp-bubble-name" id={lazarId}>
+          Lazar&rsquo;s amplifiers
+        </span>
+        {LAZAR_PRESETS.map((p) => (
+          <button
+            key={p.name}
+            type="button"
+            aria-pressed={chosen?.name === p.name}
+            onClick={() => steer((v) => clampView({ ...lift(v, p.hover), bubble: { ...p.bubble } }))}
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
       <span className="warp-site-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
         <span aria-live="polite">{chosen ? chosen.description : OWN_BUBBLE}</span>
       </span>
@@ -231,16 +263,16 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
         <Dial
           label="Radius"
           value={shown.radius}
-          min={RADIUS_RANGE[0]}
-          max={RADIUS_RANGE[1]}
-          step={0.5}
+          min={ranges.radius[0]}
+          max={ranges.radius[1]}
+          step={shown.lobes ? 0.1 : 0.5}
           text={`${shown.radius.toFixed(1)} m`}
           widest="40.0 m"
           onChange={(radius) => set({ radius })}
         />
         <LogDial
           label="Wall"
-          range={WALL_RANGE}
+          range={ranges.wall}
           value={shown.wall}
           text={`${shown.wall < 1 ? shown.wall.toFixed(2) : shown.wall.toFixed(1)} m`}
           widest="0.20 m"
@@ -249,8 +281,8 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
         <Dial
           label="Flow"
           value={shown.speed}
-          min={SPEED_RANGE[0]}
-          max={SPEED_RANGE[1]}
+          min={ranges.speed[0]}
+          max={ranges.speed[1]}
           step={0.01}
           text={`${shown.speed.toFixed(2)}c`}
           widest="2.00c"
@@ -259,8 +291,8 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
         <Dial
           label="Flow direction"
           value={shown.flowDeg}
-          min={FLOW_RANGE[0]}
-          max={FLOW_RANGE[1]}
+          min={ranges.flow[0]}
+          max={ranges.flow[1]}
           step={1}
           text={formatFlow(shown.flowDeg)}
           widest="45° from down"
@@ -268,7 +300,7 @@ function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) 
         />
         <LogDial
           label="Clock rate"
-          range={CLOCK_RANGE}
+          range={ranges.clock}
           value={shown.clockRate}
           text={`×${shown.clockRate < 0.1 ? shown.clockRate.toFixed(3) : shown.clockRate.toFixed(2)}`}
           widest="×0.020"
@@ -341,9 +373,17 @@ function SceneControls(props: ControlProps<GroundView>) {
         max={HOUR_RANGE[1]}
         step={0.25}
         text={formatHour(view.hour)}
-        widest="19:30"
+        widest="23:45"
         onChange={(hour) => steer((v) => clampView({ ...v, hour, sun: undefined }))}
       />
+      <button
+        type="button"
+        className="warp-night"
+        title="The sun 35° below the horizon: the stars and the Milky Way, Demo 1's sky, over the desert, exposed for them as a long exposure would be."
+        onClick={() => steer((v) => clampView({ ...v, hour: NIGHT_HOUR, sun: undefined }))}
+      >
+        Night
+      </button>
       {/* Logarithmic, as the wall and the clocks: steps of about 5%, fine
           at the few metres the account is about, coarse at 100 m. */}
       <LogDial
@@ -364,6 +404,21 @@ function SceneControls(props: ControlProps<GroundView>) {
         widest="−90°"
         onChange={(tiltDeg) => steer((v) => moveCraftIn(v, { tiltDeg }))}
       />
+      <label className="warp-check">
+        <input
+          type="checkbox"
+          checked={view.corona}
+          onChange={(e) => steer((v) => clampView({ ...v, corona: e.target.checked }))}
+        />
+        Corona under the craft
+        <a
+          className="warp-preview-label"
+          href="#corona"
+          title="Lazar's blue glow at the bottom of the craft is air made to glow, not general relativity: a layer painted on top of the traced light, off unless you turn it on."
+        >
+          not GR
+        </a>
+      </label>
       <BubbleControls {...props} />
     </>
   );

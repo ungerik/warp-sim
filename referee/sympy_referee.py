@@ -171,12 +171,14 @@ def sample_points(rng: random.Random, mass: Fraction):
     return points
 
 
-def bubble_points(rng: random.Random, pset: dict):
-    """Deterministic exact sample points inside the support sphere of every
-    active bubble (one with flow or a clock rate other than 1), where the
-    Rust and WGSL copies keep the profile: half of them in the first
-    bubble's wall, |r − R| < 5/σ, the rest anywhere, none within 1e-3 of a
-    centre (r is not differentiable there in SymPy's form). t in [-50, 50],
+def bubble_points(rng: random.Random, pset: dict, dimples: dict):
+    """Deterministic exact sample points inside the support of every active
+    bubble (one with flow or a clock rate other than 1), where the Rust and
+    WGSL copies keep the profile: half of them in the first bubble's wall,
+    |r − R| < 5/σ, the rest anywhere, none within 1e-3 of a centre (r is not
+    differentiable there in SymPy's form). A heart-shaped bubble (its k in
+    `dimples`, by bubble number) ends where its shaped radius
+    (1 + k) r²/(r − k z), z along −ê, reaches the support. t in [-50, 50],
     momentum components in [-2, 2]."""
 
     def bubble(i):
@@ -184,7 +186,17 @@ def bubble_points(rng: random.Random, pset: dict):
         q["c"] = [Fraction(pset[f"c{i}{axis}"]) for axis in "xyz"]
         e = math.exp(-2 * float(q["sigma"] * q["R"]))
         q["support"] = float(q["R"]) + math.log((1 + e) ** 2 * 2**24) / (2 * float(q["sigma"]))
+        q["e"] = [float(Fraction(pset[f"e{i}{axis}"])) for axis in "xyz"]
+        q["k"] = float(Fraction(dimples.get(str(i), "0")))
         return q
+
+    def shaped(xyz, b):
+        d = [float(c) - float(o) for c, o in zip(xyz, b["c"])]
+        r = math.hypot(*d)
+        if b["k"] == 0 or r == 0:
+            return r
+        z = -sum(a * c for a, c in zip(b["e"], d)) / math.hypot(*b["e"])
+        return (1 + b["k"]) * r * r / (r - b["k"] * z)
 
     active = [b for b in (bubble(1), bubble(2)) if b["v"] != 0 or b["a"] != 1]
     first = active[0]
@@ -203,6 +215,8 @@ def bubble_points(rng: random.Random, pset: dict):
         xyz = [Fraction(round((first["c"][i] + d[i] * scale) * 10**6), 10**6) for i in range(3)]
         distances = [math.dist([float(c) for c in xyz], [float(c) for c in b["c"]]) for b in active]
         if not all(1e-3 < dist < 0.97 * b["support"] for dist, b in zip(distances, active)):
+            continue
+        if not all(shaped(xyz, b) < 0.97 * b["support"] for b in active):
             continue
         t = Fraction(rng.randint(-5000, 5000), 100)
         k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
@@ -231,7 +245,7 @@ def evaluate(defn: dict, coords, params, g) -> dict:
         dg_fn = sp.lambdify(coords, dg, modules="mpmath")
         rng = random.Random(SEED + set_index)
         if defn.get("anchor", {}).get("kind") == "adm":
-            samples = bubble_points(rng, pset)
+            samples = bubble_points(rng, pset, defn.get("heart_dimples", {}))
         else:
             samples = sample_points(rng, Fraction(pset[str(params[0])]))
         points = []

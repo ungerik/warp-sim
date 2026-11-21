@@ -13,7 +13,8 @@ published source:
    acceleration at fixed sample points in 40-digit arithmetic (or the
    definition's `precision_digits`). Schwarzschild's strings must equal the
    catalogue-derived charts. The warp bubbles' (`flat_slice_bubbles.json`,
-   Showcase Demo 6) must equal their ADM line element
+   and `flat_slice_heart.json`, Lazar's heart-shaped bubble beside a
+   sphere; Showcase Demo 6) must equal their ADM line element
    ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)², and in the parameter set marked
    `alcubierre` Alcubierre's line element and top hat
    ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)), lowered and

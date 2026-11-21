@@ -140,6 +140,32 @@ pub struct WarpBubble {
     pub direction: [f64; 3],
     /// How fast clocks in the core run against clocks far away, α₀ > 0.
     pub clock_rate: f64,
+    /// The top hat's shape: `sphere` (Alcubierre's, the default, left out
+    /// of the canonical form so the scenes before it keep their revision
+    /// ids) or `heart`, Lazar's (`metric::BubbleShape::Heart`).
+    #[serde(default, skip_serializing_if = "BubbleShape::is_sphere")]
+    pub shape: BubbleShape,
+}
+
+/// Warp bubble shapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BubbleShape {
+    /// Alcubierre's top hat about the centre.
+    #[default]
+    Sphere,
+    /// Lazar's heart-shaped field around the craft
+    /// (`docs/research/lazar-s4-optical-claims.md`, B5): the top hat of a
+    /// limaçon of revolution dimpled on the axis against the flow.
+    Heart,
+}
+
+impl BubbleShape {
+    /// Whether this is the default, the sphere.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    pub fn is_sphere(&self) -> bool {
+        *self == Self::Sphere
+    }
 }
 
 impl WarpBubble {
@@ -152,6 +178,10 @@ impl WarpBubble {
             speed: self.speed,
             direction: self.direction,
             lapse: self.clock_rate,
+            shape: match self.shape {
+                BubbleShape::Sphere => metric::BubbleShape::Sphere,
+                BubbleShape::Heart => metric::BubbleShape::Heart,
+            },
         }
     }
 }
@@ -189,6 +219,20 @@ pub struct Hull {
     pub tilt_deg: f64,
     /// Scale of the shape's nominal size, in [0.01, 10].
     pub scale: f64,
+    /// The blue corona Lazar describes on the underside
+    /// (`docs/research/lazar-s4-optical-claims.md`, A1, A2, A5, A7): a
+    /// glow painted by the GPU column, a labelled non-GR layer, off by
+    /// default. Left out of the canonical form when off, so the revision ids
+    /// of the scenes before it are unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub corona: bool,
+}
+
+/// Whether `value` is false: serde's `skip_serializing_if` for flags that
+/// joined schema version 1 off by default.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Hull profiles.

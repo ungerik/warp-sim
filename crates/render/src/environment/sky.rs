@@ -28,6 +28,15 @@ const SKY_GAIN: f64 = 1.6;
 /// Share of the sunlight on level ground that comes back down as sky light
 /// from the ground and higher orders of scattering.
 const BOUNCE: f64 = 0.08;
+/// The night sky's light on a level surface, starlight and airglow, bluish:
+/// about 10⁴ times what they give (a moonless night is some 10⁻⁸ of the
+/// sunlight), so that the scene exposed for the stars at the exposure's
+/// limit shows the ground as a dark grey, as a long exposure would. It fades
+/// in between the sun at 2° (`NIGHT_SUN_Z`) and 6° below the horizon, as the
+/// stars do.
+const NIGHT_LIGHT: [f64; 3] = [3.0e-4, 4.0e-4, 6.5e-4];
+/// The sine of the sun's elevation where the night is full, −6°.
+const DEEP_NIGHT_SUN_Z: f64 = -0.104_528_463_267_653_47;
 
 /// What the sky gives a scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,8 +96,9 @@ fn compute(sun: [f64; 3], altitude: f64) -> Light {
     // of the sunlight on level ground stands in until the GPU's tables light
     // surfaces (TODOS.md: "Sky light for the S4 demo from the GPU's sky
     // tables").
-    for (c, s) in sky.iter_mut().zip(sun_light) {
-        *c += BOUNCE * s * sun[2].max(0.0);
+    let night = smoothstep(super::NIGHT_SUN_Z, DEEP_NIGHT_SUN_Z, sun[2]);
+    for ((c, s), n) in sky.iter_mut().zip(sun_light).zip(NIGHT_LIGHT) {
+        *c += BOUNCE * s * sun[2].max(0.0) + night * n;
     }
     let luminance = |c: [f64; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let lit = luminance(sun_light) * sun[2].max(0.0) + luminance(sky);
@@ -100,6 +110,12 @@ fn compute(sun: [f64; 3], altitude: f64) -> Light {
         sky,
         exposure,
     }
+}
+
+/// Hermite interpolation from 0 at `edge0` to 1 at `edge1`, as WGSL's.
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -207,6 +223,19 @@ mod tests {
         assert!(noon.sky[2] > noon.sky[0], "{noon:?}");
         assert!(noon.sky[1] > 0.03 && noon.sky[1] < 0.4, "{noon:?}");
         assert!(night.sky[1] < 0.01 * noon.sky[1], "{night:?}");
+        // At night the stars' and the airglow's light, bluish, at the
+        // exposure's limit; by day none of it.
+        let deep = compute(sun_direction(-30.0, 270.0), 1388.0);
+        assert_eq!(deep.sky, NIGHT_LIGHT);
+        assert_eq!(deep.exposure, 400.0);
+        assert_eq!(
+            smoothstep(
+                crate::environment::NIGHT_SUN_Z,
+                DEEP_NIGHT_SUN_Z,
+                sun_direction(2.0, 270.0)[2]
+            ),
+            0.0
+        );
         // The exposure brightens the low sun's darker scene.
         assert!(low.exposure > noon.exposure, "{low:?} {noon:?}");
         // The kept light is the one for its key, not the previous one.

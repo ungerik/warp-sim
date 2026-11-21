@@ -60,10 +60,11 @@ fn scene_params_layout_matches_rust() {
     let (members, span) = struct_layout(&m, "EntityParams");
     assert_eq!(span as usize, size_of::<EntityParams>());
     let offsets: Vec<u32> = members.iter().map(|(_, o)| *o).collect();
-    assert_eq!(offsets, vec![0, 4, 8, 12, 16, 32, 48]);
+    assert_eq!(offsets, vec![0, 4, 8, 12, 16, 32, 48, 64]);
     assert_eq!(offset_of!(EntityParams, p0), 16);
     assert_eq!(offset_of!(EntityParams, p1), 32);
     assert_eq!(offset_of!(EntityParams, p2), 48);
+    assert_eq!(offset_of!(EntityParams, p3), 64);
 }
 
 fn is_vec4f(m: &Module, ty: naga::Handle<naga::Type>) -> bool {
@@ -175,22 +176,29 @@ fn scene_params_pack_the_backward_chart() {
         [0; 32],
     );
     assert_eq!((flat.entity_count, flat.ks_sign), (0, 1.0));
-    assert_eq!(bytemuck::bytes_of(&flat).len(), 544);
+    assert_eq!(bytemuck::bytes_of(&flat).len(), 672);
 }
 
 /// Each bubble fills one entity slot in order: p0 = (centre, R),
-/// p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)², support radius).
+/// p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)², support radius),
+/// p3 = (the shape's axis −ê, its k: 0 for a sphere, HEART_DIMPLE for the
+/// heart).
 #[test]
 fn scene_params_pack_the_bubbles() {
-    let bubble = |x: f64, lapse| WarpBubble {
+    let bubble = |x: f64, lapse, shape| WarpBubble {
         centre: [x, 2.0, 3.0],
         radius: 10.0,
         sigma: 0.1,
         speed: 1.5,
         direction: [0.0, 0.0, -2.0],
         lapse,
+        shape,
     };
-    let bubbles = FlatSlice::new(&[bubble(1.0, 0.25), bubble(200.0, 2.0)]).unwrap();
+    let bubbles = FlatSlice::new(&[
+        bubble(1.0, 0.25, metric::BubbleShape::Sphere),
+        bubble(200.0, 2.0, metric::BubbleShape::Heart),
+    ])
+    .unwrap();
     let p = SceneParams::new(
         &Analytic::FlatSlice(bubbles),
         TracingDirection::BackwardNull,
@@ -210,7 +218,11 @@ fn scene_params_pack_the_bubbles() {
             [deficit, q as f32, ((1.0 + q) * (1.0 + q)) as f32]
         );
         assert_eq!(e.p2[3], bubbles.support_radius(i) as f32);
+        // The shape's axis against the flow, and its k.
+        assert_eq!(e.p3[..3], [0.0, 0.0, 1.0]);
     }
+    assert_eq!(p.entities[0].p3[3], 0.0);
+    assert_eq!(p.entities[1].p3[3], metric::HEART_DIMPLE as f32);
     assert_eq!(p.entities[2], EntityParams::default());
 }
 

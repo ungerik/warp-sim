@@ -25,8 +25,9 @@ use metric::{FlatSlice, MetricProvider, WarpBubble};
 pub const STATIC_MARGIN: f64 = 0.9;
 
 /// Numbers per bubble in [`static_point`]'s list: the centre (3), radius,
-/// wall, speed, direction (3) and clock rate, the scene file's fields.
-pub const BUBBLE_FIELDS: usize = 10;
+/// wall, speed, direction (3) and clock rate, the scene file's fields, and
+/// its shape: 0 a sphere, 1 Lazar's heart.
+pub const BUBBLE_FIELDS: usize = 11;
 
 /// The most points the walk out tests, so a wide bubble with a thin wall
 /// cannot hold the page: past it the steps grow to the reach over this.
@@ -58,6 +59,11 @@ pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f
             speed: b[5],
             direction: [b[6], b[7], b[8]],
             lapse: b[9],
+            shape: if b[10] == 1.0 {
+                metric::BubbleShape::Heart
+            } else {
+                metric::BubbleShape::Sphere
+            },
         })
         .collect();
     let Ok(slice) = FlatSlice::new(&list) else {
@@ -129,7 +135,7 @@ mod tests {
     /// A bubble at the origin, R = 10 m, a 1 m wall, flowing down at
     /// `speed`, clocks at `lapse`.
     fn bubble(speed: f64, lapse: f64) -> Vec<f64> {
-        vec![0.0, 0.0, 0.0, 10.0, 1.0, speed, 0.0, 0.0, -1.0, lapse]
+        vec![0.0, 0.0, 0.0, 10.0, 1.0, speed, 0.0, 0.0, -1.0, lapse, 0.0]
     }
 
     fn slice(fields: &[f64]) -> FlatSlice {
@@ -141,6 +147,7 @@ mod tests {
             speed: b[5],
             direction: [b[6], b[7], b[8]],
             lapse: b[9],
+            shape: metric::BubbleShape::Sphere,
         }])
         .unwrap()
     }
@@ -177,7 +184,7 @@ mod tests {
         );
     }
 
-    // Value: protects=the page's ten numbers per bubble are read in the scene file's order, the wall as a thickness (sigma = 1/wall): the camera stops where that wall's profile drops the flow to 0.9c; fails_when=static_point reads the wall as sigma, or swaps two fields (wall and speed, speed and clock rate); why_new=the other tests use a 1 m wall and clocks at 1, which hide both; seam=none; no_claim=the page's order (site/tests/unit/ground.test.ts)
+    // Value: protects=the page's eleven numbers per bubble are read in the scene file's order, the wall as a thickness (sigma = 1/wall): the camera stops where that wall's profile drops the flow to 0.9c; fails_when=static_point reads the wall as sigma, or swaps two fields (wall and speed, speed and clock rate); why_new=the other tests use a 1 m wall and clocks at 1, which hide both; seam=none; no_claim=the page's order (site/tests/unit/ground.test.ts)
     #[test]
     fn the_fields_are_read_in_the_scene_files_order() {
         // R = 10 m, a 2 m wall, 1.5c through the core, clocks at 1: |β| =
@@ -186,7 +193,7 @@ mod tests {
         // R + (wall/2) ln(2/3), 0.41 m inside R. A wall read as σ (0.1 m
         // inside), speed and wall swapped (0.15 m outside), or wall and clock
         // rate swapped (fast clocks: no move at all) stop elsewhere.
-        let fields = [0.0, 0.0, 0.0, 10.0, 2.0, 1.5, 0.0, 0.0, -1.0, 1.0];
+        let fields = [0.0, 0.0, 0.0, 10.0, 2.0, 1.5, 0.0, 0.0, -1.0, 1.0, 0.0];
         let moved = static_point(&fields, [0.0; 3], [1.0, 0.0, 0.0]);
         let edge = 10.0 + (2.0 / 3.0f64).ln();
         assert!((moved[0] - edge).abs() < 5e-3, "{moved:?} vs {edge}");
@@ -225,7 +232,7 @@ mod tests {
     fn a_wide_bubble_with_a_thin_wall_is_left_in_bounded_steps() {
         // 2c through the core: |β| = 2f falls to 0.9 where f = 0.45, at
         // R + (wall/2) ln(1/f − 1) on the line out.
-        let wide = [0.0, 0.0, 0.0, 1e5, 0.1, 2.0, 0.0, 0.0, -1.0, 1.0];
+        let wide = [0.0, 0.0, 0.0, 1e5, 0.1, 2.0, 0.0, 0.0, -1.0, 1.0, 0.0];
         TESTED.with(|n| n.set(0));
         let moved = static_point(&wide, [0.0; 3], [1.0, 0.0, 0.0]);
         let tested = TESTED.with(std::cell::Cell::get);

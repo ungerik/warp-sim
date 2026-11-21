@@ -25,7 +25,7 @@ import {
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
-import { BUBBLE_PRESETS, tiltDrop } from '../../src/live/ground';
+import { BUBBLE_PRESETS, LAZAR_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
@@ -999,7 +999,7 @@ describe('OrbitView with the desert model', () => {
     // note is announced, and "preview" links to the page's paragraph on it.
     expect(pressed()).toEqual(['Time distortion']);
     const bubbleNote = figure.querySelector('.warp-bubble-note')!;
-    const longest = BUBBLE_PRESETS.map((p) => p.description).reduce((a, b) => (b.length > a.length ? b : a));
+    const longest = [...BUBBLE_PRESETS, ...LAZAR_PRESETS].map((p) => p.description).reduce((a, b) => (b.length > a.length ? b : a));
     expect(bubbleNote.getAttribute('data-longest')).toBe(longest);
     expect(bubbleNote.querySelector('[aria-live="polite"]')!.textContent).toMatch(/clocks inside run at 30 %/);
     const flowNote = figure.querySelector('.warp-flow-note')!;
@@ -1054,7 +1054,7 @@ describe('OrbitView with the desert model', () => {
     expect(cosine).toBeCloseTo(1, 5);
     expect(camera.position[2]).toBeGreaterThanOrEqual(1);
     expect(camera.look_at).toEqual(s4.camera.look_at);
-    expect(engine.asked.at(-1)).toEqual([0, 0, 5.44, 16, 1.5, 2, 0, 0, -1, 0.7]);
+    expect(engine.asked.at(-1)).toEqual([0, 0, 5.44, 16, 1.5, 2, 0, 0, -1, 0.7, 0]);
     expect(screen.getByText(note, { exact: false })).toBeTruthy();
     // Scrolled away and back: the new start's own scene stands out of the
     // flow too (the live view that would refuse it does not exist yet).
@@ -1070,6 +1070,24 @@ describe('OrbitView with the desert model', () => {
     await slide('Flow', 0.5);
     expect(lastCamera(engine).camera.position).toEqual(s4.camera.position);
     expect(screen.queryByText(note, { exact: false })).toBeNull();
+
+    // Lazar's Delta: three lobes, the craft lifted to the preset's hover
+    // (the hull's position is its belly), the dials on the lobes' own ranges.
+    const lazar = within(screen.getByRole('group', { name: 'Lazar’s amplifiers' }));
+    await act(async () => fireEvent.click(lazar.getByRole('button', { name: 'Delta' })));
+    const sent = lastCamera(engine).entities as Entity[];
+    expect(sent.filter((e) => e.kind === 'warp_bubble').map((e) => e.id)).toEqual(['delta-1', 'delta-2', 'delta-3']);
+    expect((sent.find((e) => e.kind === 'hull')!.position as number[])[2]).toBe(LAZAR_PRESETS.find((p) => p.name === 'Delta')!.hover);
+    expect(lazar.getByRole('button', { name: 'Delta' }).getAttribute('aria-pressed')).toBe('true');
+    expect(pressed()).toEqual([]);
+    expect(slider('Clock rate').getAttribute('aria-valuetext')).toBe('×0.70');
+    await slide('Clock rate', 0);
+    expect((lastCamera(engine).entities as Entity[]).find((e) => e.kind === 'warp_bubble')!.clock_rate).toBe(0.67);
+    // The heart: one bubble around the craft, shaped, lifted higher.
+    await act(async () => fireEvent.click(lazar.getByRole('button', { name: 'Heart' })));
+    const hearts = (lastCamera(engine).entities as Entity[]).filter((e) => e.kind === 'warp_bubble');
+    expect(hearts.map((e) => [e.id, e.shape])).toEqual([['bubble', 'heart']]);
+    expect(lazar.getByRole('button', { name: 'Heart' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   // Value: protects=a scene file whose camera stands in a flow past 0.9c (the validator takes up to 1c) starts with the camera already moved out: the scene is built once the renderer, whose helper moves it, has loaded; fails_when=loadScene builds the scene before the renderer's promise resolves, so the first start shows the camera in the flow; why_new=the restart fix passes the renderer's load to loadScene; seam=FlowEngine, whose helper answers only once prepare has resolved (a macrotask after the scene file); no_claim=the real module's load

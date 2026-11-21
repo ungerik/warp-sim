@@ -116,6 +116,18 @@
 
 ## Renderer
 
+### Lensed light's brightness and the bubbles' sky light
+
+**What:** Scale the sunlight a lensed shadow ray brings by the lens's magnification (the caustics a converging bubble focuses on the ground, and the dimmer light it spreads), look for the sun's secondary images, and trace the sky light and the corona's light on the ground through the bubbles as well.
+
+**Why:** Since T22 the shadow ray finds the sun's primary image through a bubble and the point is lit or not; the light it gets is the sun's unlensed strength. Behind a strong converging bubble (the Time distortion preset) most of the ground lies in the lens's shadow ring, crossed by thin lit lines where a primary image exists, where a real lens would show bright caustics. The sky light and the corona's lamp stay straight.
+
+**Context:** `crates/render/shaders/env_desert.wgsl`, "Lensed light" (`sun_visible`, `trace_secondary`); Broyden's Jacobian at convergence is the inverse magnification, so the first step costs nothing extra. `docs/designs/s4-demo.md`, Implementation notes (T22).
+
+**Effort:** M
+**Priority:** P3
+**Depends on:** T22.
+
 ### Active-ray compaction between dispatches
 
 **What:** Compact the indices of still-active rays after each round (prefix sum or an atomic append list) so advance dispatches cover active rays only.
@@ -194,7 +206,7 @@
 
 **Why:** `star_sky` runs inside the integrator dispatch for every ray that reaches the sky; a batch whose rays end together (flat space) can make one long dispatch (Codex, /ship of T14). On the M5 Pro the page's longest frame stays at 17 ms.
 
-**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
+**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky`; the dispatch budget (`rhs_budget`) bounds the integration, not the shading. Measure `star_cells` too: its run-time-indexed array of nine cells costs nothing on the M5 Pro, but may spill to scratch memory on other GPUs; if it does, sum the pixel's own face's cells directly and keep only the cells across an edge in the array (performance review, fifth pass).
 
 **Effort:** M
 **Priority:** P3
@@ -206,7 +218,7 @@
 
 **Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
 
-**Context:** `crates/render/shaders/env_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
+**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
 
 **Effort:** S
 **Priority:** P2
@@ -617,6 +629,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Showcase Demo 6, part 3: Lazar's configurations and lensed light (T22)
+
+**Completed:** branch `ungerik/s4-lazar-lensed-light` (2026-11-21). The S4 page has Lazar's configurations as presets of several bubbles: Omicron, one lobe under the belly whose flow outruns its slowed light (a black disk under the craft), Delta, three lobes whose flows meet below it, and his heart-shaped "maximum distortion", a new bubble shape (`"shape": "heart"`, a limaçon of revolution dimpled against the flow, checked by SymPy at 1e-10 and on the GPU against f64) shown with fast clocks as a diverging lens. Where a bubble bends them, the shadow ray (aimed at the sun's primary image by up to eight Broyden corrections, not D23 A's three: three left 7.5 % of a lens's shading points wrongly dark) and the hull's reflection are geodesics traced with the integrator's own steps, resumable across dispatches so the page keeps 60 frames a second. The hull's `"corona": true` adds Lazar's blue glow under the belly, a labelled non-GR layer whose light is shifted by √(−g_tt) where it is given off. The time of day runs through the night, with Demo 1's star sky (now a piece both environments read). The page says where each claim comes from. Scenes without the new fields keep their revision ids; the S4 poster was rendered again.
 
 ### Fill the Milky Way's density map only for star skies
 

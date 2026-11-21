@@ -49,7 +49,9 @@
 //!
 //! An environment's `terrain` (default `[]`, which the procedural `arizona`
 //! site requires), `elevation_origin` (default 0), `seed` (default 0) and
-//! `doors` (default `closed`) may be omitted. Each terrain grid names a
+//! `doors` (default `closed`) may be omitted. A hull's `corona` (default
+//! `false`, then left out of the canonical form) paints Lazar's blue glow
+//! on its underside, a labelled non-GR layer. Each terrain grid names a
 //! 16-bit greyscale PNG of heights in steps of [`TERRAIN_HEIGHT_STEP`]
 //! metres, `assets/<hash>.png` beside the scene file, by its BLAKE3 hash.
 //!
@@ -64,6 +66,10 @@
 //!   "radius": 20.0, "wall": 1.0, "speed": 0.6, "direction": [0.0, 0.0, -1.0],
 //!   "clock_rate": 1.0 }
 //! ```
+//!
+//! A bubble's `shape` is `sphere` (the default, then left out of the
+//! canonical form) or `heart`, Lazar's heart-shaped field, dimpled on the
+//! axis against its flow.
 
 mod canonical;
 mod error;
@@ -75,9 +81,9 @@ mod validate;
 pub(crate) use canonical::format_f64;
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
-    BlackHole, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape, OracleSettings,
-    SCHEMA_VERSION, Scene, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid,
-    WarpBubble,
+    BlackHole, BubbleShape, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape,
+    OracleSettings, SCHEMA_VERSION, Scene, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP,
+    TerrainGrid, WarpBubble,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};

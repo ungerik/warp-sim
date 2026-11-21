@@ -515,3 +515,44 @@ test('Demo 6: a flow past the horizon renders black without stalling, and the ca
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 });
 
+
+// Value: protects=T22's presets on the live canvas: Lazar's Omicron, Delta and Heart, the night sky and the corona each render to done as a revision of its own, Omicron's horizon black under the craft, while the page keeps painting (the shadow rays and reflections traced through the lobes stay within a shading's bounded work); fails_when=a preset's scene is refused (a lobe past the validator's wall bound or lapse floor), the secondary rays stall a dispatch (frames longer than 50 ms), the night's density map is not bound (a validation error), or the corona does not reach the scene; why_new=the presets are new (T22); seam=none; no_claim=what each looks like
+test("Demo 6: Lazar's configurations, the night and the corona render live", async ({ page }) => {
+  await page.addInitScript(() => {
+    const frames: number[] = [];
+    (window as unknown as { frames: number[] }).frames = frames;
+    const tick = (now: number) => {
+      frames.push(now);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto('/s4.html');
+  const figure = desert(page);
+  const seen = new Set([await desertSettled(page)]);
+  const frame = figure.locator('.warp-orbit-frame');
+  const settledNew = async (what: string) => {
+    await frame.scrollIntoViewIfNeeded();
+    const revision = await desertSettled(page);
+    expect(seen.has(revision), what).toBe(false);
+    seen.add(revision);
+  };
+  const begin = await page.evaluate(() => performance.now());
+  for (const preset of ['Omicron', 'Delta', 'Heart']) {
+    await figure.getByRole('button', { name: preset, exact: true }).click();
+    await settledNew(preset);
+    await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+    if (preset === 'Omicron') expect(await blackShare(page, figure), 'its horizon').toBeGreaterThan(0.001);
+  }
+  await figure.getByRole('button', { name: 'Night', exact: true }).click();
+  await settledNew('night');
+  await figure.getByLabel('Corona under the craft').check();
+  await settledNew('corona');
+  const end = await page.evaluate(() => performance.now());
+  const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  const during = frames.filter((t) => t >= begin && t <= end);
+  const longest = Math.max(...during.slice(1).map((t, i) => t - during[i]));
+  console.log(`Demo 6, Lazar's presets, night and corona: ${(end - begin).toFixed(0)} ms, longest frame ${longest.toFixed(1)} ms`);
+  // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
+  expect(longest).toBeLessThan(50);
+});
