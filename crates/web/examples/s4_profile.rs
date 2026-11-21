@@ -15,7 +15,10 @@
 //!
 //! `--save` before a change and `--compare` after it tell an optimisation
 //! that keeps every pixel from one that does not; `--budget N` traces with
-//! another right-hand-side budget per dispatch, `--runs N` takes the fastest
+//! another right-hand-side budget per dispatch of a full batch (a preview's
+//! smaller batch spends up to 16 times as much, `SessionOptions::
+//! batch_budget`), `--budget-scale N` caps that at N times (1: every
+//! dispatch at the budget, as before the scaling), `--runs N` takes the fastest
 //! of N previews and of at most three full images (the GPU is shared with
 //! the desktop: the spread is a few per cent). `--scene FILE` (repeatable)
 //! profiles the views of other scene files after the six: the six are all
@@ -55,6 +58,7 @@ mod profile {
         runs: usize,
         full: bool,
         budget: Option<u32>,
+        budget_scale: Option<u32>,
         save: Option<PathBuf>,
         compare: Option<PathBuf>,
         figures: Option<PathBuf>,
@@ -66,6 +70,7 @@ mod profile {
             runs: 5,
             full: false,
             budget: None,
+            budget_scale: None,
             save: None,
             compare: None,
             figures: None,
@@ -78,6 +83,9 @@ mod profile {
                 "--runs" => o.runs = value().parse().expect("--runs N"),
                 "--full" => o.full = true,
                 "--budget" => o.budget = Some(value().parse().expect("--budget N")),
+                "--budget-scale" => {
+                    o.budget_scale = Some(value().parse().expect("--budget-scale N"));
+                }
                 "--save" => o.save = Some(value().into()),
                 "--compare" => o.compare = Some(value().into()),
                 "--figures" => o.figures = Some(value().into()),
@@ -143,11 +151,11 @@ mod profile {
     /// "Outside the hangar" preset with and without the bubble, and "Under
     /// the craft".
     fn views(grounds: &Grounds) -> Vec<(String, String)> {
-        let views = [
-            ("start (time distortion)", scene(|_| {})),
-            ("start, no bubble", scene(without_bubble)),
+        vec![
+            ("start (time distortion)".into(), scene(|_| {})),
+            ("start, no bubble".into(), scene(without_bubble)),
             (
-                "start, hover bubble",
+                "start, hover bubble".into(),
                 scene(|v| {
                     for e in v["entities"].as_array_mut().expect("entities") {
                         if e["kind"] == "warp_bubble" {
@@ -159,25 +167,21 @@ mod profile {
                 }),
             ),
             (
-                "yard, looking west",
+                "yard, looking west".into(),
                 scene(|v| walking(grounds, v, (46.0, 2.0), 268.0, 3.0, 60.0)),
             ),
             (
-                "yard, no bubble",
+                "yard, no bubble".into(),
                 scene(|v| {
                     walking(grounds, v, (46.0, 2.0), 268.0, 3.0, 60.0);
                     without_bubble(v);
                 }),
             ),
             (
-                "under the craft",
+                "under the craft".into(),
                 scene(|v| walking(grounds, v, (1.5, -2.5), 20.0, 70.0, 90.0)),
             ),
-        ];
-        views
-            .into_iter()
-            .map(|(name, json)| (name.to_owned(), json))
-            .collect()
+        ]
     }
 
     /// The view of the scene file at `path`, named after the file.
@@ -188,9 +192,11 @@ mod profile {
     }
 
     /// The view's job at about `pixels` pixels (the full image when it
-    /// holds them all), one sample.
-    fn job(json: &str, grounds: &Grounds, pixels: Option<u64>) -> GpuJob {
+    /// holds them all), one sample. Its terrain stays built for the view's
+    /// next job, as on the page.
+    fn job(json: &str, grounds: &mut Grounds, pixels: Option<u64>) -> GpuJob {
         let jobs = live_jobs(json, pixels, grounds).expect("a scene the live canvas renders");
+        grounds.commit(&jobs);
         let mut job = match pixels {
             Some(_) => jobs.preview.expect("a preview"),
             None => jobs.full,
@@ -267,6 +273,9 @@ mod profile {
         if let Some(budget) = o.budget {
             session.rhs_budget = budget;
         }
+        if let Some(scale) = o.budget_scale {
+            session.max_budget_scale = scale;
+        }
         let diagnosed = SessionOptions {
             read_diagnostics: true,
             ..session.clone()
@@ -278,7 +287,7 @@ mod profile {
         let mut all = views(&grounds);
         all.extend(o.scenes.iter().map(|path| scene_file(path)));
         for (k, (name, json)) in all.iter().enumerate() {
-            let preview = job(json, &grounds, Some(PREVIEW_PIXELS));
+            let preview = job(json, &mut grounds, Some(PREVIEW_PIXELS));
             let frame = r
                 .render(&preview, diagnosed.clone(), |_| {})
                 .expect("GPU render");
@@ -306,7 +315,7 @@ mod profile {
             );
             let mut frames = vec![("preview", frame.rgba)];
             if o.full {
-                let full = job(json, &grounds, None);
+                let full = job(json, &mut grounds, None);
                 let tf = fastest(&r, &full, &session, o.runs.min(FULL_RUNS));
                 fulls += tf;
                 line += &format!(
@@ -343,7 +352,7 @@ mod profile {
             }
         );
         if let Some(dir) = &o.figures {
-            figures(&r, &grounds, &diagnosed, dir);
+            figures(&r, &mut grounds, &all, &diagnosed, dir);
         }
     }
 
@@ -357,10 +366,17 @@ mod profile {
     /// The doc's figures at 640×360: the scene file's view, and the
     /// heatmaps of the right-hand-side evaluations its rays took with and
     /// without its bubble.
-    fn figures(r: &Renderer, grounds: &Grounds, options: &SessionOptions, dir: &Path) {
-        let all = views(grounds);
+    /// `views` are main's: a scene file's job made after them moves the
+    /// walker onto its ground.
+    fn figures(
+        r: &Renderer,
+        grounds: &mut Grounds,
+        views: &[(String, String)],
+        options: &SessionOptions,
+        dir: &Path,
+    ) {
         for (k, file) in [(0, "s4-start"), (1, "s4-start-no-bubble")] {
-            let job = job(&all[k].1, grounds, Some(FIGURE_PIXELS));
+            let job = job(&views[k].1, grounds, Some(FIGURE_PIXELS));
             let frame = r.render(&job, options.clone(), |_| {}).expect("GPU render");
             let (w, h) = (frame.width, frame.height);
             let heat: Vec<u8> = frame

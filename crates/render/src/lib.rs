@@ -44,7 +44,7 @@ pub use device::{
 };
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_BUDGET_SCALE,
-    MAX_ROUNDS_PER_SUBMIT, Progress, Session, SessionOptions, TRIAL_COST, batch_budget,
+    MAX_ROUNDS_PER_SUBMIT, Progress, Session, SessionOptions, TRIAL_COST,
 };
 pub use job::{
     CAMERA_DISTANCE_RANGE, CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE, Sky,

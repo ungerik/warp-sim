@@ -98,7 +98,9 @@ struct TerrainLayer {
     rows: u32,
     // Levels of its maximum pyramid.
     levels: u32,
-    _pad: u32,
+    // How far the ground beside a node may rise above the node's highest
+    // before a shrub there reaches into it, in metres (shrub_reach).
+    shrub_rise: f32,
 }
 
 // Per-revision parameters, mirrored by render::layout::DesertParams.
@@ -322,20 +324,32 @@ struct March {
     // The stretch of the chord marched so far that may come within
     // PLANT_REACH of the ground, where plants can stand (empty: x > y).
     near: vec2f,
-    // The stretch within SHRUB_REACH of the ground, where shrubs can.
+    // The stretch that may come within a shrub's reach of the ground
+    // (shrub_reach), where shrubs can stand.
     low: vec2f,
 }
 
 // How far above the ground a chord may meet a plant (the tallest, with room).
 const PLANT_REACH: f32 = 16.5;
-// The same for a shrub, at most 0.72 m tall and 1.23 m in radius
-// (plant_candidate). The room above its height is for a shrub that stands
-// beside the node the chord crosses, on ground higher than that node's
-// highest, and reaches into it: 3.3 m over its radius, a slope of 69° (a
-// Joshua tree's 9.5 m over 4.9 m: 63°). Higher above the ground only the
-// trees' cells are walked, a sixth as many a metre (Demo 6's full images
-// 12% faster, docs/performance.md).
-const SHRUB_REACH: f32 = 4.0;
+// A shrub's size (plant_candidate): SHRUB_BASE_HEIGHT plus up to
+// SHRUB_HEIGHT_RANGE tall, and up to 1 + SHRUB_SPREAD times as wide as it is
+// tall (render::environment::SHRUB_MAX_RADIUS mirrors the widest).
+const SHRUB_BASE_HEIGHT: f32 = 0.22;
+const SHRUB_HEIGHT_RANGE: f32 = 0.5;
+const SHRUB_SPREAD: f32 = 0.7;
+// Room over the shrubs' bound for the curvature and rounding.
+const SHRUB_ROOM: f32 = 0.25;
+
+// How far above layer l's ground a chord may meet a shrub: the tallest
+// shrub's height over ground that rises from the node the chord crosses to
+// a shrub's foot beside it (layer.shrub_rise, render::environment::
+// Terrain::shrub_rise, from the steepest ground of the layer and the layers
+// next to it). Higher above the ground only the trees' cells are walked, a
+// sixth as many a metre (Demo 6's full images 12% faster,
+// docs/performance.md). Above every hill no ground rises beside a node.
+fn shrub_reach(rise: f32) -> f32 {
+    return SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE + rise + SHRUB_ROOM;
+}
 const NEAR_NONE: vec2f = vec2f(3.0e38, -3.0e38);
 
 fn near_with(near: vec2f, ta: f32, tb: f32) -> vec2f {
@@ -424,6 +438,7 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
     var t = t_start;
     var near = NEAR_NONE;
     var low = NEAR_NONE;
+    let shrubs = shrub_reach(layer.shrub_rise);
     loop {
         if (t >= t_end) {
             break;
@@ -465,7 +480,7 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
             if (z_low - bound < PLANT_REACH) {
                 near = near_with(near, t, t_exit);
             }
-            if (z_low - bound < SHRUB_REACH) {
+            if (z_low - bound < shrubs) {
                 low = near_with(low, t, t_exit);
             }
             t = t_exit;
@@ -561,7 +576,7 @@ fn terrain_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>, cap: u32) -> March
         return March(
             1.0, false, true,
             select(NEAR_NONE, whole, z_low - desert.top < PLANT_REACH),
-            select(NEAR_NONE, whole, z_low - desert.top < SHRUB_REACH),
+            select(NEAR_NONE, whole, z_low - desert.top < shrub_reach(0.0)),
         );
     }
     var near = NEAR_NONE;
@@ -1131,8 +1146,8 @@ fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     // Denser in patches tens of metres across.
     let cluster = noise2((corner + 0.5 * cell) / 40.0, salt + 7u);
     var chance = densest * smoothstep(0.2, 0.7, cluster);
-    var height = 0.22 + 0.5 * unit_hash(seed, 3u) * unit_hash(seed, 4u);
-    var radius = height * (1.0 + 0.7 * unit_hash(seed, 5u));
+    var height = SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE * unit_hash(seed, 3u) * unit_hash(seed, 4u);
+    var radius = height * (1.0 + SHRUB_SPREAD * unit_hash(seed, 5u));
     if (tree && desert.site == SITE_ARIZONA) {
         // Saguaros: columns 4 to 10 m tall, arms out to 1.1 m.
         chance = densest * smoothstep(0.2, 0.7, cluster);
@@ -1275,7 +1290,7 @@ fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<funct
 // ground's hit (or how far the ground is clear). Only the stretch within
 // each grid's range of the camera and, by the ground's march, within
 // PLANT_REACH of the ground (`near`) is walked for trees, within
-// SHRUB_REACH of it (`low`) for shrubs, each walk with PLANT_WALK_CAP of
+// shrub_reach of it (`low`) for shrubs, each walk with PLANT_WALK_CAP of
 // work of its own.
 fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, low: vec2f, work: ptr<function, u32>) -> PlantHit {
     let camera = render.origin.yzw;

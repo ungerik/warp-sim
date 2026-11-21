@@ -298,8 +298,10 @@ fn wgsl_metric_matches_the_f64_metric() {
 fn budget_and_batch_size_do_not_change_any_ray() {
     let Some(r) = renderer() else { return };
     let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    // A cap of 1: a small batch would otherwise spend 16 times the budget.
     let options = |budget, batch| SessionOptions {
         rhs_budget: budget,
+        max_budget_scale: 1,
         batch_size: batch,
         rounds_per_submit: 8,
         ..Default::default()
@@ -1122,6 +1124,7 @@ fn edits_while_the_cpu_is_behind_the_gpu() {
             let options = SessionOptions {
                 read_back_rays: true,
                 rhs_budget: budget,
+                max_budget_scale: 1,
                 rounds_per_submit: 1,
                 ..Default::default()
             };
@@ -1276,6 +1279,7 @@ fn a_cancel_pass_cancels_rays_that_hold_a_rejected_step() {
         let options = SessionOptions {
             read_back_rays: true,
             rhs_budget: 1,
+            max_budget_scale: 1,
             rounds_per_submit: 1,
             ..Default::default()
         };
@@ -1484,6 +1488,7 @@ fn session_cells_between_batches_and_once_traced() {
     // oldest and goes on: never `waiting`.
     let slow = SessionOptions {
         rhs_budget: 1,
+        max_budget_scale: 1,
         rounds_per_submit: 1,
         ..options.clone()
     };

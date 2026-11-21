@@ -116,6 +116,17 @@ fn probe_plant(@builtin(global_invocation_id) gid: vec3u) {
     probe_out[2u * gid.x] = vec4f(p.base, p.radius);
     probe_out[2u * gid.x + 1u] = vec4f(p.height, 0.0, 0.0, 0.0);
 }
+
+// The first shrub on the chord a.xyz → b.xyz, walking every cell it
+// crosses: no stretch of the ground's march, and work enough for all.
+@compute @workgroup_size(1)
+fn probe_shrubs(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    var work = 0u;
+    let h = plant_walk(c.a.xyz, c.b.xyz - c.a.xyz, 0.0, 1.0, false, &work, 1000000u);
+    probe_out[2u * gid.x] = vec4f(h.t, f32(h.material), 0.0, 0.0);
+    probe_out[2u * gid.x + 1u] = vec4f(0.0);
+}
 "#;
 
 /// A desert on the GPU with the probe entry points.
@@ -661,6 +672,59 @@ fn a_seeded_plant_stands_in_its_cell_and_rays_meet_it() {
     assert!(
         (29.6..30.0).contains(&distance),
         "the trunk at {distance} m"
+    );
+}
+
+// Value: protects=the ground's march marks every stretch of a chord a shrub can reach (March.low), however steep the ground beside it: a shrub on a cliff whose crown hangs over the ground below is met; fails_when=the shrub stretch is cut at a fixed height above a node's highest ground (the 4 m SHRUB_REACH of 5c8a377 drops these shrubs), shrub_rise is not uploaded, march_layer leaves a stretch out of low, or plants_hit starts or ends the shrub walk outside it; why_new=/code-review 2026-11-21 (no test covered the shrub stretch); seam=env_probe's plant_walk against env_hit; no_claim=how the shrubs look, the trees' PLANT_REACH
+/// Chords over the foot of a 20:1 cliff, below the crowns of the shrubs
+/// standing on its face, meet every shrub a walk of all their cells meets.
+#[test]
+fn shrubs_on_a_cliff_face_are_met_from_the_ground_below() {
+    // Level at 0 m to x = 1, 10 m up from x = 1.5: cells 0.5 m wide.
+    let cliff = Terrain::new(
+        vec![layer(257, 0.5, |x, _| if x <= 1.0 { 0.0 } else { 10.0 })],
+        0.0,
+    );
+    let rise = cliff.shrub_rise(0);
+    assert!(rise > 20.0, "a slope of 20 within 1.22 m: {rise} m");
+    let Some(p) = probe(desert(cliff, None), [0.0, 0.0, 1.0]) else {
+        return;
+    };
+    // Along the cliff on its low side, 5 m long, from just above the ground
+    // to above the shrubs on the cliff's top.
+    let mut chords = Vec::new();
+    for x in [0.6, 0.8, 0.95] {
+        for k in 1..=44 {
+            let z = 0.25 * f64::from(k);
+            for y in (-40..40).step_by(5) {
+                let y = f64::from(y);
+                chords.push(([x, y, z], [x, y + 5.0, z]));
+            }
+        }
+    }
+    let cases: Vec<[[f32; 4]; 2]> = chords.iter().map(|(a, b)| [v4(*a), v4(*b)]).collect();
+    let shrubs = p.run("probe_shrubs", &cases);
+    let hits = p.hits(&chords);
+    let mut above = 0;
+    for ((chord, shrub), hit) in chords.iter().zip(&shrubs).zip(&hits) {
+        let t = f64::from(shrub[0][0]);
+        if t > 1.0 {
+            continue;
+        }
+        // The ground below the chord is level at 0 m: a hit more than 4 m
+        // over it is one the fixed reach dropped.
+        if chord.0[2] > 4.0 {
+            above += 1;
+        }
+        // A tree may stand in front of the shrub; nothing may be missed.
+        assert!(
+            hit.status == SURFACE && hit.s <= t + 1e-4,
+            "the shrub at s = {t} on {chord:?} is missed: {hit:?}"
+        );
+    }
+    assert!(
+        above > 0,
+        "no shrub crown hangs over the cliff's foot 4 m up"
     );
 }
 

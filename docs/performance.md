@@ -166,9 +166,15 @@ walked there. One reach served both kinds of plant, 16.5 m for a saguaro of
 10 m, though a shrub is 0.72 m tall and its cells are the many, 2.5 m wide
 against the trees' 14 m: a ray coming down to the ground at a shallow angle
 walked up to a hundred shrub cells it passed metres above. The march now
-marks a second stretch within 4 m of the ground (`SHRUB_REACH`) for the
-shrubs: the previews are 14% faster for it and the full images 12%, most
-where rays cross a bubble above the ground or come down to it from above.
+marks a second stretch for the shrubs, within a shrub's height of the
+ground and the most the ground beside a node can rise to a shrub's foot
+(`shrub_reach`; `Terrain::shrub_rise` measures the steepest ground of each
+grid, 4.65 m at Papoose, whose slopes reach 72°): the previews are 14%
+faster for it and the full images 12%, most where rays cross a bubble above
+the ground or come down to it from above. A first version cut the stretch at
+a fixed 4 m, which assumed slopes under 69° and dropped the shrubs on
+steeper ground; the measured reach costs nothing measurable and changes no
+pixel of the six views.
 
 **Give the common case its own path.** The ground is three nested grids,
 and every chord was cut at each grid's box and its pieces marched in turn.
@@ -199,8 +205,10 @@ about 50 a second ([s4-demo.md](designs/s4-demo.md), "The craft's dials").
 **A budget is for a dispatch, not for a ray.** What has to stay bounded is
 a dispatch's work, rays times budget, and 224 was qualified on a batch of a
 million rays (2²⁰, `DEFAULT_MAX_BATCH`). A 421×237 preview has a tenth of
-them. A batch now gets the budget its size allows (`render::batch_budget`):
-as many times 224 as it has fewer rays than a full batch, at most 16 times,
+them. A batch now gets the budget its size allows
+(`SessionOptions::batch_budget`): as many times 224 as it has fewer rays
+than the session's full batch (the batch size it was qualified with, before
+a small image shortens it), at most `max_budget_scale` times, 16 by default,
 where a preview already traces as fast as in one dispatch. The 421×237
 preview spends 2240 a dispatch and is done in one or two, with the work of
 a full image's dispatch at most; a full image of a million rays keeps 224.

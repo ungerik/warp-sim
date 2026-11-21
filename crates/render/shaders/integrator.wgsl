@@ -56,13 +56,13 @@
 //
 // Budget. One advance dispatch spends at most `batch.rhs_budget`
 // right-hand-side evaluations per ray (the session's budget for a full
-// batch, more for a smaller one: render::batch_budget), counting rejected
-// trials (Codex #6); a
-// trial costs at most TRIAL_COST (six stages, FSAL, plus the re-evaluation
-// after an accepted step's projection), and every dispatch makes at least one
-// trial, so a budget below TRIAL_COST means one trial per dispatch. The ray
-// carries everything the next trial needs (state, FSAL derivative, step size,
-// controller), so the result does not depend on the budget. The
+// batch, more for a smaller one: SessionOptions::batch_budget), counting
+// rejected trials (Codex #6); a trial costs at most TRIAL_COST (six
+// stages, FSAL, plus the re-evaluation after an accepted step's
+// projection), and every dispatch makes at least one trial, so a budget
+// below TRIAL_COST means one trial per dispatch. The ray carries everything
+// the next trial needs (state, FSAL derivative, step size, controller), so
+// the result does not depend on the budget. The
 // environment's marches on a step's chord count too, ENV_WORK_PER_RHS
 // iterations as one evaluation (decision R13); the shading of the surface a
 // ray ends on is bounded by the environment's own caps instead.

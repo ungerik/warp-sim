@@ -36,7 +36,8 @@ pub(crate) use atmosphere::Atmosphere;
 pub use doors::{DoorRow, papoose_terrain};
 pub(crate) use gpu::{GpuTerrain, desert_layout};
 pub use terrain::{
-    AssetBytes, AssetError, GridSpec, Layer, MAX_LAYERS, PLANET_RADIUS, Terrain, TerrainError,
+    AssetBytes, AssetError, GridSpec, Layer, MAX_LAYERS, PLANET_RADIUS, SHRUB_MAX_RADIUS, Terrain,
+    TerrainError,
 };
 
 use crate::layout::{DesertParams, TerrainLayer};
@@ -184,7 +185,7 @@ impl Desert {
                 columns: layer.columns,
                 rows: layer.rows,
                 levels: terrain::levels(layer),
-                _pad: 0,
+                shrub_rise: terrain.shrub_rise(l),
             };
         }
         let top = terrain.top();

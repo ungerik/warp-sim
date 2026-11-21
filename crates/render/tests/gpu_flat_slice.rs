@@ -448,6 +448,7 @@ fn budget_and_batch_size_do_not_change_a_bubble_ray() {
             &job,
             render::SessionOptions {
                 rhs_budget: budget,
+                max_budget_scale: 1,
                 batch_size: batch,
                 rounds_per_submit: 8,
                 ..Default::default()
