@@ -500,8 +500,7 @@ describe('the S4 camera', () => {
     // Turned off again: the key goes, not false.
     const again = sceneFor(JSON.parse(on) as SceneFile, clampView({ ...start, corona: false }), 64, 36, NO_WORLD);
     expect('corona' in hullOf(again)).toBe(false);
-    // The Night button's hour: the sun 30° under the horizon.
-    // 35° below, as the Night button's title says.
+    // The Night button's hour: the sun 35° under the horizon, as its title says.
     expect(sunAt(NIGHT_HOUR).elevationDeg).toBeCloseTo(-35, 0);
     expect(clampView({ ...start, hour: NIGHT_HOUR }).hour).toBe(NIGHT_HOUR);
     expect(HOUR_RANGE[0]).toBe(0);
