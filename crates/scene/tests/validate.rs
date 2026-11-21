@@ -544,6 +544,19 @@ fn s4_scene_parses_with_its_hull_and_environment() {
     assert!(scene.black_hole().is_none());
 }
 
+// Value: protects=the hull's corona (T22) is off by default and left out of the canonical form while off, so every scene from before it keeps its revision id, and turned on it parses and is another revision; fails_when=the field serialises as false, is not optional, or is dropped from the canonical form when on; why_new=the corona joined schema version 1 as an optional field; seam=none; no_claim=what the GPU paints (render crate)
+#[test]
+fn the_corona_is_off_unless_asked_for_and_keeps_old_revision_ids() {
+    let before = s4_with(|_| {});
+    let off = s4_with(|v| v["entities"][1]["corona"] = json!(false));
+    let on = s4_with(|v| v["entities"][1]["corona"] = json!(true));
+    assert!(!scene::parse(&before).unwrap().hull().unwrap().corona);
+    assert!(scene::parse(&on).unwrap().hull().unwrap().corona);
+    let id = |text: &str| scene::revision_id(text).unwrap();
+    assert_eq!(id(&off), id(&before));
+    assert_ne!(id(&on), id(&before));
+}
+
 // Value: protects=omitted defaults (seed, elevation_origin, doors) give the same revision id as written-out defaults; fails_when=a default is skipped in the canonical form or differs between parse paths; why_new=the environment has the first defaulted entity fields; seam=none; no_claim=ids of other kinds
 #[test]
 fn environment_defaults_do_not_change_the_revision_id() {
@@ -811,6 +824,39 @@ fn a_warp_bubble_parses_beside_the_environment_and_the_hull() {
             .flat_slice()
             .is_none()
     );
+}
+
+// Value: protects=a bubble's shape (T22) is a sphere unless the file says heart, the sphere is left out of the canonical form (so every scene from before it keeps its revision id), the heart reaches the metric, an unknown shape is refused at its field, and the heart's steeper wall raises the validator's wall bound; fails_when=the field serialises when a sphere, the heart is dropped on its way to the metric, or the wall bound ignores the shape; why_new=the shape is new (T22); seam=metric::FlatSlice::thinnest_wall; no_claim=the heart's metric (the SymPy referee)
+#[test]
+fn a_bubble_is_a_sphere_unless_it_is_a_heart() {
+    let before = bubble_with(|_| {});
+    let sphere = bubble_with(|v| v["entities"][2]["shape"] = json!("sphere"));
+    let heart = bubble_with(|v| v["entities"][2]["shape"] = json!("heart"));
+    let id = |text: &str| scene::revision_id(text).unwrap();
+    assert_eq!(id(&sphere), id(&before));
+    assert_ne!(id(&heart), id(&before));
+    let shape = |text: &str| {
+        scene::parse(text)
+            .unwrap()
+            .warp_bubbles()
+            .next()
+            .unwrap()
+            .metric()
+            .shape
+    };
+    assert_eq!(shape(&before), metric::BubbleShape::Sphere);
+    assert_eq!(shape(&heart), metric::BubbleShape::Heart);
+    let wrong = bubble_with(|v| v["entities"][2]["shape"] = json!("cube"));
+    assert_has_issue(&wrong, "entities[2] (bubble).shape", "unknown variant");
+    let bound = |text: &str| {
+        scene::parse(text)
+            .unwrap()
+            .flat_slice()
+            .unwrap()
+            .thinnest_wall(0)
+    };
+    let steep = metric::BubbleShape::Heart.steepness();
+    assert!((bound(&heart) / bound(&before) - steep).abs() < 1e-12);
 }
 
 // Value: protects=every dial the GPU packs as f32 is refused out of range at its own field, with the scene's words (wall, clock_rate), before the metric sees it; fails_when=a range check is dropped or reports the metric's σ instead of the wall; why_new=the kind is new (T21); seam=none; no_claim=the summed-lapse rule (next test)

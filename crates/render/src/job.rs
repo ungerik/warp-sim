@@ -205,8 +205,8 @@ impl GpuJob {
             // FlatSlice::new validated the bubbles; their f32 packing must
             // stay finite, and their lengths normal.
             Analytic::FlatSlice(bubbles) => {
-                for (i, [p0, p1, p2]) in bubbles.entity_params().enumerate() {
-                    let packed = p0.iter().chain(&p1).chain(&p2);
+                for (i, [p0, p1, p2, p3]) in bubbles.entity_params().enumerate() {
+                    let packed = p0.iter().chain(&p1).chain(&p2).chain(&p3);
                     if !packed.clone().all(|v| (*v as f32).is_finite())
                         || ![p0[3], p1[3], p2[3]]
                             .iter()
@@ -388,6 +388,7 @@ pub(crate) mod tests {
                 speed: 0.0,
                 direction: [0.0, 0.0, 1.0],
                 lapse: 1.0,
+                shape: metric::BubbleShape::Sphere,
             }])
             .expect("a valid bubble in f64"),
         )

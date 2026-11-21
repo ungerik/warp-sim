@@ -28,7 +28,7 @@ fn validated(source: &str) -> Module {
 fn integrator() -> Module {
     validated(&shader::integrator_source(
         METRIC_WGSL,
-        shader::ENV_STARS_WGSL,
+        &shader::stars_environment(),
     ))
 }
 
@@ -99,8 +99,8 @@ fn ray_layout_matches_rust() {
             ("revision", offset_of!(GpuRay, revision)),
             ("trapped", offset_of!(GpuRay, trapped)),
             ("energy", offset_of!(GpuRay, energy)),
-            ("_pad0", offset_of!(GpuRay, _pad)),
-            ("_pad1", offset_of!(GpuRay, _pad) + 4),
+            ("glow", offset_of!(GpuRay, glow)),
+            ("glow_shift", offset_of!(GpuRay, glow_shift)),
         ],
     );
 }
@@ -186,7 +186,6 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut want: Vec<_> = [
         shader::ADVANCE,
         shader::CANCEL,
-        shader::FILL_DENSITY_MAP,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
     ]
@@ -247,12 +246,22 @@ fn bindings_match_the_bind_group_layouts() {
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
             ("density_map", 0, 7),
-            ("density_map_out", 0, 8),
             ("scene", 1, 0),
             ("render", 1, 1),
         ])
     );
-    // The desert reads no density map and adds its own group.
+    // The density map's own module writes the map, and reads nothing else.
+    let fill = validated(&shader::density_map_source());
+    assert_eq!(
+        entry_points(&fill),
+        vec![(
+            shader::FILL_DENSITY_MAP.to_string(),
+            [shader::WORKGROUP_SIZE, 1, 1]
+        )]
+    );
+    assert!(bindings(&fill).contains(&("density_map_out".to_string(), 0, 8)));
+    // The desert reads the density map (its night sky's stars), writes
+    // none, and adds its own group.
     assert_eq!(
         bindings(&desert()),
         named(&[
@@ -263,6 +272,7 @@ fn bindings_match_the_bind_group_layouts() {
             ("finished", 0, 4),
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
+            ("density_map", 0, 7),
             ("scene", 1, 0),
             ("render", 1, 1),
             ("desert", 2, 0),
@@ -273,6 +283,7 @@ fn bindings_match_the_bind_group_layouts() {
             ("atmo_multi", 2, 5),
             ("sky_view", 2, 6),
             ("atmo_sampler", 2, 7),
+            ("shades", 2, 8),
         ])
     );
     assert_eq!(
@@ -493,7 +504,7 @@ fn no_call_passes_aliased_pointers() {
     for (name, source) in [
         (
             "integrator",
-            shader::integrator_source(METRIC_WGSL, shader::ENV_STARS_WGSL),
+            shader::integrator_source(METRIC_WGSL, &shader::stars_environment()),
         ),
         (
             "integrator (desert)",
@@ -516,6 +527,22 @@ fn no_call_passes_aliased_pointers() {
         .map(|(_, c)| c)
         .collect();
     assert_eq!(found, ["f(&r, &r.k)", "f(&r.k, &r.m)", "f(&v[1], &v)"]);
+}
+
+/// The resumable shading's state is as long as the buffer the dispatch
+/// allots a ray slot (render::environment::SHADE_BYTES), and keeps its
+/// integers in u32 members: a small integer stored as an f32's bits is a
+/// denormal, which a backend may flush to zero.
+#[test]
+fn shade_state_is_its_allotted_size() {
+    let (members, span) = layout(&desert(), "Shade");
+    assert_eq!(u64::from(span), render::environment::SHADE_BYTES);
+    assert_eq!(members.len(), 13);
+    let src = include_str!("../shaders/env_desert.wgsl");
+    assert!(
+        !src.contains("bitcast<f32>"),
+        "env_desert.wgsl stores an integer's bits in an f32"
+    );
 }
 
 // Value: protects=the desert's per-revision parameters reach the shader field by field (terrain layers, sun and sky light, the hull's frame, the door row, flags, exposure); fails_when=a field is added, moved or resized on one side only, which would scramble the terrain's geometry or the lighting with no error; why_new=the desert environment is new (T20); seam=naga's layout of the assembled desert module; no_claim=the values Desert::params computes

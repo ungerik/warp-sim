@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use metric::{
-    Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild, WarpBubble,
+    BubbleShape, Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild,
+    WarpBubble,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -146,7 +147,28 @@ fn rust_metric_matches_sympy_referee() {
 
 #[test]
 fn flat_slice_matches_sympy_referee() {
-    let fixture: Fixture<BubbleSet> = fixture("flat_slice_bubbles");
+    check_bubbles(
+        "flat_slice_bubbles",
+        [BubbleShape::Sphere, BubbleShape::Sphere],
+        64,
+    );
+}
+
+// Value: protects=Lazar's heart-shaped bubble (T22) matches SymPy's metric, inverse, Christoffel symbols and acceleration at 1e-10, alone and beside a sphere, in the wall and the core, tilted and with a thin wall; fails_when=the shaped radius, its gradient (r_s ∇r_s), the axis's sign or k differ from the definition's; why_new=the heart is new (T22); seam=none; no_claim=the WGSL copy (crates/render/tests/gpu_flat_slice.rs)
+#[test]
+fn heart_matches_sympy_referee() {
+    check_bubbles(
+        "flat_slice_heart",
+        [BubbleShape::Heart, BubbleShape::Sphere],
+        48,
+    );
+}
+
+/// The bubble fixture `name`, its two bubbles with `shapes`, against the
+/// FlatSlice provider, at no fewer than `least` points (each fixture's own
+/// count: a regeneration that loses points fails).
+fn check_bubbles(name: &str, shapes: [BubbleShape; 2], least: usize) {
+    let fixture: Fixture<BubbleSet> = fixture(name);
     let mut checked = 0;
     for set in &fixture.parameter_sets {
         let value = |name: &str| {
@@ -162,6 +184,7 @@ fn flat_slice_matches_sympy_referee() {
                 speed: value(&format!("v{i}")),
                 direction: ["x", "y", "z"].map(|axis| value(&format!("e{i}{axis}"))),
                 lapse: value(&format!("a{i}")),
+                shape: shapes[i - 1],
             })
             .collect();
         let metric = FlatSlice::new(&bubbles).unwrap();
@@ -170,5 +193,5 @@ fn flat_slice_matches_sympy_referee() {
             checked += 1;
         }
     }
-    assert!(checked >= 64, "only {checked} points checked");
+    assert!(checked >= least, "{name}: only {checked} points checked");
 }

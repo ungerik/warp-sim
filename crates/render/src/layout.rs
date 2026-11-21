@@ -9,6 +9,9 @@ use geodesic::TerminationClass;
 pub const STATUS_CLASS_MASK: u32 = 0xff;
 /// `Ray.status`: the controller's "last trial was rejected" flag.
 pub const STATUS_REJECTED: u32 = 0x100;
+/// `GpuRay::status` flag: the ray met its surface and waits, still active,
+/// for the environment's resumable shading (WGSL `STATUS_SHADING`).
+pub const STATUS_SHADING: u32 = 0x200;
 
 /// One ray of the persistent ray-state buffer, mirroring WGSL `Ray` (112
 /// bytes). The state survives dispatch boundaries whole: position, momentum,
@@ -52,7 +55,11 @@ pub struct GpuRay {
     /// The Killing energy k_t at the camera, which the ray conserves in a
     /// static metric (`metric::MetricProvider::trapped_at_horizon`).
     pub energy: f32,
-    pub _pad: [f32; 2],
+    /// Light from the environment's glowing air on the ray's way (WGSL
+    /// `env_glow`, Lazar's corona), ∫ g⁴ ε ds.
+    pub glow: f32,
+    /// The same weighted by its shift g, ∫ g⁵ ε ds.
+    pub glow_shift: f32,
 }
 
 impl GpuRay {

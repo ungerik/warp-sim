@@ -1210,7 +1210,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: R16; `docs/designs/s4-demo.md` (D2–D4, D10, D12, D20, D21, D25)
   - Files: crates/metric/, referee/, crates/geodesic/src/, crates/render/shaders/integrator.wgsl, crates/render/tests/gpu.rs, crates/web/src/, site/src/
   - Verify: as listed in `docs/designs/s4-demo.md`, Implementation Tasks
-- [ ] **T22 (P2, human: ~1.5 weeks / CC: ~1.5 h)** — metric + render + site — Showcase Demo 6, part 3: Lazar's three emitter lobes (Omicron, Delta) as presets, geodesic shadow rays found by secant shooting at the solar disk and a hull reflection bounce, the heart-shaped envelope, the corona as a labelled non-GR layer, the night preset, the page's sourced text
+- [x] **T22 (P2, human: ~1.5 weeks / CC: ~1.5 h)** — metric + render + site — Showcase Demo 6, part 3: Lazar's three emitter lobes (Omicron, Delta) as presets, geodesic shadow rays found by secant shooting at the solar disk and a hull reflection bounce, the heart-shaped envelope, the corona as a labelled non-GR layer, the night preset, the page's sourced text
   - Surfaced by: R16; `docs/designs/s4-demo.md` (D3 note, D8, D23)
   - Files: crates/render/shaders/, crates/scene/src/model.rs, site/src/
   - Verify: as listed in `docs/designs/s4-demo.md`, Implementation Tasks

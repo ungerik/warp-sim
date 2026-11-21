@@ -62,6 +62,53 @@ fn probe_sky(@builtin(global_invocation_id) gid: vec3u) {
     probe_out[2u * gid.x] = vec4f(sky_radiance(normalize(c.a.xyz)), 0.0);
 }
 
+// The sun's light at a ground point a.xyz facing the sun, through the
+// resumable shading run to its end in dispatches of the default budget:
+// its visibility, the straight shadow ray's, whether a bubble bends it, and
+// the dispatches it took.
+@compute @workgroup_size(1)
+fn probe_sun(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let sun = desert.sun.xyz;
+    let p = c.a.xyz - 0.05 * sun;
+    let hit = EnvHit(1.0, ENV_SURFACE, CLASS_GROUND, MATERIAL_GROUND, sun, 0u);
+    var s = shade_new(hit, p, -sun);
+    var rounds = 0u;
+    var visible = s.n.w;
+    if (shade_phase(&s) != SHADE_DONE) {
+        while (shade_phase(&s) != SHADE_DONE && rounds < 10000u) {
+            shade_run(&s, 224u);
+            rounds += 1u;
+        }
+        visible = s.n.w;
+    } else {
+        visible = straight_visible(c.a.xyz, sun);
+    }
+    let bent = select(0.0, 1.0, bends_light(c.a.xyz, sun));
+    probe_out[2u * gid.x] = vec4f(visible, straight_visible(c.a.xyz, sun), bent, f32(rounds));
+}
+
+// A secondary ray from a.xyz along b.xyz to its end: (status, end) and the
+// end's direction and the trials it took.
+@compute @workgroup_size(1)
+fn probe_secondary(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    var s: Shade;
+    var step = SecStep(SEC_LOST, EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0), 0u), c.a.xyz, vec3f(0.0), 0u);
+    var trials = 0u;
+    if (sec_start(&s, c.a.xyz, normalize(c.b.xyz))) {
+        loop {
+            step = sec_trial(&s);
+            trials += 1u;
+            if (step.status != SEC_GOING) {
+                break;
+            }
+        }
+    }
+    probe_out[2u * gid.x] = vec4f(f32(step.status), step.x);
+    probe_out[2u * gid.x + 1u] = vec4f(step.dir, f32(trials));
+}
+
 @compute @workgroup_size(1)
 fn probe_plant(@builtin(global_invocation_id) gid: vec3u) {
     let c = probe_cases[gid.x];
@@ -78,6 +125,8 @@ struct Probe {
     desert: Desert,
     terrain: GpuTerrain,
     camera: [f32; 3],
+    /// The metric's parameters: flat space, or warp bubbles.
+    scene: metric::wgsl::SceneParams,
 }
 
 impl Probe {
@@ -105,7 +154,21 @@ impl Probe {
             desert,
             terrain,
             camera,
+            scene: bytemuck::Zeroable::zeroed(),
         }
+    }
+
+    /// The probe with warp bubbles bending its light.
+    fn with_bubbles(mut self, bubbles: &[metric::WarpBubble]) -> Self {
+        let slice = metric::FlatSlice::new(bubbles).expect("valid bubbles");
+        self.scene = metric::wgsl::SceneParams::new(
+            &metric::Analytic::FlatSlice(slice),
+            metric::TracingDirection::BackwardNull,
+            1e5,
+            0.01,
+            [0; 32],
+        );
+        self
     }
 
     /// Runs `entry` on `cases` (two vec4 each), returning two vec4 each.
@@ -156,17 +219,24 @@ impl Probe {
         let input = buffer(bytemuck::cast_slice(cases), U::STORAGE);
         let out_bytes = (cases.len() * 32) as u64;
         let output = buffer(&vec![0u8; out_bytes as usize], U::STORAGE | U::COPY_SRC);
+        // The GPU column's default tolerances (GpuSettings), which the
+        // secondary rays' steps use.
         let render = RenderParams {
             origin: [0.0, self.camera[0], self.camera[1], self.camera[2]],
             width: 1,
             height: 1,
             tan_half_fov: 0.5,
+            rtol: 1e-6,
+            atol: 1e-6,
+            null_tolerance: 1e-3,
+            length_unit: 1.0,
             ..Default::default()
         };
-        let scene = buffer(&[0u8; size_of::<metric::wgsl::SceneParams>()], U::UNIFORM);
+        let scene = buffer(bytemuck::bytes_of(&self.scene), U::UNIFORM);
         let render = buffer(bytemuck::bytes_of(&render), U::UNIFORM);
         let params = buffer(bytemuck::bytes_of(&self.desert.params()), U::UNIFORM);
         let means = buffer(&[0u8; 8], U::STORAGE);
+        let shades = buffer(&[0u8; super::SHADE_BYTES as usize], U::STORAGE);
         let atmosphere = r.atmosphere();
         let camera_z = f64::from(self.camera[2]);
         let (_sky_table, sky_view) = atmosphere.sky_view(
@@ -216,6 +286,7 @@ impl Probe {
                     (5, wgpu::BindingResource::TextureView(&atmosphere.multi)),
                     (6, wgpu::BindingResource::TextureView(&sky_view)),
                     (7, wgpu::BindingResource::Sampler(&atmosphere.sampler)),
+                    (8, shades.as_entire_binding()),
                 ],
             ),
         ];
@@ -517,6 +588,7 @@ fn the_hull_has_the_sport_models_rim_and_top() {
         position: [0.0, 0.0, 0.0],
         tilt_deg: 0.0,
         scale: 1.0,
+        corona: false,
     };
     let Some(p) = probe(desert(deep, Some(pose)), [-20.0, 0.0, 1.59]) else {
         return;
@@ -640,6 +712,7 @@ fn curved_steps_find_the_rim_and_a_trunk_their_chords_miss() {
         position: [0.0, 0.0, 0.0],
         tilt_deg: 0.0,
         scale: 1.0,
+        corona: false,
     };
     let Some(p) = probe(desert(deep, Some(pose)), [8.3, -20.0, 1.59]) else {
         return;
@@ -795,5 +868,96 @@ fn a_capped_march_resumes_where_it_stopped() {
     assert!(
         (x - want_x).abs() < 0.05,
         "the wall at {x} m, Rust {want_x} m, after {caps} caps"
+    );
+}
+
+/// A warp bubble of R = 10 m whose slow clocks make it a converging lens.
+fn lens(centre: [f64; 3], speed: f64, lapse: f64) -> metric::WarpBubble {
+    metric::WarpBubble {
+        centre,
+        radius: 10.0,
+        sigma: 1.0,
+        speed,
+        direction: [0.0, 0.0, -1.0],
+        lapse,
+        shape: metric::BubbleShape::Sphere,
+    }
+}
+
+// Value: protects=decision D8 A and R12 (D23 A): where a bubble bends the shadow ray the shading, resumed across dispatches within each one's budget, aims it at the sun's primary image, a point lit through a lens stays lit (the straight aim leaves the lens well off the solar disk, the corrected one on it), a hull inside the lens on the way shadows it, and a null bubble gives the straight answer; fails_when=the secant (Broyden) correction diverges or stops early, the shading's state is lost between dispatches, the exit's miss is measured in the wrong plane, a blocked ray counts as lit, or the straight path is taken through a bubble; why_new=geodesic shadow rays are new (T22); seam=env_probe on the real WGSL; no_claim=the shading's brightness
+#[test]
+fn shadow_rays_find_the_sun_through_a_lens_and_stay_blocked_by_the_hull() {
+    let deep = Terrain::new(vec![layer(9, 50.0, |_, _| -100.0)], -100.0);
+    let mut lit = desert(deep, None);
+    lit.sun = sun_direction(40.0, 90.0);
+    let sun = lit.sun;
+    // A point 30 m west of a lens with clocks at 0.7 whose centre lies 3 m
+    // beside its line to the sun, so the ray passes through the lens off
+    // its centre and bends by about 11°. (Farther out from the lens's axis
+    // than the beam it focuses the sunlight into, a point has no primary
+    // image of the sun at all and stands in the lens's shadow ring: with
+    // clocks at 0.3 this one does.)
+    let p = [-30.0, 0.0, 0.0];
+    let along = 30.0 / (sun[0] * sun[0] + sun[1] * sun[1]).sqrt();
+    let centre = [
+        p[0] + along * sun[0],
+        p[1] + along * sun[1] + 3.0,
+        p[2] + along * sun[2],
+    ];
+    let Some(probe) = probe(lit.clone(), [-60.0, 0.0, 10.0]) else {
+        return;
+    };
+    let probe = probe.with_bubbles(&[lens(centre, 0.0, 0.7)]);
+    let cases = [[v4(p), [0.0; 4]]];
+    let [sun_out, _] = probe.run("probe_sun", &cases)[0];
+    assert_eq!(sun_out[2], 1.0, "the lens bends the shadow ray");
+    // The straight aim leaves the lens off the solar disk...
+    let [end, dir] = probe.run("probe_secondary", &[[v4(p), v4(sun)]])[0];
+    assert!(
+        end[0] == 0.0 || end[0] == 1.0,
+        "left the lens or reached the sky: {end:?}"
+    );
+    let off = dir[0] as f64 * sun[0] + dir[1] as f64 * sun[1] + dir[2] as f64 * sun[2];
+    assert!(
+        off.acos() > 3.0 * 0.27f64.to_radians(),
+        "bent by {}°",
+        off.acos().to_degrees()
+    );
+    // ...yet the corrected aim reaches it: lit, after a shading resumed
+    // over several dispatches of the default budget (one would not hold
+    // its secondary rays).
+    assert_eq!(sun_out[0], 1.0, "{sun_out:?}");
+    assert!(
+        sun_out[3] > 2.0 && sun_out[3] < 200.0,
+        "{} dispatches",
+        sun_out[3]
+    );
+
+    // The craft inside the lens, on the way: shadowed, as without the lens.
+    let mut blocked = lit.clone();
+    blocked.hull = Some(HullPose {
+        position: [centre[0], centre[1] - 3.0, centre[2] - 2.44],
+        tilt_deg: 0.0,
+        scale: 1.0,
+        corona: false,
+    });
+    let Some(probe) = self::probe(blocked, [-60.0, 0.0, 10.0]) else {
+        return;
+    };
+    let probe = probe.with_bubbles(&[lens(centre, 0.0, 0.7)]);
+    let [sun_out, _] = probe.run("probe_sun", &cases)[0];
+    assert_eq!((sun_out[0], sun_out[1]), (0.0, 0.0), "{sun_out:?}");
+
+    // A null bubble bends nothing: its geodesic shadow ray agrees with the
+    // straight one, lit and blocked alike.
+    let Some(probe) = self::probe(lit, [-60.0, 0.0, 10.0]) else {
+        return;
+    };
+    let probe = probe.with_bubbles(&[lens(centre, 0.0, 1.0)]);
+    let [sun_out, _] = probe.run("probe_sun", &cases)[0];
+    assert_eq!(
+        (sun_out[0], sun_out[1], sun_out[2]),
+        (1.0, 1.0, 1.0),
+        "{sun_out:?}"
     );
 }

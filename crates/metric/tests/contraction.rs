@@ -84,6 +84,7 @@ fn bubble_acceleration_equals_christoffel_contraction() {
         speed,
         direction,
         lapse,
+        shape: metric::BubbleShape::Sphere,
     };
     let sets = [
         vec![bubble([0.0; 3], 10.0, 1.0, 0.8, [0.0, 0.0, -1.0], 1.0)],

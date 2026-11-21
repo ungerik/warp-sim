@@ -28,6 +28,17 @@
 //! at v this would be Alcubierre's bubble; here the centre stays put and
 //! space streams through it, so the bubble bends light while it hovers.
 //!
+//! A bubble's shape is a sphere, or Lazar's heart ([`BubbleShape::Heart`],
+//! `docs/research/lazar-s4-optical-claims.md`, B5): the same profile of a
+//! shaped radius r_s = (1 + k) r² / (r − k z), z the offset along the axis
+//! against the flow, −ê, and k = [`HEART_DIMPLE`]. Its level sets are
+//! limaçons of revolution, r = r_s (1 − k cos ψ)/(1 + k) with ψ measured from
+//! that axis: as wide as the sphere of the same radius opposite the axis,
+//! (1 − k)/(1 + k) of it on the axis, where they dimple (k > ½), so the
+//! surface folds over the top into a heart. As r_s ≥ r the heart lies
+//! inside its sphere's support, and its wall is at most
+//! [`BubbleShape::steepness`] times as steep.
+//!
 //! The metric is static, so ∂_t is a Killing vector; it is timelike, and a
 //! static observer exists, where |β| < α. Two hand-written paths must agree,
 //! as for Schwarzschild: [`MetricProvider::geodesic_acceleration`] (a closed
@@ -89,6 +100,51 @@ pub const GPU_STEP_FLOOR: f64 = 64.0 * f32::EPSILON as f64;
 /// STEP_UNDERFLOW in thicker walls.
 pub const WALL_FLOOR_MARGIN: f64 = 8.0;
 
+/// The shape of a bubble's top hat (see the module documentation).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BubbleShape {
+    /// Alcubierre's: a sphere about the centre.
+    #[default]
+    Sphere,
+    /// Lazar's heart (B5): a limaçon of revolution about the axis against
+    /// the flow, dimpled there.
+    Heart,
+}
+
+/// k of the heart's limaçon r = r_s (1 − k cos ψ)/(1 + k): its waist on the
+/// axis is (1 − k)/(1 + k) = ¼ of its width opposite, and it dimples there
+/// (a cardioid at k = 1 would have a cusp).
+pub const HEART_DIMPLE: f64 = 0.6;
+
+impl BubbleShape {
+    /// k of the shaped radius: 0 for a sphere.
+    pub fn dimple(self) -> f64 {
+        match self {
+            Self::Sphere => 0.0,
+            Self::Heart => HEART_DIMPLE,
+        }
+    }
+
+    /// |∇r_s| on the axis, (1 + k)/(1 − k): how many times steeper than a
+    /// sphere's the wall gets where the heart is narrowest, and its width
+    /// over its waist. Off the axis |∇r_s| peaks a little higher
+    /// ([`Self::gradient_bound`]).
+    pub fn steepness(self) -> f64 {
+        let k = self.dimple();
+        (1.0 + k) / (1.0 - k)
+    }
+
+    /// The largest |∇r_s|. With u = 1 − k cos ψ, ψ from the axis, r_s =
+    /// (1 + k) r/u and |∇r_s|² = (1 + k)² (2u + k² − 1)/u⁴, which peaks at
+    /// u = 2(1 − k²)/3 when that lies in [1 − k, 1 + k] (k ≥ ½) and on the
+    /// axis, u = 1 − k, otherwise: 4.0595 for the heart, 1 for a sphere.
+    pub fn gradient_bound(self) -> f64 {
+        let k = self.dimple();
+        let u = (1.0 - k).max(2.0 * (1.0 - k * k) / 3.0);
+        (1.0 + k) * (2.0 * u + k * k - 1.0).sqrt() / (u * u)
+    }
+}
+
 /// One warp bubble's parameters, the five dials of the design and the
 /// bubble's centre. Lengths in the scene's unit (metres in the Showcase
 /// Demo 6 scenes), speeds in units of c.
@@ -106,6 +162,8 @@ pub struct WarpBubble {
     pub direction: [f64; 3],
     /// Clock rate α₀ > 0 inside the bubble: the core's lapse.
     pub lapse: f64,
+    /// The top hat's shape.
+    pub shape: BubbleShape,
 }
 
 /// Why a set of bubbles cannot form a [`FlatSlice`].
@@ -144,6 +202,9 @@ struct Lobe {
     /// The radius at which the top hat equals PROFILE_CUTOFF and the
     /// profile reaches zero.
     support: f64,
+    /// The shape's axis, −ê (unit), and its k (0 for a sphere).
+    axis: [f64; 3],
+    dimple: f64,
 }
 
 /// Warp bubbles on Minkowski space, at most [`MAX_BUBBLES`], in inertial
@@ -213,7 +274,41 @@ impl Lobe {
             q,
             numerator,
             support: b.radius + libm::log(support_exp(numerator, q)) / (2.0 * b.sigma),
+            axis: b.direction.map(|c| -c / n),
+            dimple: b.shape.dimple(),
         }
+    }
+
+    /// The shaped radius r_s of the offset d and r_s ∇r_s, so that ∇f =
+    /// (f′(r_s)/r_s) r_s ∇r_s stays finite at the centre: for a sphere r and
+    /// d; for the heart, with z = axis·d and D = r − k z ≥ (1 − k) r,
+    /// r_s = (1 + k) r²/D and r_s ∇r_s = (1 + k)² r² [d (r − 2kz) + k r² axis]/D³.
+    fn shaped(&self, d: &[f64; 3]) -> (f64, [f64; 3]) {
+        let r = dot(d, d).sqrt();
+        let k = self.dimple;
+        if k == 0.0 || r == 0.0 {
+            return (r, *d);
+        }
+        let z = dot(&self.axis, d);
+        let den = r - k * z;
+        let rs = (1.0 + k) * r * r / den;
+        let scale = (1.0 + k) * (1.0 + k) * r * r / (den * den * den);
+        let along = r - 2.0 * k * z;
+        let grad = std::array::from_fn(|i| scale * (d[i] * along + k * r * r * self.axis[i]));
+        (rs, grad)
+    }
+
+    /// |∇r_s| on the axis, (1 + k)/(1 − k) ([`BubbleShape::steepness`]).
+    fn steepness(&self) -> f64 {
+        (1.0 + self.dimple) / (1.0 - self.dimple)
+    }
+
+    /// The largest |∇r_s| ([`BubbleShape::gradient_bound`]): r_s changes by
+    /// at most this much per unit of distance.
+    fn gradient_bound(&self) -> f64 {
+        let k = self.dimple;
+        let u = (1.0 - k).max(2.0 * (1.0 - k * k) / 3.0);
+        (1.0 + k) * (2.0 * u + k * k - 1.0).sqrt() / (u * u)
     }
 
     /// The offset x⃗ − c of a position from the centre.
@@ -253,42 +348,72 @@ impl Lobe {
         )
     }
 
-    /// The wall shell's half-width WALL_SHELL/σ.
+    /// The wall shell's half-width WALL_SHELL/σ, in r_s.
     fn shell(&self) -> f64 {
         WALL_SHELL / self.sigma
     }
 
-    /// This bubble's step cap (see [`FlatSlice`]'s `step_cap`): the time to
-    /// the next sphere of its rule along the straight line and, inside the
-    /// support sphere, at most the time to cover the gap to the shell, at
-    /// least the time a WALL_CHORD/σ chord takes; `None` when it does not
-    /// limit the step.
+    /// The spheres about the centre that hold the wall shell |r_s − R| <
+    /// WALL_SHELL/σ between them: R ∓ WALL_SHELL/σ for a sphere; for the
+    /// heart, whose r ranges from r_s (1 − k)/(1 + k) to r_s, the inner one
+    /// shrunk by that factor.
+    fn shell_spheres(&self) -> (f64, f64) {
+        let w = self.shell();
+        ((self.radius - w) / self.steepness(), self.radius + w)
+    }
+
+    /// This bubble's step cap (see [`FlatSlice`]'s `step_cap`): in the wall
+    /// shell |r_s − R| < WALL_SHELL/σ the time a WALL_CHORD/σ chord takes;
+    /// elsewhere the time to the next sphere of [`Self::shell_spheres`]
+    /// along the straight line (or to the support sphere from outside it)
+    /// and, inside the support sphere, at most the time to cover the gap to
+    /// the shell, at least the chord's time; `None` when it does not limit
+    /// the step. The gap is at least |r − sphere|, and at least the shell's
+    /// distance in r_s over the largest |∇r_s| ([`Self::gradient_bound`]),
+    /// so the heart's chord holds in its wall alone, not in all the spheres
+    /// hold between them.
     fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
         let d = self.offset(x);
         let r = dot(&d, &d).sqrt();
         let speed = dot(motion, motion).sqrt();
-        let chord_time = WALL_CHORD / self.sigma / speed;
+        // A heart's wall is up to steepness() times as steep as a sphere's.
+        let steep = self.steepness();
+        let chord_time = WALL_CHORD / (self.sigma * steep) / speed;
+        if r >= self.support {
+            // Spacetime is flat out here, and the line exact.
+            let line = time_to_sphere(&d, motion, self.support, false)?;
+            return Some(line.max(chord_time));
+        }
+        let (rs, _) = self.shaped(&d);
         let w = self.shell();
-        let (sphere, inside) = if r >= self.support {
-            (self.support, false)
-        } else if (r - self.radius).abs() < w {
-            return Some(chord_time);
-        } else if r > self.radius {
-            (self.radius + w, false)
-        } else {
-            (self.radius - w, true)
-        };
-        let line = time_to_sphere(&d, motion, sphere, inside);
+        let (inner, outer) = self.shell_spheres();
         // A ray that passes the shell never meets it on its line, but the
         // profile's tail beside the shell still bends it: there no step is
-        // longer than its gap to the shell. Beyond the support sphere
-        // spacetime is flat and the line exact.
-        let gap = (r < self.support).then(|| (r - sphere).abs() / speed);
-        let t = match (line, gap) {
-            (Some(a), Some(b)) => a.min(b),
-            (a, b) => a.or(b)?,
+        // longer than its gap to the shell.
+        let (line, gap) = if rs >= self.radius + w {
+            // Outside the shell, which lies inside the outer sphere.
+            let line = if r >= outer {
+                time_to_sphere(&d, motion, outer, false)
+            } else {
+                None
+            };
+            (line, (r - outer).max((rs - outer) / self.gradient_bound()))
+        } else if rs <= self.radius - w {
+            // Inside it, and outside the inner sphere for a heart's dimple.
+            let line = if r <= inner {
+                time_to_sphere(&d, motion, inner, true)
+            } else {
+                None
+            };
+            (
+                line,
+                (inner - r).max((self.radius - w - rs) / self.gradient_bound()),
+            )
+        } else {
+            return Some(chord_time);
         };
-        Some(t.max(chord_time))
+        let gap = gap / speed;
+        Some(line.map_or(gap, |t| t.min(gap)).max(chord_time))
     }
 }
 
@@ -430,14 +555,16 @@ impl FlatSlice {
 
     /// The bubbles' entity parameters for the WGSL module, in order, before
     /// their conversion to f32: `p0` = (centre, R), `p1` = (v ê, σ), `p2` =
-    /// (1 − α₀, q, (1 + q)², the support radius). The shader lowers and
+    /// (1 − α₀, q, (1 + q)², the support radius), `p3` = (the shape's axis
+    /// −ê, its k: 0 for a sphere). The shader lowers and
     /// rescales the top hat by its own copy of [`PROFILE_CUTOFF`].
-    pub fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 3]> + '_ {
+    pub fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 4]> + '_ {
         self.lobes().iter().map(|l| {
             [
                 [l.centre[0], l.centre[1], l.centre[2], l.radius],
                 [l.flow[0], l.flow[1], l.flow[2], l.sigma],
                 [l.deficit, l.q, l.numerator, l.support],
+                [l.axis[0], l.axis[1], l.axis[2], l.dimple],
             ]
         })
     }
@@ -458,7 +585,8 @@ impl FlatSlice {
     }
 
     /// The thinnest wall 1/σ of bubble `i` the f32 GPU steps through: one
-    /// whose WALL_CHORD/σ chord, at light's fastest coordinate speed α + |β|
+    /// whose WALL_CHORD/σ chord (shorter by the shape's steepness for the
+    /// heart), at light's fastest coordinate speed α + |β|
     /// ≤ 1 + Σ max(α₀ − 1, 0) + Σ v, takes [`WALL_FLOOR_MARGIN`] times
     /// [`GPU_STEP_FLOOR`] of the wall's distance from the origin, |c| + R.
     /// That is never less than the smallest radius, the unit the GPU's step
@@ -475,7 +603,7 @@ impl FlatSlice {
                 .sum::<f64>();
         let lobe = &self.lobes()[i];
         let reach = length(&lobe.centre) + lobe.radius;
-        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * fastest / WALL_CHORD
+        WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * reach * fastest / WALL_CHORD * lobe.steepness()
     }
 
     /// The smallest bubble radius: the scene's unit of length for the
@@ -500,12 +628,12 @@ impl FlatSlice {
             jac: [[0.0; 3]; 3],
         };
         for lobe in self.lobes() {
-            let d = lobe.offset(x);
-            let (f, df_over_r) = lobe.profile(dot(&d, &d).sqrt());
+            let (rs, rs_grad) = lobe.shaped(&lobe.offset(x));
+            let (f, df_over_r) = lobe.profile(rs);
             if f == 0.0 {
                 continue;
             }
-            let grad_f = d.map(|c| df_over_r * c);
+            let grad_f = rs_grad.map(|c| df_over_r * c);
             out.alpha -= lobe.deficit * f;
             for i in 0..3 {
                 out.grad_alpha[i] -= lobe.deficit * grad_f[i];
@@ -695,6 +823,7 @@ mod tests {
             speed: 0.0,
             direction: [0.0, 0.0, 1.0],
             lapse: 1.0,
+            shape: BubbleShape::Sphere,
         }
     }
 
@@ -1186,6 +1315,87 @@ mod tests {
         let far = [0.0, 0.0, 30.0, 0.0];
         assert!(fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1.0));
         assert!(!fast.trapped_at_horizon(&far, &[-1e6, 0.0, 1e6, 0.0], 1e6));
+    }
+
+    // Value: protects=Lazar's heart (T22) lies inside its sphere's support and reaches it only opposite its axis, its waist on the axis is (1 − k)/(1 + k) of that, its wall shell's spheres and chord and the validator's wall bound grow by its steepness, and a heart with no flow and clocks at 1 is still flat; fails_when=the shaped radius is inverted, the axis points along the flow instead of against it, a cap keeps the sphere's chord in the heart's steeper wall, or the chord holds in all the shell's spheres hold between them instead of the wall alone (a review found steps of 0.09 m through all of the Lazar heart's 1.75 m to 19 m); why_new=the heart is new (T22); seam=none; no_claim=the profile's derivatives (the SymPy referee)
+    #[test]
+    fn the_heart_is_dimpled_against_the_flow_and_steeper_there() {
+        let heart = WarpBubble {
+            shape: BubbleShape::Heart,
+            speed: 0.5,
+            lapse: 0.5,
+            ..bubble(10.0, 2.0)
+        };
+        let sphere = WarpBubble {
+            shape: BubbleShape::Sphere,
+            ..heart
+        };
+        let (h, s) = (slice(&[heart]), slice(&[sphere]));
+        assert_eq!(h.support_radius(0), s.support_radius(0));
+        let lobe = h.lobes()[0];
+        // The flow is along +z (bubble()'s direction), so the axis is −z:
+        // the heart's surface r_s = R lies at R opposite it (+z), at
+        // R(1 − k)/(1 + k) on it (−z), and in between at the sides.
+        let k = HEART_DIMPLE;
+        for (d, want) in [
+            ([0.0, 0.0, 10.0], 10.0),
+            ([0.0, 0.0, -10.0 * (1.0 - k) / (1.0 + k)], 10.0),
+            ([10.0 / (1.0 + k), 0.0, 0.0], 10.0),
+        ] {
+            assert!((lobe.shaped(&d).0 - want).abs() < 1e-12, "{d:?}");
+        }
+        // Never beyond the sphere's radius.
+        for d in [[3.0, -4.0, 1.0], [0.1, 0.2, -7.0], [5.0, 5.0, 5.0]] {
+            assert!(lobe.shaped(&d).0 >= dot(&d, &d).sqrt() - 1e-12);
+        }
+        // Its wall shell starts nearer the centre, its chord is shorter and
+        // its thinnest wall thicker, by the steepness, 4.
+        let steep = BubbleShape::Heart.steepness();
+        assert!((steep - 4.0).abs() < 1e-12);
+        assert_eq!(lobe.shell_spheres(), ((10.0 - 2.0) / 4.0, 12.0));
+        assert!((h.thinnest_wall(0) / s.thinnest_wall(0) - steep).abs() < 1e-12);
+        // On its wall at the side, r_s = R where r = R/(1 + k); the sphere's
+        // wall at r = 9.
+        let cap =
+            |m: &FlatSlice, x: f64| m.step_cap(&[0.0, x, 0.0, 0.0], &[1.0, 0.0, 0.0]).unwrap();
+        let (sphere_chord, heart_chord) = (cap(&s, 9.0), cap(&h, 10.0 / (1.0 + k)));
+        assert!(
+            (sphere_chord / heart_chord - steep).abs() < 1e-9,
+            "{sphere_chord} {heart_chord}"
+        );
+        // Only its wall gets the short chord, not all the shell's spheres
+        // hold between them: at r = 9 at the side r_s = 9(1 + k) = 14.4, and
+        // the step is the gap to the wall over the largest |∇r_s|,
+        // (14.4 − 12)/4.06; in its hollow at r = 4, r_s = 6.4, (8 − 6.4)/4.06.
+        let most = BubbleShape::Heart.gradient_bound();
+        assert!((cap(&h, 9.0) - (9.0 * (1.0 + k) - 12.0) / most).abs() < 1e-9);
+        assert!((cap(&h, 4.0) - (8.0 - 4.0 * (1.0 + k)) / most).abs() < 1e-9);
+        // That bound is |∇r_s|'s largest value: no direction exceeds it, and
+        // one comes within 1e-6 of it; a sphere's is 1.
+        assert_eq!(BubbleShape::Sphere.gradient_bound(), 1.0);
+        let largest = (0..=100_000)
+            .map(|i| {
+                let psi = std::f64::consts::PI * f64::from(i) / 100_000.0;
+                let d = [psi.sin(), 0.0, -psi.cos()];
+                let (rs, rs_grad) = lobe.shaped(&d);
+                dot(&rs_grad, &rs_grad).sqrt() / rs
+            })
+            .fold(0.0, f64::max);
+        assert!(
+            largest <= most * (1.0 + 1e-12) && largest > most - 1e-6,
+            "{largest} {most}"
+        );
+        // A null heart is flat.
+        let null = slice(&[WarpBubble {
+            speed: 0.0,
+            lapse: 1.0,
+            ..heart
+        }]);
+        let x = [0.0, 1.0, 2.0, -3.0];
+        assert_eq!(
+            null.geodesic_acceleration(&x, &[1.0, 0.6, 0.8, 0.0]),
+            [0.0; 4]
+        );
     }
 
     #[test]

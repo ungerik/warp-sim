@@ -174,7 +174,7 @@ struct Pinned {
     environment: Option<wgpu::BindGroup>,
     integrator: Integrator,
     /// What its batches bind as the stars' density map: the map, or for a
-    /// desert, which does not read it, the renderer's stand-in.
+    /// desert by day, which does not read it, the renderer's stand-in.
     density_map: wgpu::TextureView,
     buffers: Vec<wgpu::Buffer>,
     /// A desert's sky-view table.
@@ -249,6 +249,12 @@ pub struct Session {
     /// A desert's running mean of each pixel's anti-aliasing samples, made
     /// when the first desert revision is pinned.
     means: Option<wgpu::Buffer>,
+    /// A desert's resumable shadings, one per ray slot (WGSL `shades`),
+    /// made when the first revision with a warp bubble is pinned: only a
+    /// bubble starts one.
+    shades: Option<wgpu::Buffer>,
+    /// Ray slots per batch.
+    batch_size: u32,
 }
 
 const COUNTER_SLOTS: usize = 3;
@@ -357,10 +363,18 @@ impl Session {
         let pixels = u32::try_from(pixels)
             .map_err(|_| RenderError::Limit(format!("{pixels} pixels exceed u32")))?;
         let ray_bytes = size_of::<GpuRay>() as u64;
+        // A desert keeps a resumable shading per ray slot as well, once a
+        // revision has a warp bubble; a live view adds one with a publish,
+        // so every desert session's batches leave room for them.
+        let slot_bytes = if job.desert.is_some() {
+            ray_bytes.max(crate::environment::SHADE_BYTES)
+        } else {
+            ray_bytes
+        };
         let by_binding = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size)
-            / ray_bytes;
+            / slot_bytes;
         let by_dispatch =
             u64::from(limits.max_compute_workgroups_per_dimension) * u64::from(WORKGROUP_SIZE);
         let device_max = by_binding.min(by_dispatch).min(u64::from(u32::MAX)) as u32;
@@ -486,6 +500,8 @@ impl Session {
             held: Vec::new(),
             sample: 0,
             means: None,
+            shades: None,
+            batch_size,
             options,
         };
         if job.desert.is_some() {
@@ -625,6 +641,22 @@ impl Session {
                         mapped_at_creation: false,
                     })
                 });
+                let slots = u64::from(self.batch_size);
+                let bubbles =
+                    matches!(&job.metric, metric::Analytic::FlatSlice(b) if !b.is_empty());
+                let shades = if bubbles {
+                    self.shades.get_or_insert_with(|| {
+                        device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("warp-sim shades"),
+                            size: crate::environment::SHADE_BYTES * slots,
+                            usage: wgpu::BufferUsages::STORAGE,
+                            mapped_at_creation: false,
+                        })
+                    })
+                } else {
+                    // Without a bubble no shading resumes (env_shade_begin).
+                    &self.renderer.no_shades
+                };
                 let params = uniform(
                     "warp-sim desert params",
                     bytemuck::bytes_of(&desert.params()),
@@ -665,15 +697,22 @@ impl Session {
                             binding: 7,
                             resource: wgpu::BindingResource::Sampler(&atmosphere.sampler),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: shades.as_entire_binding(),
+                        },
                     ],
                 });
                 buffers.push(params);
                 textures.push(sky_table);
-                (
-                    integrator,
-                    Some(group),
-                    self.renderer.no_density_map.clone(),
-                )
+                // The stars show once the sun has set (env_desert.wgsl,
+                // nightfall); by day the stand-in spares filling the map.
+                let density_map = if desert.night() {
+                    self.renderer.density_map().clone()
+                } else {
+                    self.renderer.no_density_map.clone()
+                };
+                (integrator, Some(group), density_map)
             }
             None => {
                 let stars = self.renderer.stars();
@@ -1244,6 +1283,7 @@ impl Drop for Session {
         .into_iter()
         .chain(self.in_flight.as_ref().map(|f| &f.params))
         .chain(&self.means)
+        .chain(&self.shades)
         {
             buffer.destroy();
         }
@@ -1411,17 +1451,14 @@ mod tests {
         assert!(SessionOptions::default().check().is_ok());
     }
 
-    // Value: protects=a desert session traces every anti-aliasing sample before it is done (its traced fraction rising to 1 only on the last), and a publish part way through starts the samples again on the new revision, ending in the image a session with no edit gives, under either edit policy; fails_when=Schedule::requeue or Session::sample stop advancing or resetting, done arrives after the first sample, or a publish keeps the old samples' mean; why_new=review finding (no session-level test of the anti-aliasing passes; the poster test compares the code with itself); seam=none (a flat desert seen from above, every ray on the ground); no_claim=how the samples are placed (env_desert.wgsl's R2 sequence)
-    #[test]
-    fn a_desert_traces_every_sample_and_starts_them_again_on_a_publish() {
+    /// A flat desert seen from ten metres up, looking down at 53°: every
+    /// ray meets the ground.
+    fn flat_desert_job(samples: u32) -> GpuJob {
         use std::sync::Arc;
 
         use crate::CameraRays;
         use crate::environment::{Desert, Layer, Site, Terrain, sun_direction};
 
-        let Some(r) = crate::present::tests::renderer() else {
-            return;
-        };
         let layer = Layer {
             west: -500.0,
             north: 500.0,
@@ -1430,10 +1467,8 @@ mod tests {
             rows: 2,
             heights: vec![0.0; 4],
         };
-        let samples = 4;
         let base = crate::job::tests::job();
-        // Ten metres up, looking down at 53°: every ray meets the ground.
-        let job = GpuJob {
+        GpuJob {
             metric: metric::Analytic::Minkowski,
             camera: CameraRays {
                 position: [0.0, 0.0, -30.0, 10.0],
@@ -1455,7 +1490,97 @@ mod tests {
                 samples,
             }),
             ..base
+        }
+    }
+
+    // Value: protects=a desert session makes its resumable shadings (160 bytes a ray slot) only once a revision with a warp bubble is pinned, binds the renderer's one-Shade stand-in before, and its Drop destroys them (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes); fails_when=Session's Drop stops destroying `shades`, a bubble-less desert allocates them, or they are sized for fewer slots than a batch; why_new=review finding (the drop test's Schwarzschild job never made them, and a dropped desert session leaked up to 168 MB); seam=natively a destroyed buffer fails validation when bound, and the probe is checked to work before the drop; no_claim=the browser's own accounting
+    /// Only a bubble's revision makes the shadings, and the drop frees them.
+    #[test]
+    fn a_bubble_makes_the_shadings_and_a_dropped_session_frees_them() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
         };
+        let plain = flat_desert_job(1);
+        let bubble = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::new(&[metric::WarpBubble {
+                    centre: [0.0, 30.0, 10.0],
+                    radius: 5.0,
+                    sigma: 1.0,
+                    speed: 0.0,
+                    direction: [0.0, 0.0, 1.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }])
+                .expect("a valid bubble"),
+            ),
+            revision: [42; 32],
+            ..plain.clone()
+        };
+        let options = SessionOptions {
+            batch_size: Some(64),
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        let layout = r
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("warp-sim test probe"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let bind_fails = |b: &wgpu::Buffer| {
+            let scope = r.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let _group = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("warp-sim test probe"),
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: b.as_entire_binding(),
+                }],
+            });
+            pollster::block_on(scope.pop()).is_some()
+        };
+
+        // Without a bubble: the stand-in, and a publish adding one makes
+        // them.
+        let mut s = r.session(&plain, options.clone()).expect("session");
+        assert!(s.shades.is_none(), "a desert without a bubble");
+        s.publish(&bubble, EditPolicy::Cancel).expect("publish");
+        let shades = s.shades.clone().expect("the bubble's revision");
+        assert_eq!(
+            shades.size(),
+            crate::environment::SHADE_BYTES * u64::from(s.batch_size)
+        );
+        s.step().expect("step");
+        assert!(!bind_fails(&shades), "the shadings before the drop");
+        drop(s);
+        assert!(bind_fails(&shades), "the shadings after the drop");
+
+        // A session started on the bubble makes them at once.
+        let s = r.session(&bubble, options.clone()).expect("session");
+        assert!(s.shades.is_some(), "a desert with a bubble");
+        drop(s);
+        r.render(&plain, options, |_| {})
+            .expect("a render after the drop");
+    }
+
+    // Value: protects=a desert session traces every anti-aliasing sample before it is done (its traced fraction rising to 1 only on the last), and a publish part way through starts the samples again on the new revision, ending in the image a session with no edit gives, under either edit policy; fails_when=Schedule::requeue or Session::sample stop advancing or resetting, done arrives after the first sample, or a publish keeps the old samples' mean; why_new=review finding (no session-level test of the anti-aliasing passes; the poster test compares the code with itself); seam=none (a flat desert seen from above, every ray on the ground); no_claim=how the samples are placed (env_desert.wgsl's R2 sequence)
+    #[test]
+    fn a_desert_traces_every_sample_and_starts_them_again_on_a_publish() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let samples = 4;
+        let job = flat_desert_job(samples);
         let options = SessionOptions {
             batch_size: Some(64),
             read_diagnostics: false,

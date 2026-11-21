@@ -46,7 +46,8 @@ const ENTITY_WARP_BUBBLE: u32 = 2u;
 // One metric source. Schwarzschild: p0.x = mass (position fixed at the
 // origin in milestone 1). Warp bubble (metric::wgsl::SceneParams::new):
 // p0 = (centre, R), p1 = (v ê, σ), p2 = (1 − α₀, q = e^{−2σR}, (1 + q)²,
-// support radius).
+// support radius), p3 = (the shape's axis −ê, its k: 0 for a sphere, or
+// the heart's HEART_DIMPLE).
 struct EntityParams {
     kind: u32,
     _pad0: u32,
@@ -55,6 +56,7 @@ struct EntityParams {
     p0: vec4f,
     p1: vec4f,
     p2: vec4f,
+    p3: vec4f,
 }
 
 // The scene-parameter buffer, pinned per revision (decision D10). Mirrored
@@ -271,6 +273,41 @@ fn bubble_profile(e: EntityParams, r: f32) -> vec2f {
     );
 }
 
+// The shaped radius r_s of the offset d from a bubble's centre and r_s ∇r_s
+// (flat_slice.rs `Lobe::shaped`): r and d for a sphere; for the heart, with
+// z = axis·d and D = r − k z, r_s = (1 + k) r²/D and r_s ∇r_s =
+// (1 + k)² r² [d (r − 2kz) + k r² axis]/D³.
+struct Shaped {
+    r: f32,
+    grad: vec3f,
+}
+
+fn bubble_shaped(e: EntityParams, d: vec3f) -> Shaped {
+    let r = length(d);
+    let k = e.p3.w;
+    if (k == 0.0 || r == 0.0) {
+        return Shaped(r, d);
+    }
+    let z = dot(e.p3.xyz, d);
+    let den = r - k * z;
+    let scale = (1.0 + k) * (1.0 + k) * r * r / (den * den * den);
+    return Shaped((1.0 + k) * r * r / den, scale * (d * (r - 2.0 * k * z) + k * r * r * e.p3.xyz));
+}
+
+// |∇r_s| of a bubble's shape on its axis, (1 + k)/(1 − k): 1 for a sphere
+// (flat_slice.rs `BubbleShape::steepness`).
+fn bubble_steepness(e: EntityParams) -> f32 {
+    return (1.0 + e.p3.w) / (1.0 - e.p3.w);
+}
+
+// The largest |∇r_s| of a bubble's shape (flat_slice.rs
+// `BubbleShape::gradient_bound`): 1 for a sphere, 4.06 for the heart.
+fn bubble_gradient_bound(e: EntityParams) -> f32 {
+    let k = e.p3.w;
+    let u = max(1.0 - k, 2.0 * (1.0 - k * k) / 3.0);
+    return (1.0 + k) * sqrt(max(2.0 * u + k * k - 1.0, 0.0)) / (u * u);
+}
+
 // α, ∇α, β and the shift's Jacobian J (column j = ∂_j β) at x.
 struct BubbleFields {
     alpha: f32,
@@ -286,12 +323,12 @@ fn bubble_fields(x: vec4f) -> BubbleFields {
         if (e.kind != ENTITY_WARP_BUBBLE) {
             continue;
         }
-        let d = x.yzw - e.p0.xyz;
-        let p = bubble_profile(e, length(d));
+        let shaped = bubble_shaped(e, x.yzw - e.p0.xyz);
+        let p = bubble_profile(e, shaped.r);
         if (p.x == 0.0) {
             continue;
         }
-        let grad_f = p.y * d;
+        let grad_f = p.y * shaped.grad;
         let flow = e.p1.xyz;
         out.alpha -= e.p2.x * p.x;
         out.grad_alpha -= e.p2.x * grad_f;
@@ -362,7 +399,8 @@ fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
 }
 
 // One bubble's cap (flat_slice.rs `Lobe::step_cap`): outside its support
-// sphere at most to it; in its wall shell at most a WALL_CHORD/σ chord;
+// sphere at most to it; in its wall shell |r_s − R| < WALL_SHELL/σ at most
+// a WALL_CHORD/σ chord;
 // elsewhere inside at most to the shell and no farther than the gap to it,
 // and never less than the chord's time. A ray at rest is not limited: the
 // trap rule ends it.
@@ -373,28 +411,43 @@ fn bubble_step_cap(e: EntityParams, x: vec4f, motion: vec3f) -> f32 {
     if (!(speed > 0.0)) {
         return NO_STEP_CAP;
     }
-    let chord_time = WALL_CHORD / e.p1.w / speed;
+    // A heart's wall is up to its steepness times as steep, and its wall
+    // shell |r_s − R| < w lies between the inner sphere shrunk by that
+    // factor and the outer one (flat_slice.rs `Lobe::shell_spheres`).
+    let steep = bubble_steepness(e);
+    let chord_time = WALL_CHORD / (e.p1.w * steep) / speed;
+    if (r >= e.p2.w) {
+        // Spacetime is flat out here, and the line exact.
+        let t = time_to_sphere(d, motion, e.p2.w, false);
+        if (t >= NO_STEP_CAP) {
+            return NO_STEP_CAP;
+        }
+        return max(t, chord_time);
+    }
     let radius = e.p0.w;
     let w = WALL_SHELL / e.p1.w;
-    var sphere = radius - w;
-    var inside = true;
-    if (r >= e.p2.w) {
-        sphere = e.p2.w;
-        inside = false;
-    } else if (abs(r - radius) < w) {
+    let inner = (radius - w) / steep;
+    let outer = radius + w;
+    let rs = bubble_shaped(e, d).r;
+    // Beside the shell the profile's tail still bends a ray that never
+    // meets the shell on its line: no step is longer than the gap to the
+    // shell, at least |r − sphere| and the shell's distance in r_s over the
+    // largest |∇r_s|.
+    let most = bubble_gradient_bound(e);
+    var t = NO_STEP_CAP;
+    var gap: f32;
+    if (rs >= radius + w) {
+        if (r >= outer) {
+            t = time_to_sphere(d, motion, outer, false);
+        }
+        gap = max(r - outer, (rs - outer) / most);
+    } else if (rs <= radius - w) {
+        if (r <= inner) {
+            t = time_to_sphere(d, motion, inner, true);
+        }
+        gap = max(inner - r, (radius - w - rs) / most);
+    } else {
         return chord_time;
-    } else if (r > radius) {
-        sphere = radius + w;
-        inside = false;
     }
-    var t = time_to_sphere(d, motion, sphere, inside);
-    if (r < e.p2.w) {
-        // Beside the shell the profile's tail still bends a ray that never
-        // meets the shell on its line.
-        t = min(t, abs(r - sphere) / speed);
-    }
-    if (t >= NO_STEP_CAP) {
-        return NO_STEP_CAP;
-    }
-    return max(t, chord_time);
+    return max(min(t, gap / speed), chord_time);
 }

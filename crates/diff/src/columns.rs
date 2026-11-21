@@ -122,6 +122,7 @@ fn desert_inputs(scene: &Scene) -> Option<DesertInputs> {
         position: hull.position,
         tilt_deg: hull.tilt_deg,
         scale: hull.scale,
+        corona: hull.corona,
     });
     Some(DesertInputs {
         path: scene::entity_path(index, environment.id.as_deref()),
@@ -661,6 +662,7 @@ mod tests {
                 position: [0.0, 0.0, 3.0],
                 tilt_deg: 5.0,
                 scale: 2.0,
+                corona: false,
             })
         );
 
@@ -700,6 +702,7 @@ mod tests {
             speed: 0.3,
             direction: [0.0, 0.0, -1.0],
             lapse: 0.5,
+            shape: metric::BubbleShape::Sphere,
         }])
         .unwrap();
         assert_eq!(inputs.metric, Analytic::FlatSlice(expected));

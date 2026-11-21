@@ -19,7 +19,7 @@ mod minkowski;
 mod schwarzschild;
 pub mod wgsl;
 
-pub use flat_slice::{BubbleError, FlatSlice, WarpBubble};
+pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
 pub use minkowski::Minkowski;
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};

@@ -16,6 +16,7 @@ import type { World } from '../../src/live/camera';
 import {
   CLOCK_RANGE,
   clampView,
+  dialRanges,
   HANGAR_OPENING,
   HOVER_RANGE,
   RADIUS_RANGE,
@@ -76,7 +77,7 @@ describe('camera_static_point', () => {
     bindings.initSync({ module: readFileSync(wasm) });
     expect(bindings.camera_static_point.length).toBe(7);
     // R = 10 m, a 1 m wall, 2c downwards, clocks at 1.
-    const bubble = Float64Array.from([0, 0, 0, 10, 1, 2, 0, 0, -1, 1]);
+    const bubble = Float64Array.from([0, 0, 0, 10, 1, 2, 0, 0, -1, 1, 0]);
     const [x, y, z] = bindings.camera_static_point(bubble, 0, 0, 0, 1, 0, 0);
     expect(x).toBeGreaterThan(10);
     expect(x).toBeLessThan(11);
@@ -96,7 +97,7 @@ describe('hangar_opening', () => {
   });
 });
 
-// Value: protects=every corner of Demo 6's dials makes a scene the validator takes: the craft from the lowest to the highest hover (100 m) and tilt, the widest bubble with the thinnest wall, the fastest flow down and sideways, the slowest and fastest clocks, the camera moved out of the flow by the engine's helper; fails_when=a dial's range grows past what the validator allows (the wall bound grows with the bubble's height above the origin: at 100 m, the hull tilted 90° and lifted by its drop, the 0.2 m wall keeps only 1.1 times its bound), or the helper leaves the camera in the flow; why_new=the hover range went from 20 m to 100 m at the owner's request; seam=the built bindings (scene_revision_id validates, camera_static_point moves the camera); no_claim=what the GPU draws there (the WebGPU tests)
+// Value: protects=every corner of Demo 6's dials makes a scene the validator takes: the craft from the lowest to the highest hover (100 m) and tilt, the widest bubble with the thinnest wall, the fastest flow down and sideways, the slowest and fastest clocks, Lazar's Omicron and Delta lobes at the corners of their own ranges (three overlapping lobes add their clocks' deficits and their flows to the wall bound), the camera moved out of the flow by the engine's helper; fails_when=a dial's range grows past what the validator allows (the wall bound grows with the bubble's height above the origin: at 100 m, the hull tilted 90° and lifted by its drop, the 0.2 m wall keeps only 1.1 times its bound), or the helper leaves the camera in the flow; why_new=the hover range went from 20 m to 100 m at the owner's request; seam=the built bindings (scene_revision_id validates, camera_static_point moves the camera); no_claim=what the GPU draws there (the WebGPU tests)
 describe("Demo 6's dial corners", () => {
   it('all make scenes the validator takes', async () => {
     const bindings = await import('../../src/wasm/warp_sim.js');
@@ -126,5 +127,36 @@ describe("Demo 6's dial corners", () => {
             checked += 1;
           }
     expect(checked).toBe(16);
+    // Lazar's lobes: the widest lobes with the thinnest walls, the fastest
+    // flows and the slowest and fastest clocks their arrangement allows.
+    for (const lobes of ['omicron', 'delta'] as const) {
+      const r = dialRanges({ lobes });
+      for (const hover of HOVER_RANGE)
+        for (const tiltDeg of TILT_RANGE)
+          for (const flowDeg of [0, 90])
+            for (const clockRate of r.clock) {
+              const bubble = { lobes, radius: r.radius[1], wall: r.wall[0], speed: r.speed[1], flowDeg, clockRate };
+              const view = clampView({ ...start, hover, tiltDeg, bubble });
+              const json = sceneFor(base, view, 64, 36, world);
+              expect(() => bindings.scene_revision_id(json), `${JSON.stringify(view.bubble)} at ${hover} m, ${tiltDeg}°`).not.toThrow();
+              checked += 1;
+            }
+    }
+    expect(checked).toBe(48);
+    // Lazar's heart around the craft: its own wall range, four times the
+    // sphere's bound.
+    const heart = dialRanges({ shape: 'heart' });
+    for (const hover of HOVER_RANGE)
+      for (const tiltDeg of TILT_RANGE)
+        for (const flowDeg of [0, 90])
+          for (const clockRate of heart.clock) {
+            const bubble = { shape: 'heart' as const, radius: heart.radius[1], wall: heart.wall[0], speed: heart.speed[1], flowDeg, clockRate };
+            const view = clampView({ ...start, hover, tiltDeg, bubble });
+            const json = sceneFor(base, view, 64, 36, world);
+            expect(JSON.parse(json).entities.find((e: { kind: string }) => e.kind === 'warp_bubble').shape).toBe('heart');
+            expect(() => bindings.scene_revision_id(json), `${JSON.stringify(view.bubble)} at ${hover} m, ${tiltDeg}°`).not.toThrow();
+            checked += 1;
+          }
+    expect(checked).toBe(64);
   });
 });

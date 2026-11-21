@@ -106,6 +106,9 @@ pub(crate) struct Pipelines {
     /// The integrator over the stars environment and the density map its
     /// sky reads.
     pub stars: Arc<OnceLock<Stars>>,
+    /// The Milky Way's density map, filled by its own small module on first
+    /// use: by the stars, or by a desert at night.
+    pub density_map: Arc<OnceLock<wgpu::TextureView>>,
     /// `@group(2)` of the desert environment, and its integrator.
     pub desert_layout: wgpu::BindGroupLayout,
     pub desert: Arc<OnceLock<Integrator>>,
@@ -140,6 +143,10 @@ pub struct Renderer {
     /// What a desert's sessions bind in place of the stars' density map,
     /// which their shader does not read: one texel a face.
     pub(crate) no_density_map: wgpu::TextureView,
+    /// What a desert's sessions bind as their resumable shadings when the
+    /// revision has no warp bubble, which never starts one
+    /// (env_desert.wgsl's env_shade_begin): one Shade.
+    pub(crate) no_shades: wgpu::Buffer,
     /// Terrains on the GPU, by the terrain they hold, while it lives: as
     /// many as the jobs hold (a page's `Grounds` keeps two).
     terrains: Arc<Mutex<Vec<KeptTerrain>>>,
@@ -278,6 +285,7 @@ impl Pipelines {
             frame_layout,
             revision_layout,
             stars: Default::default(),
+            density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
             fill_density_layout,
@@ -361,6 +369,12 @@ impl Renderer {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             });
+        let no_shades = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("warp-sim no shades"),
+            size: crate::environment::SHADE_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         if let Some(err) = scope.pop().await {
             // A browser frees nothing when the device is dropped.
             device.destroy();
@@ -373,6 +387,7 @@ impl Renderer {
             queue,
             pipelines,
             no_density_map,
+            no_shades,
             terrains: Default::default(),
             atmosphere: Default::default(),
             handle: adapter,
@@ -388,19 +403,37 @@ impl Renderer {
         let p = &self.pipelines;
         p.stars.get_or_init(|| {
             let label = "warp-sim integrator";
-            let module =
-                integrator_module(&self.device, label, METRIC_WGSL, shader::ENV_STARS_WGSL);
+            let module = integrator_module(
+                &self.device,
+                label,
+                METRIC_WGSL,
+                &shader::stars_environment(),
+            );
             let integrator = Integrator::new(
                 &self.device,
                 label,
                 &module,
                 &[&p.frame_layout, &p.revision_layout],
             );
-            let density_map = fill_density_map(&self.device, &self.queue, p, &module);
             Stars {
                 integrator,
-                density_map,
+                density_map: self.density_map().clone(),
             }
+        })
+    }
+
+    /// The Milky Way's density map, filled on first use by a module of its
+    /// own (`shader::density_map_source`), which compiles no integrator.
+    pub(crate) fn density_map(&self) -> &wgpu::TextureView {
+        let p = &self.pipelines;
+        p.density_map.get_or_init(|| {
+            let module = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("warp-sim density map"),
+                    source: wgpu::ShaderSource::Wgsl(shader::density_map_source().into()),
+                });
+            fill_density_map(&self.device, &self.queue, p, &module)
         })
     }
 
@@ -696,8 +729,8 @@ fn density_map_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
     })
 }
 
-/// The density map, filled by one compute pass of the stars' `module` the
-/// queue runs before any session's work.
+/// The density map, filled by one compute pass of `module` (the density
+/// map's own) the queue runs before any session's work.
 fn fill_density_map(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1002,9 +1035,10 @@ mod tests {
         );
     }
 
-    // Value: protects=a page's device builds no pipeline, a desert's session builds only the desert's integrator (Demo 6 never compiles the black-hole scenes' integrator, their star map or the metric probe: 869 ms of every start on a cold shader cache, docs/performance.md), and stars built after a desert on the same renderer draw what a fresh renderer's do; fails_when=Renderer::create or Pipelines::new builds a pipeline again, a desert's session binds the stars' density map (stars()) instead of the stand-in, or stars built after a desert read an unfilled map or the stand-in; why_new=the pipelines are built on first use since this branch, and every image test passes whether or not a pipeline was built early; seam=none (the pipelines' cells, read in the crate); no_claim=the compile times (docs/performance.md measures them)
-    /// A fresh renderer builds no pipeline; a desert builds only its own; the
-    /// stars, built after it, draw as on a fresh renderer.
+    // Value: protects=a page's device builds no pipeline, a desert's session builds only the desert's integrator (Demo 6 never compiles the black-hole scenes' integrator, their star map or the metric probe: 869 ms of every start on a cold shader cache, docs/performance.md), and stars built after a desert on the same renderer draw what a fresh renderer's do; fails_when=Renderer::create or Pipelines::new builds a pipeline again, a desert's session by day binds the density map instead of the stand-in, one at night builds the stars' integrator to fill it, or stars built after a desert read an unfilled map or the stand-in; why_new=the pipelines are built on first use since this branch, and every image test passes whether or not a pipeline was built early; seam=none (the pipelines' cells, read in the crate); no_claim=the compile times (docs/performance.md measures them)
+    /// A fresh renderer builds no pipeline; a desert builds only its own (at
+    /// night also the density map, not the stars' integrator); the stars,
+    /// built after it, draw as on a fresh renderer.
     #[test]
     fn a_desert_builds_only_its_own_pipelines() {
         use crate::environment::{Desert, Layer, Site, sun_direction};
@@ -1020,9 +1054,10 @@ mod tests {
                 p.stars.get().is_some(),
                 p.desert.get().is_some(),
                 p.probe.get().is_some(),
+                p.density_map.get().is_some(),
             ]
         };
-        assert_eq!(built(&r), [false; 3], "built with the device");
+        assert_eq!(built(&r), [false; 4], "built with the device");
 
         // Ten metres above flat ground, looking down at 53°.
         let base = crate::job::tests::job();
@@ -1061,7 +1096,14 @@ mod tests {
         };
         r.render(&ground, options.clone(), |_| {})
             .expect("the desert");
-        assert_eq!(built(&r), [false, true, false], "after the desert");
+        assert_eq!(built(&r), [false, true, false, false], "after the desert");
+        // At night the desert shows the stars: it fills their density map,
+        // and builds no stars' integrator for it.
+        let mut night = ground.clone();
+        night.desert.as_mut().unwrap().sun = sun_direction(-30.0, 220.0);
+        r.render(&night, options.clone(), |_| {})
+            .expect("the desert at night");
+        assert_eq!(built(&r), [false, true, false, true], "after the night");
 
         // Along the Milky Way, whose faint stars the density map places
         // (with the map zeroed, 5067 bytes of this picture differ): from the
@@ -1084,7 +1126,7 @@ mod tests {
             ..base
         };
         let after = r.render(&sky, options.clone(), |_| {}).expect("the stars");
-        assert_eq!(built(&r), [true, true, false], "after the stars");
+        assert_eq!(built(&r), [true, true, false, true], "after the stars");
         let fresh = crate::present::tests::renderer()
             .expect("a second renderer")
             .render(&sky, options, |_| {})
@@ -1297,7 +1339,7 @@ fn test_star_cells(@builtin(global_invocation_id) gid: vec3u) {
             source: wgpu::ShaderSource::Wgsl(
                 format!(
                     "{}\n{entry}",
-                    shader::integrator_source(METRIC_WGSL, shader::ENV_STARS_WGSL)
+                    shader::integrator_source(METRIC_WGSL, &shader::stars_environment())
                 )
                 .into(),
             ),

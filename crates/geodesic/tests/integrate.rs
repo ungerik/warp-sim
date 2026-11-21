@@ -654,6 +654,7 @@ fn bubble(radius: f64, wall: f64, speed: f64, lapse: f64) -> FlatSlice {
         speed,
         direction: [0.0, 0.0, -1.0],
         lapse,
+        shape: metric::BubbleShape::Sphere,
     }])
     .expect("valid bubble")
 }

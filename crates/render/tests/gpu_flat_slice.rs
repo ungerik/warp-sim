@@ -66,6 +66,7 @@ fn bubble(centre: [f64; 3], radius: f64, wall: f64, speed: f64, lapse: f64) -> W
         speed,
         direction: [0.3, -0.4, -1.0],
         lapse,
+        shape: metric::BubbleShape::Sphere,
     }
 }
 
@@ -74,9 +75,10 @@ fn bubble(centre: [f64; 3], radius: f64, wall: f64, speed: f64, lapse: f64) -> W
 /// agrees with the f64 provider evaluated at the same f32 inputs, in the
 /// walls, the cores, next to and at the centres and in the tails, for flow
 /// only, clocks only, both, thin walls, a soft bubble (whose centre still
-/// feels the wall) and two overlapping bubbles. The bound is relative
-/// 1e-5 plus what f32 cannot resolve: the shader rounds the distance r from
-/// a centre to f32, which moves the profile by up to 2σ·r·ε₃₂ in a wall. An
+/// feels the wall), two overlapping bubbles and Lazar's heart. The bound is
+/// relative 1e-5 plus what f32 cannot resolve: the shader rounds the
+/// distance r from a centre to f32, which moves the profile by up to
+/// 2σ·r·ε₃₂ in a wall, times the heart's steepness. An
 /// acceleration is measured against at least a thousandth of the largest
 /// one in its set: deep in a core it is 1e-110 in f64 and 0 in f32.
 #[test]
@@ -91,6 +93,12 @@ fn wgsl_bubbles_match_the_f64_bubbles() {
             bubble([6.0, 0.0, 0.0], 6.0, 1.25, 0.5, 1.4),
         ],
         vec![bubble([2.0, 0.0, 0.0], 1.5, 1.0, 0.9, 0.6)],
+        // Lazar's heart (T22), alone and beside a sphere.
+        vec![heart(bubble([0.0, 0.0, 5.0], 14.0, 1.5, 0.6, 0.3))],
+        vec![
+            heart(bubble([1.0, -2.0, 3.0], 10.0, 0.3, 1.2, 0.5)),
+            bubble([8.0, 0.0, 0.0], 6.0, 1.25, 0.5, 1.4),
+        ],
     ];
     let mut rng = Lcg(0xb0bb1e);
     let mut worst = 0.0_f64;
@@ -144,6 +152,7 @@ fn wgsl_bubbles_match_the_f64_bubbles() {
                     let d = [x[1] - b.centre[0], x[2] - b.centre[1], x[3] - b.centre[2]];
                     let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                     2.0 * b.sigma
+                        * b.shape.steepness()
                         * r
                         * f64::from(f32::EPSILON)
                         * (1.0 + b.speed + (1.0 - b.lapse).abs())
@@ -169,6 +178,14 @@ fn wgsl_bubbles_match_the_f64_bubbles() {
     eprintln!("worst error over its bound: {worst:.3}");
 }
 
+/// `b` shaped as Lazar's heart.
+fn heart(b: WarpBubble) -> WarpBubble {
+    WarpBubble {
+        shape: metric::BubbleShape::Heart,
+        ..b
+    }
+}
+
 /// A bubble at the origin flowing along −z, as the f64 integrator's tests
 /// (`crates/geodesic/tests/integrate.rs`) have it.
 fn bubble_at_origin(radius: f64, wall: f64, speed: f64, lapse: f64) -> FlatSlice {
@@ -179,6 +196,7 @@ fn bubble_at_origin(radius: f64, wall: f64, speed: f64, lapse: f64) -> FlatSlice
         speed,
         direction: [0.0, 0.0, -1.0],
         lapse,
+        shape: metric::BubbleShape::Sphere,
     }])
     .expect("valid bubble")
 }
@@ -322,6 +340,7 @@ fn the_thinnest_wall_the_validator_takes_ends_no_gpu_ray_step_underflow() {
             speed: 100.0,
             direction: [0.0, 0.0, -1.0],
             lapse: 1.0,
+            shape: metric::BubbleShape::Sphere,
         }])
         .expect("valid bubble")
     };

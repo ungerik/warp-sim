@@ -153,6 +153,27 @@ smallest size, 133×75, and still reached about 50 a second, while at 30
 they hold 30 a second at about 490×275 ([s4-demo.md](designs/s4-demo.md),
 "The craft's dials").
 
+**A ray's last act must fit a dispatch too.** A dispatch gives each ray 32
+trials, and the shading at a surface, a ray's last act, ran in one go
+beyond that. With T22's lensed light a shading traces its shadow ray
+through a bubble up to nine times (Broyden's corrections towards the sun)
+and its reflection once, 150 to 600 trials, and the longest frame looking
+along the ground rose from 16.8 ms to 550 ms; capping those trials at a few
+budgets still left 100 to 200 ms frames, and the shadows wrong. The
+shading is resumable now: the ray hands it to the environment, which keeps
+its state in a 160-byte record per ray slot and goes on within each later
+dispatch's budget (`env_shade_begin`, `env_shade_continue` in
+[`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl)). The longest
+frame is 16.8 ms again, and the work is no more than before: a 2c flow
+through the Hover bubble renders to done in 1.9 s instead of 6.9 s, as the
+other rays of a group no longer wait for the slow shadings
+([s4-demo.md](designs/s4-demo.md), Implementation notes, T22).
+
+**Compile only what a scene shows.** The first night scene filled the Milky
+Way's density map with the stars' integrator, built for it: 617 ms of a
+frame on a cold shader cache. The map has a module of its own now
+(`density_map.wgsl`).
+
 ## Starting a figure, and each edit
 
 A figure's WebGPU device lives as long as the figure is live: scrolled out
