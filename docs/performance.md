@@ -8,8 +8,9 @@ the site renders live, with every part of the GPU column in it (the
 integrator in a warp bubble's curved spacetime, the ground's height field,
 the plants, the hull, the sky). The lessons about the GPU hold for every
 scene. All numbers are from the Apple M5 Pro (Metal, native wgpu), measured
-on 2026-10-27 and, for the second round of changes, on 2026-11-21, and
-the two lessons from T22 in Chrome on 2026-11-21;
+on 2026-10-27 and, for the second round of changes, on 2026-11-21 (before
+T22's lensed light landed and again on top of it), and the two lessons from
+T22 in Chrome on 2026-11-21;
 [`validation.md`](validation.md#speed) has the speed of the black-hole
 scenes and the live canvas in Chrome.
 
@@ -203,33 +204,53 @@ desert's previews fell to the smallest size, 133×75, and still reached
 about 50 a second ([s4-demo.md](designs/s4-demo.md), "The craft's dials").
 
 **A budget is for a dispatch, not for a ray.** What has to stay bounded is
-a dispatch's work, rays times budget, and 224 was qualified on a batch of a
-million rays (2²⁰, `DEFAULT_MAX_BATCH`). A 421×237 preview has a tenth of
-them. A batch now gets the budget its size allows
-(`SessionOptions::batch_budget`): as many times 224 as it has fewer rays
-than the session's full batch (the batch size it was qualified with, before
-a small image shortens it), at most `max_budget_scale` times, 16 by default,
-where a preview already traces as fast as in one dispatch. The 421×237
-preview spends 2240 a dispatch and is done in one or two, with the work of
-a full image's dispatch at most; a full image of a million rays keeps 224.
-No pixel depends on the budget. Natively the previews are 28%
-faster, and 2.5% from being traced in one dispatch (63.7 ms against 62.1).
-In Chrome the frames a preview waited for are gone (the site's WebGPU
-tests, `site/tests/e2e/webgpu.spec.ts`, on a 748×421 canvas, each build run
-twice or more in turn; for the Min FPS 60 rows the test that looks around
-was run with the page's Min FPS set to 60):
+a dispatch's work, rays times budget, and a preview has a third to a
+thirtieth of the rays of the image it previews. A live view's previews now
+spend as many times 224 per ray as they have fewer rays than that image's
+batch, at most 16 times (`SessionOptions::budget_batch`, `batch_budget`;
+`render::LiveRender` sets it): a preview's dispatch does at most the work
+of one of the full image's dispatches, which the page ran before, and its
+slowest rays end in a dispatch or two instead of ten. The full image keeps
+224, as does any session traced alone. No pixel depends on the budget.
+Natively (before T22) the previews were 28% faster for it, and within 2.5%
+of being traced in one dispatch.
+
+The first rule tried took a million rays (`DEFAULT_MAX_BATCH`, the batch
+224 was qualified on with a black hole) as every session's reference. It
+was faster still, and wrong for this scene: where a bubble bends the shadow
+rays (T22) a ray's shading takes thousands of evaluations, and a preview of
+150,000 rays at six times the budget, or one of 300,000 at three times (the
+canvas's own image has 315,000), puts more work into one dispatch than the
+page can present around. With the previews' size held fixed in Chrome, looking around from
+the hangar yard: at 100,000 rays every frame took 16.8 ms, at 150,000 one
+run in six had a frame of 33 ms, at 300,000 every run had frames of 33 to
+100 ms. The preview policy (`site/src/live/budget.ts`) judges the pictures'
+rate, not the frames', so it grew the previews into that range and most
+three-second looks around dropped a frame. A reference of the previewed
+image's own batch cannot do that: no dispatch is heavier than one the page
+already ran.
+
+In Chrome on top of T22 (the site's WebGPU tests,
+`site/tests/e2e/webgpu.spec.ts`, on a 748×421 canvas, main and this round
+run in turn, ten looks around and six flows each; for the Min FPS 60 rows
+the test that looks around was run with the page's Min FPS set to 60, six
+times each):
 
 | In Chrome, with the bubble | Before | After |
 |---|---|---|
-| looking around from the hangar yard, Min FPS 30: the previews' size | 447×251 to 558×314 | 736×414 |
-| and new pictures a second, at most | 36 to 40 | 54 to 56 |
-| the same at Min FPS 60: the previews' size | 178×100 to 215×121 | 447×251 |
-| and new pictures a second | 45 to 56 | 57 to 60 |
-| a 2c flow through the Hover bubble, rendered to done | 1.33 s | 0.83 s |
+| looking around from the hangar yard, Min FPS 30: the previews' size | 135×76 to 224×126 | 360×202 to 412×231 |
+| and new pictures a second (the FPS readout) | 28 to 32 | 34 to 41 |
+| the same at Min FPS 60: the previews' size | 133×75, the smallest | 232×131 to 269×151 |
+| and new pictures a second | 34 to 37 | 47 to 50 |
+| a 2c flow through the Hover bubble, rendered to done | 1.85 s | 1.35 s or 1.85 s |
 | the page's longest frame | 16.8 ms | 16.8 ms |
 
-(The flow took 0.82 to 0.85 s in twelve runs of thirteen and 1.34 s in
-one.) Two guesses at where the budget's time went were wrong. It is not the
+The previews have about four times the pixels at a higher rate, and no
+frame is longer than before. The flow's full image keeps its budget; the
+shader's changes alone bring it under the next frame boundary in half the
+runs.
+
+Two guesses at where the budget's time went were wrong. It is not the
 round trips to the CPU: queueing more dispatches a submission once nine
 rays in ten had finished gained nothing natively. And it is not the
 finished rays' threads: telling a finished ray by its status word alone,
@@ -315,10 +336,10 @@ wall and among the plants.
 
 ### The second round (2026-11-21)
 
-A batch's budget by its size, the shrubs' own reach, the chord inside the
-finest grid, the shading after the loop and the finished ray told by its
-status. The same six views, measured the same way, the two builds run in
-turn three times:
+A preview's budget by its share of its image's rays, the shrubs' own
+reach, the chord inside the finest grid, the shading after the loop and the
+finished ray told by its status. The same six views, measured the same way, the two builds run in
+turn three times, before T22's lensed light landed:
 
 | View | Preview 421×237 before | after | Full 1280×720 before | after |
 |---|---:|---:|---:|---:|
@@ -335,9 +356,25 @@ before in these six views and in three of the Arizona site (from the
 ground, from 45 m up and from 470 m away; `--scene`), preview and full
 image. A full image of 1280×720 is one batch of nearly a million rays and
 keeps its budget, so its gain is the shader's alone; the previews' is both.
-What the page makes of it in Chrome is in the table under "A budget is for
-a dispatch, not for a ray": at Min FPS 60 the bubble's previews hold 57 to
-60 a second at four to six times the pixels.
+
+T22 then made a bubble's views about twice as dear: the shadow ray and the
+hull's reflection are traced through the bubble. On top of it, main against
+this round, measured the same way:
+
+| View | Preview 421×237 before | after | Full 1280×720 before | after |
+|---|---:|---:|---:|---:|
+| opening view, "Time distortion" bubble | 55.9 ms | 31.9 ms | 226.9 ms | 172.1 ms |
+| opening view, no bubble | 6.7 ms | 5.6 ms | 42.7 ms | 35.8 ms |
+| opening view, "Hover" bubble | 61.0 ms | 34.8 ms | 242.4 ms | 183.7 ms |
+| outside the hangar | 61.6 ms | 34.0 ms | 232.3 ms | 176.6 ms |
+| outside the hangar, no bubble | 6.0 ms | 5.1 ms | 41.2 ms | 35.0 ms |
+| under the craft | 12.1 ms | 10.7 ms | 80.5 ms | 74.5 ms |
+| all six | 203.3 ms | 122.2 ms | 866.0 ms | 677.7 ms |
+
+The same shares, 40% and 22%, and again no pixel differs. What the page
+makes of it in Chrome is in the table under "A budget is for a dispatch,
+not for a ray": the bubble's previews have about four times the pixels at
+a higher rate.
 
 The black-hole scenes of the [validation page](validation.md#speed),
 regenerated, kept every pixel, and their times: traced with the old build
@@ -351,12 +388,12 @@ to 8% apart from 960×540 up, and 2.3 ms against 3.7 at 320×180.)
 **On an average laptop.** The [validation page](validation.md#speed)
 scales the M5 Pro's times to typical laptop GPUs by a cross-vendor compute
 benchmark: they are 2.7 to 5.1 times slower. By those ratios the opening
-view's 421×237 preview would take roughly 45 to 85 ms there instead of
-16 ms. In Chrome the M5 Pro holds 60 previews a second of that view's kind
-at 447×251; a GPU 2.7 to 5.1 times slower, given twice the time at Min FPS
-30, would hold 30 a second at two fifths to three quarters of those pixels,
-roughly 280×160 to 385×215. This is an estimate from the benchmark ratios,
-not a measurement: the benchmark is not this shader.
+view's 421×237 preview would take roughly 85 to 165 ms there instead of
+32 ms. In Chrome at Min FPS 30 the M5 Pro holds about 36 previews a second
+of the bubble at about 385×217; a GPU 2.7 to 5.1 times slower would hold 30
+a second at a quarter to a half of those pixels, roughly 190×105 to
+255×145. This is an estimate from the benchmark ratios, not a measurement:
+the benchmark is not this shader.
 
 ## What would help next
 

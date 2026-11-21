@@ -145,8 +145,16 @@ impl LiveRender {
                     // The caller's options: more advance rounds a submission
                     // finish a preview sooner but cost every preview the
                     // rounds its rays no longer need (an M5 Pro's previews
-                    // settled 23% smaller at 8 than at the default 2).
-                    options,
+                    // settled 23% smaller at 8 than at the default 2). The
+                    // budget is the full image's batch's: a preview spends
+                    // as many times more per ray as it has fewer rays, so
+                    // its slowest rays end in a dispatch or two, and its
+                    // dispatch does at most the work of one of the image's
+                    // (SessionOptions::budget_batch).
+                    options: SessionOptions {
+                        budget_batch: Some(full_session.batch_size()),
+                        ..options
+                    },
                     front: None,
                 })
             }

@@ -15,10 +15,12 @@
 //!
 //! `--save` before a change and `--compare` after it tell an optimisation
 //! that keeps every pixel from one that does not; `--budget N` traces with
-//! another right-hand-side budget per dispatch of a full batch (a preview's
-//! smaller batch spends up to 16 times as much, `SessionOptions::
-//! batch_budget`), `--budget-scale N` caps that at N times (1: every
-//! dispatch at the budget, as before the scaling), `--runs N` takes the fastest
+//! another right-hand-side budget per dispatch of the full image's batch (a
+//! preview is traced as the live canvas traces it: with that batch as its
+//! budget's reference, it spends as many times more per ray as it has fewer
+//! rays, up to 16 times, `SessionOptions::budget_batch`), `--budget-scale N`
+//! caps that at N times (1: every dispatch at the budget, as before the
+//! scaling), `--runs N` takes the fastest
 //! of N previews and of at most three full images (the GPU is shared with
 //! the desktop: the spread is a few per cent). `--scene FILE` (repeatable)
 //! profiles the views of other scene files after the six: the six are all
@@ -41,7 +43,7 @@ mod profile {
 
     use diff::heatmap::{LogRamp, ramp};
     use render::environment::AssetBytes;
-    use render::{GpuJob, Renderer, SessionOptions};
+    use render::{DEFAULT_MAX_BATCH, GpuJob, Renderer, SessionOptions};
     use serde_json::{Value, json};
     use web::{Grounds, PREVIEW_PIXELS, live_jobs};
 
@@ -288,8 +290,16 @@ mod profile {
         all.extend(o.scenes.iter().map(|path| scene_file(path)));
         for (k, (name, json)) in all.iter().enumerate() {
             let preview = job(json, &mut grounds, Some(PREVIEW_PIXELS));
+            let full = job(json, &mut grounds, None);
+            // As render::LiveRender traces a preview: its budget is for the
+            // batch of the image it previews.
+            let image_batch = (full.camera.width * full.camera.height).min(DEFAULT_MAX_BATCH);
+            let previewing = |options: &SessionOptions| SessionOptions {
+                budget_batch: Some(image_batch),
+                ..options.clone()
+            };
             let frame = r
-                .render(&preview, diagnosed.clone(), |_| {})
+                .render(&preview, previewing(&diagnosed), |_| {})
                 .expect("GPU render");
             let n = frame.diagnostics.len() as f64;
             let steps = frame
@@ -305,7 +315,7 @@ mod profile {
                 .sum::<f64>()
                 / n;
             let most = frame.diagnostics.iter().map(|d| d[2]).max().unwrap_or(0);
-            let tp = fastest(&r, &preview, &session, o.runs);
+            let tp = fastest(&r, &preview, &previewing(&session), o.runs);
             previews += tp;
             let mut line = format!(
                 "{name:24} preview {}×{} {:6.2} ms | steps {steps:5.1}, rhs {rhs:6.1} (most {most:5})",
@@ -315,7 +325,6 @@ mod profile {
             );
             let mut frames = vec![("preview", frame.rgba)];
             if o.full {
-                let full = job(json, &mut grounds, None);
                 let tf = fastest(&r, &full, &session, o.runs.min(FULL_RUNS));
                 fulls += tf;
                 line += &format!(
