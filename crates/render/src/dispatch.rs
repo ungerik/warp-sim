@@ -57,24 +57,52 @@ pub const TRIAL_COST: u32 = 7;
 /// Default right-hand-side budget per ray and dispatch: 32 trial steps.
 pub const DEFAULT_RHS_BUDGET: u32 = TRIAL_COST * 32;
 
+/// Default for [`SessionOptions::max_budget_scale`]. Beyond it a preview
+/// gains nothing: at four times the default budget Showcase Demo 6's
+/// previews trace within a tenth of one dispatch's time, at sixteen times
+/// as fast (`docs/performance.md`). It bounds what the smallest previews
+/// spend a dispatch, the previews of a GPU too slow for larger ones.
+pub const MAX_BUDGET_SCALE: u32 = 8;
+
 /// Most advance dispatches one submission may queue: every queued dispatch
 /// is recorded on the CPU, and a batch finishes within a handful.
 pub const MAX_ROUNDS_PER_SUBMIT: u32 = 64;
 
 /// How a session uses the device; the batch size and the budget are qualified
-/// together on the target device (they bound one dispatch's duration).
+/// together on the target device (their product bounds one dispatch's
+/// duration).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionOptions {
     /// Rays per batch (the ray-state buffer's length); `None` takes as many
     /// as the device's storage-binding limit allows, at most
     /// [`DEFAULT_MAX_BATCH`].
     pub batch_size: Option<u32>,
-    /// Right-hand-side evaluations one advance dispatch may spend per ray
-    /// (an attempted step costs at most [`TRIAL_COST`], rejected ones
-    /// included); at least one trial is made whatever the budget.
-    /// `u32::MAX` traces every ray to its end in one dispatch, with no bound
-    /// on the dispatch's duration (tests, not a browser).
+    /// Right-hand-side evaluations one advance dispatch over a full batch
+    /// ([`SessionOptions::budget_batch`] rays) may spend per ray (an
+    /// attempted step costs at most [`TRIAL_COST`], rejected ones included);
+    /// a smaller batch spends more per ray, the same work a dispatch
+    /// ([`SessionOptions::batch_budget`]). At least one trial is made
+    /// whatever the budget. `u32::MAX` traces every ray to its end in one
+    /// dispatch, with no bound on the dispatch's duration (tests, not a
+    /// browser).
     pub rhs_budget: u32,
+    /// Rays of the batch [`SessionOptions::rhs_budget`] is for. `None` is
+    /// the session's own batch ([`Session::batch_size`]), so none of its
+    /// dispatches does more work than a full batch at the budget, and only a
+    /// last, shorter batch spends more per ray. A live view gives its
+    /// previews the batch of the image they preview, counted as at most
+    /// [`crate::PREVIEW_BUDGET_BATCH`] rays ([`crate::LiveRender`],
+    /// [`crate::preview_budget_batch`]): a preview's dispatch then does at
+    /// most the work of one of that image's, whatever the scene costs. A
+    /// reference above that is not safe: with a million rays as the
+    /// reference, Showcase Demo 6's previews of 150,000 rays and more held
+    /// frames of 33 to 100 ms in Chrome where a bubble bends the shadow rays
+    /// (`docs/performance.md`).
+    pub budget_batch: Option<u32>,
+    /// Most times over [`SessionOptions::rhs_budget`] a smaller batch's
+    /// dispatch may spend per ray, at least 1; 1 keeps every dispatch at the
+    /// budget whatever its batch's size (tests of one trial per dispatch).
+    pub max_budget_scale: u32,
     /// Advance dispatches per queue submission. With the counter ring three
     /// submissions deep, two rounds keep the GPU busy without queuing many
     /// dispatches a finished batch no longer needs (measured on a 4K still:
@@ -97,8 +125,44 @@ pub struct SessionOptions {
 }
 
 impl SessionOptions {
+    /// The right-hand-side budget per ray of one advance dispatch over a
+    /// batch of `count` rays when the budget is for a batch of `full_batch`
+    /// rays ([`SessionOptions::budget_reference`]):
+    /// [`SessionOptions::rhs_budget`] for a full batch, and as many times
+    /// more as a smaller batch has fewer rays, at most
+    /// [`SessionOptions::max_budget_scale`] times.
+    ///
+    /// The budget bounds a dispatch's work, rays times budget. A preview has
+    /// a third to a thirtieth of its image's rays, so its dispatch may spend
+    /// as many times the budget on each within the work of one of the
+    /// image's dispatches: its slowest rays then end in a few dispatches
+    /// instead of ten, which is what a browser's frames wait for
+    /// (`docs/performance.md`, "A budget is for a dispatch, not for a ray").
+    /// The result does not depend on the budget.
+    pub fn batch_budget(&self, full_batch: u32, count: u32) -> u32 {
+        let scale = (full_batch / count.max(1)).clamp(1, self.max_budget_scale.max(1));
+        self.rhs_budget.saturating_mul(scale)
+    }
+
+    /// The batch the budget is for in a session whose batches hold
+    /// `batch_size` rays: [`SessionOptions::budget_batch`], or the session's
+    /// own.
+    pub fn budget_reference(&self, batch_size: u32) -> u32 {
+        self.budget_batch.unwrap_or(batch_size)
+    }
+
     /// Refuses settings no session can honour.
     fn check(&self) -> Result<(), RenderError> {
+        if self.max_budget_scale == 0 {
+            return Err(RenderError::Limit(
+                "max_budget_scale must be at least 1".into(),
+            ));
+        }
+        if self.budget_batch == Some(0) {
+            return Err(RenderError::Limit(
+                "budget_batch must be at least one ray".into(),
+            ));
+        }
         if !(1..=MAX_ROUNDS_PER_SUBMIT).contains(&self.rounds_per_submit) {
             return Err(RenderError::Limit(format!(
                 "rounds_per_submit must be 1 to {MAX_ROUNDS_PER_SUBMIT}, got {}",
@@ -114,6 +178,8 @@ impl Default for SessionOptions {
         Self {
             batch_size: None,
             rhs_budget: DEFAULT_RHS_BUDGET,
+            budget_batch: None,
+            max_budget_scale: MAX_BUDGET_SCALE,
             rounds_per_submit: 2,
             read_back_rays: false,
             read_diagnostics: true,
@@ -217,6 +283,9 @@ pub struct Session {
     width: u32,
     height: u32,
     batches: Vec<Range<u32>>,
+    /// Rays of the batch the budget is for
+    /// ([`SessionOptions::budget_reference`]).
+    full_batch: u32,
     image: wgpu::Texture,
     diagnostics: wgpu::Texture,
     rays: wgpu::Buffer,
@@ -400,7 +469,7 @@ impl Session {
         let by_dispatch =
             u64::from(limits.max_compute_workgroups_per_dimension) * u64::from(WORKGROUP_SIZE);
         let device_max = by_binding.min(by_dispatch).min(u64::from(u32::MAX)) as u32;
-        let batch_size = match options.batch_size {
+        let asked = match options.batch_size {
             Some(0) => return Err(RenderError::Limit("batch size must be positive".into())),
             Some(n) if n > device_max => {
                 return Err(RenderError::Limit(format!(
@@ -409,8 +478,9 @@ impl Session {
             }
             Some(n) => n,
             None => device_max.min(DEFAULT_MAX_BATCH),
-        }
-        .min(pixels.max(1));
+        };
+        let batch_size = asked.min(pixels.max(1));
+        let full_batch = options.budget_reference(batch_size);
         let mut probe_pixels = Vec::with_capacity(options.probes.len());
         for &(px, py) in &options.probes {
             if px >= width || py >= height {
@@ -496,6 +566,7 @@ impl Session {
             height,
             schedule: Schedule::new(batches.len()),
             batches,
+            full_batch,
             image,
             diagnostics,
             rays,
@@ -553,6 +624,22 @@ impl Session {
     /// The image's size in pixels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Rays in the session's largest batch: the image's pixels, or the
+    /// batch size when the image takes several batches.
+    pub fn batch_size(&self) -> u32 {
+        self.batches
+            .iter()
+            .map(|b| b.end - b.start)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Rays of the batch the session's budget is for
+    /// ([`SessionOptions::budget_reference`]).
+    pub fn budget_batch(&self) -> u32 {
+        self.full_batch
     }
 
     /// Anti-aliasing samples the latest revision takes.
@@ -934,7 +1021,7 @@ impl Session {
         let params = BatchParams {
             offset: range.start,
             count,
-            rhs_budget: self.options.rhs_budget,
+            rhs_budget: self.options.batch_budget(self.full_batch, count),
             probe_count: self.probe_count,
             base,
             sample: self.sample,
@@ -1453,8 +1540,131 @@ mod tests {
     #[test]
     fn default_budget_is_whole_trials() {
         assert_eq!(DEFAULT_RHS_BUDGET % TRIAL_COST, 0);
+        // And every batch's, whatever its size.
         let options = SessionOptions::default();
+        for count in [1, 9_975, 99_777, 315_000, DEFAULT_MAX_BATCH] {
+            assert_eq!(
+                options.batch_budget(DEFAULT_MAX_BATCH, count) % TRIAL_COST,
+                0
+            );
+        }
         assert!(!options.read_back_rays && options.probes.is_empty());
+    }
+
+    /// A dispatch's work, rays times budget, is at most a full batch's:
+    /// a full batch keeps the budget, a batch of 1/n of its rays gets n
+    /// times as much up to the cap, and no budget overflows.
+    #[test]
+    fn a_smaller_batch_spends_the_same_work_a_dispatch() {
+        let options = SessionOptions::default();
+        let b = DEFAULT_RHS_BUDGET;
+        let budget = |count| options.batch_budget(DEFAULT_MAX_BATCH, count);
+        assert_eq!(budget(DEFAULT_MAX_BATCH), b);
+        // A 1280×720 image: one batch of nearly a million rays.
+        assert_eq!(budget(1280 * 720), b);
+        // A third and a quarter of a full batch.
+        assert_eq!(budget(748 * 421), 3 * b);
+        assert_eq!(budget(1 << 18), 4 * b);
+        // The smallest preview, 133×75, and anything smaller: the cap.
+        assert_eq!(budget(133 * 75), MAX_BUDGET_SCALE * b);
+        assert_eq!(budget(1), MAX_BUDGET_SCALE * b);
+        assert_eq!(budget(0), MAX_BUDGET_SCALE * b);
+        let full = u64::from(DEFAULT_MAX_BATCH) * u64::from(b);
+        for count in [
+            1u32,
+            4096,
+            65_536,
+            99_777,
+            315_000,
+            921_600,
+            DEFAULT_MAX_BATCH,
+        ] {
+            let work = u64::from(count) * u64::from(budget(count));
+            assert!(work <= full, "{count} rays spend {work} > {full}");
+        }
+        // The unbounded budget of the tests stays unbounded.
+        let unbounded = SessionOptions {
+            rhs_budget: u32::MAX,
+            ..Default::default()
+        };
+        assert_eq!(unbounded.batch_budget(DEFAULT_MAX_BATCH, 100), u32::MAX);
+    }
+
+    // Value: protects=a session given a smaller batch for a weaker device keeps the dispatch work its batch size and budget were qualified with; fails_when=the budget scales against DEFAULT_MAX_BATCH instead of the session's own full batch (a 65 536-ray session then gets the scale cap's times its budget on every full batch, and can hit the GPU watchdog); why_new=/code-review 2026-11-21; seam=SessionOptions::batch_budget (Session::begin_batch calls it with the unshortened batch size); no_claim=how a device's limits pick the default batch
+    #[test]
+    fn the_budget_scales_against_the_sessions_own_batch() {
+        let options = SessionOptions {
+            batch_size: Some(65_536),
+            rhs_budget: 224,
+            ..Default::default()
+        };
+        // A full batch keeps its budget; the last, shorter batch of an image
+        // gets only as much more as it has fewer rays.
+        assert_eq!(options.batch_budget(65_536, 65_536), 224);
+        assert_eq!(options.batch_budget(65_536, 34_241), 224);
+        assert_eq!(options.batch_budget(65_536, 16_384), 4 * 224);
+        // A cap of 1 keeps every dispatch at the budget: the one-trial tests.
+        let one = SessionOptions {
+            rhs_budget: 1,
+            max_budget_scale: 1,
+            ..Default::default()
+        };
+        assert_eq!(one.batch_budget(DEFAULT_MAX_BATCH, 576), 1);
+        assert!(one.check().is_ok());
+        assert!(matches!(
+            SessionOptions {
+                max_budget_scale: 0,
+                ..Default::default()
+            }
+            .check(),
+            Err(RenderError::Limit(_))
+        ));
+    }
+
+    /// A session scales its budget against its own batch unless it is told
+    /// the batch the budget is for: alone, an image of a preview's size
+    /// keeps the budget; as the preview of a larger image its dispatch
+    /// spends more per ray and never more work than one of that image's.
+    /// (With a million rays as every session's reference, Demo 6's previews
+    /// of 150,000 rays and more held frames of 33 to 100 ms in Chrome.)
+    #[test]
+    fn a_preview_spends_at_most_its_images_work_a_dispatch() {
+        let b = DEFAULT_RHS_BUDGET;
+        let alone = SessionOptions::default();
+        let preview = 421 * 237;
+        assert_eq!(alone.budget_reference(preview), preview);
+        assert_eq!(
+            alone.batch_budget(alone.budget_reference(preview), preview),
+            b
+        );
+        // Demo 6's canvas in the site's tests and its previews.
+        let image = 748 * 421;
+        let previewing = SessionOptions {
+            budget_batch: Some(image),
+            ..Default::default()
+        };
+        assert_eq!(previewing.budget_reference(preview), image);
+        assert_eq!(previewing.batch_budget(image, preview), 3 * b);
+        assert_eq!(previewing.batch_budget(image, 282 * 159), 7 * b);
+        assert_eq!(
+            previewing.batch_budget(image, 133 * 75),
+            MAX_BUDGET_SCALE * b
+        );
+        // A preview as large as its image, or larger, keeps the budget.
+        assert_eq!(previewing.batch_budget(image, image), b);
+        assert_eq!(previewing.batch_budget(image, 2 * image), b);
+        for count in [1u32, 9_975, 44_838, 99_777, 150_000, 300_000, image] {
+            let work = u64::from(count) * u64::from(previewing.batch_budget(image, count));
+            assert!(work <= u64::from(image) * u64::from(b), "{count} rays");
+        }
+        assert!(matches!(
+            SessionOptions {
+                budget_batch: Some(0),
+                ..Default::default()
+            }
+            .check(),
+            Err(RenderError::Limit(_))
+        ));
     }
 
     // Value: protects=a session refuses a rounds_per_submit that would record billions of dispatches on the CPU (or none); fails_when=the check is dropped or its bounds move; why_new=adversarial review at /ship, D15 A; seam=SessionOptions::check (Session::new calls it); no_claim=rhs_budget, whose unbounded value tests use on purpose
@@ -1514,6 +1724,77 @@ mod tests {
             }),
             ..base
         }
+    }
+
+    // Value: protects=a desert's image and diagnostics do not depend on the budget: a ray that meets the ground is shaded once, after advance's loop, with the surface and chord of the step that met it, whether the dispatch made one trial or all of them, and whether the shading is done there or handed on (a bubble's resumable shading); fails_when=the shading after the loop reads a state the loop moved on from, a ray that ends in a later dispatch is shaded twice or not at all, or a scaled budget changes a pixel; why_new=the budget tests render Schwarzschild and bubble jobs without an environment, where nothing is shaded; seam=none; no_claim=that the colours are right (the validation page's references)
+    /// One trial a dispatch, four, or every trial in one: the same desert,
+    /// byte for byte, without a bubble and with one.
+    #[test]
+    fn the_budget_does_not_change_a_deserts_image() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let plain = flat_desert_job(1);
+        let bubble = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::new(&[metric::WarpBubble {
+                    // On the shadow rays of the ground in view (the sun at
+                    // azimuth 220°), so their shading is the resumable one.
+                    centre: [-15.8, -41.3, 17.2],
+                    radius: 5.0,
+                    sigma: 1.0,
+                    speed: 0.0,
+                    direction: [0.0, 0.0, 1.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }])
+                .expect("a valid bubble"),
+            ),
+            revision: [42; 32],
+            ..plain.clone()
+        };
+        let mut most = Vec::new();
+        for (name, job) in [("plain", &plain), ("bubble", &bubble)] {
+            let pixels = job.pixel_count() as u32;
+            let frame = |options: SessionOptions| r.render(job, options, |_| {}).expect("render");
+            let whole = frame(SessionOptions {
+                rhs_budget: u32::MAX,
+                ..Default::default()
+            });
+            assert!(
+                whole.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+                "{name}: every pixel is drawn"
+            );
+            let one_trial = frame(SessionOptions {
+                rhs_budget: TRIAL_COST,
+                max_budget_scale: 1,
+                ..Default::default()
+            });
+            let four = frame(SessionOptions {
+                rhs_budget: TRIAL_COST,
+                budget_batch: Some(4 * pixels),
+                ..Default::default()
+            });
+            for (budget, other) in [("one trial", &one_trial), ("four", &four)] {
+                assert!(whole.rgba == other.rgba, "{name}: the image at {budget}");
+                assert!(
+                    whole.diagnostics == other.diagnostics,
+                    "{name}: the diagnostics at {budget}"
+                );
+            }
+            // Rays that took more trials than one dispatch at either budget.
+            let trials = whole.diagnostics.iter().map(|d| d[1]).max().unwrap();
+            assert!(trials > 4, "{name}: {trials} steps at most");
+            most.push(whole.diagnostics.iter().map(|d| d[2]).max().unwrap());
+        }
+        // The bubble's lensed shadow rays cost their rays evaluations the
+        // plain desert's never spend: the resumable shading ran.
+        assert!(
+            most[1] > 3 * most[0],
+            "{} evaluations at most with the bubble against {} without",
+            most[1],
+            most[0]
+        );
     }
 
     // Value: protects=a desert session makes its resumable shadings (160 bytes a ray slot) only once a revision with a warp bubble is pinned, binds the renderer's one-Shade stand-in before, and its Drop destroys them (wgpu's WebGPU backend frees nothing on drop, and a live view replaces preview sessions as the preview size changes); fails_when=Session's Drop stops destroying `shades`, a bubble-less desert allocates them, or they are sized for fewer slots than a batch; why_new=review finding (the drop test's Schwarzschild job never made them, and a dropped desert session leaked up to 168 MB); seam=natively a destroyed buffer fails validation when bound, and the probe is checked to work before the drop; no_claim=the browser's own accounting

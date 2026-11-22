@@ -298,8 +298,10 @@ fn wgsl_metric_matches_the_f64_metric() {
 fn budget_and_batch_size_do_not_change_any_ray() {
     let Some(r) = renderer() else { return };
     let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    // A cap of 1: no batch spends more than the budget.
     let options = |budget, batch| SessionOptions {
         rhs_budget: budget,
+        max_budget_scale: 1,
         batch_size: batch,
         rounds_per_submit: 8,
         ..Default::default()
@@ -327,6 +329,135 @@ fn budget_and_batch_size_do_not_change_any_ray() {
     assert_eq!(unbounded, batched);
     // A ray that needed many trials really was spread over many dispatches.
     assert!(rays.iter().map(|r| r.rhs).max().unwrap() > render::TRIAL_COST * 20);
+}
+
+/// Steps `job`'s session to its end: how many steps its batches took to
+/// trace (not the steps that only wait for the rays' readback), and every
+/// pixel's final ray.
+fn stepped(r: &Renderer, job: &GpuJob, options: SessionOptions) -> (u32, Vec<GpuRay>) {
+    let mut session = r
+        .session(
+            job,
+            SessionOptions {
+                read_back_rays: true,
+                ..options
+            },
+        )
+        .expect("session");
+    let mut rays = vec![None; job.pixel_count() as usize];
+    let mut traced = None;
+    for steps in 1..=100_000 {
+        let progress = session.step().expect("step");
+        if traced.is_none() && session.traced_fraction() >= 1.0 {
+            traced = Some(steps);
+        }
+        for batch in progress.batches {
+            for (i, ray) in batch.rays.into_iter().enumerate() {
+                rays[batch.offset as usize + i] = Some(ray);
+            }
+        }
+        if progress.done {
+            let rays = rays
+                .into_iter()
+                .map(|r| r.expect("every pixel read back"))
+                .collect();
+            return (traced.expect("done once traced"), rays);
+        }
+    }
+    panic!("the session never finished");
+}
+
+// Value: protects=the budget a dispatch gets is the session's scaled one: a session told its rays are an eighth of the batch the budget is for ends its rays in far fewer dispatches, with every ray the same bit for bit, and a session alone keeps the plain budget; fails_when=begin_batch passes rhs_budget unscaled, Session::new drops budget_batch or scales a lone session against DEFAULT_MAX_BATCH, or a larger budget changes a ray; why_new=dispatch.rs tests batch_budget's arithmetic, and every GPU test of the budget sets max_budget_scale 1; seam=none; no_claim=how long a dispatch takes on a device
+/// One trial a dispatch for a full batch: a session whose 576 rays are a
+/// eighth of the batch its budget is for makes eight trials a dispatch,
+/// and gives the same rays as one held to the budget.
+#[test]
+fn a_smaller_batch_ends_its_rays_in_fewer_dispatches() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    let pixels = job.pixel_count() as u32;
+    let options = SessionOptions {
+        rhs_budget: render::TRIAL_COST,
+        rounds_per_submit: 1,
+        ..Default::default()
+    };
+    let (held_steps, held) = stepped(
+        r,
+        &job,
+        SessionOptions {
+            max_budget_scale: 1,
+            budget_batch: Some(8 * pixels),
+            ..options.clone()
+        },
+    );
+    // Alone the session's own batch is the reference: the plain budget.
+    let (alone_steps, alone) = stepped(r, &job, options.clone());
+    let (scaled_steps, scaled) = stepped(
+        r,
+        &job,
+        SessionOptions {
+            budget_batch: Some(8 * pixels),
+            ..options
+        },
+    );
+    for (i, ((a, b), c)) in held.iter().zip(&alone).zip(&scaled).enumerate() {
+        assert!(same_bits(a, b), "pixel {i}: alone differs\n{a:?}\n{b:?}");
+        assert!(same_bits(a, c), "pixel {i}: scaled differs\n{a:?}\n{c:?}");
+    }
+    // The slowest ray's trials, one a dispatch at the plain budget.
+    let trials = held.iter().map(|r| r.steps).max().unwrap();
+    assert!(trials > 40, "{trials} trials");
+    assert!(
+        held_steps >= trials && alone_steps >= trials,
+        "{held_steps} and {alone_steps} steps for {trials} trials"
+    );
+    assert!(
+        scaled_steps < held_steps / 4,
+        "{scaled_steps} steps at 8 times the budget against {held_steps}"
+    );
+}
+
+// Value: protects=a session reports the batch its budget is for and its largest batch (what LiveRender gives its previews), and refuses a budget scale or reference of zero when it is made; fails_when=batch_size reports the asked size instead of the image's when the image is smaller, budget_batch ignores the option or the clamp to the image, or Session::new stops calling the options' check; why_new=the accessors and the two refusals are new, and the refusals were tested on SessionOptions::check alone; seam=none; no_claim=the device's own limit on a batch
+/// The batch a session's budget is for is its own unless it is told
+/// another; its own is the image when the image fits in one.
+#[test]
+fn a_session_reports_the_batch_its_budget_is_for() {
+    let Some(r) = renderer() else { return };
+    let job = gpu_job(&oracle_job(32, 18, 1.0, 1));
+    let sizes = |options: SessionOptions| {
+        let s = r.session(&job, options).expect("session");
+        (s.batch_size(), s.budget_batch())
+    };
+    assert_eq!(sizes(SessionOptions::default()), (576, 576));
+    let batch = |n| SessionOptions {
+        batch_size: Some(n),
+        ..Default::default()
+    };
+    // Batches of 100 and a last of 76; a batch larger than the image.
+    assert_eq!(sizes(batch(100)), (100, 100));
+    assert_eq!(sizes(batch(5000)), (576, 576));
+    assert_eq!(
+        sizes(SessionOptions {
+            budget_batch: Some(2304),
+            ..batch(100)
+        }),
+        (100, 2304)
+    );
+    for refused in [
+        SessionOptions {
+            max_budget_scale: 0,
+            ..Default::default()
+        },
+        SessionOptions {
+            budget_batch: Some(0),
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            r.session(&job, refused).err(),
+            Some(RenderError::Limit(_))
+        ));
+    }
 }
 
 /// The diagnostics texel of every pixel matches its final ray: class,
@@ -1122,6 +1253,7 @@ fn edits_while_the_cpu_is_behind_the_gpu() {
             let options = SessionOptions {
                 read_back_rays: true,
                 rhs_budget: budget,
+                max_budget_scale: 1,
                 rounds_per_submit: 1,
                 ..Default::default()
             };
@@ -1276,6 +1408,7 @@ fn a_cancel_pass_cancels_rays_that_hold_a_rejected_step() {
         let options = SessionOptions {
             read_back_rays: true,
             rhs_budget: 1,
+            max_budget_scale: 1,
             rounds_per_submit: 1,
             ..Default::default()
         };
@@ -1484,6 +1617,7 @@ fn session_cells_between_batches_and_once_traced() {
     // oldest and goes on: never `waiting`.
     let slow = SessionOptions {
         rhs_budget: 1,
+        max_budget_scale: 1,
         rounds_per_submit: 1,
         ..options.clone()
     };

@@ -98,7 +98,9 @@ struct TerrainLayer {
     rows: u32,
     // Levels of its maximum pyramid.
     levels: u32,
-    _pad: u32,
+    // How far the ground beside a node may rise above the node's highest
+    // before a shrub there reaches into it, in metres (shrub_reach).
+    shrub_rise: f32,
 }
 
 // Per-revision parameters, mirrored by render::layout::DesertParams.
@@ -322,10 +324,38 @@ struct March {
     // The stretch of the chord marched so far that may come within
     // PLANT_REACH of the ground, where plants can stand (empty: x > y).
     near: vec2f,
+    // The stretch that may come within a shrub's reach of the ground
+    // (shrub_reach), where shrubs can stand.
+    low: vec2f,
 }
 
 // How far above the ground a chord may meet a plant (the tallest, with room).
 const PLANT_REACH: f32 = 16.5;
+// A shrub's size (plant_candidate): SHRUB_BASE_HEIGHT plus up to
+// SHRUB_HEIGHT_RANGE tall, and up to 1 + SHRUB_SPREAD times as wide as it is
+// tall (render::environment::SHRUB_MAX_RADIUS mirrors the widest).
+const SHRUB_BASE_HEIGHT: f32 = 0.22;
+const SHRUB_HEIGHT_RANGE: f32 = 0.5;
+const SHRUB_SPREAD: f32 = 0.7;
+// Room over a shrub's nominal height: its clumps, lumps and twigs reach to
+// 1.43 times it (plant_sdf: a clump's centre at 0.4, its radius 0.7, the
+// smooth union 0.1, lumps and twigs 0.23), 0.31 m for the tallest, and the
+// rest is for the curvature and rounding.
+const SHRUB_ROOM: f32 = 0.5;
+
+// How far above layer l's ground a chord may meet a shrub: the tallest
+// shrub's height over ground that rises from the node the chord crosses to
+// a shrub's foot beside it (layer.shrub_rise, render::environment::
+// Terrain::shrub_rise, from the steepest ground of the layer and the layers
+// next to it). Higher above the ground only the trees' cells are walked, a
+// sixth as many a metre (Demo 6's full images 12% faster,
+// docs/performance.md). Above every hill no ground rises beside a node.
+// Never beyond PLANT_REACH: the shrubs' stretch lies within the plants'
+// (plants_hit), whose fixed reach assumes ground less steep than a cliff,
+// for trees as for shrubs (docs/performance.md, "What would help next").
+fn shrub_reach(rise: f32) -> f32 {
+    return min(SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE + rise + SHRUB_ROOM, PLANT_REACH);
+}
 const NEAR_NONE: vec2f = vec2f(3.0e38, -3.0e38);
 
 fn near_with(near: vec2f, ta: f32, tb: f32) -> vec2f {
@@ -413,12 +443,14 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
     var level = min(top, u32(ceil(log2(max(span, 1.0)))) + 1u);
     var t = t_start;
     var near = NEAR_NONE;
+    var low = NEAR_NONE;
+    let shrubs = shrub_reach(layer.shrub_rise);
     loop {
         if (t >= t_end) {
             break;
         }
         if (*work >= cap) {
-            return March(t, false, false, near);
+            return March(t, false, false, near, low);
         }
         *work += 1u;
         let size = f32(1u << level);
@@ -454,6 +486,9 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
             if (z_low - bound < PLANT_REACH) {
                 near = near_with(near, t, t_exit);
             }
+            if (z_low - bound < shrubs) {
+                low = near_with(low, t, t_exit);
+            }
             t = t_exit;
             level = min(level + 1u, top);
             continue;
@@ -464,14 +499,15 @@ fn march_layer(l: u32, p0: vec3f, d: vec3f, t_start: f32, t_end: f32, work: ptr<
         }
         *work += 5u;
         near = near_with(near, t, t_exit);
+        low = near_with(low, t, t_exit);
         let crossing = cell_crossing(l, p0, d, t, t_exit);
         if (crossing <= t_exit) {
-            return March(crossing, true, true, near);
+            return March(crossing, true, true, near, low);
         }
         t = t_exit;
         level = min(level + 1u, top);
     }
-    return March(t_end, false, true, near);
+    return March(t_end, false, true, near, low);
 }
 
 // Where the chord on [ta, tb] reaches the plain z = base − (x² + y²)/2R,
@@ -542,10 +578,27 @@ fn terrain_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>, cap: u32) -> March
     // Above every hill (the curvature only lowers the ground).
     let z_low = min(p0.z, p0.z + d.z);
     if (z_low > desert.top) {
-        return March(1.0, false, true, select(NEAR_NONE, vec2f(0.0, 1.0), z_low - desert.top < PLANT_REACH));
+        let whole = vec2f(0.0, 1.0);
+        return March(
+            1.0, false, true,
+            select(NEAR_NONE, whole, z_low - desert.top < PLANT_REACH),
+            select(NEAR_NONE, whole, z_low - desert.top < shrub_reach(0.0)),
+        );
     }
     var near = NEAR_NONE;
+    var low = NEAR_NONE;
     let n = desert.layer_count;
+    // A chord with both ends inside the finest grid lies in it whole (its
+    // box is convex): the one march the stretches below come to, without
+    // cutting the chord at every grid's box first. Most chords are such, a
+    // step through a bubble's wall or the first of a ray from the craft's
+    // side (5% faster on Demo 6, docs/performance.md).
+    if (n > 0u) {
+        let p1 = p0 + d;
+        if (layer_inset(0u, p0.x, p0.y) > 0.0 && layer_inset(0u, p1.x, p1.y) > 0.0) {
+            return march_layer(0u, p0, d, 0.0, 1.0, work, cap);
+        }
+    }
     var a: array<f32, MAX_LAYERS + 1u>;
     var b: array<f32, MAX_LAYERS + 1u>;
     a[n] = 0.0;
@@ -577,20 +630,22 @@ fn terrain_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>, cap: u32) -> March
             // Plants may stand on the plain too (a scene with small grids);
             // the walk keeps to their range of the camera.
             near = near_with(near, t0, t1);
+            low = near_with(low, t0, t1);
             *work += 1u;
             let t = plain_crossing(p0, d, t0, t1);
             if (t <= t1) {
-                return March(t, true, true, near);
+                return March(t, true, true, near, low);
             }
             continue;
         }
         let m = march_layer(l, p0, d, t0, t1, work, cap);
         near = near_with(near, m.near.x, m.near.y);
+        low = near_with(low, m.low.x, m.low.y);
         if (m.hit || !m.done) {
-            return March(m.t, m.hit, m.done, near);
+            return March(m.t, m.hit, m.done, near, low);
         }
     }
-    return March(1.0, false, true, near);
+    return March(1.0, false, true, near, low);
 }
 
 // ---- The hull: Bob Lazar's Sport Model ----
@@ -1097,8 +1152,8 @@ fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     // Denser in patches tens of metres across.
     let cluster = noise2((corner + 0.5 * cell) / 40.0, salt + 7u);
     var chance = densest * smoothstep(0.2, 0.7, cluster);
-    var height = 0.22 + 0.5 * unit_hash(seed, 3u) * unit_hash(seed, 4u);
-    var radius = height * (1.0 + 0.7 * unit_hash(seed, 5u));
+    var height = SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE * unit_hash(seed, 3u) * unit_hash(seed, 4u);
+    var radius = height * (1.0 + SHRUB_SPREAD * unit_hash(seed, 5u));
     if (tree && desert.site == SITE_ARIZONA) {
         // Saguaros: columns 4 to 10 m tall, arms out to 1.1 m.
         chance = densest * smoothstep(0.2, 0.7, cluster);
@@ -1240,9 +1295,10 @@ fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<funct
 // The first plant on the chord p0 + t d, t ∈ [0, t_end], where t_end is the
 // ground's hit (or how far the ground is clear). Only the stretch within
 // each grid's range of the camera and, by the ground's march, within
-// PLANT_REACH of the ground (`near`) is walked, each walk with
-// PLANT_WALK_CAP of work of its own.
-fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, work: ptr<function, u32>) -> PlantHit {
+// PLANT_REACH of the ground (`near`) is walked for trees, within
+// shrub_reach of it (`low`) for shrubs, each walk with PLANT_WALK_CAP of
+// work of its own.
+fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, low: vec2f, work: ptr<function, u32>) -> PlantHit {
     let camera = render.origin.yzw;
     let away = length(p0 - camera);
     let len = length(d);
@@ -1252,8 +1308,9 @@ fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, work: ptr<function, 
         return plant_miss();
     }
     let trees = plant_walk(p0, d, lo, min(hi, (TREE_RANGE - away) / len), true, work, *work + PLANT_WALK_CAP);
+    let shrubs_end = min(min(hi, low.y), min(trees.t, trees.clear));
     let shrubs = plant_walk(
-        p0, d, lo, min(min(hi, min(trees.t, trees.clear)), (SHRUB_RANGE - away) / len), false, work, *work + PLANT_WALK_CAP,
+        p0, d, max(lo, low.x), min(shrubs_end, (SHRUB_RANGE - away) / len), false, work, *work + PLANT_WALK_CAP,
     );
     var first = trees;
     if (shrubs.t < trees.t) {
@@ -1290,13 +1347,14 @@ fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
     // Nothing beyond the hull's hit (or how far its trace got) matters: the
     // ground is marched only up to it.
     let end = min(hull.t, hull.clear);
-    var ground = March(end, false, true, NEAR_NONE);
+    var ground = March(end, false, true, NEAR_NONE, NEAR_NONE);
     if (end > 0.0) {
         ground = terrain_hit(x0, d * end, &work, ENV_MARCH_CAP);
         ground.t *= end;
         ground.near *= end;
+        ground.low *= end;
     }
-    let plant = plants_hit(x0, d, ground.t, ground.near, &work);
+    let plant = plants_hit(x0, d, ground.t, ground.near, ground.low, &work);
     var hit = EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), work);
     // How far the chord is known clear of everything: a trace that ran out
     // says how far it got.

@@ -116,6 +116,17 @@ fn probe_plant(@builtin(global_invocation_id) gid: vec3u) {
     probe_out[2u * gid.x] = vec4f(p.base, p.radius);
     probe_out[2u * gid.x + 1u] = vec4f(p.height, 0.0, 0.0, 0.0);
 }
+
+// The first shrub on the chord a.xyz → b.xyz, walking every cell it
+// crosses: no stretch of the ground's march, and work enough for all.
+@compute @workgroup_size(1)
+fn probe_shrubs(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    var work = 0u;
+    let h = plant_walk(c.a.xyz, c.b.xyz - c.a.xyz, 0.0, 1.0, false, &work, 1000000u);
+    probe_out[2u * gid.x] = vec4f(h.t, f32(h.material), 0.0, 0.0);
+    probe_out[2u * gid.x + 1u] = vec4f(0.0);
+}
 "#;
 
 /// A desert on the GPU with the probe entry points.
@@ -525,8 +536,25 @@ fn chords_find_the_first_crossing_across_nested_grids_and_peaks() {
     // band: over it, and into its flank.
     chords.push(([250.0, 0.0, 15.0], [350.0, 0.0, 15.0]));
     chords.push(([250.0, 0.0, -5.0], [350.0, 0.0, -5.0]));
+    // Value: protects=a chord with both ends inside the finest grid (terrain_hit's one-march fast path) meets the same blended ground as one cut at every grid's box, and a chord that only starts inside still leaves the grid; fails_when=the fast path is taken on one end's inset alone, marches another layer, or skips the band's blend with the coarser grid; why_new=every chord above starts 250 m out, outside the fine grid's ±100 m, so none took the fast path across nested grids; seam=none; no_claim=how much faster the one march is (docs/performance.md)
+    // Inside the fine grid whole, band to band, then from inside it out
+    // into the coarse grid: all end below every ground.
+    let inside = chords.len();
+    for k in 0..12 {
+        let a = f64::from(k) * 15f64.to_radians();
+        let z = -16.0 + f64::from(k % 5);
+        chords.push((
+            [-95.0 * a.cos(), -95.0 * a.sin(), z],
+            [95.0 * a.cos(), 95.0 * a.sin(), -40.0],
+        ));
+        chords.push((
+            [-60.0 * a.cos(), -60.0 * a.sin(), z],
+            [220.0 * a.cos(), 220.0 * a.sin(), -40.0],
+        ));
+    }
     let mut checked = 0;
-    for (hit, (a, b)) in p.hits(&chords).iter().zip(&chords) {
+    let mut from_inside = 0;
+    for (n, (hit, (a, b))) in p.hits(&chords).iter().zip(&chords).enumerate() {
         let want = first_crossing(&rust, *a, *b);
         let len = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum::<f64>().sqrt();
         match want {
@@ -538,11 +566,13 @@ fn chords_find_the_first_crossing_across_nested_grids_and_peaks() {
                     hit.s
                 );
                 checked += 1;
+                from_inside += u32::from(n >= inside);
             }
             None => assert_eq!(hit.status, 0, "{a:?} → {b:?}: {hit:?}"),
         }
     }
-    assert!(checked > 30, "{checked} crossings");
+    assert!(checked - from_inside > 30, "{checked} crossings");
+    assert_eq!(from_inside, 24, "every chord from inside the fine grid");
 }
 
 // Value: protects=the walking camera's ground, the Rust terrain's height rule, is the GPU's to within f32 resolution in every grid, every band and on the plain beyond (decision R15: terrain_height uses the same blend); fails_when=either side changes the bilinear rule, the band's weight or the curvature; why_new=the walking camera stands on Terrain::height (T20); seam=env_probe; no_claim=none
@@ -661,6 +691,59 @@ fn a_seeded_plant_stands_in_its_cell_and_rays_meet_it() {
     assert!(
         (29.6..30.0).contains(&distance),
         "the trunk at {distance} m"
+    );
+}
+
+// Value: protects=the ground's march marks every stretch of a chord a shrub can reach (March.low), on ground as steep as a cliff beside it, within the plants' reach (PLANT_REACH) of the ground below: a shrub on a cliff whose crown hangs over the ground below is met; fails_when=the shrub stretch is cut at a fixed height above a node's highest ground (the 4 m SHRUB_REACH of 5c8a377 drops these shrubs), shrub_rise is not uploaded, march_layer leaves a stretch out of low, or plants_hit starts or ends the shrub walk outside it; why_new=/code-review 2026-11-21 (no test covered the shrub stretch); seam=env_probe's plant_walk against env_hit; no_claim=how the shrubs look, the trees' PLANT_REACH
+/// Chords over the foot of a 20:1 cliff, below the crowns of the shrubs
+/// standing on its face, meet every shrub a walk of all their cells meets.
+#[test]
+fn shrubs_on_a_cliff_face_are_met_from_the_ground_below() {
+    // Level at 0 m to x = 1, 10 m up from x = 1.5: cells 0.5 m wide.
+    let cliff = Terrain::new(
+        vec![layer(257, 0.5, |x, _| if x <= 1.0 { 0.0 } else { 10.0 })],
+        0.0,
+    );
+    let rise = cliff.shrub_rise(0);
+    assert!(rise > 20.0, "a slope of 20 within 1.22 m: {rise} m");
+    let Some(p) = probe(desert(cliff, None), [0.0, 0.0, 1.0]) else {
+        return;
+    };
+    // Along the cliff on its low side, 5 m long, from just above the ground
+    // to above the shrubs on the cliff's top.
+    let mut chords = Vec::new();
+    for x in [0.6, 0.8, 0.95] {
+        for k in 1..=44 {
+            let z = 0.25 * f64::from(k);
+            for y in (-40..40).step_by(5) {
+                let y = f64::from(y);
+                chords.push(([x, y, z], [x, y + 5.0, z]));
+            }
+        }
+    }
+    let cases: Vec<[[f32; 4]; 2]> = chords.iter().map(|(a, b)| [v4(*a), v4(*b)]).collect();
+    let shrubs = p.run("probe_shrubs", &cases);
+    let hits = p.hits(&chords);
+    let mut above = 0;
+    for ((chord, shrub), hit) in chords.iter().zip(&shrubs).zip(&hits) {
+        let t = f64::from(shrub[0][0]);
+        if t > 1.0 {
+            continue;
+        }
+        // The ground below the chord is level at 0 m: a hit more than 4 m
+        // over it is one the fixed reach dropped.
+        if chord.0[2] > 4.0 {
+            above += 1;
+        }
+        // A tree may stand in front of the shrub; nothing may be missed.
+        assert!(
+            hit.status == SURFACE && hit.s <= t + 1e-4,
+            "the shrub at s = {t} on {chord:?} is missed: {hit:?}"
+        );
+    }
+    assert!(
+        above > 0,
+        "no shrub crown hangs over the cliff's foot 4 m up"
     );
 }
 

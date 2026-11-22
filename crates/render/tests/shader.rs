@@ -563,7 +563,7 @@ fn desert_params_layout_matches_rust() {
             ("columns", offset_of!(TerrainLayer, columns)),
             ("rows", offset_of!(TerrainLayer, rows)),
             ("levels", offset_of!(TerrainLayer, levels)),
-            ("_pad", offset_of!(TerrainLayer, _pad)),
+            ("shrub_rise", offset_of!(TerrainLayer, shrub_rise)),
         ],
     );
     assert_layout(
@@ -607,6 +607,15 @@ fn desert_params_layout_matches_rust() {
     assert_eq!(
         f64::from(f32_constant(&m, "PLANET_RADIUS")),
         render::environment::PLANET_RADIUS
+    );
+    // The widest shrub plant_candidate makes is the one the terrain's
+    // shrub_rise is measured with.
+    let tallest = f32_constant(&m, "SHRUB_BASE_HEIGHT") + f32_constant(&m, "SHRUB_HEIGHT_RANGE");
+    let widest = f64::from(tallest * (1.0 + f32_constant(&m, "SHRUB_SPREAD")));
+    assert!(
+        (widest - render::environment::SHRUB_MAX_RADIUS).abs() < 1e-6,
+        "{widest} m against {}",
+        render::environment::SHRUB_MAX_RADIUS
     );
     for (name, flag) in [
         ("DESERT_HULL", render::environment::FLAG_HULL),

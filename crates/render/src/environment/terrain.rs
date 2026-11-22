@@ -54,6 +54,13 @@ pub const MAX_LAYERS: usize = 4;
 /// below the horizon instead of ending in a cliff.
 pub const OUTER_BAND: f64 = 4_000.0;
 
+/// The widest a shrub reaches from its foot, in metres: WGSL
+/// `plant_candidate`'s tallest shrub, `SHRUB_BASE_HEIGHT +
+/// SHRUB_HEIGHT_RANGE`, spread to `1 + SHRUB_SPREAD` times its height
+/// (`tests/shader.rs` checks the two agree). [`Terrain::shrub_rise`]
+/// bounds the ground a shrub beside a cell stands on with it.
+pub const SHRUB_MAX_RADIUS: f64 = 0.72 * 1.7;
+
 /// Asset bytes by the lowercase hexadecimal BLAKE3 hash of their contents,
 /// the name a scene gives them.
 pub type AssetBytes = BTreeMap<String, Vec<u8>>;
@@ -225,6 +232,8 @@ pub struct Terrain {
     top: f32,
     /// Every layer's maximum pyramid, built on first use.
     pyramids: OnceLock<Vec<Vec<Level>>>,
+    /// Every layer's [`Terrain::steepest`], measured on first use.
+    steepness: OnceLock<Vec<f64>>,
 }
 
 /// The pyramids follow from the layers: two terrains are the same ground
@@ -280,6 +289,7 @@ impl Terrain {
             base,
             top,
             pyramids: OnceLock::new(),
+            steepness: OnceLock::new(),
         }
     }
 
@@ -301,6 +311,7 @@ impl Terrain {
         self.top = layer.heights.iter().copied().fold(self.top, f32::max);
         self.layers.insert(0, layer);
         self.pyramids = OnceLock::new();
+        self.steepness = OnceLock::new();
         self
     }
 
@@ -395,7 +406,8 @@ impl Terrain {
                 if inset < band {
                     let x0 = layer.west + f64::from(i) * layer.cell;
                     let y0 = layer.north - f64::from(j) * layer.cell;
-                    let around = self.around_max(l, x0, y0 - layer.cell, x0 + layer.cell, y0);
+                    let (_, around) =
+                        self.around_range(l, x0, y0 - layer.cell, x0 + layer.cell, y0);
                     top = top.max(around);
                 }
                 texels.push(top);
@@ -412,25 +424,123 @@ impl Terrain {
         levels
     }
 
-    /// The largest height around layer `l` over the rectangle
-    /// [x0, x1] × [y0, y1]: the coarser layer's samples whose bilinear
-    /// cells cover it, or the plain.
-    fn around_max(&self, l: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> f32 {
+    /// The least and the largest height around layer `l` over the
+    /// rectangle [x0, x1] × [y0, y1]: the coarser layer's samples whose
+    /// bilinear cells cover it, or the plain.
+    fn around_range(&self, l: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> (f32, f32) {
         let Some(c) = self.layers.get(l + 1) else {
-            return self.base as f32;
+            return (self.base as f32, self.base as f32);
         };
         let column = |x: f64| ((x - c.west) / c.cell).clamp(0.0, f64::from(c.columns - 1));
         let row = |y: f64| ((c.north - y) / c.cell).clamp(0.0, f64::from(c.rows - 1));
         let (i0, i1) = (column(x0).floor() as u32, column(x1).ceil() as u32);
         let (j0, j1) = (row(y1).floor() as u32, row(y0).ceil() as u32);
-        let mut top = f32::NEG_INFINITY;
+        let (mut low, mut top) = (f32::INFINITY, f32::NEG_INFINITY);
         for j in j0..=j1 {
             for i in i0..=i1 {
+                low = low.min(c.sample(i, j));
                 top = top.max(c.sample(i, j));
             }
         }
-        top
+        (low, top)
     }
+
+    /// The steepest the blended ground of layer `l` rises, in metres per
+    /// metre (before the planet's curvature, which adds at most
+    /// 6 × 10⁻⁴ within 4 km of the origin). A bilinear cell's slope along x
+    /// is at most the larger of its two edges' rises across it, so its
+    /// gradient is at most the root of the sum of the squares of the largest
+    /// along x and along y; across the band the blend w·fine + (1 − w)·coarse
+    /// adds |∇w| · |fine − coarse| to the steeper of the two, with |∇w| at
+    /// most 1/band. Measured with every layer's the first time one is asked
+    /// for.
+    pub fn steepest(&self, l: usize) -> f64 {
+        self.steepness.get_or_init(|| {
+            let cores: Vec<f64> = self.layers.iter().map(steepest_cell).collect();
+            (0..self.layers.len())
+                .map(|l| {
+                    let coarse = cores.get(l + 1).copied().unwrap_or(0.0);
+                    cores[l].max(cores[l].max(coarse) + self.band_gap(l) / self.band(l))
+                })
+                .collect()
+        })[l]
+    }
+
+    /// The most the fine and the coarse heights of layer `l`'s band differ.
+    fn band_gap(&self, l: usize) -> f64 {
+        let layer = &self.layers[l];
+        let (w, h) = (layer.columns - 1, layer.rows - 1);
+        let band = self.band(l);
+        // Only the cells within this many of an edge reach into the band:
+        // a row away from the edges has them at its two ends.
+        let reach = (band / layer.cell).ceil().min(f64::from(w.max(h))) as u32;
+        let mut gap = 0.0f32;
+        for j in 0..h {
+            let columns: Box<dyn Iterator<Item = u32>> = if j < reach || h - j - 1 < reach {
+                Box::new(0..w)
+            } else {
+                Box::new((0..reach.min(w)).chain(w.saturating_sub(reach).max(reach)..w))
+            };
+            for i in columns {
+                let inset = (f64::from(i).min(f64::from(w - i - 1)))
+                    .min(f64::from(j).min(f64::from(h - j - 1)))
+                    * layer.cell;
+                if inset >= band {
+                    continue;
+                }
+                let corners =
+                    [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(di, dj)| layer.sample(i + di, j + dj));
+                let low = corners.into_iter().fold(f32::INFINITY, f32::min);
+                let top = corners.into_iter().fold(f32::NEG_INFINITY, f32::max);
+                let x0 = layer.west + f64::from(i) * layer.cell;
+                let y0 = layer.north - f64::from(j) * layer.cell;
+                let (around_low, around_top) =
+                    self.around_range(l, x0, y0 - layer.cell, x0 + layer.cell, y0);
+                gap = gap.max(top - around_low).max(around_top - low);
+            }
+        }
+        f64::from(gap)
+    }
+
+    /// How far above a stretch of layer `l`'s ground a shrub standing
+    /// beside it may stand, in metres: [`SHRUB_MAX_RADIUS`] times the
+    /// steepest ground it may stand on, in this layer or the layers next to
+    /// it. WGSL `march_layer` walks the shrubs only where the chord comes
+    /// within the shrub's height and this of the ground below it.
+    pub fn shrub_rise(&self, l: usize) -> f32 {
+        let next = |k: Option<usize>| {
+            k.filter(|&k| k < self.layers.len())
+                .map_or(0.0, |k| self.steepest(k))
+        };
+        let steepest = self
+            .steepest(l)
+            .max(next(l.checked_sub(1)))
+            .max(next(Some(l + 1)));
+        (SHRUB_MAX_RADIUS * steepest) as f32
+    }
+}
+
+/// The steepest a layer's bilinear ground rises within a cell, in metres
+/// per metre ([`Terrain::steepest`]).
+fn steepest_cell(layer: &Layer) -> f64 {
+    let columns = layer.columns as usize;
+    let mut steepest = 0.0f32;
+    for (north, south) in layer
+        .heights
+        .chunks_exact(columns)
+        .zip(layer.heights.chunks_exact(columns).skip(1))
+    {
+        for i in 0..columns - 1 {
+            let along_x = (north[i + 1] - north[i])
+                .abs()
+                .max((south[i + 1] - south[i]).abs());
+            let along_y = (south[i] - north[i])
+                .abs()
+                .max((south[i + 1] - north[i + 1]).abs());
+            steepest = steepest.max(along_x * along_x + along_y * along_y);
+        }
+    }
+    f64::from(steepest).sqrt() / layer.cell
 }
 
 /// Levels of a layer's maximum pyramid ([`Terrain::pyramid`]): halving its
@@ -663,6 +773,62 @@ pub(crate) mod tests {
         let finer = terrain.clone().with_finest(layer(3, 5.0, |_, _| 7.0));
         assert_eq!(finer.pyramid(0)[0].width, 2, "the new finest layer's");
         assert_eq!(finer.pyramid(1), terrain.pyramid(0));
+    }
+
+    // Value: protects=the shader walks shrubs only within shrub_rise of the ground below a node, so shrub_rise must bound how far the ground beside it rises: Terrain::steepest bounds the blended ground's slope, band included, and a new finest layer measures it again; fails_when=a cell's slope misses its diagonal, the band's blend term is dropped (a fine grid over a coarse one that disagrees), the steepness is cached across with_finest, or shrub_rise forgets the layers next to it; why_new=/code-review 2026-11-21 (the fixed 4 m SHRUB_REACH assumed slopes under 69°; Papoose's ground reaches 72°); seam=Terrain::steepest; no_claim=the GPU's use of it (env_probe's shrubs_on_a_cliff_face_are_met_from_the_ground_below)
+    #[test]
+    fn the_steepest_slope_bounds_the_blended_ground() {
+        // A bumpy fine grid inside a coarse ramp it disagrees with, so the
+        // band between them is steeper than either.
+        let fine = layer(65, 5.0, |x, y| {
+            0.2 * x + 8.0 * (0.3 * x).sin() * (0.2 * y).cos()
+        });
+        let coarse = layer(33, 30.0, |x, y| 0.2 * x + 5.0 * (y / 40.0).sin() + 40.0);
+        let terrain = Terrain::new(vec![fine, coarse], 0.0);
+        let steepest = |x: f64, y: f64| {
+            let l = terrain
+                .layers()
+                .iter()
+                .position(|layer| layer.holds(x, y))
+                .unwrap_or(terrain.layers().len() - 1);
+            terrain.steepest(l)
+        };
+        // Every 10 cm step along x, y and the diagonal, out to the coarse
+        // grid's band.
+        let (h, step) = (0.1, 0.1 / 2f64.sqrt());
+        let flat = |x: f64, y: f64| terrain.height(x, y) + (x * x + y * y) / (2.0 * PLANET_RADIUS);
+        let mut most: f64 = 0.0;
+        for j in -300..300 {
+            for i in -300..300 {
+                let (x, y) = (f64::from(i) * 0.77, f64::from(j) * 0.77);
+                let z = flat(x, y);
+                for (dx, dy, len) in [(h, 0.0, h), (0.0, h, h), (step, step, h)] {
+                    let slope = (flat(x + dx, y + dy) - z).abs() / len;
+                    let bound = steepest(x, y).max(steepest(x + dx, y + dy));
+                    assert!(slope <= bound + 1e-3, "{slope} > {bound} at ({x}, {y})");
+                    most = most.max(slope);
+                }
+            }
+        }
+        // Not loose by much: the band's blend term is a bound, not a slope.
+        assert!(
+            terrain.steepest(0) < 3.0 * most,
+            "{} against {most}",
+            terrain.steepest(0)
+        );
+        // A shrub beside layer 1 may stand in layer 0, and the reverse.
+        let widest = terrain.steepest(0).max(terrain.steepest(1));
+        for l in 0..2 {
+            assert_eq!(
+                f64::from(terrain.shrub_rise(l)),
+                (SHRUB_MAX_RADIUS * widest) as f32 as f64
+            );
+        }
+        // A cliff in a new finest layer is measured again.
+        let level = Terrain::new(vec![layer(33, 30.0, |_, _| 0.0)], 0.0);
+        assert_eq!(level.steepest(0), 0.0);
+        let cliff = level.with_finest(layer(9, 1.0, |x, _| if x <= 0.0 { 0.0 } else { 4.0 }));
+        assert!(cliff.steepest(0) >= 4.0 && cliff.steepest(1) == 0.0);
     }
 
     #[test]

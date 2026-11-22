@@ -43,6 +43,24 @@ pub const REST_MS: f64 = 100.0;
 /// next edit starts on the other, so a preview can arrive every frame.
 pub const PREVIEW_SESSIONS: usize = 2;
 
+/// The most rays of the batch a preview's budget is for
+/// ([`preview_budget_batch`]). An image of a million rays and more (a canvas
+/// on a screen of two device pixels a CSS pixel) would otherwise give its
+/// previews a reference Chrome cannot present around: Showcase Demo 6's
+/// previews then held a frame of 33 ms in five looks around of five on a
+/// 1496×842 canvas, and none at this cap, on that canvas or on 748×421
+/// (`docs/performance.md`, "A budget is for a dispatch, not for a ray").
+pub const PREVIEW_BUDGET_BATCH: u32 = 1 << 18;
+
+/// The batch a preview's budget is for
+/// ([`crate::SessionOptions::budget_batch`]) when the image it previews
+/// traces in batches of `image_batch` rays: that batch, at most
+/// [`PREVIEW_BUDGET_BATCH`] rays. A preview's dispatch then does at most the
+/// work of one of the image's.
+pub fn preview_budget_batch(image_batch: u32) -> u32 {
+    image_batch.min(PREVIEW_BUDGET_BATCH)
+}
+
 /// The preview's image size for a `width`×`height` image: the image itself
 /// when it holds at most `max_pixels` pixels, otherwise both sides scaled by
 /// one factor and rounded down to whole pixels (at least one), so the
@@ -145,8 +163,17 @@ impl LiveRender {
                     // The caller's options: more advance rounds a submission
                     // finish a preview sooner but cost every preview the
                     // rounds its rays no longer need (an M5 Pro's previews
-                    // settled 23% smaller at 8 than at the default 2).
-                    options,
+                    // settled 23% smaller at 8 than at the default 2). The
+                    // budget is the full image's batch's, counted as at most
+                    // PREVIEW_BUDGET_BATCH rays: a preview spends as many
+                    // times more per ray as it has fewer rays, so its
+                    // slowest rays end in a few dispatches, and its dispatch
+                    // does at most the work of one of the image's
+                    // (SessionOptions::budget_batch).
+                    options: SessionOptions {
+                        budget_batch: Some(preview_budget_batch(full_session.batch_size())),
+                        ..options
+                    },
                     front: None,
                 })
             }
@@ -1392,6 +1419,108 @@ mod tests {
                 "{stage:?}: accepted"
             );
         }
+    }
+
+    // Value: protects=a preview's budget reference is its image's batch only up to PREVIEW_BUDGET_BATCH, so the previews of a canvas of a million rays and more keep the dispatch work Chrome presented around (no 33 ms frames); fails_when=the cap is dropped or raised to the image's own batch (2^20 on a 1496x842 canvas), or a small image's reference is raised to the cap; why_new=a_previews_budget_is_for_its_images_batch uses images far under the cap; seam=none; no_claim=frame times in a browser (measured in Chrome on one GPU, docs/performance.md)
+    /// The batch a preview's budget is for: its image's, up to the cap. With
+    /// the default budget a preview of 421×237 on any larger canvas spends
+    /// twice the budget a ray, the smallest eight times.
+    #[test]
+    fn a_previews_budget_batch_is_capped() {
+        assert_eq!(preview_budget_batch(64 * 36), 64 * 36);
+        assert_eq!(
+            preview_budget_batch(PREVIEW_BUDGET_BATCH),
+            PREVIEW_BUDGET_BATCH
+        );
+        // The site's test canvas, the same at two device pixels a CSS pixel
+        // (two batches, the first of 2^20 rays), and a 4K image's batch.
+        for image_batch in [748 * 421, crate::DEFAULT_MAX_BATCH] {
+            assert_eq!(preview_budget_batch(image_batch), PREVIEW_BUDGET_BATCH);
+        }
+        let options = SessionOptions::default();
+        let reference = preview_budget_batch(crate::DEFAULT_MAX_BATCH);
+        let budget = |rays| options.batch_budget(reference, rays) / options.rhs_budget;
+        assert_eq!(budget(421 * 237), 2);
+        assert_eq!(budget(250 * 141), 7);
+        assert_eq!(budget(133 * 75), crate::MAX_BUDGET_SCALE);
+        assert_eq!(budget(PREVIEW_BUDGET_BATCH), 1);
+        assert_eq!(budget(748 * 421), 1);
+    }
+
+    // Value: protects=a live view's preview sessions take the full image's batch as their budget's reference, so a preview spends more per ray and never more work a dispatch than the image; fails_when=LiveRender::new hands the caller's options on unchanged (a preview keeps the plain budget and takes ten dispatches) or gives the image's pixels where the image takes several batches (a preview's dispatch then outweighs the image's); why_new=dispatch.rs tests batch_budget's arithmetic only, nothing checked what LiveRender passes; seam=none; no_claim=the frame times in a browser (the Playwright drag test)
+    /// A preview's budget is for the batch of the image it previews: the
+    /// image itself when it is one batch, its batch size when it takes
+    /// several, also for a session made later for a preview of another size.
+    #[test]
+    fn a_previews_budget_is_for_its_images_batch() {
+        let Some(r) = renderer() else { return };
+        let reference = |live: &LiveRender| -> Vec<(u32, u32)> {
+            let tier = live.preview.as_ref().expect("a preview tier");
+            tier.sessions
+                .iter()
+                .map(|p| (p.session.batch_size(), p.session.budget_batch()))
+                .collect()
+        };
+        let (image, small) = (FULL.0 * FULL.1, SMALL.0 * SMALL.1);
+        let mut live = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            true,
+            options(),
+        )
+        .expect("live render");
+        live.frame(0).expect("frame");
+        assert_eq!(
+            (live.full.batch_size(), live.full.budget_batch()),
+            (image, image)
+        );
+        assert_eq!(reference(&live), [(small, image)]);
+        // A quarter of the rays: four times the budget for each.
+        let previewing = live
+            .preview
+            .as_ref()
+            .expect("a preview tier")
+            .options
+            .clone();
+        assert_eq!(
+            previewing.batch_budget(image, small),
+            4 * previewing.rhs_budget
+        );
+        // A preview of another size replaces the session, same reference.
+        until_done(&mut live);
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (16, 9), 2)))
+            .expect("edit");
+        live.frame(0).expect("frame");
+        assert_eq!(reference(&live), [(16 * 9, image)]);
+
+        // An image of several batches: its batch, not its pixels.
+        let mut batched = LiveRender::new(
+            &r,
+            &job_at(A, FULL, 1),
+            Some(&job_at(A, SMALL, 1)),
+            true,
+            small_batches(),
+        )
+        .expect("live render");
+        batched.frame(0).expect("frame");
+        assert_eq!(batched.full.budget_batch(), 256);
+        assert_eq!(reference(&batched), [(256, 256)]);
+
+        // An image of more rays than the cap: the cap, not its batch.
+        let large = (640, 412);
+        assert!(large.0 * large.1 > PREVIEW_BUDGET_BATCH);
+        let mut capped = LiveRender::new(
+            &r,
+            &job_at(A, large, 1),
+            Some(&job_at(A, SMALL, 1)),
+            true,
+            options(),
+        )
+        .expect("live render");
+        capped.frame(0).expect("frame");
+        assert_eq!(capped.full.budget_batch(), large.0 * large.1);
+        assert_eq!(reference(&capped), [(small, PREVIEW_BUDGET_BATCH)]);
     }
 
     #[test]

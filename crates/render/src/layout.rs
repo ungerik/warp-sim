@@ -138,7 +138,8 @@ pub struct TerrainLayer {
     pub columns: u32,
     pub rows: u32,
     pub levels: u32,
-    pub _pad: u32,
+    /// [`crate::environment::Terrain::shrub_rise`].
+    pub shrub_rise: f32,
 }
 
 /// A desert's per-revision parameters at `@group(2) @binding(0)`, mirroring
