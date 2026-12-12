@@ -507,27 +507,39 @@ fn bubble_accel(x: vec4f, k: vec4f) -> vec4f {
 // sphere, or one rounding puts on the other side, meets it at once.
 fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     let a = dot(m, m);
-    let dm = dot(d, m);
-    if (!(a > 0.0) || (!inside && dm >= 0.0)) {
-        return NO_STEP_CAP;
-    }
+    let b = 2.0 * dot(d, m);
     let r2 = dot(d, d);
     let rho2 = rho * rho;
-    if ((inside && r2 >= rho2) || (!inside && r2 <= rho2)) {
-        return 0.0;
-    }
-    // Closest-approach form avoids f32 cancellation in |d|^2 - rho^2 at large |d|.
-    let t_ca = -dm / a;
-    let p = d + t_ca * m;
-    let h2 = rho2 - dot(p, p);
-    if (h2 < 0.0) {
+    let c = r2 - rho2;
+    if (!(a > 0.0) || (!inside && b >= 0.0)) {
         return NO_STEP_CAP;
     }
-    let dt = sqrt(h2 / a);
-    if (!inside) {
-        return max(0.0, t_ca - dt);
+    if ((inside && c >= 0.0) || (!inside && c <= 0.0)) {
+        return 0.0;
     }
-    return t_ca + dt;
+    if (!inside && r2 > 1.0e4 * rho2) {
+        // Closest-approach form avoids f32 cancellation in |d|^2 - rho^2 at large |d|.
+        let t_ca = -0.5 * b / a;
+        let p = d + t_ca * m;
+        let h2 = rho2 - dot(p, p);
+        if (h2 < 0.0) {
+            return NO_STEP_CAP;
+        }
+        return max(0.0, t_ca - sqrt(h2 / a));
+    }
+    let disc = b * b - 4.0 * a * c;
+    if (disc < 0.0) {
+        return NO_STEP_CAP;
+    }
+    let root = sqrt(disc);
+    // Each root in the form that does not cancel.
+    if (!inside) {
+        return 2.0 * c / (root - b);
+    }
+    if (b <= 0.0) {
+        return (root - b) / (2.0 * a);
+    }
+    return -2.0 * c / (b + root);
 }
 
 // Adaptive integrator step cap for warp bubbles: keeps the exact support-
