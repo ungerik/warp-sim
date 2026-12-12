@@ -135,6 +135,9 @@ struct DesertParams {
     // Height of z = 0 above the planet's surface, in metres.
     altitude: f32,
     exposure: f32,
+    // Cell origins of the baked 320×320 plant grids: (shrub_ix, shrub_iy,
+    // tree_ix, tree_iy), or 0x7fffffff when no grid is baked.
+    plant_origin: vec4i,
 }
 
 @group(2) @binding(0) var<uniform> desert: DesertParams;
@@ -145,6 +148,9 @@ struct DesertParams {
 // [0, 1] as 16-bit fractions; the sample a batch traces is the
 // integrator's batch.sample.
 @group(2) @binding(3) var<storage, read_write> accumulated: array<vec2u>;
+// Baked 320×320 plant cells and 80×80 coarse 4×4 blocks (0 = shrubs, 1 = trees).
+@group(2) @binding(9) var plant_cells: texture_2d_array<f32>;
+@group(2) @binding(10) var plant_blocks: texture_2d_array<f32>;
 
 // ---- Anti-aliasing ----
 //
@@ -745,7 +751,14 @@ struct Trace {
     clear: f32,
 }
 
-// The chord against the hull, in at most 80 steps.
+// Tight hull bounds in its own frame (with HULL_ROUNDING margin):
+// ρ ≤ 8.07, z ∈ [−0.03, 4.91] (vs the 8.45 m sphere, which spans z ∈ [−6.0, 10.9]).
+const HULL_MAX_RHO: f32 = 8.10;
+const HULL_MIN_Z: f32 = -0.05;
+const HULL_MAX_Z: f32 = 4.94;
+
+// The chord against the hull, in at most 80 steps, clipped to its tight
+// bounding cylinder (ρ ≤ 8.10, z ∈ [−0.05, 4.94]).
 fn hull_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>) -> Trace {
     let miss = Trace(2.0, 1.0);
     if ((desert.flags & DESERT_HULL) == 0u) {
@@ -758,15 +771,39 @@ fn hull_hit(p0: vec3f, d: vec3f, work: ptr<function, u32>) -> Trace {
         return miss;
     }
     let u = qd / len;
-    let c = q0 - HULL_CENTRE;
-    let half_b = dot(c, u);
-    let disc = half_b * half_b - (dot(c, c) - HULL_RADIUS * HULL_RADIUS);
-    if (disc < 0.0) {
+    // Clip to z ∈ [HULL_MIN_Z, HULL_MAX_Z].
+    var s = 0.0;
+    var s_end = len;
+    if (abs(u.z) > 1e-12) {
+        let tz0 = (HULL_MIN_Z - q0.z) / u.z;
+        let tz1 = (HULL_MAX_Z - q0.z) / u.z;
+        s = max(s, min(tz0, tz1));
+        s_end = min(s_end, max(tz0, tz1));
+    } else if (q0.z < HULL_MIN_Z || q0.z > HULL_MAX_Z) {
         return miss;
     }
-    let root = sqrt(disc);
-    var s = max(-half_b - root, 0.0);
-    let s_end = min(-half_b + root, len);
+    if (s > s_end) {
+        return miss;
+    }
+    // Clip to cylinder x² + y² ≤ HULL_MAX_RHO².
+    let a = dot(u.xy, u.xy);
+    let r2 = HULL_MAX_RHO * HULL_MAX_RHO;
+    if (a > 1e-12) {
+        let half_b = dot(q0.xy, u.xy);
+        let c = dot(q0.xy, q0.xy) - r2;
+        let disc = half_b * half_b - a * c;
+        if (disc < 0.0) {
+            return miss;
+        }
+        let root = sqrt(disc);
+        s = max(s, (-half_b - root) / a);
+        s_end = min(s_end, (-half_b + root) / a);
+    } else if (dot(q0.xy, q0.xy) > r2) {
+        return miss;
+    }
+    if (s > s_end) {
+        return miss;
+    }
     for (var k = 0u; k < 80u; k++) {
         if (s > s_end) {
             return miss;
@@ -1171,15 +1208,119 @@ fn plant_candidate(ij: vec2i, tree: bool) -> Plant {
     return Plant(vec3f(centre, select(-1e9, 0.0, exists)), radius, height, seed, tree);
 }
 
-// The chord p0 + t d against the plant of one cell on [ta, tb], until the
-// work reaches `cap`.
-fn plant_cell_hit(ij: vec2i, tree: bool, p0: vec3f, d: vec3f, ta: f32, tb: f32, work: ptr<function, u32>, cap: u32) -> PlantHit {
-    let miss = plant_miss();
-    var plant = plant_candidate(ij, tree);
-    if (plant.base.z < -1e8) {
-        return miss;
+// Hoisted per-plant geometry so the 48-step sphere trace does zero hashing
+// or trigonometry for clumps and branches inside its loop.
+struct ShrubGeom {
+    c0: vec3f,
+    r0: f32,
+    c1: vec3f,
+    r1: f32,
+    c2: vec3f,
+    r2: f32,
+    r: f32,
+    inv_r: f32,
+    z_scale: f32,
+    phase_x: f32,
+}
+
+fn shrub_geom(plant: Plant) -> ShrubGeom {
+    let s = plant.seed;
+    let h = plant.height;
+    let r = plant.radius;
+    var cs: array<vec3f, 3>;
+    var rs: array<f32, 3>;
+    for (var k = 0u; k < 3u; k++) {
+        let a = 2.0 * PI * (f32(k) / 3.0 + 0.3 * unit_hash(s, k));
+        let off = vec2f(cos(a), sin(a)) * (r * 0.4 * unit_hash(s, k + 3u));
+        cs[k] = vec3f(off, h * (0.25 + 0.15 * unit_hash(s, k + 6u)));
+        rs[k] = r * (0.5 + 0.2 * unit_hash(s, k + 9u));
     }
-    // The chord's stretch over the plant's footprint.
+    return ShrubGeom(cs[0], rs[0], cs[1], rs[1], cs[2], rs[2], r, 1.0 / r, r / h, f32(s & 15u));
+}
+
+fn shrub_sdf_fast(q: vec3f, g: ShrubGeom) -> f32 {
+    let scale = vec3f(1.0, 1.0, g.z_scale);
+    let smooth_k = 0.4 * g.r;
+    let inv_k = 0.5 / smooth_k;
+    var d = length((q - g.c0) * scale) - g.r0;
+    let d1 = length((q - g.c1) * scale) - g.r1;
+    let m1 = clamp(0.5 + (d - d1) * inv_k, 0.0, 1.0);
+    d = mix(d, d1, m1) - smooth_k * m1 * (1.0 - m1);
+    let d2 = length((q - g.c2) * scale) - g.r2;
+    let m2 = clamp(0.5 + (d - d2) * inv_k, 0.0, 1.0);
+    d = mix(d, d2, m2) - smooth_k * m2 * (1.0 - m2);
+    let w = q * g.inv_r;
+    let lumps = sin(w.x * 7.0 + g.phase_x) * sin(w.y * 6.0) * sin(w.z * 9.0 + 1.0);
+    let twigs = sin(q.x * 53.0) * sin(q.y * 47.0) * sin(q.z * 59.0);
+    return d + g.r * (0.16 * lumps + 0.07 * twigs);
+}
+
+struct JoshuaGeom {
+    fork: f32,
+    inv_fork: f32,
+    trunk_r: f32,
+    arms: u32,
+    ab: array<vec3f, 4>,
+    inv_ab2: array<f32, 4>,
+    leaf_c: array<vec3f, 4>,
+    leaf_r: array<f32, 4>,
+}
+
+fn joshua_geom(plant: Plant) -> JoshuaGeom {
+    let s = plant.seed;
+    let h = plant.height;
+    let fork = h * (0.42 + 0.15 * unit_hash(s, 1u));
+    let trunk_r = 0.16 + 0.06 * unit_hash(s, 2u);
+    let arms = 2u + hash_u32(s) % 3u;
+    let reach = h - fork - 0.55;
+    var ab: array<vec3f, 4>;
+    var inv_ab2: array<f32, 4>;
+    var leaf_c: array<vec3f, 4>;
+    var leaf_r: array<f32, 4>;
+    let start = vec3f(0.0, 0.0, fork);
+    for (var k = 0u; k < arms; k++) {
+        let a = 2.0 * PI * (f32(k) / f32(arms) + 0.25 * unit_hash(s, 10u + k));
+        let tilt = 0.35 + 0.5 * unit_hash(s, 20u + k);
+        let up = reach * (0.75 + 0.25 * unit_hash(s, 30u + k));
+        let st = sin(tilt);
+        let ct = cos(tilt);
+        let dir = vec3f(cos(a) * st, sin(a) * st, ct);
+        let vec_ab = dir * (up / ct);
+        ab[k] = vec_ab;
+        inv_ab2[k] = 1.0 / dot(vec_ab, vec_ab);
+        leaf_c[k] = start + vec_ab + dir * 0.18;
+        leaf_r[k] = 0.36 + 0.12 * unit_hash(s, 40u + k);
+    }
+    return JoshuaGeom(fork, 1.0 / fork, trunk_r, arms, ab, inv_ab2, leaf_c, leaf_r);
+}
+
+fn joshua_sdf_fast(q: vec3f, g: JoshuaGeom) -> vec2f {
+    let ht = clamp(q.z * g.inv_fork, 0.0, 1.0);
+    var trunk = length(vec3f(q.x, q.y, q.z - g.fork * ht)) - g.trunk_r;
+    var leaves = 1e9;
+    let qf = vec3f(q.x, q.y, q.z - g.fork);
+    for (var k = 0u; k < g.arms; k++) {
+        let ab = g.ab[k];
+        let hk = clamp(dot(qf, ab) * g.inv_ab2[k], 0.0, 1.0);
+        trunk = min(trunk, length(qf - ab * hk) - 0.1);
+        let v = q - g.leaf_c[k];
+        let lr = g.leaf_r[k];
+        let base_d = length(v * vec3f(1.0, 1.0, 0.8));
+        if (base_d - lr * 1.25 < leaves) {
+            let spikes = abs(sin(v.x * 31.0) * sin(v.y * 27.0) * sin(v.z * 29.0));
+            leaves = min(leaves, base_d - lr * (0.65 + 0.6 * sqrt(spikes)));
+        }
+    }
+    if (trunk < leaves) {
+        return vec2f(trunk, f32(MATERIAL_TRUNK));
+    }
+    return vec2f(leaves, f32(MATERIAL_LEAVES));
+}
+
+// Sphere-traces a known plant (already positioned on the ground) along
+// p0 + t d on [ta, tb], using hoisted per-plant geometry.
+fn plant_trace(plant: Plant, p0: vec3f, d: vec3f, ta: f32, tb: f32, work: ptr<function, u32>, cap: u32, need_normal: bool) -> PlantHit {
+    let miss = plant_miss();
     let c = plant.base.xy;
     let dxy = dot(d.xy, d.xy);
     var t0 = ta;
@@ -1200,21 +1341,75 @@ fn plant_cell_hit(ij: vec2i, tree: bool, p0: vec3f, d: vec3f, ta: f32, tb: f32, 
     if (!(t1 > t0)) {
         return miss;
     }
-    // Its foot on the ground, where plants grow.
-    let ground = terrain_height(c.x, c.y);
-    let level = ground + curvature(c.x, c.y);
-    if ((desert.site == SITE_PAPOOSE && level < -5.0) || door_spot(vec3f(c, ground)).kind != SPOT_NONE) {
-        return miss;
-    }
-    plant.base.z = ground - 0.05;
     let z0 = p0.z + t0 * d.z;
     let z1 = p0.z + t1 * d.z;
     if (min(z0, z1) > plant.base.z + plant.height || max(z0, z1) < plant.base.z) {
         return miss;
     }
-    // Sphere tracing, in metres along the chord.
     let len = length(d);
+    let inv_len = 0.7 / len;
+    let cam_dist = length(plant.base - render.origin.yzw);
+    let hit_eps = 2e-3 + 1e-4 * cam_dist;
     var t = t0;
+    if (!plant.tree) {
+        let g = shrub_geom(plant);
+        for (var k = 0u; k < 48u; k++) {
+            if (*work >= cap) {
+                break;
+            }
+            *work += 1u;
+            let q = p0 + t * d - plant.base;
+            let fx = shrub_sdf_fast(q, g);
+            if (fx < hit_eps) {
+                var n = vec3f(0.0, 0.0, 1.0);
+                if (need_normal) {
+                    *work += 4u;
+                    let e = 0.01;
+                    let n1 = vec3f(1.0, -1.0, -1.0) * shrub_sdf_fast(q + vec3f(e, -e, -e), g);
+                    let n2 = vec3f(-1.0, -1.0, 1.0) * shrub_sdf_fast(q + vec3f(-e, -e, e), g);
+                    let n3 = vec3f(-1.0, 1.0, -1.0) * shrub_sdf_fast(q + vec3f(-e, e, -e), g);
+                    let n4 = vec3f(1.0, 1.0, 1.0) * shrub_sdf_fast(q + vec3f(e, e, e), g);
+                    n = normalize(n1 + n2 + n3 + n4);
+                }
+                return PlantHit(t, MATERIAL_SHRUB, n, 3.0e38);
+            }
+            t += fx * inv_len;
+            if (t > t1) {
+                return miss;
+            }
+        }
+        return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
+    }
+    if (desert.site != SITE_ARIZONA) {
+        let g = joshua_geom(plant);
+        for (var k = 0u; k < 48u; k++) {
+            if (*work >= cap) {
+                break;
+            }
+            *work += 1u;
+            let q = p0 + t * d - plant.base;
+            let f = joshua_sdf_fast(q, g);
+            if (f.x < hit_eps) {
+                var n = vec3f(0.0, 0.0, 1.0);
+                if (need_normal) {
+                    *work += 4u;
+                    let e = 0.01;
+                    let n1 = vec3f(1.0, -1.0, -1.0) * joshua_sdf_fast(q + vec3f(e, -e, -e), g).x;
+                    let n2 = vec3f(-1.0, -1.0, 1.0) * joshua_sdf_fast(q + vec3f(-e, -e, e), g).x;
+                    let n3 = vec3f(-1.0, 1.0, -1.0) * joshua_sdf_fast(q + vec3f(-e, e, -e), g).x;
+                    let n4 = vec3f(1.0, 1.0, 1.0) * joshua_sdf_fast(q + vec3f(e, e, e), g).x;
+                    n = normalize(n1 + n2 + n3 + n4);
+                }
+                return PlantHit(t, u32(f.y), n, 3.0e38);
+            }
+            t += f.x * inv_len;
+            if (t > t1) {
+                return miss;
+            }
+        }
+        return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
+    }
+    // Saguaro (Arizona site).
     for (var k = 0u; k < 48u; k++) {
         if (*work >= cap) {
             break;
@@ -1222,39 +1417,66 @@ fn plant_cell_hit(ij: vec2i, tree: bool, p0: vec3f, d: vec3f, ta: f32, tb: f32, 
         *work += 1u;
         let q = p0 + t * d - plant.base;
         let f = plant_sdf(q, plant);
-        if (f.x < 2e-3 + 1e-4 * t * len) {
-            *work += 6u;
-            let e = vec2f(0.01, 0.0);
-            let n = vec3f(
-                plant_sdf(q + e.xyy, plant).x - plant_sdf(q - e.xyy, plant).x,
-                plant_sdf(q + e.yxy, plant).x - plant_sdf(q - e.yxy, plant).x,
-                plant_sdf(q + e.yyx, plant).x - plant_sdf(q - e.yyx, plant).x,
-            );
-            return PlantHit(t, u32(f.y), normalize(n), 3.0e38);
+        if (f.x < hit_eps) {
+            var n = vec3f(0.0, 0.0, 1.0);
+            if (need_normal) {
+                *work += 4u;
+                let e = 0.01;
+                let n1 = vec3f(1.0, -1.0, -1.0) * plant_sdf(q + vec3f(e, -e, -e), plant).x;
+                let n2 = vec3f(-1.0, -1.0, 1.0) * plant_sdf(q + vec3f(-e, -e, e), plant).x;
+                let n3 = vec3f(-1.0, 1.0, -1.0) * plant_sdf(q + vec3f(-e, e, -e), plant).x;
+                let n4 = vec3f(1.0, 1.0, 1.0) * plant_sdf(q + vec3f(e, e, e), plant).x;
+                n = normalize(n1 + n2 + n3 + n4);
+            }
+            return PlantHit(t, u32(f.y), n, 3.0e38);
         }
-        // The spikes and twigs bend the distance: step a little short.
-        t += 0.7 * f.x / len;
+        t += f.x * inv_len;
         if (t > t1) {
             return miss;
         }
     }
-    // The trace ran out: clear only as far as it got.
     return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
 }
 
-// The cells of a grid `cell` metres wide the chord crosses on [ta, tb], in
-// order, until one holds a plant the chord meets, or the work reaches `cap`.
-fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<function, u32>, cap: u32) -> PlantHit {
-    var hit = plant_miss();
-    if (!(tb > ta)) {
-        return hit;
+// Reconstructs a baked plant from cell texel (centre.x, centre.y, base_z, radius).
+fn plant_from_baked(ij: vec2i, tree: bool, tex: vec4f) -> Plant {
+    let salt = select(101u, 202u, tree);
+    let seed = hash_u32(bitcast<u32>(ij.x) ^ hash_u32(bitcast<u32>(ij.y) ^ hash_u32(salt ^ desert.seed)));
+    var height: f32;
+    if (!tree) {
+        height = SHRUB_BASE_HEIGHT + SHRUB_HEIGHT_RANGE * unit_hash(seed, 3u) * unit_hash(seed, 4u);
+    } else if (desert.site == SITE_ARIZONA) {
+        height = 4.0 + 6.0 * unit_hash(seed, 3u);
+    } else {
+        height = 3.0 + 4.0 * unit_hash(seed, 3u);
     }
-    var cell = SHRUB_CELL;
-    if (tree) {
-        cell = TREE_CELL;
-    }
+    return Plant(tex.xyz, tex.w, height, seed, tree);
+}
+
+// Walks the fine cells inside one 4×4 coarse block `bij` (cell range
+// [bij*4, bij*4+3]) along [ta, tb]. When `in_grid` is true, tests only cells
+// set in `mask` via the baked `plant_cells` texture; otherwise falls back to
+// procedural placement so results never depend on where the cached grid sits.
+fn plant_walk_block(
+    bij: vec2i,
+    origin: vec2i,
+    layer: i32,
+    mask: u32,
+    in_grid: bool,
+    cell: f32,
+    tree: bool,
+    p0: vec3f,
+    d: vec3f,
+    ta: f32,
+    tb: f32,
+    work: ptr<function, u32>,
+    cap: u32,
+    need_normal: bool,
+) -> PlantHit {
+    let bmin = bij * 4;
+    let bmax = bmin + vec2i(3);
     let start = p0.xy + ta * d.xy;
-    var ij = vec2i(floor(start / cell));
+    var ij = clamp(vec2i(floor(start / cell)), bmin, bmax);
     let step = vec2i(sign(d.xy));
     var t_next = vec2f(3e38);
     var t_step = vec2f(3e38);
@@ -1266,15 +1488,42 @@ fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<funct
         }
     }
     var t = ta;
-    for (var k = 0u; k < PLANT_CELL_CAP; k++) {
+    // A straight segment crosses at most 7 cells of a 4×4 block.
+    for (var k = 0u; k < 8u; k++) {
         if (*work >= cap) {
             return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
         }
         let t_out = min(min(t_next.x, t_next.y), tb);
-        *work += 1u;
-        hit = plant_cell_hit(ij, tree, p0, d, t, t_out, work, cap);
-        if (hit.t <= t_out || hit.clear < t_out) {
-            return hit;
+        var has_plant = false;
+        var plant: Plant;
+        if (in_grid) {
+            let local = ij - origin;
+            let bit = u32((local.y & 3) * 4 + (local.x & 3));
+            if ((mask & (1u << bit)) != 0u) {
+                *work += 1u;
+                let tex = textureLoad(plant_cells, local, layer, 0);
+                plant = plant_from_baked(ij, tree, tex);
+                has_plant = true;
+            }
+        } else {
+            *work += 1u;
+            plant = plant_candidate(ij, tree);
+            if (plant.base.z > -1e8) {
+                let c = plant.base.xy;
+                let ground = terrain_height(c.x, c.y);
+                let level = ground + curvature(c.x, c.y);
+                if (!((desert.site == SITE_PAPOOSE && level < -5.0)
+                    || door_spot(vec3f(c, ground)).kind != SPOT_NONE)) {
+                    plant.base.z = ground - 0.05;
+                    has_plant = true;
+                }
+            }
+        }
+        if (has_plant) {
+            let hit = plant_trace(plant, p0, d, t, t_out, work, cap, need_normal);
+            if (hit.t <= t_out || hit.clear < t_out) {
+                return hit;
+            }
         }
         if (t_out >= tb) {
             return plant_miss();
@@ -1283,22 +1532,106 @@ fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<funct
         if (t_next.x < t_next.y) {
             ij.x += step.x;
             t_next.x += t_step.x;
+            if (ij.x < bmin.x || ij.x > bmax.x) {
+                return plant_miss();
+            }
         } else {
             ij.y += step.y;
             t_next.y += t_step.y;
+            if (ij.y < bmin.y || ij.y > bmax.y) {
+                return plant_miss();
+            }
         }
     }
-    // Out of cells before tb.
+    return plant_miss();
+}
+
+// The cells of a grid `cell` metres wide the chord crosses on [ta, tb], in
+// order, until one holds a plant the chord meets, or the work reaches `cap`.
+// Walks 4×4 coarse blocks first using the baked plant_blocks texture,
+// skipping empty blocks and blocks outside the chord's z range in one load.
+fn plant_walk_opt(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<function, u32>, cap: u32, need_normal: bool) -> PlantHit {
+    if (!(tb > ta)) {
+        return plant_miss();
+    }
+    let cell = select(SHRUB_CELL, TREE_CELL, tree);
+    let origin = select(desert.plant_origin.xy, desert.plant_origin.zw, tree);
+    let baked = origin.x != 0x7fffffff;
+    let layer = select(0, 1, tree);
+    let block_origin = origin >> vec2u(2u);
+    let bcell = 4.0 * cell;
+    let start = p0.xy + ta * d.xy;
+    var bij = vec2i(floor(start / bcell));
+    let step = vec2i(sign(d.xy));
+    var t_next = vec2f(3e38);
+    var t_step = vec2f(3e38);
+    for (var axis = 0u; axis < 2u; axis++) {
+        if (abs(d[axis]) > 1e-12) {
+            let edge = (f32(bij[axis]) + select(0.0, 1.0, d[axis] > 0.0)) * bcell;
+            t_next[axis] = (edge - p0[axis]) / d[axis];
+            t_step[axis] = bcell / abs(d[axis]);
+        }
+    }
+    var t = ta;
+    for (var k = 0u; k < PLANT_CELL_CAP; k++) {
+        if (*work >= cap) {
+            return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
+        }
+        let t_out = min(min(t_next.x, t_next.y), tb);
+        let local_b = bij - block_origin;
+        let in_grid = baked && local_b.x >= 0 && local_b.x < 80 && local_b.y >= 0 && local_b.y < 80;
+        var test_block = !in_grid;
+        var mask = 0xffffu;
+        if (in_grid) {
+            let blk = textureLoad(plant_blocks, local_b, layer, 0);
+            mask = u32(blk.z);
+            if (mask != 0u) {
+                let za = p0.z + t * d.z;
+                let zb = p0.z + t_out * d.z;
+                test_block = min(za, zb) <= blk.x && max(za, zb) >= blk.y;
+            }
+        }
+        if (test_block) {
+            let hit = plant_walk_block(bij, origin, layer, mask, in_grid, cell, tree, p0, d, t, t_out, work, cap, need_normal);
+            if (hit.t <= t_out || hit.clear < t_out) {
+                return hit;
+            }
+        }
+        if (t_out >= tb) {
+            return plant_miss();
+        }
+        t = t_out;
+        if (t_next.x < t_next.y) {
+            bij.x += step.x;
+            t_next.x += t_step.x;
+        } else {
+            bij.y += step.y;
+            t_next.y += t_step.y;
+        }
+    }
     return PlantHit(2.0, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), t);
+}
+
+fn plant_walk(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<function, u32>, cap: u32) -> PlantHit {
+    return plant_walk_opt(p0, d, ta, tb, tree, work, cap, true);
 }
 
 // The first plant on the chord p0 + t d, t ∈ [0, t_end], where t_end is the
 // ground's hit (or how far the ground is clear). Only the stretch within
 // each grid's range of the camera and, by the ground's march, within
 // PLANT_REACH of the ground (`near`) is walked for trees, within
-// shrub_reach of it (`low`) for shrubs, each walk with PLANT_WALK_CAP of
+// shrub_reach of it (`low`) for shrubs, each walk with `walk_cap` of
 // work of its own.
-fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, low: vec2f, work: ptr<function, u32>) -> PlantHit {
+fn plants_hit_opt(
+    p0: vec3f,
+    d: vec3f,
+    t_end: f32,
+    near: vec2f,
+    low: vec2f,
+    work: ptr<function, u32>,
+    walk_cap: u32,
+    need_normal: bool,
+) -> PlantHit {
     let camera = render.origin.yzw;
     let away = length(p0 - camera);
     let len = length(d);
@@ -1307,17 +1640,26 @@ fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, low: vec2f, work: pt
     if (away > TREE_RANGE || !(len > 0.0) || !(hi > lo)) {
         return plant_miss();
     }
-    let trees = plant_walk(p0, d, lo, min(hi, (TREE_RANGE - away) / len), true, work, *work + PLANT_WALK_CAP);
-    let shrubs_end = min(min(hi, low.y), min(trees.t, trees.clear));
-    let shrubs = plant_walk(
-        p0, d, max(lo, low.x), min(shrubs_end, (SHRUB_RANGE - away) / len), false, work, *work + PLANT_WALK_CAP,
-    );
-    var first = trees;
-    if (shrubs.t < trees.t) {
-        first = shrubs;
+    var first = plant_miss();
+    for (var kind = 0u; kind < 2u; kind++) {
+        let is_tree = kind == 0u;
+        let range = select(SHRUB_RANGE, TREE_RANGE, is_tree);
+        let p_lo = select(max(lo, low.x), lo, is_tree);
+        let p_hi = min(select(min(min(hi, low.y), min(first.t, first.clear)), hi, is_tree), (range - away) / len);
+        let h = plant_walk_opt(p0, d, p_lo, p_hi, is_tree, work, *work + walk_cap, need_normal);
+        if (h.t < first.t) {
+            first = h;
+        }
+        first.clear = min(first.clear, h.clear);
+        if (!need_normal && (first.t <= p_hi || first.clear < p_hi)) {
+            return first;
+        }
     }
-    first.clear = min(trees.clear, shrubs.clear);
     return first;
+}
+
+fn plants_hit(p0: vec3f, d: vec3f, t_end: f32, near: vec2f, low: vec2f, work: ptr<function, u32>) -> PlantHit {
+    return plants_hit_opt(p0, d, t_end, near, low, work, PLANT_WALK_CAP, true);
 }
 
 // ---- Surfaces on a chord ----
@@ -1340,21 +1682,171 @@ fn env_sag() -> f32 {
     return 0.005;
 }
 
-fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
+// Distance-adaptive Hermite sub-chord sag tolerance: 5 mm near the camera,
+// scaling to 1/3rd of a pixel at distance so distant curved steps avoid
+// excessive sub-chord splitting while staying sub-pixel accurate.
+fn env_sag_at(p: vec3f) -> f32 {
+    if (render.height <= 1u) {
+        return env_sag();
+    }
+    let dist = length(p - render.origin.yzw);
+    let pixel = dist * 2.0 * render.tan_half_fov / f32(render.height);
+    return max(0.005, 0.35 * pixel);
+}
+
+// Maximum top z of any baked plant (layer 0 = shrubs, 1 = trees) overlapping
+// the 2D box [box_lo, box_hi], or +1e9 if outside the baked grid.
+fn plant_box_max_z(box_lo: vec2f, box_hi: vec2f, tree: bool) -> f32 {
+    let origin = select(desert.plant_origin.xy, desert.plant_origin.zw, tree);
+    if (origin.x == 0x7fffffff) {
+        return 1e9;
+    }
+    let bcell = 4.0 * select(SHRUB_CELL, TREE_CELL, tree);
+    let block_origin = origin >> vec2u(2u);
+    let b0 = vec2i(floor(box_lo / bcell)) - block_origin;
+    let b1 = vec2i(floor(box_hi / bcell)) - block_origin;
+    if (b0.x < 0 || b0.y < 0 || b1.x >= 80 || b1.y >= 80) {
+        return 1e9;
+    }
+    // Only fast-check small boxes (steps inside a bubble span 1–2 blocks).
+    if (b1.x - b0.x > 1 || b1.y - b0.y > 1) {
+        return 1e9;
+    }
+    let layer = select(0, 1, tree);
+    var best = textureLoad(plant_blocks, b0, layer, 0).x;
+    if (b1.x != b0.x) {
+        best = max(best, textureLoad(plant_blocks, vec2i(b1.x, b0.y), layer, 0).x);
+    }
+    if (b1.y != b0.y) {
+        best = max(best, textureLoad(plant_blocks, vec2i(b0.x, b1.y), layer, 0).x);
+        if (b1.x != b0.x) {
+            best = max(best, textureLoad(plant_blocks, b1, layer, 0).x);
+        }
+    }
+    return best;
+}
+
+const CAN_HULL: u32 = 1u;
+const CAN_GROUND: u32 = 2u;
+const CAN_PLANTS: u32 = 4u;
+
+// Conservative bitmask of which surfaces (hull, terrain, plants) the curved
+// step from x0 to x1, straying at most `sag` from its chord, can come near.
+// Uses the tight hull cylinder, terrain maximum pyramid, and baked plant block
+// heights so steps in empty air skip sub-chord splitting and env_hit, and
+// steps near one surface skip testing the others.
+fn env_step_can_hit_mask(x0: vec3f, x1: vec3f, sag: f32) -> u32 {
+    var mask = 0u;
+    if ((desert.flags & DESERT_HULL) != 0u) {
+        let q0 = hull_local(x0);
+        let q1 = hull_local(x1);
+        let pad_q = sag * desert.hull_origin.w;
+        if (min(q0.z, q1.z) <= HULL_MAX_Z + pad_q && max(q0.z, q1.z) >= HULL_MIN_Z - pad_q) {
+            let qd = q1.xy - q0.xy;
+            let d2 = dot(qd, qd);
+            var u = 0.0;
+            if (d2 > 0.0) {
+                u = clamp(-dot(q0.xy, qd) / d2, 0.0, 1.0);
+            }
+            let closest = q0.xy + u * qd;
+            let r_pad = HULL_MAX_RHO + pad_q;
+            if (dot(closest, closest) <= r_pad * r_pad) {
+                mask |= CAN_HULL;
+            }
+        }
+    }
+    let z_low = min(x0.z, x1.z) - sag;
+    if (z_low > desert.top + PLANT_REACH) {
+        return mask;
+    }
+    if (desert.layer_count > 0u) {
+        let layer = desert.layers[0];
+        let box_lo = min(x0.xy, x1.xy) - vec2f(sag);
+        let box_hi = max(x0.xy, x1.xy) + vec2f(sag);
+        if (box_lo.x > layer.west + layer.band && box_hi.x < layer_east(layer) - layer.band
+            && box_lo.y > layer_south(layer) + layer.band && box_hi.y < layer.north - layer.band) {
+            let inv = 1.0 / layer.cell;
+            let cells = vec2i(i32(layer.columns) - 1, i32(layer.rows) - 1);
+            let g_lo = clamp(vec2i(floor(vec2f((box_lo.x - layer.west) * inv, (layer.north - box_hi.y) * inv))), vec2i(0), cells - vec2i(1));
+            let g_hi = clamp(vec2i(floor(vec2f((box_hi.x - layer.west) * inv, (layer.north - box_lo.y) * inv))), vec2i(0), cells - vec2i(1));
+            let diff = g_hi - g_lo;
+            let span = max(diff.x, diff.y);
+            var lvl = 0u;
+            if (span > 0) {
+                lvl = min(layer.levels - 1u, u32(ceil(log2(f32(span + 1)))));
+            }
+            let n0 = g_lo >> vec2u(lvl);
+            let n1 = g_hi >> vec2u(lvl);
+            var highest = textureLoad(terrain_max, n0, 0, i32(lvl)).x;
+            if (n1.x != n0.x) {
+                highest = max(highest, textureLoad(terrain_max, vec2i(n1.x, n0.y), 0, i32(lvl)).x);
+            }
+            if (n1.y != n0.y) {
+                highest = max(highest, textureLoad(terrain_max, vec2i(n0.x, n1.y), 0, i32(lvl)).x);
+                if (n1.x != n0.x) {
+                    highest = max(highest, textureLoad(terrain_max, n1, 0, i32(lvl)).x);
+                }
+            }
+            if (z_low <= highest) {
+                mask |= CAN_GROUND | CAN_PLANTS;
+            } else if (z_low <= highest + PLANT_REACH) {
+                let p_top = max(plant_box_max_z(box_lo, box_hi, false), plant_box_max_z(box_lo, box_hi, true));
+                if (z_low <= p_top) {
+                    mask |= CAN_GROUND | CAN_PLANTS;
+                }
+            }
+            return mask;
+        }
+    }
+    return mask | CAN_GROUND | CAN_PLANTS;
+}
+
+fn env_step_can_hit(x0: vec3f, x1: vec3f, sag: f32) -> bool {
+    return env_step_can_hit_mask(x0, x1, sag) != 0u;
+}
+
+// Unified chord intersection / shadow-occlusion test against the enabled
+// surfaces in `mask`. When `need_normal` is false (shadow occlusion), skips
+// surface normals, returns early on hull/ground hits, and uses shadow caps.
+fn env_hit_core(x0: vec3f, x1: vec3f, mask: u32, need_normal: bool) -> EnvHit {
     let d = x1 - x0;
     var work = 0u;
-    let hull = hull_hit(x0, d, &work);
+    var hull = Trace(2.0, 1.0);
+    if ((mask & CAN_HULL) != 0u) {
+        hull = hull_hit(x0, d, &work);
+        if (!need_normal) {
+            if (hull.t <= 1.0) {
+                return EnvHit(hull.t, ENV_SURFACE, CLASS_HULL, MATERIAL_HULL, vec3f(0.0, 0.0, 1.0), work);
+            }
+            if (hull.clear < 1.0) {
+                return EnvHit(hull.clear, ENV_INCOMPLETE, CLASS_ACTIVE, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), work);
+            }
+        }
+    }
     // Nothing beyond the hull's hit (or how far its trace got) matters: the
     // ground is marched only up to it.
     let end = min(hull.t, hull.clear);
     var ground = March(end, false, true, NEAR_NONE, NEAR_NONE);
-    if (end > 0.0) {
-        ground = terrain_hit(x0, d * end, &work, ENV_MARCH_CAP);
+    let march_cap = select(SHADOW_MARCH_CAP, ENV_MARCH_CAP, need_normal);
+    if ((mask & CAN_GROUND) != 0u && end > 0.0) {
+        ground = terrain_hit(x0, d * end, &work, march_cap);
         ground.t *= end;
         ground.near *= end;
         ground.low *= end;
+        if (!need_normal) {
+            if (ground.hit) {
+                return EnvHit(ground.t, ENV_SURFACE, CLASS_GROUND, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), work);
+            }
+            if (!ground.done) {
+                return EnvHit(ground.t, ENV_INCOMPLETE, CLASS_ACTIVE, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), work);
+            }
+        }
     }
-    let plant = plants_hit(x0, d, ground.t, ground.near, ground.low, &work);
+    var plant = plant_miss();
+    let plant_cap = select(SHADOW_PLANT_CAP, PLANT_WALK_CAP, need_normal);
+    if ((mask & CAN_PLANTS) != 0u) {
+        plant = plants_hit_opt(x0, d, ground.t, ground.near, ground.low, &work, plant_cap, need_normal);
+    }
     var hit = EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), work);
     // How far the chord is known clear of everything: a trace that ran out
     // says how far it got.
@@ -1368,7 +1860,9 @@ fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
         hit.status = ENV_SURFACE;
         hit.code = CLASS_HULL;
         hit.material = MATERIAL_HULL;
-        hit.normal = hull_normal(x0 + hull_t * d);
+        if (need_normal) {
+            hit.normal = hull_normal(x0 + hull_t * d);
+        }
     } else if (plant.t <= ground.t && plant.t <= clear) {
         hit.s = plant.t;
         hit.status = ENV_SURFACE;
@@ -1380,12 +1874,14 @@ fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
         hit.s = ground.t;
         hit.status = ENV_SURFACE;
         hit.code = CLASS_GROUND;
-        let inside = hangar_surface(p);
-        if (inside.w > 0.0) {
-            hit.material = MATERIAL_HANGAR;
-            hit.normal = inside.xyz;
-        } else {
-            hit.normal = terrain_normal(p.x, p.y);
+        if (need_normal) {
+            let inside = hangar_surface(p);
+            if (inside.w > 0.0) {
+                hit.material = MATERIAL_HANGAR;
+                hit.normal = inside.xyz;
+            } else {
+                hit.normal = terrain_normal(p.x, p.y);
+            }
         }
     } else if (clear < 1.0) {
         hit.s = clear;
@@ -1393,6 +1889,14 @@ fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
     }
     hit.work = work;
     return hit;
+}
+
+fn env_hit_masked(x0: vec3f, x1: vec3f, mask: u32) -> EnvHit {
+    return env_hit_core(x0, x1, mask, true);
+}
+
+fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
+    return env_hit_core(x0, x1, CAN_HULL | CAN_GROUND | CAN_PLANTS, true);
 }
 
 // ---- The sky: Hillaire's tables (atmosphere.wgsl) ----
@@ -1700,14 +2204,18 @@ fn hangar_surface(p: vec3f) -> vec4f {
 // sunlight through it into a narrower beam.
 
 // Trials one secondary ray may take, and the shadow ray's corrections.
-const SECONDARY_TRIALS: u32 = 400u;
-const SUN_CORRECTIONS: u32 = 8u;
-// A secondary ray's step tolerance (the camera's is 10⁻⁶ or finer): it
-// needs its exit direction to a fraction of the sun's 0.27°, so its steps
-// are judged against this instead, and may be SECONDARY_CAP_SCALE times the
-// metric's step cap, which is sized for the camera rays' surface hits.
-const SECONDARY_TOL: f32 = 3e-4;
+const SHADOW_TRIALS: u32 = 128u;
+const REFLECT_TRIALS: u32 = 96u;
+const SUN_CORRECTIONS: u32 = 7u;
+// A secondary ray's step tolerance (the camera's is 10⁻⁶ or finer): shadows
+// need exit direction to a fraction of the sun's 0.27°, rough-metal hull
+// reflections can use a slightly looser tolerance.
+const SECONDARY_TOL: f32 = 4e-4;
+const REFLECT_TOL: f32 = 2.5e-3;
 const SECONDARY_CAP_SCALE: f32 = 4.0;
+// Hermite sub-chord sag tolerance for secondary rays (5 cm vs 5 mm for primary).
+const SECONDARY_SAG: f32 = 0.05;
+const BS32_COST: u32 = 3u;
 // The null drift a secondary ray's step may leave before its momentum is
 // put back on the light cone: its looser steps drift more than the
 // camera's null tolerance allows.
@@ -1793,13 +2301,31 @@ fn static_unit(g: mat4x4f, u: vec4f, v: vec3f) -> vec4f {
 }
 
 // A secondary ray's state checks: finite, a valid metric, its momentum
-// put back on the light cone within SECONDARY_DRIFT.
-fn accept_secondary(x: vec4f, k: ptr<function, vec4f>) -> bool {
-    if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x) || !metric_in_domain(x)) {
+// put back on the light cone within SECONDARY_DRIFT. Outputs alpha2 so the
+// caller can guard metric_trapped_at_horizon without a second metric_at call.
+fn accept_secondary(x: vec4f, k: ptr<function, vec4f>, alpha2_out: ptr<function, f32>) -> bool {
+    if (!is_finite4(x) || !is_finite4(*k) || !metric_in_domain(x)) {
+        return false;
+    }
+    if (has_bubbles()) {
+        let ab = bubble_alpha_beta(x);
+        if (!(ab.x > 0.0)) {
+            return false;
+        }
+        let alpha2 = ab.x * ab.x;
+        *alpha2_out = alpha2;
+        let kv = (*k).yzw;
+        let a = -alpha2 + dot(ab.yzw, ab.yzw);
+        let b = -2.0 * dot(ab.yzw, kv);
+        let c = dot(kv, kv);
+        return project_null_abc(a, b, c, alpha2, SECONDARY_DRIFT, k) >= 0.0;
+    }
+    if (!metric_valid(x)) {
         return false;
     }
     let m = metric_at(x);
     let alpha2 = -1.0 / m.g_inv[0][0];
+    *alpha2_out = alpha2;
     return project_null(m.g, alpha2, SECONDARY_DRIFT, k) >= 0.0;
 }
 
@@ -1813,10 +2339,72 @@ fn static_observer(g: mat4x4f) -> vec4f {
     return vec4f(inverseSqrt(n2), 0.0, 0.0, 0.0);
 }
 
+// Bogacki-Shampine 3(2) step of size h from y with FSAL derivative f0:
+// three right-hand-side evaluations (instead of DOPRI5's six) for secondary
+// shadow and reflection rays at tolerance `tol`.
+fn bs32_step(y: Y, f0: Y, h: f32, tol: f32) -> Trial {
+    let k2 = rhs(Y(y.x + h * (0.5 * f0.x), y.k + h * (0.5 * f0.k)));
+    let k3 = rhs(Y(y.x + h * (0.75 * k2.x), y.k + h * (0.75 * k2.k)));
+    let y1 = Y(
+        y.x + h * ((2.0 / 9.0) * f0.x + (1.0 / 3.0) * k2.x + (4.0 / 9.0) * k3.x),
+        y.k + h * ((2.0 / 9.0) * f0.k + (1.0 / 3.0) * k2.k + (4.0 / 9.0) * k3.k),
+    );
+    let k4 = rhs(y1);
+    let ex = h * ((-5.0 / 72.0) * f0.x + (1.0 / 12.0) * k2.x + (1.0 / 9.0) * k3.x - (1.0 / 8.0) * k4.x);
+    let ek = h * ((-5.0 / 72.0) * f0.k + (1.0 / 12.0) * k2.k + (1.0 / 9.0) * k3.k - (1.0 / 8.0) * k4.k);
+    let qx = ex / (tol * (1.0 + max(abs(y.x), abs(y1.x))));
+    let qk = ek / (tol * (1.0 + max(abs(y.k), abs(y1.k))));
+    let err = sqrt((dot(qx, qx) + dot(qk, qk)) / 8.0);
+    let finite = is_finite(err) && is_finite4(y1.x) && is_finite4(y1.k)
+        && is_finite4(k4.x) && is_finite4(k4.k);
+    return Trial(y1, k4, err, finite);
+}
+
+// Sub-chord surface test for a secondary curved step with sag tolerance
+// SECONDARY_SAG and Hermite bounding-volume culling.
+fn sec_step_hit(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, shadow_only: bool, chord: ptr<function, vec3f>) -> EnvHit {
+    let delta = y1.x.yzw - y0.x.yzw;
+    let a = h * f0.x.yzw - delta;
+    let b = h * f1.x.yzw - delta;
+    let sag = max(length(4.0 * a + 2.0 * b), length(2.0 * a + 4.0 * b)) * 0.125;
+    var mask = env_step_can_hit_mask(y0.x.yzw, y1.x.yzw, sag);
+    if (!shadow_only) {
+        mask &= ~CAN_PLANTS;
+    }
+    if (mask == 0u) {
+        *chord = delta;
+        return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u);
+    }
+    let n = ceil(sqrt(sag / SECONDARY_SAG));
+    var pieces = 1u;
+    if (n > 1.0) {
+        pieces = u32(min(n, 8.0));
+    }
+    var p_a = y0.x.yzw;
+    var work = 0u;
+    for (var i = 1u; i <= pieces; i++) {
+        var p_b = y1.x.yzw;
+        if (i < pieces) {
+            p_b = hermite_at(y0, f0, y1, f1, h, f32(i) / f32(pieces)).x.yzw;
+        }
+        var hit = env_hit_core(p_a, p_b, mask, !shadow_only);
+        work += hit.work;
+        if (hit.status != ENV_MISS) {
+            *chord = p_b - p_a;
+            hit.s = (f32(i - 1u) + hit.s) / f32(pieces);
+            hit.work = work;
+            return hit;
+        }
+        p_a = p_b;
+    }
+    *chord = delta;
+    return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), work);
+}
+
 // Starts a secondary ray in s from p towards dir (the light arriving at p
 // from dir, a backward ray like the camera's): false where no observer
 // can stay at rest or the momentum is not finite.
-fn sec_start(s: ptr<function, Shade>, p: vec3f, dir: vec3f) -> bool {
+fn sec_start_cached(s: ptr<function, Shade>, p: vec3f, dir: vec3f, cached_f: ptr<function, Y>, f_valid: ptr<function, bool>) -> bool {
     let x0 = vec4f(0.0, p);
     let m = metric_at(x0);
     let u = static_observer(m.g);
@@ -1824,22 +2412,40 @@ fn sec_start(s: ptr<function, Shade>, p: vec3f, dir: vec3f) -> bool {
         return false;
     }
     var k = static_unit(m.g, u, dir) - u;
-    if (!accept_secondary(x0, &k)) {
+    var alpha2 = 1.0;
+    if (!accept_secondary(x0, &k, &alpha2)) {
         return false;
     }
     let y = Y(x0, k);
     let f = rhs(y);
     let direction = sign(k.x);
-    let h = initial_step(y, f, direction, step_cap(radius(y.x), y, f, direction), render.length_unit);
+    var h: f32;
+    if (metric_flat_step(y.x, f.x.yzw * direction) > 0.0) {
+        h = render.length_unit * direction;
+    } else {
+        var cap = metric_step_cap(y.x, f.x.yzw * direction);
+        if (cap < 0.0) {
+            cap = MAX_STEP_OVER_R * max(radius(y.x), render.length_unit);
+        }
+        h = initial_step(y, f, direction, SECONDARY_CAP_SCALE * min(cap, ENV_MAX_STEP), render.length_unit);
+    }
     (*s).x = x0;
     (*s).k = k;
     (*s).ctl = vec3f(h, LN_FACOLD_FLOOR, dot(m.g[0], k));
     (*s).trials = 0u;
+    *cached_f = f;
+    *f_valid = true;
     return true;
 }
 
-// One trial of the secondary ray in s.
-fn sec_trial(s: ptr<function, Shade>) -> SecStep {
+fn sec_start(s: ptr<function, Shade>, p: vec3f, dir: vec3f) -> bool {
+    var cf = Y(vec4f(0.0), vec4f(0.0));
+    var fv = false;
+    return sec_start_cached(s, p, dir, &cf, &fv);
+}
+
+// One trial of the secondary ray in s, reusing cached FSAL derivative when valid.
+fn sec_trial_cached(s: ptr<function, Shade>, shadow_only: bool, cached_f: ptr<function, Y>, f_valid: ptr<function, bool>) -> SecStep {
     var res = SecStep(SEC_GOING, EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u), (*s).x.yzw, vec3f(0.0), 0u);
     var y = Y((*s).x, (*s).k);
     let ctl = (*s).ctl;
@@ -1852,42 +2458,71 @@ fn sec_trial(s: ptr<function, Shade>) -> SecStep {
         res.status = SEC_FREE;
         return res;
     }
-    if (trials >= SECONDARY_TRIALS) {
+    let max_trials = select(REFLECT_TRIALS, SHADOW_TRIALS, shadow_only);
+    if (trials >= max_trials) {
         res.status = SEC_LOST;
         return res;
     }
-    let f = rhs(y);
     let direction = sign(y.k.x);
-    let h_try = min(abs(ctl.x), SECONDARY_CAP_SCALE * step_cap(radius(y.x), y, f, direction)) * direction;
-    res.used = TRIAL_COST;
-    if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * render.length_unit) {
-        res.status = SEC_LOST;
-        return res;
+    let motion = (y.k.yzw / y.k.x) * direction;
+    let flat_cap = metric_flat_step(y.x, motion);
+    let is_flat = flat_cap > 0.0;
+    var f: Y;
+    var y1: Y;
+    var f1: Y;
+    var h_try = 0.0;
+    var next_ctl = ctl;
+    if (is_flat) {
+        // Exact straight jump to the nearest bubble's support sphere.
+        let h_mag = min(flat_cap, ENV_MAX_STEP);
+        h_try = h_mag * direction;
+        f = Y(vec4f(1.0, y.k.yzw / y.k.x), vec4f(0.0));
+        y1 = Y(y.x + h_try * f.x, y.k);
+        f1 = f;
+        res.used = 1u;
+    } else {
+        if (*f_valid) {
+            f = *cached_f;
+        } else {
+            f = rhs(y);
+            *cached_f = f;
+            *f_valid = true;
+        }
+        var cap = metric_step_cap(y.x, f.x.yzw * direction);
+        if (cap < 0.0) {
+            cap = MAX_STEP_OVER_R * max(radius(y.x), render.length_unit);
+        }
+        h_try = min(abs(ctl.x), SECONDARY_CAP_SCALE * min(cap, ENV_MAX_STEP)) * direction;
+        res.used += BS32_COST;
+        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * render.length_unit) {
+            res.status = SEC_LOST;
+            return res;
+        }
+        let tol = select(REFLECT_TOL, SECONDARY_TOL, shadow_only);
+        let t = bs32_step(y, f, h_try, tol);
+        // A rejected trial keeps the state, with the step it gives.
+        (*s).trials = (trials + 1u) | 0x80000000u;
+        if (!t.finite) {
+            (*s).ctl.x = h_try * FACC2;
+            return res;
+        }
+        let err = t.err;
+        let ln_err = log(max(err, ERR_FLOOR));
+        if (err > 1.0) {
+            (*s).ctl.x = h_try / min(FACC1, exp(0.30 * ln_err) / SAFE);
+            return res;
+        }
+        let fac = clamp(exp(0.30 * ln_err - BETA * ctl.y) / SAFE, FACC2, FACC1);
+        var h_next = h_try / fac;
+        if (rejected && abs(h_next) > abs(h_try)) {
+            h_next = h_try;
+        }
+        next_ctl = vec3f(h_next, select(LN_FACOLD_FLOOR, ln_err, err > FACOLD_FLOOR), ctl.z);
+        y1 = t.y;
+        f1 = t.f;
     }
-    let t = dp_step(y, f, h_try);
-    // A rejected trial keeps the state, with the step it gives.
-    (*s).trials = (trials + 1u) | 0x80000000u;
-    if (!t.finite) {
-        (*s).ctl.x = h_try * FACC2;
-        return res;
-    }
-    // dp_step's error is judged against the camera's tolerance, and scales
-    // as its inverse.
-    let err = t.err * render.rtol / SECONDARY_TOL;
-    let ln_err = log(max(err, ERR_FLOOR));
-    if (err > 1.0) {
-        (*s).ctl.x = h_try / min(FACC1, exp(EXPO1 * ln_err) / SAFE);
-        return res;
-    }
-    let fac = clamp(exp(EXPO1 * ln_err - BETA * ctl.y) / SAFE, FACC2, FACC1);
-    var h_next = h_try / fac;
-    if (rejected && abs(h_next) > abs(h_try)) {
-        h_next = h_try;
-    }
-    let next = vec3f(h_next, select(LN_FACOLD_FLOOR, ln_err, err > FACOLD_FLOOR), ctl.z);
     var chord: vec3f;
-    let pieces = chord_pieces(y, f, t.y, t.f, h_try);
-    let surface = step_hit(y, f, t.y, t.f, h_try, pieces, &chord);
+    let surface = sec_step_hit(y, f, y1, f1, h_try, shadow_only, &chord);
     res.used += (surface.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
     if (surface.status == ENV_INCOMPLETE) {
         res.status = SEC_LOST;
@@ -1896,27 +2531,55 @@ fn sec_trial(s: ptr<function, Shade>) -> SecStep {
     if (surface.status == ENV_SURFACE) {
         res.status = SEC_SURFACE;
         res.hit = surface;
-        res.x = hermite_at(y, f, t.y, t.f, h_try, surface.s).x.yzw;
-        res.dir = normalize(chord);
+        if (is_flat) {
+            res.x = mix(y.x.yzw, y1.x.yzw, surface.s);
+            res.dir = v;
+        } else {
+            res.x = hermite_at(y, f, y1, f1, h_try, surface.s).x.yzw;
+            res.dir = normalize(chord);
+        }
         return res;
     }
-    if (radius(t.y.x) >= scene.r_sky && dot(t.y.x.yzw, t.y.k.yzw) > 0.0) {
+    if (is_flat) {
+        (*s).x = y1.x;
+        (*s).trials = trials + 1u;
+        *cached_f = f;
+        *f_valid = true;
+        res.x = y1.x.yzw;
+        return res;
+    }
+    if (radius(y1.x) >= scene.r_sky && dot(y1.x.yzw, y1.k.yzw) > 0.0) {
         res.status = SEC_SKY;
-        res.x = t.y.x.yzw;
-        res.dir = normalize(t.y.k.yzw);
+        res.x = y1.x.yzw;
+        res.dir = normalize(y1.k.yzw);
         return res;
     }
-    var k1 = t.y.k;
-    if (!accept_secondary(t.y.x, &k1) || metric_trapped_at_horizon(t.y.x, k1, ctl.z)) {
+    var k1 = y1.k;
+    var alpha2 = 1.0;
+    if (!accept_secondary(y1.x, &k1, &alpha2)
+        || (alpha2 * k1.x * k1.x > 1e5 * ctl.z * ctl.z && metric_trapped_at_horizon(y1.x, k1, ctl.z))) {
         res.status = SEC_LOST;
         return res;
     }
-    (*s).x = t.y.x;
+    (*s).x = y1.x;
     (*s).k = k1;
-    (*s).ctl = next;
+    (*s).ctl = next_ctl;
     (*s).trials = trials + 1u;
-    res.x = t.y.x.yzw;
+    // Reuse f1 as FSAL when projection barely moved k^t; otherwise recompute.
+    if (abs(k1.x - y1.k.x) <= 1e-4 * abs(k1.x)) {
+        *cached_f = f1;
+        *f_valid = true;
+    } else {
+        *f_valid = false;
+    }
+    res.x = y1.x.yzw;
     return res;
+}
+
+fn sec_trial(s: ptr<function, Shade>) -> SecStep {
+    var cf = Y(vec4f(0.0), vec4f(0.0));
+    var fv = false;
+    return sec_trial_cached(s, false, &cf, &fv);
 }
 
 // The plane across the sun the shadow ray's aim and miss live in.
@@ -1945,33 +2608,17 @@ fn shade_lit(s: ptr<function, Shade>, visible: f32) {
     shade_set_phase(s, select(SHADE_DONE, SHADE_REFLECT_AIM, wants));
 }
 
-// The shadow ray in s ended with `step`: lit, shadowed, or aimed again by
-// Broyden's update (J += (ΔF − J Δa) Δaᵀ / |Δa|², a −= J⁻¹ F).
-fn shade_shadow_ended(s: ptr<function, Shade>, step: SecStep, used: ptr<function, u32>) {
-    let sun = desert.sun.xyz;
-    if (step.status == SEC_SURFACE || step.status == SEC_LOST) {
-        shade_lit(s, 0.0);
-        return;
-    }
-    let along = dot(step.dir, sun);
-    if (along <= 0.0) {
-        shade_lit(s, 0.0);
-        return;
-    }
-    let plane = sun_plane(sun);
-    let miss = vec2f(dot(step.dir, plane[0]), dot(step.dir, plane[1])) / along;
-    if (length(miss) < SUN_DISK_TAN) {
-        if (step.status == SEC_SKY) {
-            shade_lit(s, 1.0);
-        } else {
-            *used += STRAIGHT_SHADOW_COST;
-            shade_lit(s, straight_visible(step.x, step.dir));
-        }
-        return;
-    }
+// Updates Broyden's Jacobian and aims the next shadow trial after missing the sun.
+fn shade_shadow_correct(s: ptr<function, Shade>, miss: vec2f) {
     let bits = (*s).state;
     let traces = (bits >> 8u) & 0xffu;
     if (traces >= SUN_CORRECTIONS) {
+        shade_lit(s, 0.0);
+        return;
+    }
+    let miss_len = length(miss);
+    let prev_len = length((*s).miss.xy);
+    if (traces >= 3u && miss_len > 0.35 && miss_len >= prev_len) {
         shade_lit(s, 0.0);
         return;
     }
@@ -1990,88 +2637,166 @@ fn shade_shadow_ended(s: ptr<function, Shade>, step: SecStep, used: ptr<function
         shade_lit(s, 0.0);
         return;
     }
-    let next = a - mat2x2f(vec2f(jac[1][1], -jac[0][1]), vec2f(-jac[1][0], jac[0][0])) * miss / det;
+    let next = a - (mat2x2f(vec2f(jac[1][1], -jac[0][1]), vec2f(-jac[1][0], jac[0][0])) * miss) / det;
+    if (dot(next, next) > 16.0) {
+        shade_lit(s, 0.0);
+        return;
+    }
     (*s).aim = vec4f(next, a);
     (*s).jac = vec4f(jac[0], jac[1]);
     (*s).miss = vec4f(miss, 0.0, 0.0);
     (*s).state = (bits & ~0xff00u & ~0xffu) | ((traces + 1u) << 8u) | SHADE_SHADOW_AIM;
 }
 
-// The reflected ray in s ended with `step`: what it shows.
-fn shade_reflection_ended(s: ptr<function, Shade>, step: SecStep, used: ptr<function, u32>) {
-    var colour = vec3f(0.0);
-    if (step.status == SEC_SURFACE) {
-        colour = reflected_surface(step.hit, step.x, step.dir);
-    } else if (step.status != SEC_LOST) {
-        // Light that a horizon keeps, or a trace that ran out, is black.
-        // The straight rest is charged what its marches did, up to env_hit's
-        // caps, more than a shadow ray's.
-        var work = 0u;
-        colour = straight_reflection(step.x, step.dir, &work);
-        *used += (work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
-    }
-    (*s).reflected = vec4f(colour, 1.0);
-    shade_set_phase(s, SHADE_DONE);
-}
-
 // Advances the shading in s by at most `budget` right-hand-side
 // evaluations (at least one action); returns those it spent.
+// Straight shadow/reflection tail traces are funneled through a single
+// `env_hit_core` call site so Metal compiles only two copies of the ray
+// marcher into `advance_shade` instead of five.
 fn shade_run(s: ptr<function, Shade>, budget: u32) -> u32 {
     var used = 0u;
+    var cached_f = Y(vec4f(0.0), vec4f(0.0));
+    var f_valid = false;
     loop {
         let phase = shade_phase(s);
-        if (phase == SHADE_DONE || (used > 0u && used + TRIAL_COST > budget)) {
-            break;
-        }
         let p = (*s).p;
         let n = (*s).n.xyz;
-        switch phase {
-            case SHADE_SHADOW_AIM: {
-                let sun = desert.sun.xyz;
-                let plane = sun_plane(sun);
-                let a = (*s).aim.xy;
-                used += 2u;
-                if (sec_start(s, p + 0.05 * n, normalize(sun + a.x * plane[0] + a.y * plane[1]))) {
-                    shade_set_phase(s, SHADE_SHADOW);
-                } else {
-                    shade_lit(s, 0.0);
-                }
-            }
-            case SHADE_SHADOW: {
-                let step = sec_trial(s);
-                used += step.used;
-                if (step.status != SEC_GOING) {
-                    shade_shadow_ended(s, step, &used);
-                }
-            }
-            case SHADE_REFLECT_AIM: {
-                // The mirror direction in the static observer's frame.
-                let m = metric_at(vec4f(0.0, p));
-                let u = static_observer(m.g);
-                used += 2u;
-                if (u.x == 0.0) {
-                    (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
-                    shade_set_phase(s, SHADE_DONE);
-                } else {
-                    let incoming = static_unit(m.g, u, (*s).d);
-                    let normal = static_unit(m.g, u, n);
-                    let r = normalize((incoming - 2.0 * dot(incoming, m.g * normal) * normal).yzw);
-                    if (sec_start(s, p + 0.02 * n, r)) {
-                        shade_set_phase(s, SHADE_REFLECT);
+        let bits = (*s).hit;
+        let is_hull = (bits & 0xffu) == CLASS_HULL;
+        let needs_tail_reflect = phase == SHADE_DONE && is_hull && (*s).reflected.w == 0.0;
+        if ((phase == SHADE_DONE && !needs_tail_reflect) || (used > 0u && used + BS32_COST > budget)) {
+            break;
+        }
+        // Straight-ray request (0 = none, 1 = shadow tail, 2 = reflection tail, 3 = straight shadow before reflect aim).
+        var straight_kind = 0u;
+        var sr_p = vec3f(0.0);
+        var sr_dir = vec3f(0.0, 0.0, 1.0);
+        if (needs_tail_reflect) {
+            straight_kind = 2u;
+            sr_p = p + 0.02 * n;
+            sr_dir = reflect((*s).d, n);
+        } else {
+            switch phase {
+                case SHADE_SHADOW_AIM, SHADE_REFLECT_AIM: {
+                    let is_shadow = phase == SHADE_SHADOW_AIM;
+                    if (!is_shadow && (*s).n.w < -0.5) {
+                        straight_kind = 3u;
+                        sr_p = p + 0.05 * n;
+                        sr_dir = desert.sun.xyz;
                     } else {
-                        (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
-                        shade_set_phase(s, SHADE_DONE);
+                        used += 2u;
+                        var start_ok = true;
+                        var start_p = p + 0.05 * n;
+                        var start_dir = vec3f(0.0, 0.0, 1.0);
+                        if (is_shadow) {
+                            let sun = desert.sun.xyz;
+                            let plane = sun_plane(sun);
+                            let a = (*s).aim.xy;
+                            start_dir = normalize(sun + a.x * plane[0] + a.y * plane[1]);
+                        } else {
+                            let m = metric_at(vec4f(0.0, p));
+                            let u = static_observer(m.g);
+                            if (u.x == 0.0) {
+                                start_ok = false;
+                            } else {
+                                let incoming = static_unit(m.g, u, (*s).d);
+                                let normal = static_unit(m.g, u, n);
+                                start_p = p + 0.02 * n;
+                                start_dir = normalize((incoming - 2.0 * dot(incoming, m.g * normal) * normal).yzw);
+                            }
+                        }
+                        if (start_ok && sec_start_cached(s, start_p, start_dir, &cached_f, &f_valid)) {
+                            shade_set_phase(s, select(SHADE_REFLECT, SHADE_SHADOW, is_shadow));
+                        } else if (is_shadow) {
+                            shade_lit(s, 0.0);
+                        } else {
+                            (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
+                            shade_set_phase(s, SHADE_DONE);
+                        }
                     }
                 }
-            }
-            case SHADE_REFLECT: {
-                let step = sec_trial(s);
-                used += step.used;
-                if (step.status != SEC_GOING) {
-                    shade_reflection_ended(s, step, &used);
+                case SHADE_SHADOW, SHADE_REFLECT: {
+                    let is_shadow = phase == SHADE_SHADOW;
+                    let step = sec_trial_cached(s, is_shadow, &cached_f, &f_valid);
+                    used += step.used;
+                    if (step.status != SEC_GOING) {
+                        f_valid = false;
+                        if (is_shadow) {
+                            if (step.status != SEC_FREE && step.status != SEC_SKY) {
+                                shade_lit(s, 0.0);
+                            } else {
+                                let sun = desert.sun.xyz;
+                                let along = dot(step.dir, sun);
+                                if (along <= 0.0) {
+                                    shade_lit(s, 0.0);
+                                } else {
+                                    let plane = sun_plane(sun);
+                                    let miss = vec2f(dot(step.dir, plane[0]), dot(step.dir, plane[1])) / along;
+                                    if (length(miss) < SUN_DISK_TAN) {
+                                        if (step.status == SEC_SKY) {
+                                            shade_lit(s, 1.0);
+                                        } else {
+                                            used += STRAIGHT_SHADOW_COST;
+                                            straight_kind = 1u;
+                                            sr_p = step.x;
+                                            sr_dir = step.dir;
+                                        }
+                                    } else {
+                                        shade_shadow_correct(s, miss);
+                                    }
+                                }
+                            }
+                        } else if (step.status == SEC_SURFACE) {
+                            (*s).reflected = vec4f(reflected_surface(step.hit, step.x, step.dir), 1.0);
+                            shade_set_phase(s, SHADE_DONE);
+                        } else if (step.status == SEC_LOST) {
+                            (*s).reflected = vec4f(0.0, 0.0, 0.0, 1.0);
+                            shade_set_phase(s, SHADE_DONE);
+                        } else {
+                            straight_kind = 2u;
+                            sr_p = step.x;
+                            sr_dir = step.dir;
+                        }
+                    }
                 }
+                default: {}
             }
-            default: {}
+        }
+        if (straight_kind != 0u) {
+            let is_reflect = straight_kind == 2u;
+            var vis = 0.0;
+            var hit = EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, MATERIAL_GROUND, vec3f(0.0, 0.0, 1.0), 0u);
+            let reach = select(
+                clamp((max(desert.top, hull_top()) + 10.0 - sr_p.z) / max(sr_dir.z, 1e-6), 1.0, 60000.0),
+                1000.0,
+                is_reflect,
+            );
+            if (is_reflect || sr_dir.z > 0.0) {
+                let mask = select(CAN_HULL | CAN_GROUND | CAN_PLANTS, CAN_HULL | CAN_GROUND, is_reflect);
+                hit = env_hit_core(sr_p, sr_p + reach * sr_dir, mask, is_reflect);
+                vis = select(0.0, 1.0, hit.status == ENV_MISS);
+            }
+            if (straight_kind == 1u) {
+                shade_lit(s, vis);
+            } else if (straight_kind == 3u) {
+                (*s).n.w = vis;
+            } else {
+                var colour: vec3f;
+                if (hit.status == ENV_SURFACE) {
+                    colour = reflected_surface(hit, sr_p + hit.s * reach * sr_dir, sr_dir);
+                } else {
+                    let ground_light = desert.sun_light.rgb * max(desert.sun.z, 0.0) * 0.25 + desert.sky_light.rgb * 0.25;
+                    colour = sky_radiance(normalize(vec3f(sr_dir.xy, max(sr_dir.z, 0.02))));
+                    if (sr_dir.z < 0.0) {
+                        colour = mix(colour, ground_light * 0.3 / PI, smoothstep(0.0, -0.1, sr_dir.z));
+                    }
+                }
+                if (!needs_tail_reflect) {
+                    used += (hit.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
+                }
+                (*s).reflected = vec4f(colour, 1.0);
+                shade_set_phase(s, SHADE_DONE);
+            }
         }
     }
     return used;
@@ -2102,10 +2827,7 @@ fn shade_new(hit: EnvHit, p: vec3f, d: vec3f) -> Shade {
     }
     s.d = d;
     s.state = phase | select(0u, SHADE_WANTS_REFLECTION, wants_reflection);
-    var visible = 0.0;
-    if (lit && !wants_shadow && phase != SHADE_DONE) {
-        visible = straight_visible(p + 0.05 * n, sun);
-    }
+    let visible = select(0.0, -1.0, lit && !wants_shadow && phase != SHADE_DONE);
     s.n = vec4f(n, visible);
     s.aim = vec4f(0.0);
     s.jac = vec4f(1.0, 0.0, 0.0, 1.0);
@@ -2137,12 +2859,136 @@ fn env_shade_begin(i: u32, hit: EnvHit, p: vec3f, d: vec3f) -> bool {
 fn env_shade_continue(i: u32, budget: u32) -> ShadeStep {
     var s = shades[i];
     let used = shade_run(&s, budget);
-    if (shade_phase(&s) != SHADE_DONE) {
-        shades[i] = s;
+    shades[i] = s;
+    let hit = shade_hit(&s);
+    if (shade_phase(&s) != SHADE_DONE || (hit.code == CLASS_HULL && s.reflected.w == 0.0)) {
         return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), used);
     }
+    return ShadeStep(true, hit.code, shade_surface_resolved(hit, s.p, s.d, s.n.w, s.reflected.rgb), used);
+}
+
+// Helpers for adaptive 2×2 coarse-to-fine lensed shadows & reflections.
+fn env_shade_can_wait(i: u32) -> bool {
+    let phase = shades[i].state & 0xffu;
+    if (phase == SHADE_DONE) {
+        return false;
+    }
+    // Plants never reuse neighbour shadows, so trace them immediately with anchors.
+    return (shades[i].hit >> 8u) < MATERIAL_SHRUB;
+}
+
+fn env_shade_wants_shadow(i: u32) -> bool {
+    let phase = shades[i].state & 0xffu;
+    return phase == SHADE_SHADOW_AIM || phase == SHADE_SHADOW;
+}
+
+fn env_shade_wants_reflect(i: u32) -> bool {
+    return (shades[i].state & SHADE_WANTS_REFLECTION) != 0u;
+}
+
+fn env_shade_shadow_done(i: u32) -> bool {
+    let phase = shades[i].state & 0xffu;
+    return phase >= SHADE_REFLECT_AIM;
+}
+
+fn env_shade_shadow_lit(i: u32) -> bool {
+    return shades[i].n.w > 0.5;
+}
+
+fn env_shade_reflect_done(i: u32) -> bool {
+    return shades[i].reflected.w > 0.5;
+}
+
+// Whether fill pixel i lies on the same smooth continuous surface as anchor
+// pixel a (so uniform 2×2 anchor shadow/reflection reuse is safe).
+// Uses a point-to-plane test so flat ground at grazing angles stays compatible
+// while silhouettes, depth discontinuities, and shrubs keep exact shading.
+fn env_shade_compatible(i: u32, anchor: u32) -> bool {
+    let hi = shades[i].hit;
+    let ha = shades[anchor].hit;
+    if (hi != ha) {
+        return false;
+    }
+    let mat = hi >> 8u;
+    if (mat >= MATERIAL_SHRUB) {
+        return false;
+    }
+    let ni = shades[i].n.xyz;
+    let na = shades[anchor].n.xyz;
+    if (dot(ni, na) < 0.96) {
+        return false;
+    }
+    let dp = shades[i].p - shades[anchor].p;
+    if (abs(dot(dp, na)) > 0.15) {
+        return false;
+    }
+    return dot(dp, dp) < 2.25;
+}
+
+// Seeds pixel i's Broyden search with a neighbouring lit anchor's converged
+// aim and Jacobian so shadow-boundary pixels converge in 1–2 traces.
+fn env_shade_seed_aim(i: u32, anchor: u32) {
+    shades[i].aim = vec4f(shades[anchor].aim.xy, vec2f(0.0));
+    shades[i].jac = shades[anchor].jac;
+}
+
+fn env_shade_set_shadow(i: u32, lit: bool) {
+    var s = shades[i];
+    shade_lit(&s, select(0.0, 1.0, lit));
+    shades[i] = s;
+}
+
+// Reuses a bilinearly interpolated lensed reflection from 4 surrounding 2×2
+// hull anchors when their normals and reflected radiances vary smoothly;
+// sharp reflection edges fall back to exact per-pixel reflection tracing.
+fn env_shade_try_bilinear_reflect(
+    i: u32,
+    a00: u32,
+    a10: u32,
+    a01: u32,
+    a11: u32,
+    fx: f32,
+    fy: f32,
+) -> bool {
+    let ni = shades[i].n.xyz;
+    if (dot(ni, shades[a00].n.xyz) < 0.985 || dot(ni, shades[a10].n.xyz) < 0.985
+        || dot(ni, shades[a01].n.xyz) < 0.985 || dot(ni, shades[a11].n.xyz) < 0.985) {
+        return false;
+    }
+    let r00 = shades[a00].reflected.rgb;
+    let r10 = shades[a10].reflected.rgb;
+    let r01 = shades[a01].reflected.rgb;
+    let r11 = shades[a11].reflected.rgb;
+    let lo = min(min(r00, r10), min(r01, r11));
+    let hi = max(max(r00, r10), max(r01, r11));
+    let scale = vec3f(0.03) + 0.08 * (lo + hi) * 0.5;
+    if (!all(hi - lo <= scale)) {
+        return false;
+    }
+    let interp = mix(mix(r00, r10, fx), mix(r01, r11, fx), fy);
+    var s = shades[i];
+    s.reflected = vec4f(interp, 1.0);
+    s.state &= ~SHADE_WANTS_REFLECTION;
+    let phase = shade_phase(&s);
+    if (phase == SHADE_REFLECT_AIM || phase == SHADE_REFLECT) {
+        shade_set_phase(&s, SHADE_DONE);
+    }
+    shades[i] = s;
+    return true;
+}
+
+fn env_shade_finish_if_done(i: u32) -> ShadeStep {
+    var s = shades[i];
+    if (shade_phase(&s) != SHADE_DONE) {
+        return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), 0u);
+    }
     let hit = shade_hit(&s);
-    return ShadeStep(true, hit.code, shade_surface(hit, s.p, s.d, s.n.w, s.reflected), used);
+    if (hit.code == CLASS_HULL && s.reflected.w == 0.0) {
+        // Hand off un-reflected hull hits to advance_shade so resolve_waits
+        // stays lightweight and never pulls in straight_reflection / env_hit.
+        return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), 0u);
+    }
+    return ShadeStep(true, hit.code, shade_surface_resolved(hit, s.p, s.d, s.n.w, s.reflected.rgb), 0u);
 }
 
 // The colour of a surface a reflected ray met, shaded simply: its albedo
@@ -2173,11 +3019,12 @@ fn reflected_surface(hit: EnvHit, x: vec3f, d: vec3f) -> vec3f {
 // horizon), within env_hit's caps; adds the march's work to `work`.
 fn straight_reflection(start: vec3f, r: vec3f, work: ptr<function, u32>) -> vec3f {
     let ground_light = desert.sun_light.rgb * max(desert.sun.z, 0.0) * 0.25 + desert.sky_light.rgb * 0.25;
-    // A march that runs out (ENV_INCOMPLETE) shows the sky beyond.
-    let hit = env_hit(start, start + REFLECTION_REACH * r);
+    // Rough metallic hull reflections skip small desert plants and cap at 1 km.
+    let reach = 1000.0;
+    let hit = env_hit_masked(start, start + reach * r, CAN_HULL | CAN_GROUND);
     *work += hit.work;
     if (hit.status == ENV_SURFACE) {
-        return reflected_surface(hit, start + hit.s * REFLECTION_REACH * r, r);
+        return reflected_surface(hit, start + hit.s * reach * r, r);
     }
     var reflected = sky_radiance(normalize(vec3f(r.xy, max(r.z, 0.02))));
     if (r.z < 0.0) {
@@ -2194,47 +3041,66 @@ fn straight_visible(p: vec3f, sun: vec3f) -> f32 {
     }
     // Far enough to rise above every hill and the hull, at most 60 km.
     let len = clamp((max(desert.top, hull_top()) + 10.0 - p.z) / sun.z, 1.0, 60000.0);
-    let d = sun * len;
-    // A trace that runs out counts as shadowed (at a low sun the march is
-    // long, and light leaking into a hill's shadow shows more than a little
-    // shadow too many). The plant walks have budgets of their own, so a long
-    // march over the ground leaves them theirs.
-    var work = 0u;
-    let hull = hull_hit(p, d, &work);
-    if (hull.t <= 1.0 || hull.clear < 1.0) {
-        return 0.0;
-    }
-    let ground = terrain_hit(p, d, &work, SHADOW_MARCH_CAP);
-    if (ground.hit || !ground.done) {
-        return 0.0;
-    }
-    // Plants, while the shadow ray is low enough to meet them.
-    let band = min(1.0, (PLANT_BAND + 1.0) / max(sun.z * len, 1e-3));
-    let trees = plant_walk(p, d, 0.0, band, true, &work, work + SHADOW_PLANT_CAP);
-    if (trees.t <= band || trees.clear < band) {
-        return 0.0;
-    }
-    let low = min(1.0, 1.5 / max(sun.z * len, 1e-3));
-    let shrubs = plant_walk(p, d, 0.0, low, false, &work, work + SHADOW_PLANT_CAP);
-    return select(1.0, 0.0, shrubs.t <= low || shrubs.clear < low);
+    let hit = env_hit_core(p, p + sun * len, CAN_HULL | CAN_GROUND | CAN_PLANTS, false);
+    return select(0.0, 1.0, hit.status == ENV_MISS);
 }
 
 // A surface shaded at once, its shadow ray and reflection straight (no
-// bubble bends them, env_shade_begin).
+// bubble bends them, env_shade_begin). Shares one `env_hit_core` call site
+// between the straight shadow and hull reflection passes to keep Metal
+// shader compile times small.
 fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
     let n = facing(hit.normal, d);
     let sun = desert.sun.xyz;
     var visible = 0.0;
-    if (dot(n, sun) > 0.0) {
-        visible = straight_visible(p + 0.05 * n, sun);
+    var reflected = vec3f(0.0);
+    let do_shadow = sun.z > 0.0 && dot(n, sun) > 0.0;
+    let do_reflect = hit.code == CLASS_HULL;
+    for (var kind = 0u; kind < 2u; kind++) {
+        let is_reflect = kind == 1u;
+        if ((!is_reflect && !do_shadow) || (is_reflect && !do_reflect)) {
+            continue;
+        }
+        let start = select(p + 0.05 * n, p + 0.02 * n, is_reflect);
+        let dir = select(sun, reflect(d, n), is_reflect);
+        let reach = select(
+            clamp((max(desert.top, hull_top()) + 10.0 - start.z) / max(sun.z, 1e-6), 1.0, 60000.0),
+            1000.0,
+            is_reflect,
+        );
+        let mask = select(CAN_HULL | CAN_GROUND | CAN_PLANTS, CAN_HULL | CAN_GROUND, is_reflect);
+        let res = env_hit_core(start, start + reach * dir, mask, is_reflect);
+        if (!is_reflect) {
+            visible = select(0.0, 1.0, res.status == ENV_MISS);
+        } else if (res.status == ENV_SURFACE) {
+            reflected = reflected_surface(res, start + res.s * reach * dir, dir);
+        } else {
+            let ground_light = desert.sun_light.rgb * max(sun.z, 0.0) * 0.25 + desert.sky_light.rgb * 0.25;
+            reflected = sky_radiance(normalize(vec3f(dir.xy, max(dir.z, 0.02))));
+            if (dir.z < 0.0) {
+                reflected = mix(reflected, ground_light * 0.3 / PI, smoothstep(0.0, -0.1, dir.z));
+            }
+        }
     }
-    return shade_surface(hit, p, d, visible, vec4f(0.0));
+    return shade_surface_resolved(hit, p, d, visible, reflected);
 }
 
 // The colour of a surface hit at p by a ray along d, with the sun's
 // visibility there and the hull's reflection when it is given (w = 1; else
 // the straight one).
 fn shade_surface(hit: EnvHit, p: vec3f, d: vec3f, visible: f32, given: vec4f) -> vec3f {
+    var reflected = given.rgb;
+    if (hit.code == CLASS_HULL && given.w == 0.0) {
+        let n = facing(hit.normal, d);
+        var work = 0u;
+        reflected = straight_reflection(p + 0.02 * n, reflect(d, n), &work);
+    }
+    return shade_surface_resolved(hit, p, d, visible, reflected);
+}
+
+// Surface shading once visibility and any hull reflection are already known
+// (never traces secondary rays, keeping resolve_waits tiny to compile).
+fn shade_surface_resolved(hit: EnvHit, p: vec3f, d: vec3f, visible: f32, reflected: vec3f) -> vec3f {
     var n = facing(hit.normal, d);
     let sun = desert.sun.xyz;
     // Sunlight thrown back by the ground lights what faces down.
@@ -2302,13 +3168,6 @@ fn shade_surface(hit: EnvHit, p: vec3f, d: vec3f, visible: f32, given: vec4f) ->
         // the sun.
         let f0 = mix(0.04, 0.6, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(-d, n), 0.0), 5.0);
-        var reflected = given.rgb;
-        if (given.w == 0.0) {
-            // The shading at once, a ray's last act: bounded by env_hit's
-            // caps, past the dispatch's budget like the shadow ray's.
-            var work = 0u;
-            reflected = straight_reflection(p + 0.02 * n, reflect(d, n), &work);
-        }
         let h = normalize(sun - d);
         let highlight = desert.sun_light.rgb * visible * pow(max(dot(n, h), 0.0), 60.0) * 2.0 * metal;
         radiance = diffuse + fresnel * reflected * 0.7 + highlight * cos_sun + corona_skin(p, n);
@@ -2362,8 +3221,18 @@ fn shade_surface(hit: EnvHit, p: vec3f, d: vec3f, visible: f32, given: vec4f) ->
         radiance = albedo / PI * (sun_light + ambient + corona_lamp(p, n));
     }
     // The haze between the camera and the surface (aerial perspective).
+    // Adaptive quadrature: air density varies over ~1.2–8 km scale heights, so
+    // short spans need far fewer steps than distant mountains.
     let camera = render.origin.yzw;
     let span = length(p - camera);
-    let air = atmo_scatter(planet_km(camera), (p - camera) / max(span, 1e-3), span * 1e-3, 8u, sun);
+    var atmo_steps = 8u;
+    if (span < 500.0) {
+        atmo_steps = 1u;
+    } else if (span < 3000.0) {
+        atmo_steps = 2u;
+    } else if (span < 20000.0) {
+        atmo_steps = 4u;
+    }
+    let air = atmo_scatter(planet_km(camera), (p - camera) / max(span, 1e-3), span * 1e-3, atmo_steps, sun);
     return tone_map(radiance * air.transmittance + air.light);
 }

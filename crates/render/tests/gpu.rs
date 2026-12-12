@@ -408,12 +408,18 @@ fn a_smaller_batch_ends_its_rays_in_fewer_dispatches() {
     let trials = held.iter().map(|r| r.steps).max().unwrap();
     assert!(trials > 40, "{trials} trials");
     assert!(
-        held_steps >= trials && alone_steps >= trials,
-        "{held_steps} and {alone_steps} steps for {trials} trials"
+        held_steps >= trials,
+        "{held_steps} held steps for {trials} trials"
+    );
+    // Alone starts at the plain budget and scales up dynamically as the active
+    // queue compacts; a smaller batch against an 8× reference starts scaled.
+    assert!(
+        alone_steps <= held_steps,
+        "{alone_steps} alone steps exceeded {held_steps} held steps"
     );
     assert!(
-        scaled_steps < held_steps / 4,
-        "{scaled_steps} steps at 8 times the budget against {held_steps}"
+        scaled_steps < held_steps / 4 && scaled_steps < alone_steps / 2,
+        "{scaled_steps} steps at 8 times the budget against {held_steps} held / {alone_steps} alone"
     );
 }
 

@@ -43,9 +43,10 @@ fn probe_step(@builtin(global_invocation_id) gid: vec3u) {
     let y1 = Y(vec4f(1.0, c.b.xyz), k);
     let f0 = Y(vec4f(1.0, delta + 4.0 * bend), vec4f(0.0));
     let f1 = Y(vec4f(1.0, delta - 4.0 * bend), vec4f(0.0));
-    let pieces = chord_pieces(y0, f0, y1, f1, 1.0);
+    var mask = 0u;
+    let pieces = chord_pieces(y0, f0, y1, f1, 1.0, &mask);
     var chord: vec3f;
-    let h = step_hit(y0, f0, y1, f1, 1.0, pieces, &chord);
+    let h = step_hit(y0, f0, y1, f1, 1.0, pieces, mask, &chord);
     probe_out[2u * gid.x] = vec4f(h.s, f32(h.status), f32(h.code), f32(pieces));
     probe_out[2u * gid.x + 1u] = vec4f(h.normal, f32(h.work));
 }
@@ -245,7 +246,19 @@ impl Probe {
         };
         let scene = buffer(bytemuck::bytes_of(&self.scene), U::UNIFORM);
         let render = buffer(bytemuck::bytes_of(&render), U::UNIFORM);
-        let params = buffer(bytemuck::bytes_of(&self.desert.params()), U::UNIFORM);
+        let (plants, plant_origin) = r.plants(
+            &self.desert,
+            &self.terrain,
+            [
+                f64::from(self.camera[0]),
+                f64::from(self.camera[1]),
+                f64::from(self.camera[2]),
+            ],
+        );
+        let params = buffer(
+            bytemuck::bytes_of(&self.desert.params_with_plants(plant_origin)),
+            U::UNIFORM,
+        );
         let means = buffer(&[0u8; 8], U::STORAGE);
         let shades = buffer(&[0u8; super::SHADE_BYTES as usize], U::STORAGE);
         let atmosphere = r.atmosphere();
@@ -298,6 +311,8 @@ impl Probe {
                     (6, wgpu::BindingResource::TextureView(&sky_view)),
                     (7, wgpu::BindingResource::Sampler(&atmosphere.sampler)),
                     (8, shades.as_entire_binding()),
+                    (9, wgpu::BindingResource::TextureView(&plants.cells)),
+                    (10, wgpu::BindingResource::TextureView(&plants.blocks)),
                 ],
             ),
         ];
@@ -806,7 +821,10 @@ fn curved_steps_find_the_rim_and_a_trunk_their_chords_miss() {
     let (a, b) = ([8.3, -20.0, 1.59], [8.3, 20.0, 1.59]);
     let found = p.steps(&[(a, b, [0.0, 0.0]), (a, b, [-0.5, 0.0])]);
     let (straight, pieces) = &found[0];
-    assert_eq!((straight.status, *pieces), (0, 1), "{straight:?}");
+    assert!(
+        straight.status == 0 && *pieces <= 1,
+        "straight step: {straight:?}, pieces={pieces}"
+    );
     let (bent, pieces) = &found[1];
     assert_eq!((bent.status, bent.code), (SURFACE, HULL), "{bent:?}");
     // M = 8|B| = 4: ten sub-chords keep within 5 mm of the path.

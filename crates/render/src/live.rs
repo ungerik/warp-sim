@@ -46,11 +46,10 @@ pub const PREVIEW_SESSIONS: usize = 2;
 /// The most rays of the batch a preview's budget is for
 /// ([`preview_budget_batch`]). An image of a million rays and more (a canvas
 /// on a screen of two device pixels a CSS pixel) would otherwise give its
-/// previews a reference Chrome cannot present around: Showcase Demo 6's
-/// previews then held a frame of 33 ms in five looks around of five on a
-/// 1496×842 canvas, and none at this cap, on that canvas or on 748×421
-/// (`docs/performance.md`, "A budget is for a dispatch, not for a ray").
-pub const PREVIEW_BUDGET_BATCH: u32 = 1 << 18;
+/// previews a reference Chrome cannot present around; at half a million rays
+/// a 421×237 preview finishes its primary pass in one dispatch while keeping
+/// browser frame times smooth (`docs/performance.md`).
+pub const PREVIEW_BUDGET_BATCH: u32 = 1 << 19;
 
 /// The batch a preview's budget is for
 /// ([`crate::SessionOptions::budget_batch`]) when the image it previews
@@ -1423,28 +1422,29 @@ mod tests {
 
     // Value: protects=a preview's budget reference is its image's batch only up to PREVIEW_BUDGET_BATCH, so the previews of a canvas of a million rays and more keep the dispatch work Chrome presented around (no 33 ms frames); fails_when=the cap is dropped or raised to the image's own batch (2^20 on a 1496x842 canvas), or a small image's reference is raised to the cap; why_new=a_previews_budget_is_for_its_images_batch uses images far under the cap; seam=none; no_claim=frame times in a browser (measured in Chrome on one GPU, docs/performance.md)
     /// The batch a preview's budget is for: its image's, up to the cap. With
-    /// the default budget a preview of 421×237 on any larger canvas spends
-    /// twice the budget a ray, the smallest eight times.
+    /// the default budget a preview of 421×237 on a 720p or larger canvas
+    /// spends five times the budget a ray, smaller previews eight times.
     #[test]
     fn a_previews_budget_batch_is_capped() {
         assert_eq!(preview_budget_batch(64 * 36), 64 * 36);
+        assert_eq!(preview_budget_batch(748 * 421), 748 * 421);
         assert_eq!(
             preview_budget_batch(PREVIEW_BUDGET_BATCH),
             PREVIEW_BUDGET_BATCH
         );
-        // The site's test canvas, the same at two device pixels a CSS pixel
-        // (two batches, the first of 2^20 rays), and a 4K image's batch.
-        for image_batch in [748 * 421, crate::DEFAULT_MAX_BATCH] {
+        // A 720p canvas, the site's 2× DPR canvas (first batch 2^20 rays),
+        // and a 4K image's batch.
+        for image_batch in [1280 * 720, crate::DEFAULT_MAX_BATCH] {
             assert_eq!(preview_budget_batch(image_batch), PREVIEW_BUDGET_BATCH);
         }
         let options = SessionOptions::default();
         let reference = preview_budget_batch(crate::DEFAULT_MAX_BATCH);
         let budget = |rays| options.batch_budget(reference, rays) / options.rhs_budget;
-        assert_eq!(budget(421 * 237), 2);
-        assert_eq!(budget(250 * 141), 7);
+        assert_eq!(budget(421 * 237), 5);
+        assert_eq!(budget(250 * 141), crate::MAX_BUDGET_SCALE);
         assert_eq!(budget(133 * 75), crate::MAX_BUDGET_SCALE);
         assert_eq!(budget(PREVIEW_BUDGET_BATCH), 1);
-        assert_eq!(budget(748 * 421), 1);
+        assert_eq!(budget(1280 * 720), 1);
     }
 
     // Value: protects=a live view's preview sessions take the full image's batch as their budget's reference, so a preview spends more per ray and never more work a dispatch than the image; fails_when=LiveRender::new hands the caller's options on unchanged (a preview keeps the plain budget and takes ten dispatches) or gives the image's pixels where the image takes several batches (a preview's dispatch then outweighs the image's); why_new=dispatch.rs tests batch_budget's arithmetic only, nothing checked what LiveRender passes; seam=none; no_claim=the frame times in a browser (the Playwright drag test)
@@ -1508,7 +1508,7 @@ mod tests {
         assert_eq!(reference(&batched), [(256, 256)]);
 
         // An image of more rays than the cap: the cap, not its batch.
-        let large = (640, 412);
+        let large = (960, 560);
         assert!(large.0 * large.1 > PREVIEW_BUDGET_BATCH);
         let mut capped = LiveRender::new(
             &r,

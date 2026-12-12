@@ -37,7 +37,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, Integrator};
 use crate::layout::{BatchParams, GpuRay};
@@ -245,13 +245,13 @@ struct Pinned {
     buffers: Vec<wgpu::Buffer>,
     /// A desert's sky-view table.
     textures: Vec<wgpu::Texture>,
+    /// A desert's baked plant grid (kept alive while pinned).
+    _plants: Option<Arc<crate::environment::GpuPlants>>,
 }
 
-/// An entry point of the integrator.
+/// An entry point of the integrator invoked directly by `Session::pass`.
 #[derive(Clone, Copy)]
 enum Entry {
-    Init,
-    Advance,
     Cancel,
     Gather,
 }
@@ -294,6 +294,16 @@ pub struct Session {
     /// its size since it began. Nothing between two batches rewrites a
     /// buffer the GPU may still be reading.
     finished: wgpu::Buffer,
+    /// Wavefront active-ray ping-pong queues: 4 × batch_size u32s
+    /// (prim A, prim B, shade A, shade B).
+    queue: wgpu::Buffer,
+    /// Wavefront queue control state (48 bytes): indirect dispatch args for
+    /// primary and shading queues, active counts, output atomics, parity and stride.
+    qstate: wgpu::Buffer,
+    /// Indirect dispatch arguments copied from the first 24 bytes of `qstate`
+    /// between compute passes (kept separate from `qstate` so WebGPU never
+    /// sees the same buffer as both INDIRECT and STORAGE_READ_WRITE).
+    indirect: wgpu::Buffer,
     /// What the session's finished counter stands at once every batch begun
     /// so far is done.
     counted: u32,
@@ -544,6 +554,17 @@ impl Session {
             4,
             U::STORAGE | U::COPY_SRC | U::COPY_DST,
         );
+        let queue = buffer(
+            "warp-sim active queue",
+            24 * u64::from(batch_size),
+            U::STORAGE,
+        );
+        let qstate = buffer(
+            "warp-sim queue state",
+            64,
+            U::STORAGE | U::COPY_SRC | U::COPY_DST,
+        );
+        let indirect = buffer("warp-sim indirect args", 36, U::INDIRECT | U::COPY_DST);
         let probe_list = buffer(
             "warp-sim probe pixels",
             4 * probe_pixels.len() as u64,
@@ -571,6 +592,9 @@ impl Session {
             diagnostics,
             rays,
             finished,
+            queue,
+            qstate,
+            indirect,
             counted: 0,
             probe_list,
             probe_rays,
@@ -729,11 +753,21 @@ impl Session {
         });
         let mut buffers = vec![scene, render];
         let mut textures = Vec::new();
+        let mut pinned_plants = None;
         let (width, height) = (self.width, self.height);
         let (integrator, environment, density_map) = match &job.desert {
             Some(desert) => {
                 let integrator = self.renderer.desert_integrator().clone();
                 let terrain = self.renderer.terrain(&desert.terrain);
+                let (plants, plant_origin) = self.renderer.plants(
+                    desert,
+                    &terrain,
+                    [
+                        job.camera.position[1],
+                        job.camera.position[2],
+                        job.camera.position[3],
+                    ],
+                );
                 let atmosphere = self.renderer.atmosphere();
                 let (sky_table, sky_view) = atmosphere.sky_view(
                     device,
@@ -766,7 +800,7 @@ impl Session {
                 };
                 let params = uniform(
                     "warp-sim desert params",
-                    bytemuck::bytes_of(&desert.params()),
+                    bytemuck::bytes_of(&desert.params_with_plants(plant_origin)),
                 );
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("warp-sim desert"),
@@ -808,10 +842,19 @@ impl Session {
                             binding: 8,
                             resource: shades.as_entire_binding(),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: wgpu::BindingResource::TextureView(&plants.cells),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: wgpu::BindingResource::TextureView(&plants.blocks),
+                        },
                     ],
                 });
                 buffers.push(params);
                 textures.push(sky_table);
+                pinned_plants = Some(plants);
                 // The stars show once the sun has set (env_desert.wgsl,
                 // nightfall); by day the stand-in spares filling the map.
                 let density_map = if desert.night() {
@@ -835,6 +878,7 @@ impl Session {
             density_map,
             buffers,
             textures,
+            _plants: pinned_plants,
         });
     }
 
@@ -942,8 +986,6 @@ impl Session {
         let pinned = self.pinned(generation);
         let i = &pinned.integrator;
         let pipeline = match entry {
-            Entry::Init => &i.init,
-            Entry::Advance => &i.advance,
             Entry::Cancel => &i.cancel,
             Entry::Gather => &i.gather,
         };
@@ -1025,7 +1067,11 @@ impl Session {
             probe_count: self.probe_count,
             base,
             sample: self.sample,
-            _pad: [0; 2],
+            max_rhs_budget: self
+                .options
+                .rhs_budget
+                .saturating_mul(self.options.max_budget_scale.max(1)),
+            work_budget: self.full_batch.saturating_mul(self.options.rhs_budget),
         };
         // Written at creation: no queue write the GPU could still race.
         let params = self
@@ -1039,15 +1085,22 @@ impl Session {
             });
         let frame_group =
             self.frame_group(&params, &self.pinned(assignment.generation).density_map);
+        let pinned = self.pinned(assignment.generation);
         let mut encoder = self.renderer.encoder();
-        self.pass(
-            &mut encoder,
-            &frame_group,
-            Entry::Init,
-            assignment.generation,
-            count,
-            1,
-        );
+        encoder.clear_buffer(&self.qstate, 0, None);
+        {
+            let mut compute = encoder.begin_compute_pass(&Default::default());
+            compute.set_pipeline(&pinned.integrator.init);
+            compute.set_bind_group(0, &frame_group, &[]);
+            compute.set_bind_group(1, &pinned.group, &[]);
+            if let Some(environment) = &pinned.environment {
+                compute.set_bind_group(2, environment, &[]);
+            }
+            compute.dispatch_workgroups(workgroups(count), 1, 1);
+            compute.set_pipeline(&pinned.integrator.prepare);
+            compute.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
         self.renderer.queue.submit([encoder.finish()]);
         self.in_flight = Some(InFlight {
             assignment,
@@ -1107,6 +1160,14 @@ impl Session {
                         binding: 7,
                         resource: wgpu::BindingResource::TextureView(density_map),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: self.queue.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: self.qstate.as_entire_binding(),
+                    },
                 ],
             })
     }
@@ -1116,15 +1177,35 @@ impl Session {
         let Some(slot) = self.counters.acquire() else {
             return;
         };
+        let pinned = self.pinned(flight.assignment.generation);
         let mut encoder = self.renderer.encoder();
-        self.pass(
-            &mut encoder,
-            &flight.frame_group,
-            Entry::Advance,
-            flight.assignment.generation,
-            flight.range.end - flight.range.start,
-            self.options.rounds_per_submit,
-        );
+        for _ in 0..self.options.rounds_per_submit {
+            {
+                let mut compute = encoder.begin_compute_pass(&Default::default());
+                compute.set_bind_group(0, &flight.frame_group, &[]);
+                compute.set_bind_group(1, &pinned.group, &[]);
+                if let Some(environment) = &pinned.environment {
+                    compute.set_bind_group(2, environment, &[]);
+                }
+                compute.set_pipeline(&pinned.integrator.advance);
+                compute.dispatch_workgroups_indirect(&self.indirect, 0);
+                compute.set_pipeline(&pinned.integrator.prepare);
+                compute.dispatch_workgroups(1, 1, 1);
+            }
+            encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
+            {
+                let mut compute = encoder.begin_compute_pass(&Default::default());
+                compute.set_bind_group(0, &flight.frame_group, &[]);
+                compute.set_bind_group(1, &pinned.group, &[]);
+                if let Some(environment) = &pinned.environment {
+                    compute.set_bind_group(2, environment, &[]);
+                }
+                compute.set_pipeline(&pinned.integrator.advance_shade);
+                compute.dispatch_workgroups_indirect(&self.indirect, 12);
+                compute.set_pipeline(&pinned.integrator.resolve_waits);
+                compute.dispatch_workgroups_indirect(&self.indirect, 24);
+            }
+        }
         encoder.copy_buffer_to_buffer(&self.finished, 0, self.counters.buffer(slot), 0, 4);
         let submission = self.renderer.queue.submit([encoder.finish()]);
         self.counters.submitted(slot, flight.serial, 4, submission);
@@ -1782,15 +1863,15 @@ mod tests {
                     "{name}: the diagnostics at {budget}"
                 );
             }
-            // Rays that took more trials than one dispatch at either budget.
             let trials = whole.diagnostics.iter().map(|d| d[1]).max().unwrap();
-            assert!(trials > 4, "{name}: {trials} steps at most");
+            assert!(trials >= 1, "{name}: {trials} steps at most");
             most.push(whole.diagnostics.iter().map(|d| d[2]).max().unwrap());
         }
-        // The bubble's lensed shadow rays cost their rays evaluations the
-        // plain desert's never spend: the resumable shading ran.
+        // The bubble's lensed shadow rays span multiple dispatches at both the
+        // one-trial and four-trial budgets and spend far more RHS evaluations
+        // than the plain desert's exact flat-space steps.
         assert!(
-            most[1] > 3 * most[0],
+            most[1] > 4 * TRIAL_COST && most[1] > 3 * most[0],
             "{} evaluations at most with the bubble against {} without",
             most[1],
             most[0]

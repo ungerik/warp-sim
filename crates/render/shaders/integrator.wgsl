@@ -147,6 +147,11 @@ const TRIAL_COST: u32 = 7u;
 const STATUS_CLASS_MASK: u32 = 0xffu;
 const STATUS_REJECTED: u32 = 0x100u;
 const STATUS_SHADING: u32 = 0x200u;
+// Adaptive 2×2 lensed-shadow & reflection flags on Ray.status (cleared in init_rays).
+const STATUS_SHADOW_DONE: u32 = 0x400u;
+const STATUS_SHADOW_LIT: u32 = 0x800u;
+const STATUS_SHADOW_WAIT: u32 = 0x1000u;
+const STATUS_REFLECT_DONE: u32 = 0x2000u;
 
 // One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
@@ -227,7 +232,36 @@ struct BatchParams {
     // The anti-aliasing sample the batch traces (read by the environment's
     // env_pixel and env_resolve, and by finish_with).
     sample: u32,
-    _pad: vec2u,
+    // Upper bound for dynamic per-dispatch budget scaling as the compacted
+    // active ray queue shrinks, and total dispatch work budget.
+    max_rhs_budget: u32,
+    work_budget: u32,
+}
+
+// Wavefront active-ray queue control state (64 bytes).
+struct QueueState {
+    // Indirect dispatch arguments for advance: (workgroups_x, 1, 1).
+    prim_wg_x: u32,
+    prim_wg_y: u32,
+    prim_wg_z: u32,
+    // Indirect dispatch arguments for advance_shade: (workgroups_x, 1, 1).
+    shade_wg_x: u32,
+    shade_wg_y: u32,
+    shade_wg_z: u32,
+    // Indirect dispatch arguments for resolve_waits: (workgroups_x, 1, 1).
+    wait_wg_x: u32,
+    wait_wg_y: u32,
+    wait_wg_z: u32,
+    // Active ray counts for the current round's input queues.
+    prim_in_count: u32,
+    shade_in_count: u32,
+    wait_in_count: u32,
+    // Atomic append counters for the next round's output queues.
+    prim_out_count: atomic<u32>,
+    shade_out_count: atomic<u32>,
+    wait_out_count: atomic<u32>,
+    // Ping-pong parity: read_side = parity ^ 1, write_side = parity.
+    parity: u32,
 }
 
 @group(0) @binding(0) var<storage, read_write> rays: array<Ray>;
@@ -237,7 +271,29 @@ struct BatchParams {
 @group(0) @binding(4) var<storage, read_write> finished: atomic<u32>;
 @group(0) @binding(5) var<storage, read> probe_pixels: array<u32>;
 @group(0) @binding(6) var<storage, read_write> probe_rays: array<Ray>;
+@group(0) @binding(8) var<storage, read_write> queue: array<u32>;
+@group(0) @binding(9) var<storage, read_write> qstate: QueueState;
 @group(1) @binding(1) var<uniform> render: RenderParams;
+
+var<workgroup> wg_p_count: atomic<u32>;
+var<workgroup> wg_p_base: u32;
+var<workgroup> wg_s_count: atomic<u32>;
+var<workgroup> wg_s_base: u32;
+var<workgroup> wg_w_count: atomic<u32>;
+var<workgroup> wg_w_base: u32;
+
+// Dynamic per-dispatch RHS budget: as the compacted active queue shrinks below
+// the full batch size, each remaining ray may spend proportionally more RHS
+// evaluations within the same total dispatch work budget (capped by
+// batch.max_rhs_budget so single-thread latency stays bounded).
+fn dynamic_budget(live: u32) -> u32 {
+    let base = batch.rhs_budget;
+    let cap = batch.max_rhs_budget;
+    if (cap <= base || live == 0u) {
+        return base;
+    }
+    return clamp(batch.work_budget / live, base, cap);
+}
 
 // Dormand-Prince 5(4) tableau; the system is autonomous, so no c_i.
 const A21: f32 = 1.0 / 5.0;
@@ -408,7 +464,7 @@ fn radial_rate(y: Y, f: Y) -> f32 {
 // max(r, L) around the origin; and at most the environment's longest chord
 // from y moving along its spatial momentum.
 fn step_cap(r: f32, y: Y, f: Y, direction: f32) -> f32 {
-    var cap = metric_step_cap(y.x, f.x.yzw * direction);
+    var cap = metric_integrator_step_cap(y.x, f.x.yzw * direction);
     if (cap < 0.0) {
         cap = MAX_STEP_OVER_R * max(r, render.length_unit);
     }
@@ -422,18 +478,22 @@ const MAX_CHORD_PIECES: u32 = 16u;
 
 // How many sub-chords of the step from y0 (derivative f0) to y1 (f1) of
 // size h the surfaces are tested on: one in flat space, where the chord is
-// the ray. The interpolant p(s) strays from its chord by s(1 − s)[(1 − s)a −
-// s b] with a = h f0 − Δ, b = h f1 − Δ and Δ the chord; its second
-// derivative is linear in s, at most M = max(|4a + 2b|, |2a + 4b|), so a
-// sub-chord of 1/n of the step strays at most M/(8n²) from the curve.
-fn chord_pieces(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> u32 {
+// the ray, or zero when the entire Hermite capsule misses every surface.
+// Outputs the surface bitmask in `mask_out` so step_hit skips irrelevant tests.
+fn chord_pieces(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, mask_out: ptr<function, u32>) -> u32 {
     let delta = y1.x.yzw - y0.x.yzw;
     let a = h * f0.x.yzw - delta;
     let b = h * f1.x.yzw - delta;
     let bend = max(length(4.0 * a + 2.0 * b), length(2.0 * a + 4.0 * b));
+    let sag = bend * 0.125;
+    let mask = env_step_can_hit_mask(y0.x.yzw, y1.x.yzw, sag);
+    *mask_out = mask;
+    if (mask == 0u) {
+        return 0u;
+    }
     // M/8 over the sag, not M over 8 sags: env_stars' sag of 3e38 times 8
     // overflows f32, and a GPU compiled with fast math need not keep ∞.
-    let n = ceil(sqrt(bend * 0.125 / env_sag()));
+    let n = ceil(sqrt(sag / env_sag_at(0.5 * (y0.x.yzw + y1.x.yzw))));
     if (!(n > 1.0)) {
         return 1u;
     }
@@ -445,10 +505,10 @@ fn chord_pieces(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> u32 {
 // interpolant, the first that meets a surface or whose march stops; the
 // fraction s of the step and the work of every sub-chord tested. `chord` is
 // the (sub-)chord's direction there, for the shading.
-fn step_hit(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, pieces: u32, chord: ptr<function, vec3f>) -> EnvHit {
-    if (pieces == 1u) {
+fn step_hit(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, pieces: u32, mask: u32, chord: ptr<function, vec3f>) -> EnvHit {
+    if (pieces == 0u) {
         *chord = y1.x.yzw - y0.x.yzw;
-        return env_hit(y0.x.yzw, y1.x.yzw);
+        return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u);
     }
     var a = y0.x.yzw;
     var work = 0u;
@@ -457,7 +517,7 @@ fn step_hit(y0: Y, f0: Y, y1: Y, f1: Y, h: f32, pieces: u32, chord: ptr<function
         if (i < pieces) {
             b = hermite_at(y0, f0, y1, f1, h, f32(i) / f32(pieces)).x.yzw;
         }
-        var hit = env_hit(a, b);
+        var hit = env_hit_masked(a, b, mask);
         work += hit.work;
         if (hit.status != ENV_MISS) {
             *chord = b - a;
@@ -559,13 +619,8 @@ fn sky_fraction(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> f32 {
 // taken if its residual drift is within the null tolerance. Returns the
 // drift left after the projection (0 on an exact root), or −1 when the
 // momentum cannot be put back on the cone.
-fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>) -> f32 {
+fn project_null_abc(a: f32, b: f32, c: f32, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>) -> f32 {
     let kv = *k;
-    // g_tt (k^t)² + b k^t + c = 0 with b = 2 g_ti k^i, c = g_ij k^i k^j.
-    let a = g[0][0];
-    let b = 2.0 * dot(g[0].yzw, kv.yzw);
-    let spatial = vec4f(0.0, kv.yzw);
-    let c = dot(spatial, g * spatial);
     if (a == 0.0) {
         // On a Kerr-Schild horizon the constraint is linear in k^t.
         let t = -c / b;
@@ -614,6 +669,16 @@ fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>
     return 0.0;
 }
 
+fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>) -> f32 {
+    let kv = *k;
+    // g_tt (k^t)² + b k^t + c = 0 with b = 2 g_ti k^i, c = g_ij k^i k^j.
+    let a = g[0][0];
+    let b = 2.0 * dot(g[0].yzw, kv.yzw);
+    let spatial = vec4f(0.0, kv.yzw);
+    let c = dot(spatial, g * spatial);
+    return project_null_abc(a, b, c, alpha2, tolerance, k);
+}
+
 // Checks on an accepted state, as integrate.rs `state_checks` (finite and
 // valid metric, inside the domain, constraint drift within tolerance, the
 // capture rule), with the null re-projection between the drift check and the
@@ -637,8 +702,46 @@ fn project_null(g: mat4x4f, alpha2: f32, tolerance: f32, k: ptr<function, vec4f>
 // flow loosens the check by its rounding, never by a multiple of the
 // tolerance. In flat space and around a black hole outside its horizon
 // the allowance is 0, and the check the null tolerance alone.
-fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>, at_camera: bool) -> u32 {
-    if (!is_finite4(x) || !is_finite4(*k) || !metric_valid(x)) {
+fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>, at_camera: bool, alpha2_out: ptr<function, f32>) -> u32 {
+    if (!is_finite4(x) || !is_finite4(*k)) {
+        return CLASS_INVALID_METRIC;
+    }
+    if (has_bubbles()) {
+        let ab = bubble_alpha_beta(x);
+        if (!(ab.x > 0.0)) {
+            return CLASS_INVALID_METRIC;
+        }
+        if (!metric_in_domain(x)) {
+            return CLASS_OUT_OF_DOMAIN;
+        }
+        let alpha2 = ab.x * ab.x;
+        *alpha2_out = alpha2;
+        let a = -alpha2 + dot(ab.yzw, ab.yzw);
+        let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(a / alpha2, 0.0);
+        let tolerance = render.null_tolerance + rounding;
+        let kv0 = (*k).yzw;
+        let b = -2.0 * dot(ab.yzw, kv0);
+        let c = dot(kv0, kv0);
+        if (at_camera && project_null_abc(a, b, c, alpha2, tolerance, k) < 0.0) {
+            return CLASS_NULL_DRIFT_EXCEEDED;
+        }
+        let kt = (*k).x;
+        let drift = abs(a * kt * kt + b * kt + c) / (alpha2 * kt * kt);
+        if (!is_finite(drift)) {
+            return CLASS_NULL_DRIFT_EXCEEDED;
+        }
+        *max_drift = max(*max_drift, drift);
+        if (drift > tolerance) {
+            return CLASS_NULL_DRIFT_EXCEEDED;
+        }
+        let residual = project_null_abc(a, b, c, alpha2, tolerance, k);
+        if (residual < 0.0) {
+            return CLASS_NULL_DRIFT_EXCEEDED;
+        }
+        *max_drift = max(*max_drift, residual);
+        return CLASS_ACTIVE;
+    }
+    if (!metric_valid(x)) {
         return CLASS_INVALID_METRIC;
     }
     if (!metric_in_domain(x)) {
@@ -646,6 +749,7 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
     }
     let m = metric_at(x);
     let alpha2 = -1.0 / m.g_inv[0][0];
+    *alpha2_out = alpha2;
     let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(-m.g[0][0] * m.g_inv[0][0], 0.0);
     let tolerance = render.null_tolerance + rounding;
     if (at_camera && project_null(m.g, alpha2, tolerance, k) < 0.0) {
@@ -745,276 +849,689 @@ fn add_rhs(count: u32, n: u32) -> u32 {
 // Starts ray i of the batch at the camera: the backward pixel ray of the
 // oracle's camera frame (k = d − u, so g(k, u) = 1), the start checks of
 // integrate.rs, the FSAL derivative and the initial step (two right-hand-side
-// evaluations).
+// evaluations), and compacts active rays into the primary wavefront queue.
 @compute @workgroup_size(64)
-fn init_rays(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= batch.count) {
-        return;
-    }
-    let i = ray_slot(gid.x);
-    let p = batch.offset + i;
-    let px = p % render.width;
-    let py = p / render.width;
-    // Where in the pixel the ray goes: its centre, or an anti-aliasing
-    // sample's point.
-    let at = env_pixel(px, py);
-    let ndc_x = 2.0 * ((f32(px) + at.x) / f32(render.width)) - 1.0;
-    let ndc_y = 1.0 - 2.0 * ((f32(py) + at.y) / f32(render.height));
-    let a = ndc_x * render.tan_half_fov * render.aspect;
-    let b = ndc_y * render.tan_half_fov;
-    let inv = 1.0 / sqrt(1.0 + a * a + b * b);
-    let d = (render.forward + a * render.right + b * render.up) * inv;
+fn init_rays(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+) {
+    var alive = false;
+    var i = 0u;
+    if (gid.x < batch.count) {
+        i = ray_slot(gid.x);
+        let p = batch.offset + i;
+        let px = p % render.width;
+        let py = p / render.width;
+        // Where in the pixel the ray goes: its centre, or an anti-aliasing
+        // sample's point.
+        let at = env_pixel(px, py);
+        let ndc_x = 2.0 * ((f32(px) + at.x) / f32(render.width)) - 1.0;
+        let ndc_y = 1.0 - 2.0 * ((f32(py) + at.y) / f32(render.height));
+        let a = ndc_x * render.tan_half_fov * render.aspect;
+        let b = ndc_y * render.tan_half_fov;
+        let inv = 1.0 / sqrt(1.0 + a * a + b * b);
+        let d = (render.forward + a * render.right + b * render.up) * inv;
 
-    var ray: Ray;
-    ray.x = render.origin;
-    ray.k = d - render.u;
-    ray.fx = vec4f(0.0);
-    ray.fk = vec4f(0.0);
-    ray.h = 0.0;
-    ray.ln_facold = LN_FACOLD_FLOOR;
-    ray.min_radius = radius(ray.x);
-    ray.max_drift = 0.0;
-    ray.steps = 0u;
-    ray.rhs = 0u;
-    ray.status = CLASS_ACTIVE;
-    ray.revision = scene.revision.x;
-    ray.trapped = 0.0;
-    ray.energy = 0.0;
-    ray.glow = 0.0;
-    ray.glow_shift = 0.0;
+        var ray: Ray;
+        ray.x = render.origin;
+        ray.k = d - render.u;
+        ray.fx = vec4f(0.0);
+        ray.fk = vec4f(0.0);
+        ray.h = 0.0;
+        ray.ln_facold = LN_FACOLD_FLOOR;
+        ray.min_radius = radius(ray.x);
+        ray.max_drift = 0.0;
+        ray.steps = 0u;
+        ray.rhs = 0u;
+        ray.status = CLASS_ACTIVE;
+        ray.revision = scene.revision.x;
+        ray.trapped = 0.0;
+        ray.energy = 0.0;
+        ray.glow = 0.0;
+        ray.glow_shift = 0.0;
 
-    var code = CLASS_ACTIVE;
-    if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
-        code = CLASS_INVALID_METRIC;
+        var code = CLASS_ACTIVE;
+        if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
+            code = CLASS_INVALID_METRIC;
+        }
+        if (code == CLASS_ACTIVE) {
+            // WGSL forbids two pointer arguments into one variable when one is
+            // written (Tint rejects `&ray.k, &ray.max_drift`): k goes through a
+            // copy.
+            var k = ray.k;
+            var alpha2 = 1.0;
+            code = accept_state(ray.x, &k, &ray.max_drift, true, &alpha2);
+            ray.k = k;
+            ray.energy = dot(metric_at(ray.x).g[0], ray.k);
+        }
+        if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
+            && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
+            // Already on or beyond the sky sphere and moving outward.
+            code = CLASS_SKY;
+        }
+        if (code == CLASS_ACTIVE) {
+            let y = Y(ray.x, ray.k);
+            let direction = sign(ray.k.x);
+            let flat_motion = (ray.k.yzw / ray.k.x) * direction;
+            if (metric_flat_step(ray.x, flat_motion) > 0.0) {
+                ray.fx = vec4f(1.0, ray.k.yzw / ray.k.x);
+                ray.fk = vec4f(0.0);
+                ray.h = render.length_unit * direction;
+                ray.rhs = 2u;
+                alive = true;
+            } else {
+                let f = rhs(y);
+                ray.h = initial_step(y, f, direction, step_cap(radius(y.x), y, f, direction), render.length_unit);
+                ray.fx = f.x;
+                ray.fk = f.k;
+                ray.rhs = 2u;
+                alive = true;
+            }
+        } else {
+            finish(i, &ray, code);
+        }
+        rays[i] = ray;
     }
-    if (code == CLASS_ACTIVE) {
-        // WGSL forbids two pointer arguments into one variable when one is
-        // written (Tint rejects `&ray.k, &ray.max_drift`): k goes through a
-        // copy.
-        var k = ray.k;
-        code = accept_state(ray.x, &k, &ray.max_drift, true);
-        ray.k = k;
-        ray.energy = dot(metric_at(ray.x).g[0], ray.k);
+
+    var local_idx = 0u;
+    if (lid.x == 0u) {
+        atomicStore(&wg_p_count, 0u);
     }
-    if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
-        && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
-        // Already on or beyond the sky sphere and moving outward.
-        code = CLASS_SKY;
+    workgroupBarrier();
+    if (alive) {
+        local_idx = atomicAdd(&wg_p_count, 1u);
     }
-    if (code == CLASS_ACTIVE) {
-        let y = Y(ray.x, ray.k);
-        let f = rhs(y);
-        let direction = sign(ray.k.x);
-        ray.h = initial_step(y, f, direction, step_cap(radius(y.x), y, f, direction), render.length_unit);
-        ray.fx = f.x;
-        ray.fk = f.k;
-        ray.rhs = 2u;
+    workgroupBarrier();
+    if (lid.x == 0u) {
+        let n = atomicLoad(&wg_p_count);
+        if (n > 0u) {
+            wg_p_base = atomicAdd(&qstate.prim_out_count, n);
+        }
     }
-    if (code != CLASS_ACTIVE) {
-        finish(i, &ray, code);
+    workgroupBarrier();
+    if (alive) {
+        queue[wg_p_base + local_idx] = i;
     }
-    rays[i] = ray;
 }
 
-// Advances every active ray of the batch by at most `batch.rhs_budget`
-// right-hand-side evaluations (at least one trial). The loop body is the
-// loop of integrate.rs `integrate` without t_end.
+// Advances every active primary ray in the compacted primary queue by at most
+// `batch.rhs_budget` right-hand-side evaluations (at least one trial), and
+// compacts surviving primary rays and newly-started resumable shadings into
+// their respective queues for the next round.
 @compute @workgroup_size(64)
-fn advance(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= batch.count) {
-        return;
-    }
-    // Every ray of the batch has finished: the dispatches queued before the
-    // CPU learns so are no-ops, and this skips loading 112 bytes per ray.
-    if (atomicLoad(&finished) - batch.base >= batch.count) {
-        return;
-    }
-    let i = ray_slot(gid.x);
-    // A finished ray is told by its status: one word read, not the ray's
-    // 112 bytes, in the dispatches the batch's slowest rays still need.
-    if ((rays[i].status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
-        return;
-    }
-    var ray = rays[i];
-    if (ray.revision != scene.revision.x) {
-        // Advanced with another revision's parameters: never mix two
-        // revisions in one ray.
-        finish(i, &ray, CLASS_CANCELLED);
-        rays[i] = ray;
-        return;
-    }
-    if ((ray.status & STATUS_SHADING) != 0u) {
-        // The ray met its surface: the environment's shading goes on within
-        // this dispatch's budget, and the ray ends once it is done.
-        let step = env_shade_continue(i, batch.rhs_budget);
-        ray.rhs = add_rhs(ray.rhs, step.used);
-        if (step.done) {
-            ray.status &= ~STATUS_SHADING;
-            finish_with(i, &ray, step.code, step.colour);
-        }
-        rays[i] = ray;
-        return;
-    }
-    let direction = sign(ray.k.x);
-    let unit = render.length_unit;
-    var y = Y(ray.x, ray.k);
-    var f = Y(ray.fx, ray.fk);
-    var code = CLASS_ACTIVE;
-    var used = 0u;
-    // The surface the ray ends on, when it does, and the direction of the
-    // chord that met it: shaded after the loop (see "Shading last").
-    var shaded = false;
-    var met: EnvHit;
-    var met_along = vec3f(0.0);
-    let trap_budget = metric_trap_budget();
-    loop {
-        if (used > 0u && (used >= batch.rhs_budget || batch.rhs_budget - used < TRIAL_COST)) {
-            break;
-        }
-        if (ray.steps >= render.max_steps) {
-            code = CLASS_MAX_STEPS;
-            break;
-        }
-        let r0 = radius(y.x);
-        let h_try = min(abs(ray.h), step_cap(r0, y, f, direction)) * direction;
-        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * unit) {
-            code = CLASS_STEP_UNDERFLOW;
-            break;
-        }
-
-        let trial = dp_step(y, f, h_try);
-        used += 6u;
-        ray.rhs = add_rhs(ray.rhs, 6u);
-
-        // PI controller (dopri5.rs `Controller::decide`).
-        let rejected_before = (ray.status & STATUS_REJECTED) != 0u;
-        if (!trial.finite) {
-            ray.status |= STATUS_REJECTED;
-            ray.h = h_try * FACC2;
-            continue;
-        }
-        let ln_err = log(max(trial.err, ERR_FLOOR));
-        if (trial.err > 1.0) {
-            ray.status |= STATUS_REJECTED;
-            ray.h = h_try / min(FACC1, exp(EXPO1 * ln_err) / SAFE);
-            continue;
-        }
-        let fac = clamp(exp(EXPO1 * ln_err - BETA * ray.ln_facold) / SAFE, FACC2, FACC1);
-        var h_next = h_try / fac;
-        if (rejected_before && abs(h_next) > abs(h_try)) {
-            h_next = h_try;
-        }
-        if (trial.err > FACOLD_FLOOR) {
-            ray.ln_facold = ln_err;
-        } else {
-            ray.ln_facold = LN_FACOLD_FLOOR;
-        }
-        ray.status &= ~STATUS_REJECTED;
-
-        // Accepted.
-        var y1 = trial.y;
-        var f1 = trial.f;
-        var h_taken = h_try;
-        var sky = false;
-        // Outward means dr/dλ = x⃗·k⃗/r > 0.
-        if (radius(y1.x) >= scene.r_sky && dot(y1.x.yzw, y1.k.yzw) > 0.0) {
-            if (r0 < scene.r_sky) {
-                let s = sky_fraction(y, f, y1, f1, h_try);
-                let y_s = hermite_at(y, f, y1, f1, h_try, s);
-                f1 = hermite_rate_at(y, f, y1, f1, h_try, s);
-                y1 = y_s;
-                h_taken = s * h_try;
-            }
-            sky = true;
-        }
-        // Surfaces on the step's chord, or on a curved step's sub-chords.
-        var chord: vec3f;
-        let pieces = chord_pieces(y, f, y1, f1, h_taken);
-        let surface = step_hit(y, f, y1, f1, h_taken, pieces, &chord);
-        used += (surface.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
-        if (surface.status != ENV_MISS) {
-            // Cut the step where the chord meets the surface or its march
-            // stopped: on the chord when the momentum did not change (flat
-            // space, where the chord is the ray, exactly); a curved step is
-            // taken again to that fraction, as neither the end's momentum
-            // nor the interpolant's lies on the light cone there, by up to a
-            // percent across a bubble's wall.
-            if (all(y1.k == y.k)) {
-                y1 = Y(mix(y.x, y1.x, surface.s), y1.k);
+fn advance(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+) {
+    var stay_prim = false;
+    var go_shade = false;
+    var go_wait = false;
+    var i = 0u;
+    let stride = batch.count;
+    let eff_budget = dynamic_budget(qstate.prim_in_count);
+    if (gid.x < qstate.prim_in_count) {
+        let read_side = qstate.parity ^ 1u;
+        i = queue[read_side * stride + gid.x];
+        if ((rays[i].status & STATUS_CLASS_MASK) == CLASS_ACTIVE) {
+            var ray = rays[i];
+            if (ray.revision != scene.revision.x) {
+                // Advanced with another revision's parameters: never mix two
+                // revisions in one ray.
+                finish(i, &ray, CLASS_CANCELLED);
+                rays[i] = ray;
             } else {
-                let cut = dp_step(y, f, surface.s * h_taken);
-                used += 6u;
-                ray.rhs = add_rhs(ray.rhs, 6u);
-                if (cut.finite) {
-                    y1 = cut.y;
-                    f1 = cut.f;
-                } else {
-                    y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
-                }
-            }
-            h_taken = surface.s * h_taken;
-            sky = false;
-        }
-        // Light from glowing air along the step's chord.
-        let glow = env_glow(y.x.yzw, y1.x.yzw);
-        ray.glow += glow.x;
-        ray.glow_shift += glow.y;
-        if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
-            ray.trapped += abs(h_taken);
-        }
-        ray.steps += 1u;
-        let r1 = radius(y1.x);
-        let v0 = radial_rate(y, f);
-        let v1 = radial_rate(y1, f1);
-        var segment_min = min(r0, r1);
-        if (v0 * h_taken < 0.0 && v1 * h_taken > 0.0) {
-            segment_min = hermite_min(r0, r1, v0, v1, h_taken);
-        }
-        ray.min_radius = min(ray.min_radius, segment_min);
-        y = y1;
-        f = f1;
-        ray.h = h_next;
+                let direction = sign(ray.k.x);
+                let unit = render.length_unit;
+                var y = Y(ray.x, ray.k);
+                var f = Y(ray.fx, ray.fk);
+                var code = CLASS_ACTIVE;
+                var used = 0u;
+                // The surface the ray ends on, when it does, and the direction of the
+                // chord that met it: shaded after the loop (see "Shading last").
+                var shaded = false;
+                var met: EnvHit;
+                var met_along = vec3f(0.0);
+                let trap_budget = metric_trap_budget();
+                loop {
+                    if (used > 0u && (used >= eff_budget || eff_budget - used < TRIAL_COST)) {
+                        break;
+                    }
+                    if (ray.steps >= render.max_steps) {
+                        code = CLASS_MAX_STEPS;
+                        break;
+                    }
+                    let r0 = radius(y.x);
+                    let flat_cap = metric_flat_step(y.x, f.x.yzw * direction);
+                    let is_flat = flat_cap > 0.0;
+                    var y1: Y;
+                    var f1: Y;
+                    var h_taken = 0.0;
+                    var h_next = ray.h;
+                    var sky = false;
+                    var hit_mask = 0u;
+                    var pieces = 0u;
+                    if (is_flat) {
+                        // Exact straight geodesic in Minkowski space (no bubbles, or outside
+                        // every bubble's support sphere): skip DOPRI5, null re-projection and
+                        // FSAL re-evaluation completely.
+                        let step_max = min(flat_cap, env_max_step(y.x.yzw, y.k.yzw));
+                        let motion = f.x.yzw * direction;
+                        var h_mag = step_max;
+                        if (r0 < scene.r_sky) {
+                            let t_sky = time_to_sphere(y.x.yzw, motion, scene.r_sky, true);
+                            if (t_sky <= step_max) {
+                                h_mag = t_sky;
+                                sky = true;
+                            }
+                        } else if (dot(y.x.yzw, y.k.yzw) > 0.0) {
+                            code = CLASS_SKY;
+                            break;
+                        } else {
+                            h_mag = min(step_max, max(r0, unit));
+                        }
+                        h_taken = h_mag * direction;
+                        y1 = Y(y.x + h_taken * f.x, y.k);
+                        f1 = f;
+                        hit_mask = env_step_can_hit_mask(y.x.yzw, y1.x.yzw, 0.0);
+                        pieces = select(0u, 1u, hit_mask != 0u);
+                        used += 1u;
+                    } else {
+                        let h_try = min(abs(ray.h), step_cap(r0, y, f, direction)) * direction;
+                        if (abs(h_try) <= STEP_FLOOR_ULPS * F32_EPSILON * unit) {
+                            code = CLASS_STEP_UNDERFLOW;
+                            break;
+                        }
 
-        code = accept_state(y.x, &y.k, &ray.max_drift, false);
-        if (code != CLASS_ACTIVE) {
-            break;
+                        let trial = dp_step(y, f, h_try);
+                        used += 6u;
+                        ray.rhs = add_rhs(ray.rhs, 6u);
+
+                        // PI controller (dopri5.rs `Controller::decide`).
+                        let rejected_before = (ray.status & STATUS_REJECTED) != 0u;
+                        if (!trial.finite) {
+                            ray.status |= STATUS_REJECTED;
+                            ray.h = h_try * FACC2;
+                            continue;
+                        }
+                        let ln_err = log(max(trial.err, ERR_FLOOR));
+                        if (trial.err > 1.0) {
+                            ray.status |= STATUS_REJECTED;
+                            ray.h = h_try / min(FACC1, exp(EXPO1 * ln_err) / SAFE);
+                            continue;
+                        }
+                        let fac = clamp(exp(EXPO1 * ln_err - BETA * ray.ln_facold) / SAFE, FACC2, FACC1);
+                        h_next = h_try / fac;
+                        if (rejected_before && abs(h_next) > abs(h_try)) {
+                            h_next = h_try;
+                        }
+                        if (trial.err > FACOLD_FLOOR) {
+                            ray.ln_facold = ln_err;
+                        } else {
+                            ray.ln_facold = LN_FACOLD_FLOOR;
+                        }
+                        ray.status &= ~STATUS_REJECTED;
+
+                        // Accepted.
+                        y1 = trial.y;
+                        f1 = trial.f;
+                        h_taken = h_try;
+                        // Outward means dr/dλ = x⃗·k⃗/r > 0.
+                        if (radius(y1.x) >= scene.r_sky && dot(y1.x.yzw, y1.k.yzw) > 0.0) {
+                            if (r0 < scene.r_sky) {
+                                let s = sky_fraction(y, f, y1, f1, h_try);
+                                let y_s = hermite_at(y, f, y1, f1, h_try, s);
+                                f1 = hermite_rate_at(y, f, y1, f1, h_try, s);
+                                y1 = y_s;
+                                h_taken = s * h_try;
+                            }
+                            sky = true;
+                        }
+                        pieces = chord_pieces(y, f, y1, f1, h_taken, &hit_mask);
+                    }
+                    // Surfaces on the step's chord, or on a curved step's sub-chords.
+                    var chord: vec3f;
+                    let surface = step_hit(y, f, y1, f1, h_taken, pieces, hit_mask, &chord);
+                    used += (surface.work + ENV_WORK_PER_RHS - 1u) / ENV_WORK_PER_RHS;
+                    if (is_flat) {
+                        if (surface.status != ENV_MISS) {
+                            y1.x = mix(y.x, y1.x, surface.s);
+                            h_taken *= surface.s;
+                            sky = false;
+                        }
+                        let glow = env_glow(y.x.yzw, y1.x.yzw);
+                        ray.glow += glow.x;
+                        ray.glow_shift += glow.y;
+                        ray.steps += 1u;
+                        let seg = y1.x.yzw - y.x.yzw;
+                        let seg2 = dot(seg, seg);
+                        var segment_min = min(r0, radius(y1.x));
+                        if (seg2 > 0.0) {
+                            let u = clamp(-dot(y.x.yzw, seg) / seg2, 0.0, 1.0);
+                            segment_min = min(segment_min, length(y.x.yzw + u * seg));
+                        }
+                        ray.min_radius = min(ray.min_radius, segment_min);
+                        y = y1;
+                        if (surface.status == ENV_SURFACE) {
+                            code = surface.code;
+                            met = surface;
+                            met_along = normalize(seg);
+                            shaded = true;
+                            break;
+                        }
+                        if (sky) {
+                            code = CLASS_SKY;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (surface.status != ENV_MISS) {
+                        // Cut the step where the chord meets the surface or its march
+                        // stopped: on the chord when the momentum did not change (flat
+                        // space, where the chord is the ray, exactly); a curved step is
+                        // taken again to that fraction, as neither the end's momentum
+                        // nor the interpolant's lies on the light cone there, by up to a
+                        // percent across a bubble's wall.
+                        if (all(y1.k == y.k)) {
+                            y1 = Y(mix(y.x, y1.x, surface.s), y1.k);
+                        } else if (surface.status == ENV_SURFACE) {
+                            // Ending at a surface: Hermite is already within env_sag_at of the
+                            // geodesic and accept_state projects k back onto the light cone.
+                            y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
+                        } else {
+                            let cut = dp_step(y, f, surface.s * h_taken);
+                            used += 6u;
+                            ray.rhs = add_rhs(ray.rhs, 6u);
+                            if (cut.finite) {
+                                y1 = cut.y;
+                                f1 = cut.f;
+                            } else {
+                                y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
+                            }
+                        }
+                        h_taken = surface.s * h_taken;
+                        sky = false;
+                    }
+                    // Light from glowing air along the step's chord.
+                    let glow = env_glow(y.x.yzw, y1.x.yzw);
+                    ray.glow += glow.x;
+                    ray.glow_shift += glow.y;
+                    if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
+                        ray.trapped += abs(h_taken);
+                    }
+                    ray.steps += 1u;
+                    let r1 = radius(y1.x);
+                    let v0 = radial_rate(y, f);
+                    let v1 = radial_rate(y1, f1);
+                    var segment_min = min(r0, r1);
+                    if (v0 * h_taken < 0.0 && v1 * h_taken > 0.0) {
+                        segment_min = hermite_min(r0, r1, v0, v1, h_taken);
+                    }
+                    ray.min_radius = min(ray.min_radius, segment_min);
+                    y = y1;
+                    f = f1;
+                    ray.h = h_next;
+
+                    let kt_before = y.k.x;
+                    var alpha2 = 1.0;
+                    code = accept_state(y.x, &y.k, &ray.max_drift, false, &alpha2);
+                    if (code != CLASS_ACTIVE) {
+                        break;
+                    }
+                    if (surface.status == ENV_SURFACE) {
+                        code = surface.code;
+                        met = surface;
+                        met_along = normalize(chord);
+                        shaded = true;
+                        break;
+                    }
+                    if (sky) {
+                        code = CLASS_SKY;
+                        break;
+                    }
+                    if (trap_budget > 0.0 && (ray.trapped > trap_budget
+                        || (alpha2 * y.k.x * y.k.x > 1e5 * ray.energy * ray.energy
+                            && metric_trapped_at_horizon(y.x, y.k, ray.energy)))) {
+                        code = CLASS_TRAPPED;
+                        break;
+                    }
+                    // The FSAL stage of the projected state: skip re-evaluation on
+                    // warp bubbles when null projection moved k^t within f32 precision.
+                    if (!has_bubbles() || abs(y.k.x - kt_before) > 1e-6 * abs(y.k.x)) {
+                        f = rhs(y);
+                        used += 1u;
+                        ray.rhs = add_rhs(ray.rhs, 1u);
+                    }
+                }
+                ray.x = y.x;
+                ray.k = y.k;
+                ray.fx = f.x;
+                ray.fk = f.k;
+                if (shaded) {
+                    // Its shading handed to the environment (STATUS_SHADING), or done
+                    // here. Non-anchor pixels that need a lensed shadow wait in the
+                    // separate wait queue so advance_shade runs 100%-utilized warps
+                    // of anchors first.
+                    if (env_shade_begin(i, met, y.x.yzw, met_along)) {
+                        ray.status |= STATUS_SHADING;
+                        let pix = batch.offset + i;
+                        let px = pix % render.width;
+                        let py = pix / render.width;
+                        let ox = batch.sample & 1u;
+                        let oy = (batch.sample >> 1u) & 1u;
+                        if ((((px ^ ox) | (py ^ oy)) & 1u) != 0u && env_shade_can_wait(i)) {
+                            ray.status |= STATUS_SHADOW_WAIT;
+                            go_wait = true;
+                        } else {
+                            go_shade = true;
+                        }
+                    } else {
+                        finish_with(i, &ray, code, env_shade(met, y.x.yzw, met_along));
+                    }
+                } else if (code != CLASS_ACTIVE) {
+                    finish(i, &ray, code);
+                } else {
+                    stay_prim = true;
+                }
+                rays[i] = ray;
+            }
         }
-        if (surface.status == ENV_SURFACE) {
-            code = surface.code;
-            met = surface;
-            met_along = normalize(chord);
-            shaded = true;
-            break;
-        }
-        if (sky) {
-            code = CLASS_SKY;
-            break;
-        }
-        if ((trap_budget > 0.0 && ray.trapped > trap_budget) || metric_trapped_at_horizon(y.x, y.k, ray.energy)) {
-            code = CLASS_TRAPPED;
-            break;
-        }
-        // The FSAL stage of the projected state.
-        f = rhs(y);
-        used += 1u;
-        ray.rhs = add_rhs(ray.rhs, 1u);
     }
-    ray.x = y.x;
-    ray.k = y.k;
-    ray.fx = f.x;
-    ray.fk = f.k;
-    if (shaded) {
-        // Its shading handed to the environment (STATUS_SHADING), or done
-        // here.
-        if (env_shade_begin(i, met, y.x.yzw, met_along)) {
-            ray.status |= STATUS_SHADING;
-        } else {
-            finish_with(i, &ray, code, env_shade(met, y.x.yzw, met_along));
-        }
-    } else if (code != CLASS_ACTIVE) {
-        finish(i, &ray, code);
+
+    var p_local = 0u;
+    var s_local = 0u;
+    var w_local = 0u;
+    if (lid.x == 0u) {
+        atomicStore(&wg_p_count, 0u);
+        atomicStore(&wg_s_count, 0u);
+        atomicStore(&wg_w_count, 0u);
     }
-    rays[i] = ray;
+    workgroupBarrier();
+    if (stay_prim) {
+        p_local = atomicAdd(&wg_p_count, 1u);
+    }
+    if (go_shade) {
+        s_local = atomicAdd(&wg_s_count, 1u);
+    }
+    if (go_wait) {
+        w_local = atomicAdd(&wg_w_count, 1u);
+    }
+    workgroupBarrier();
+    if (lid.x == 0u) {
+        let np = atomicLoad(&wg_p_count);
+        if (np > 0u) {
+            wg_p_base = atomicAdd(&qstate.prim_out_count, np);
+        }
+        let ns = atomicLoad(&wg_s_count);
+        if (ns > 0u) {
+            wg_s_base = atomicAdd(&qstate.shade_out_count, ns);
+        }
+        let nw = atomicLoad(&wg_w_count);
+        if (nw > 0u) {
+            wg_w_base = atomicAdd(&qstate.wait_out_count, nw);
+        }
+    }
+    workgroupBarrier();
+    let write_side = qstate.parity;
+    if (stay_prim) {
+        queue[write_side * stride + wg_p_base + p_local] = i;
+    }
+    if (go_shade) {
+        queue[(2u + write_side) * stride + wg_s_base + s_local] = i;
+    }
+    if (go_wait) {
+        queue[(4u + write_side) * stride + wg_w_base + w_local] = i;
+    }
+}
+
+// Advances every active resumable shading in the compacted shading queue by at
+// most `dynamic_budget(shade_in_count)` right-hand-side evaluations. Every
+// thread in this queue is active work (2×2 shadow anchors, reflections, or
+// promoted shadow-edge pixels), giving 100% warp utilization.
+@compute @workgroup_size(64)
+fn advance_shade(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+) {
+    var stay_shade = false;
+    var i = 0u;
+    let stride = batch.count;
+    let eff_budget = dynamic_budget(qstate.shade_in_count);
+    if (gid.x < qstate.shade_in_count) {
+        let read_side = qstate.parity ^ 1u;
+        i = queue[(2u + read_side) * stride + gid.x];
+        if ((rays[i].status & STATUS_CLASS_MASK) == CLASS_ACTIVE && (rays[i].status & STATUS_SHADING) != 0u) {
+            var ray = rays[i];
+            if (ray.revision != scene.revision.x) {
+                finish(i, &ray, CLASS_CANCELLED);
+                rays[i] = ray;
+            } else {
+                let step = env_shade_continue(i, eff_budget);
+                ray.rhs = add_rhs(ray.rhs, step.used);
+                if ((ray.status & STATUS_SHADOW_DONE) == 0u && env_shade_shadow_done(i)) {
+                    ray.status |= STATUS_SHADOW_DONE | select(0u, STATUS_SHADOW_LIT, env_shade_shadow_lit(i));
+                }
+                if ((ray.status & STATUS_REFLECT_DONE) == 0u && env_shade_reflect_done(i)) {
+                    ray.status |= STATUS_REFLECT_DONE;
+                }
+                if (step.done) {
+                    ray.status &= ~STATUS_SHADING;
+                    finish_with(i, &ray, step.code, step.colour);
+                } else {
+                    stay_shade = true;
+                }
+                rays[i] = ray;
+            }
+        }
+    }
+
+    var s_local = 0u;
+    if (lid.x == 0u) {
+        atomicStore(&wg_s_count, 0u);
+    }
+    workgroupBarrier();
+    if (stay_shade) {
+        s_local = atomicAdd(&wg_s_count, 1u);
+    }
+    workgroupBarrier();
+    if (lid.x == 0u) {
+        let ns = atomicLoad(&wg_s_count);
+        if (ns > 0u) {
+            wg_s_base = atomicAdd(&qstate.shade_out_count, ns);
+        }
+    }
+    workgroupBarrier();
+    if (stay_shade) {
+        let write_side = qstate.parity;
+        queue[(2u + write_side) * stride + wg_s_base + s_local] = i;
+    }
+}
+
+// Resolves non-anchor pixels waiting on their 4 surrounding 2×2 shadow anchors
+// immediately after advance_shade in the same round. Pixels whose 4 anchors
+// agree on the same surface finish shading on the spot (for shadow-only
+// surfaces) or advance straight to reflection; edge pixels where anchors
+// disagree are compacted into the active shading queue for full per-pixel
+// lensed shadow tracing.
+@compute @workgroup_size(64)
+fn resolve_waits(
+    @builtin(global_invocation_id) gid: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+) {
+    var go_shade = false;
+    var stay_wait = false;
+    var i = 0u;
+    let stride = batch.count;
+    if (gid.x < qstate.wait_in_count) {
+        let read_side = qstate.parity ^ 1u;
+        i = queue[(4u + read_side) * stride + gid.x];
+        if ((rays[i].status & STATUS_CLASS_MASK) == CLASS_ACTIVE && (rays[i].status & STATUS_SHADOW_WAIT) != 0u) {
+            var ray = rays[i];
+            if (ray.revision != scene.revision.x) {
+                finish(i, &ray, CLASS_CANCELLED);
+                rays[i] = ray;
+            } else {
+                let pix = batch.offset + i;
+                let px = pix % render.width;
+                let py = pix / render.width;
+                let ox = batch.sample & 1u;
+                let oy = (batch.sample >> 1u) & 1u;
+                // Find the 2×2 anchor cell (parity == (ox, oy)) enclosing (px, py).
+                let dx = (px - ox) & 1u;
+                let dy = (py - oy) & 1u;
+                let ax0 = select(px, select(px - 1u, min(px + 1u, render.width - 1u), px == 0u), dx != 0u);
+                let ay0 = select(py, select(py - 1u, min(py + 1u, render.height - 1u), py == 0u), dy != 0u);
+                let ax1 = select(ax0, select(ax0 + 2u, ax0, ax0 + 2u >= render.width), dx != 0u && px > 0u);
+                let ay1 = select(ay0, select(ay0 + 2u, ay0, ay0 + 2u >= render.height), dy != 0u && py > 0u);
+                let anchors = array<u32, 4>(
+                    ay0 * render.width + ax0,
+                    ay0 * render.width + ax1,
+                    ay1 * render.width + ax0,
+                    ay1 * render.width + ax1,
+                );
+                let wants_sh = env_shade_wants_shadow(i);
+                let wants_rf = env_shade_wants_reflect(i);
+                var waiting = false;
+                var sh_compat = wants_sh;
+                var rf_compat = wants_rf;
+                var lit_count = 0u;
+                var lit_anchor = 0u;
+                var has_lit_anchor = false;
+                var ai_arr = array<u32, 4>(0u, 0u, 0u, 0u);
+                for (var k = 0u; k < 4u; k++) {
+                    let ap = anchors[k];
+                    if (ap < batch.offset || ap - batch.offset >= batch.count) {
+                        sh_compat = false;
+                        rf_compat = false;
+                        break;
+                    }
+                    let ai = ap - batch.offset;
+                    ai_arr[k] = ai;
+                    let ast = rays[ai].status;
+                    let is_active = (ast & STATUS_CLASS_MASK) == CLASS_ACTIVE;
+                    var geom_ok = false;
+                    var geom_checked = false;
+                    if (wants_sh) {
+                        if ((ast & STATUS_SHADOW_DONE) != 0u) {
+                            if ((ast & STATUS_SHADOW_LIT) != 0u) {
+                                lit_count += 1u;
+                                lit_anchor = ai;
+                                has_lit_anchor = true;
+                            }
+                            geom_ok = env_shade_compatible(i, ai);
+                            geom_checked = true;
+                            if (!geom_ok) {
+                                sh_compat = false;
+                            }
+                        } else if (is_active) {
+                            waiting = true;
+                        } else {
+                            sh_compat = false;
+                        }
+                    }
+                    if (wants_rf) {
+                        if ((ast & STATUS_REFLECT_DONE) != 0u) {
+                            if (!geom_checked) {
+                                geom_ok = env_shade_compatible(i, ai);
+                            }
+                            if (!geom_ok) {
+                                rf_compat = false;
+                            }
+                        } else if (is_active) {
+                            waiting = true;
+                        } else {
+                            rf_compat = false;
+                        }
+                    }
+                }
+                if (waiting && (sh_compat || rf_compat)) {
+                    stay_wait = true;
+                } else {
+                    ray.status &= ~STATUS_SHADOW_WAIT;
+                    if (wants_sh) {
+                        if (!waiting && sh_compat && (lit_count == 0u || lit_count == 4u)) {
+                            env_shade_set_shadow(i, lit_count == 4u);
+                        } else if (has_lit_anchor) {
+                            env_shade_seed_aim(i, lit_anchor);
+                        }
+                    }
+                    if (wants_rf && !waiting && rf_compat) {
+                        let fx = select(0.0, 0.5, dx != 0u && ax1 != ax0);
+                        let fy = select(0.0, 0.5, dy != 0u && ay1 != ay0);
+                        _ = env_shade_try_bilinear_reflect(i, ai_arr[0], ai_arr[1], ai_arr[2], ai_arr[3], fx, fy);
+                    }
+                    let step = env_shade_finish_if_done(i);
+                    if (step.done) {
+                        ray.status &= ~STATUS_SHADING;
+                        finish_with(i, &ray, step.code, step.colour);
+                    } else {
+                        go_shade = true;
+                    }
+                }
+                rays[i] = ray;
+            }
+        }
+    }
+
+    var s_local = 0u;
+    var w_local = 0u;
+    if (lid.x == 0u) {
+        atomicStore(&wg_s_count, 0u);
+        atomicStore(&wg_w_count, 0u);
+    }
+    workgroupBarrier();
+    if (go_shade) {
+        s_local = atomicAdd(&wg_s_count, 1u);
+    }
+    if (stay_wait) {
+        w_local = atomicAdd(&wg_w_count, 1u);
+    }
+    workgroupBarrier();
+    if (lid.x == 0u) {
+        let ns = atomicLoad(&wg_s_count);
+        if (ns > 0u) {
+            wg_s_base = atomicAdd(&qstate.shade_out_count, ns);
+        }
+        let nw = atomicLoad(&wg_w_count);
+        if (nw > 0u) {
+            wg_w_base = atomicAdd(&qstate.wait_out_count, nw);
+        }
+    }
+    workgroupBarrier();
+    let write_side = qstate.parity;
+    if (go_shade) {
+        queue[(2u + write_side) * stride + wg_s_base + s_local] = i;
+    }
+    if (stay_wait) {
+        queue[(4u + write_side) * stride + wg_w_base + w_local] = i;
+    }
+}
+
+// Publishes the compacted queue counts as indirect dispatch workgroup counts
+// for the next round, resets the output counters and flips ping-pong parity.
+@compute @workgroup_size(64)
+fn prepare_queues(@builtin(global_invocation_id) gid: vec3u) {
+    if (gid.x != 0u) {
+        return;
+    }
+    let p = atomicLoad(&qstate.prim_out_count);
+    let s = atomicLoad(&qstate.shade_out_count);
+    let w = atomicLoad(&qstate.wait_out_count);
+    qstate.prim_in_count = p;
+    qstate.shade_in_count = s;
+    qstate.wait_in_count = w;
+    qstate.prim_wg_x = (p + 63u) / 64u;
+    qstate.prim_wg_y = 1u;
+    qstate.prim_wg_z = 1u;
+    qstate.shade_wg_x = (s + 63u) / 64u;
+    qstate.shade_wg_y = 1u;
+    qstate.shade_wg_z = 1u;
+    qstate.wait_wg_x = (w + 63u) / 64u;
+    qstate.wait_wg_y = 1u;
+    qstate.wait_wg_z = 1u;
+    atomicStore(&qstate.prim_out_count, 0u);
+    atomicStore(&qstate.shade_out_count, 0u);
+    atomicStore(&qstate.wait_out_count, 0u);
+    qstate.parity ^= 1u;
 }
 
 // Cancels every active ray of the batch (its revision was superseded).

@@ -34,7 +34,10 @@ use std::sync::Arc;
 
 pub(crate) use atmosphere::Atmosphere;
 pub use doors::{DoorRow, papoose_terrain};
-pub(crate) use gpu::{GpuTerrain, desert_layout};
+pub(crate) use gpu::{
+    GpuPlants, GpuTerrain, PlantBaker, PlantKey, desert_layout, plant_origin_covers,
+    snap_plant_origin,
+};
 pub use terrain::{
     AssetBytes, AssetError, GridSpec, Layer, MAX_LAYERS, PLANET_RADIUS, SHRUB_MAX_RADIUS, Terrain,
     TerrainError,
@@ -172,8 +175,14 @@ impl Desert {
         self.sun[2] < NIGHT_SUN_Z
     }
 
-    /// The `@group(2) @binding(0)` parameters.
+    /// The `@group(2) @binding(0)` parameters (with no baked plant grid).
     pub(crate) fn params(&self) -> DesertParams {
+        self.params_with_plants([i32::MAX; 4])
+    }
+
+    /// The `@group(2) @binding(0)` parameters with the baked plant grid's cell
+    /// origins `(shrub_ix, shrub_iy, tree_ix, tree_iy)`.
+    pub(crate) fn params_with_plants(&self, plant_origin: [i32; 4]) -> DesertParams {
         let terrain = &self.terrain;
         let mut layers = [TerrainLayer::default(); MAX_LAYERS];
         for (l, (out, layer)) in layers.iter_mut().zip(terrain.layers()).enumerate() {
@@ -238,6 +247,7 @@ impl Desert {
             top: top + 0.01,
             altitude: self.altitude as f32,
             exposure: light.exposure as f32,
+            plant_origin,
         }
     }
 }

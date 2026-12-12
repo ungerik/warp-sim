@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use metric::wgsl::{METRIC_WGSL, SceneParams};
 
-use crate::environment::{Atmosphere, GpuTerrain, Terrain, desert_layout};
+use crate::environment::{
+    Atmosphere, Desert, GpuPlants, GpuTerrain, PlantBaker, PlantKey, Terrain, desert_layout,
+    plant_origin_covers, snap_plant_origin,
+};
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
 use crate::staging::StagingRing;
 use crate::{AdapterSummary, JobError, shader};
@@ -38,6 +41,9 @@ pub enum RenderError {
 pub(crate) struct Integrator {
     pub init: wgpu::ComputePipeline,
     pub advance: wgpu::ComputePipeline,
+    pub advance_shade: wgpu::ComputePipeline,
+    pub resolve_waits: wgpu::ComputePipeline,
+    pub prepare: wgpu::ComputePipeline,
     pub cancel: wgpu::ComputePipeline,
     pub gather: wgpu::ComputePipeline,
 }
@@ -86,6 +92,9 @@ impl Integrator {
         Self {
             init: pipeline(shader::INIT_RAYS),
             advance: pipeline(shader::ADVANCE),
+            advance_shade: pipeline(shader::ADVANCE_SHADE),
+            resolve_waits: pipeline(shader::RESOLVE_WAITS),
+            prepare: pipeline(shader::PREPARE_QUEUES),
             cancel: pipeline(shader::CANCEL),
             gather: pipeline(shader::GATHER_PROBES),
         }
@@ -112,6 +121,8 @@ pub(crate) struct Pipelines {
     /// `@group(2)` of the desert environment, and its integrator.
     pub desert_layout: wgpu::BindGroupLayout,
     pub desert: Arc<OnceLock<Integrator>>,
+    /// The desert's plant-grid baking pass, built on first use.
+    pub plant_bake: Arc<OnceLock<PlantBaker>>,
     /// The density map's fill pass's one binding, the map to write.
     pub fill_density_layout: wgpu::BindGroupLayout,
     /// `@group(0)` and `@group(1)` of the probe harness, and its pipeline.
@@ -150,6 +161,9 @@ pub struct Renderer {
     /// Terrains on the GPU, by the terrain they hold, while it lives: as
     /// many as the jobs hold (a page's `Grounds` keeps two).
     terrains: Arc<Mutex<Vec<KeptTerrain>>>,
+    /// Most recently baked plant grid (reused while camera stays within its
+    /// margin and terrain/seed/doors match).
+    plants: Arc<Mutex<Option<KeptPlants>>>,
     /// Hillaire's transmittance and multi-scattering tables.
     atmosphere: Arc<OnceLock<Atmosphere>>,
     /// The adapter itself, for the capabilities of a surface to present to.
@@ -223,6 +237,8 @@ fn density_map_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 /// A terrain's GPU textures, kept while the terrain lives.
 type KeptTerrain = (Weak<Terrain>, GpuTerrain);
+/// The most recently baked plant grid and the key it was baked for.
+type KeptPlants = (PlantKey, Arc<GpuPlants>);
 
 /// Format of the image texture: 8-bit sRGB values / 255 now, room for the
 /// HDR shading of milestone 3.
@@ -250,6 +266,9 @@ impl Pipelines {
                 storage(5, true, 4),
                 storage(6, false, size_of::<GpuRay>()),
                 density_map_entry(7),
+                // Wavefront active-ray ping-pong queues and queue control state.
+                storage(8, false, 24),
+                storage(9, false, 64),
             ],
         });
         // The fill pass binds the map it writes alone.
@@ -288,6 +307,7 @@ impl Pipelines {
             density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
+            plant_bake: Default::default(),
             fill_density_layout,
             probe_io_layout,
             probe_scene_layout,
@@ -389,6 +409,7 @@ impl Renderer {
             no_density_map,
             no_shades,
             terrains: Default::default(),
+            plants: Default::default(),
             atmosphere: Default::default(),
             handle: adapter,
             adapter: Arc::new(summary),
@@ -514,6 +535,66 @@ impl Renderer {
         let gpu = GpuTerrain::upload(&self.device, &self.queue, terrain);
         kept.push((Arc::downgrade(terrain), gpu.clone()));
         gpu
+    }
+
+    /// The desert's plant-grid textures around `(cam_x, cam_y)`, baked on the
+    /// GPU when the camera moves outside the cached grid or the terrain/seed/
+    /// doors change.
+    pub(crate) fn plants(
+        &self,
+        desert: &Desert,
+        terrain: &GpuTerrain,
+        camera: [f64; 3],
+    ) -> (Arc<GpuPlants>, [i32; 4]) {
+        let params_base = desert.params();
+        let door_bits = [
+            params_base.door_start[0].to_bits(),
+            params_base.door_start[1].to_bits(),
+            params_base.door_start[2].to_bits(),
+            params_base.door_start[3].to_bits(),
+            params_base.door_axes[0].to_bits(),
+            params_base.door_axes[1].to_bits(),
+            params_base.door_axes[2].to_bits(),
+            params_base.door_axes[3].to_bits(),
+            params_base.door_size[0].to_bits(),
+            params_base.door_size[1].to_bits(),
+            params_base.door_size[2].to_bits(),
+            params_base.door_size[3].to_bits(),
+        ];
+        let terrain_ptr = Arc::as_ptr(&desert.terrain) as usize;
+        let doors_flags = params_base.flags & crate::environment::FLAG_DOORS;
+        {
+            let guard = self.plants.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((key, gpu)) = guard.as_ref()
+                && key.terrain_ptr == terrain_ptr
+                && key.site == params_base.site
+                && key.seed == params_base.seed
+                && key.doors_flags == doors_flags
+                && key.door_bits == door_bits
+                && plant_origin_covers(key.origin, camera[0], camera[1])
+            {
+                return (gpu.clone(), key.origin);
+            }
+        }
+        let origin = snap_plant_origin(camera[0], camera[1]);
+        let params = desert.params_with_plants(origin);
+        let baker = self
+            .pipelines
+            .plant_bake
+            .get_or_init(|| PlantBaker::new(&self.device));
+        // Renderer is Send + Sync natively while wgpu::Texture is !Send on wasm32.
+        #[allow(clippy::arc_with_non_send_sync)]
+        let gpu = Arc::new(baker.bake(&self.device, &self.queue, &params, terrain));
+        let key = PlantKey {
+            terrain_ptr,
+            site: params.site,
+            seed: params.seed,
+            doors_flags,
+            door_bits,
+            origin,
+        };
+        *self.plants.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, gpu.clone()));
+        (gpu, origin)
     }
 
     /// The adapter the device was created on.

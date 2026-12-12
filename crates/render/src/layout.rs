@@ -123,7 +123,12 @@ pub struct BatchParams {
     pub base: u32,
     /// The anti-aliasing sample the batch traces.
     pub sample: u32,
-    pub _pad: [u32; 2],
+    /// Upper bound for dynamic per-dispatch budget scaling as the compacted
+    /// active ray queue shrinks (`rhs_budget * max_budget_scale`).
+    pub max_rhs_budget: u32,
+    /// Total RHS work budget for one dispatch (`full_batch * rhs_budget`),
+    /// divided by the live queue count in `dynamic_budget`.
+    pub work_budget: u32,
 }
 
 /// One height grid of a desert's terrain, mirroring WGSL `TerrainLayer` (32
@@ -143,7 +148,7 @@ pub struct TerrainLayer {
 }
 
 /// A desert's per-revision parameters at `@group(2) @binding(0)`, mirroring
-/// WGSL `DesertParams` (320 bytes); see [`crate::environment::Desert`].
+/// WGSL `DesertParams` (336 bytes); see [`crate::environment::Desert`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct DesertParams {
@@ -171,6 +176,9 @@ pub struct DesertParams {
     pub top: f32,
     pub altitude: f32,
     pub exposure: f32,
+    /// Cell origins of the baked 320×320 plant grids: (shrub_ix, shrub_iy,
+    /// tree_ix, tree_iy), or i32::MAX when no grid is baked.
+    pub plant_origin: [i32; 4],
 }
 
 /// A query point of the metric probe harness, mirroring WGSL `ProbeIn`.
@@ -209,7 +217,7 @@ mod tests {
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);
         assert_eq!(size_of::<TerrainLayer>(), 32);
-        assert_eq!(size_of::<DesertParams>(), 320);
+        assert_eq!(size_of::<DesertParams>(), 336);
     }
 
     #[test]

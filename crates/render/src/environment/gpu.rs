@@ -10,8 +10,19 @@
 
 use std::num::NonZeroU64;
 
+use wgpu::util::DeviceExt;
+
 use super::terrain::{self, Terrain};
 use crate::layout::DesertParams;
+use crate::shader;
+
+/// Side length of the baked plant cell grids (320×320 cells: 800 m for
+/// shrubs, 4480 m for trees) and their 4×4 coarse blocks (80×80).
+pub(crate) const PLANT_GRID_CELLS: u32 = 320;
+pub(crate) const PLANT_BLOCK_SIDE: u32 = 4;
+pub(crate) const PLANT_GRID_BLOCKS: u32 = PLANT_GRID_CELLS / PLANT_BLOCK_SIDE;
+pub(crate) const SHRUB_CELL_M: f64 = 2.5;
+pub(crate) const TREE_CELL_M: f64 = 14.0;
 
 /// `@group(2)` of the desert pipelines: the revision's parameters, the
 /// heights and the pyramids, the session's running means of the
@@ -84,6 +95,9 @@ pub(crate) fn desert_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
+            // Baked 320×320 plant cells and 80×80 coarse 4×4 blocks (two layers: shrubs, trees).
+            texture(9),
+            texture(10),
         ],
     })
 }
@@ -191,4 +205,201 @@ impl GpuTerrain {
     pub(crate) fn destroy(&self) {
         self.textures.iter().for_each(wgpu::Texture::destroy);
     }
+}
+
+/// What a cached baked plant grid depends on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlantKey {
+    pub terrain_ptr: usize,
+    pub site: u32,
+    pub seed: u32,
+    pub doors_flags: u32,
+    pub door_bits: [u32; 12],
+    pub origin: [i32; 4],
+}
+
+/// The compute pipeline that bakes a desert's plant cell & block textures.
+pub(crate) struct PlantBaker {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+}
+
+impl PlantBaker {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let storage_tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::Rgba32Float,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("warp-sim plant bake"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(size_of::<DesertParams>() as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                storage_tex(2),
+                storage_tex(3),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("warp-sim plant bake"),
+            source: wgpu::ShaderSource::Wgsl(shader::PLANT_BAKE_WGSL.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("warp-sim plant bake"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(shader::BAKE_PLANTS),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some(shader::BAKE_PLANTS),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        Self { layout, pipeline }
+    }
+
+    pub(crate) fn bake(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        params: &DesertParams,
+        terrain: &GpuTerrain,
+    ) -> GpuPlants {
+        let make_tex = |label, side| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let cells_tex = make_tex("warp-sim plant cells", PLANT_GRID_CELLS);
+        let blocks_tex = make_tex("warp-sim plant blocks", PLANT_GRID_BLOCKS);
+        let view = |tex: &wgpu::Texture| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let cells = view(&cells_tex);
+        let blocks = view(&blocks_tex);
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("warp-sim plant bake params"),
+            contents: bytemuck::bytes_of(params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("warp-sim plant bake"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&terrain.heights),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&cells),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&blocks),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("warp-sim plant bake"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(PLANT_GRID_BLOCKS, PLANT_GRID_BLOCKS, 2);
+        }
+        queue.submit([encoder.finish()]);
+        uniform.destroy();
+        GpuPlants {
+            cells,
+            blocks,
+            textures: [cells_tex, blocks_tex],
+        }
+    }
+}
+
+/// Baked plant cell & 4×4 coarse block textures on the GPU.
+pub(crate) struct GpuPlants {
+    pub cells: wgpu::TextureView,
+    pub blocks: wgpu::TextureView,
+    textures: [wgpu::Texture; 2],
+}
+
+impl Drop for GpuPlants {
+    fn drop(&mut self) {
+        self.textures.iter().for_each(wgpu::Texture::destroy);
+    }
+}
+
+/// Snaps a camera coordinate `(x, y)` to a multiple-of-4 origin for the
+/// 320×320 shrub & tree grids.
+pub(crate) fn snap_plant_origin(cam_x: f64, cam_y: f64) -> [i32; 4] {
+    let snap = |v: f64, cell: f64| -> i32 {
+        let c = (v / cell).floor() as i32;
+        (c - (PLANT_GRID_CELLS as i32) / 2) & !3
+    };
+    [
+        snap(cam_x, SHRUB_CELL_M),
+        snap(cam_y, SHRUB_CELL_M),
+        snap(cam_x, TREE_CELL_M),
+        snap(cam_y, TREE_CELL_M),
+    ]
+}
+
+/// Whether `(cam_x, cam_y)` still has the full shrub (300 m) and tree
+/// (2000 m) ranges inside the baked grids starting at `origin`.
+pub(crate) fn plant_origin_covers(origin: [i32; 4], cam_x: f64, cam_y: f64) -> bool {
+    let fits = |v: f64, cell: f64, ox: i32, range_cells: i32| -> bool {
+        let c = (v / cell).floor() as i32;
+        let rel = c - ox;
+        rel >= range_cells && rel < (PLANT_GRID_CELLS as i32) - range_cells
+    };
+    fits(cam_x, SHRUB_CELL_M, origin[0], 122)
+        && fits(cam_y, SHRUB_CELL_M, origin[1], 122)
+        && fits(cam_x, TREE_CELL_M, origin[2], 145)
+        && fits(cam_y, TREE_CELL_M, origin[3], 145)
 }

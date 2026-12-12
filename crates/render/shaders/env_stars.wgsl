@@ -56,6 +56,10 @@ fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
     return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u);
 }
 
+fn env_hit_masked(x0: vec3f, x1: vec3f, mask: u32) -> EnvHit {
+    return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u);
+}
+
 fn env_shade(hit: EnvHit, p: vec3f, d: vec3f) -> vec3f {
     return class_color(hit.code) / 255.0;
 }
@@ -82,9 +86,35 @@ fn env_shade_continue(i: u32, budget: u32) -> ShadeStep {
     return ShadeStep(true, CLASS_ACTIVE, vec3f(0.0), 0u);
 }
 
+fn env_shade_can_wait(i: u32) -> bool { return false; }
+fn env_shade_wants_shadow(i: u32) -> bool { return false; }
+fn env_shade_wants_reflect(i: u32) -> bool { return false; }
+fn env_shade_shadow_done(i: u32) -> bool { return true; }
+fn env_shade_shadow_lit(i: u32) -> bool { return false; }
+fn env_shade_reflect_done(i: u32) -> bool { return true; }
+fn env_shade_compatible(i: u32, anchor: u32) -> bool { return false; }
+fn env_shade_seed_aim(i: u32, anchor: u32) {}
+fn env_shade_set_shadow(i: u32, lit: bool) {}
+fn env_shade_try_bilinear_reflect(i: u32, a00: u32, a10: u32, a01: u32, a11: u32, fx: f32, fy: f32) -> bool { return false; }
+fn env_shade_finish_if_done(i: u32) -> ShadeStep {
+    return ShadeStep(true, CLASS_ACTIVE, vec3f(0.0), 0u);
+}
+
 // Nothing to miss: a curved step is tested as one chord.
 fn env_sag() -> f32 {
     return 3.0e38;
+}
+
+fn env_sag_at(p: vec3f) -> f32 {
+    return 3.0e38;
+}
+
+fn env_step_can_hit_mask(x0: vec3f, x1: vec3f, sag: f32) -> u32 {
+    return 0u;
+}
+
+fn env_step_can_hit(x0: vec3f, x1: vec3f, sag: f32) -> bool {
+    return false;
 }
 
 // One ray per pixel, through its centre.

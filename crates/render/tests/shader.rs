@@ -143,7 +143,8 @@ fn render_and_batch_params_layouts_match_rust() {
             ("probe_count", offset_of!(BatchParams, probe_count)),
             ("base", offset_of!(BatchParams, base)),
             ("sample", offset_of!(BatchParams, sample)),
-            ("_pad", offset_of!(BatchParams, _pad)),
+            ("max_rhs_budget", offset_of!(BatchParams, max_rhs_budget)),
+            ("work_budget", offset_of!(BatchParams, work_budget)),
         ],
     );
 }
@@ -186,9 +187,12 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     got.sort();
     let mut want: Vec<_> = [
         shader::ADVANCE,
+        shader::ADVANCE_SHADE,
         shader::CANCEL,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
+        shader::PREPARE_QUEUES,
+        shader::RESOLVE_WAITS,
     ]
     .iter()
     .map(|n| (n.to_string(), wg))
@@ -199,9 +203,12 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     desert.sort();
     let mut want: Vec<_> = [
         shader::ADVANCE,
+        shader::ADVANCE_SHADE,
         shader::CANCEL,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
+        shader::PREPARE_QUEUES,
+        shader::RESOLVE_WAITS,
     ]
     .iter()
     .map(|n| (n.to_string(), wg))
@@ -247,6 +254,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
             ("density_map", 0, 7),
+            ("queue", 0, 8),
+            ("qstate", 0, 9),
             ("scene", 1, 0),
             ("render", 1, 1),
         ])
@@ -274,6 +283,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
             ("density_map", 0, 7),
+            ("queue", 0, 8),
+            ("qstate", 0, 9),
             ("scene", 1, 0),
             ("render", 1, 1),
             ("desert", 2, 0),
@@ -285,6 +296,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("sky_view", 2, 6),
             ("atmo_sampler", 2, 7),
             ("shades", 2, 8),
+            ("plant_cells", 2, 9),
+            ("plant_blocks", 2, 10),
         ])
     );
     assert_eq!(
@@ -590,6 +603,7 @@ fn desert_params_layout_matches_rust() {
             ("top", offset_of!(DesertParams, top)),
             ("altitude", offset_of!(DesertParams, altitude)),
             ("exposure", offset_of!(DesertParams, exposure)),
+            ("plant_origin", offset_of!(DesertParams, plant_origin)),
         ],
     );
     assert_eq!(
@@ -701,4 +715,73 @@ fn the_sky_table_passes_match_their_pipelines() {
     };
     assert_eq!(vec2("TRANSMITTANCE_SIZE"), TRANSMITTANCE_SIZE);
     assert_eq!(vec2("SKY_VIEW_SIZE"), SKY_VIEW_SIZE);
+}
+
+#[test]
+fn prewarm_modules_parse_and_name_every_entry_point() {
+    use render::environment::{Desert, Layer, Site, Terrain, sun_direction};
+    use std::sync::Arc;
+
+    let base = render::GpuJob {
+        metric: metric::Analytic::Minkowski,
+        camera: render::CameraRays {
+            position: [0.0, 0.0, -10.0, 2.0],
+            u: [1.0, 0.0, 0.0, 0.0],
+            forward: [0.0, 0.0, 1.0, 0.0],
+            right: [0.0, 1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 0.0, 1.0],
+            width: 16,
+            height: 9,
+            tan_half_fov: 0.5,
+            aspect: 16.0 / 9.0,
+        },
+        r_sky: 100.0,
+        capture_delta: 0.01,
+        length_unit: 1.0,
+        settings: Default::default(),
+        sky: render::Sky::Stars,
+        desert: None,
+        revision: [0; 32],
+    };
+    let layer = Layer {
+        west: -40.0,
+        north: 40.0,
+        cell: 10.0,
+        columns: 9,
+        rows: 9,
+        heights: vec![0.0; 81],
+    };
+    let desert_job = render::GpuJob {
+        desert: Some(Desert {
+            site: Site::Papoose,
+            terrain: Arc::new(Terrain::new(vec![layer], 0.0)),
+            sun: sun_direction(30.0, 200.0),
+            hull: None,
+            seed: 0,
+            doors: None,
+            doors_open: false,
+            altitude: 1000.0,
+            samples: 1,
+        }),
+        ..base.clone()
+    };
+    for (expected_key, job) in [("stars", &base), ("desert", &desert_job)] {
+        let (key, modules) = shader::prewarm_modules(job);
+        assert_eq!(key, expected_key);
+        assert!(!modules.is_empty());
+        for spec in modules {
+            let parsed = validated(&spec.source);
+            let names: Vec<&str> = parsed
+                .entry_points
+                .iter()
+                .map(|ep| ep.name.as_str())
+                .collect();
+            for &entry in spec.entries {
+                assert!(
+                    names.contains(&entry),
+                    "{key}: missing entry point {entry} in {names:?}"
+                );
+            }
+        }
+    }
 }
