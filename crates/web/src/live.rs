@@ -59,16 +59,33 @@ pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 // requestDevice wrapper fills in the device, and end_device_capture takes
 // Single-capture device/layout shim: captures wgpu's GPUDevice and exact
 // GPUBindGroupLayout objects during Renderer::create without opening a second
-// WebGPU adapter/device. To avoid cross-wiring devices across overlapping
-// starts or disturbing host pages with frozen prototypes, only one capture runs
-// at a time, originals stay bound in local closures (never nulled for callers
-// holding a reference), all prototype access is guarded with try/catch, and
-// prewarm requires explicit layouts inside a validation error scope.
+// WebGPU adapter/device. Only `label === 'warp-sim'` requestDevice calls are
+// claimed, any overlapping start immediately disarms and restores prototypes so
+// two starts can never cross-wire devices, originals stay bound in local
+// closures, teardown detaches references, and prewarm pops its validation error
+// scope before awaiting async pipeline promises.
+let inFlight = 0;
 let activeRecord = null;
 
+function disarmActive() {
+  if (!activeRecord) return;
+  const r = activeRecord;
+  activeRecord = null;
+  r.restore();
+  r.device = null;
+  r.layouts = null;
+}
+
 export function begin_device_capture() {
-  if (activeRecord) return null;
-  if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) return null;
+  inFlight += 1;
+  if (inFlight > 1) {
+    // Disarm any earlier capture so overlapping starts never cross-wire devices.
+    disarmActive();
+    return { overlapping: true };
+  }
+  if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) {
+    return { overlapping: true };
+  }
   let origReq = null;
   let origBgl = null;
   let installedReq = null;
@@ -97,11 +114,11 @@ export function begin_device_capture() {
   };
   try {
     origReq = GPUAdapter.prototype.requestDevice;
-    if (typeof origReq !== 'function') return null;
+    if (typeof origReq !== 'function') return { overlapping: true };
     installedReq = function (...args) {
       const p = origReq.apply(this, args);
-      if (activeRecord !== record || record.device !== null) return p;
-      // Claim the first device created while this record is active.
+      const label = args[0] && args[0].label;
+      if (label !== 'warp-sim' || activeRecord !== record || record.device !== null) return p;
       record.device = 'pending';
       return p.then(
         (dev) => {
@@ -134,19 +151,26 @@ export function begin_device_capture() {
     }
   } catch {
     record.restore();
-    return null;
+    record.device = null;
+    record.layouts = null;
+    return { overlapping: true };
   }
   activeRecord = record;
   return record;
 }
 
 export function end_device_capture(record) {
-  if (!record || activeRecord !== record) return null;
+  if (!record) return null;
+  if (inFlight > 0) inFlight -= 1;
+  if (record.overlapping || activeRecord !== record) return null;
   activeRecord = null;
   record.restore();
-  return record.device && record.device !== 'pending'
-    ? { device: record.device, layouts: record.layouts }
-    : null;
+  const device = record.device;
+  const layouts = record.layouts;
+  // Detach from the closure-retained record so saved wrappers never pin GPU objects.
+  record.device = null;
+  record.layouts = null;
+  return device && device !== 'pending' ? { device, layouts } : null;
 }
 
 export async function prewarm_on_device(captured, specs) {
@@ -163,16 +187,18 @@ export async function prewarm_on_device(captured, specs) {
   }
   const hasScope =
     typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
+  let scopePushed = false;
   if (hasScope) {
     try {
       device.pushErrorScope('validation');
+      scopePushed = true;
     } catch {
       return false;
     }
   }
-  let ok = false;
+  const tasks = [];
+  let loopOk = false;
   try {
-    const tasks = [];
     for (const [code, layoutLabels, entries] of specs) {
       const module = device.createShaderModule({ code });
       const layout = device.createPipelineLayout({
@@ -187,20 +213,30 @@ export async function prewarm_on_device(captured, specs) {
         );
       }
     }
-    await Promise.all(tasks);
-    ok = true;
+    loopOk = true;
   } catch {
-    ok = false;
+    loopOk = false;
   }
-  if (hasScope) {
+  // Pop the LIFO error scope synchronously right after issuing the GPU calls
+  // (before any await) so no concurrent caller's scope can ever interleave.
+  let scopePromise = null;
+  if (scopePushed) {
     try {
-      const err = await device.popErrorScope();
-      if (err) return false;
+      scopePromise = device.popErrorScope();
+    } catch {
+      loopOk = false;
+    }
+  }
+  const settled = await Promise.allSettled(tasks);
+  let scopeErr = null;
+  if (scopePromise) {
+    try {
+      scopeErr = await scopePromise;
     } catch {
       return false;
     }
   }
-  return ok;
+  return loopOk && !scopeErr && settled.every((r) => r.status === 'fulfilled');
 }
 "#)]
 extern "C" {
@@ -672,6 +708,8 @@ mod wasm_tests {
                 this.layouts = [];
                 this.pipelines = [];
                 this.failValidation = false;
+                this.scopeDepth = 0;
+                this.scopePoppedBeforeAwait = false;
               }
               createBindGroupLayout(desc) {
                 const obj = { kind: 'bgl', label: desc?.label };
@@ -680,15 +718,21 @@ mod wasm_tests {
               }
               createShaderModule({ code }) { return { code }; }
               createPipelineLayout({ bindGroupLayouts }) { return { bindGroupLayouts }; }
-              async createComputePipelineAsync(desc) {
+              createComputePipelineAsync(desc) {
                 this.pipelines.push(desc);
-                return { desc };
+                return Promise.resolve().then(() => {
+                  this.scopePoppedBeforeAwait = this.scopeDepth === 0;
+                  return { desc };
+                });
               }
-              pushErrorScope() {}
-              async popErrorScope() { return this.failValidation ? { message: 'bad' } : null; }
+              pushErrorScope() { this.scopeDepth += 1; }
+              popErrorScope() {
+                this.scopeDepth -= 1;
+                return Promise.resolve(this.failValidation ? { message: 'bad' } : null);
+              }
             }
             class FakeGPUAdapter {
-              async requestDevice() { return new FakeGPUDevice(); }
+              async requestDevice(desc) { return new FakeGPUDevice(); }
             }
             globalThis.GPUDevice = FakeGPUDevice;
             globalThis.GPUAdapter = FakeGPUAdapter;
@@ -700,20 +744,31 @@ mod wasm_tests {
         );
         let orig = setup.call0(&JsValue::UNDEFINED).expect("setup");
 
-        // 1. Capture succeeds, overlapping capture returns null, saved bound requestDevice survives teardown.
-        let rec1 = begin_device_capture();
-        assert!(!rec1.is_null());
-        let rec2 = begin_device_capture();
-        assert!(rec2.is_null(), "overlapping capture must return null");
+        // 1. Overlapping capture disarms rec_a and restores prototypes so devices never cross-wire.
+        let rec_a = begin_device_capture();
+        let rec_b = begin_device_capture();
+        assert!(
+            end_device_capture(&rec_a).is_null(),
+            "disarmed capture must return null"
+        );
+        assert!(
+            end_device_capture(&rec_b).is_null(),
+            "overlapping capture must return null"
+        );
 
+        // 2. Single capture ignores non-warp-sim requestDevice calls, captures warp-sim, restores prototypes,
+        //    detaches references, and keeps saved bound requestDevice working after teardown.
+        let rec1 = begin_device_capture();
         let exercise = js_sys::Function::new_no_args(
             r#"
             const adapter = new GPUAdapter();
             const savedBound = GPUAdapter.prototype.requestDevice.bind(adapter);
-            return adapter.requestDevice().then((dev) => {
-              dev.createBindGroupLayout({ label: 'layout-a' });
-              return { dev, savedBound };
-            });
+            return adapter.requestDevice({ label: 'host-app' }).then(() =>
+              adapter.requestDevice({ label: 'warp-sim' }).then((dev) => {
+                dev.createBindGroupLayout({ label: 'layout-a' });
+                return { dev, savedBound };
+              })
+            );
             "#,
         );
         let res = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(
@@ -725,18 +780,19 @@ mod wasm_tests {
         let captured = end_device_capture(&rec1);
         assert!(!captured.is_null());
 
-        // Prototypes restored and saved bound method still works after teardown.
+        // Prototypes restored, record detached, and saved bound method still works after teardown.
         let verify_restore = js_sys::Function::new_with_args(
-            "orig, res",
+            "orig, res, rec1",
             r#"
             if (GPUAdapter.prototype.requestDevice !== orig.origReq) throw new Error('req not restored');
             if (GPUDevice.prototype.createBindGroupLayout !== orig.origBgl) throw new Error('bgl not restored');
-            return res.savedBound();
+            if (rec1.device !== null || rec1.layouts !== null) throw new Error('record not detached');
+            return res.savedBound({ label: 'host-after' });
             "#,
         );
         let after = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(
             verify_restore
-                .call2(&JsValue::UNDEFINED, &orig, &res)
+                .call3(&JsValue::UNDEFINED, &orig, &res, &rec1)
                 .expect("verify"),
         ))
         .await;
@@ -745,13 +801,20 @@ mod wasm_tests {
             "saved bound requestDevice failed after teardown: {after:?}"
         );
 
-        // 2. Explicit layout present -> prewarm returns true; missing layout -> false (no 'auto').
+        // 3. Explicit layout present -> prewarm returns true and popped error scope before awaiting pipelines.
         let specs_ok = js_sys::Array::new();
         push_module_spec(&specs_ok, "fn main() {}", &["layout-a"], &["main"]);
         let ok = wasm_bindgen_futures::JsFuture::from(prewarm_on_device(&captured, specs_ok))
             .await
             .expect("prewarm ok");
         assert_eq!(ok.as_bool(), Some(true));
+        let check_scope = js_sys::Function::new_with_args(
+            "res",
+            "if (!res.dev.scopePoppedBeforeAwait || res.dev.scopeDepth !== 0) throw new Error('scope held across await');",
+        );
+        check_scope
+            .call1(&JsValue::UNDEFINED, &res)
+            .expect("scope popped before await");
 
         let specs_missing = js_sys::Array::new();
         push_module_spec(
@@ -766,7 +829,7 @@ mod wasm_tests {
                 .expect("prewarm missing");
         assert_eq!(missing.as_bool(), Some(false));
 
-        // 3. Validation error scope turns prewarm into false cleanly.
+        // 4. Validation error scope turns prewarm into false cleanly.
         let trigger_val = js_sys::Function::new_with_args("res", "res.dev.failValidation = true;");
         trigger_val.call1(&JsValue::UNDEFINED, &res).expect("flag");
         let specs_val = js_sys::Array::new();
@@ -776,10 +839,11 @@ mod wasm_tests {
             .expect("prewarm validation");
         assert_eq!(val_res.as_bool(), Some(false));
 
-        // 4. Frozen prototype degrades gracefully to null.
+        // 5. Frozen prototype degrades gracefully to no-op token.
         let freeze = js_sys::Function::new_no_args("Object.freeze(GPUAdapter.prototype);");
         freeze.call0(&JsValue::UNDEFINED).expect("freeze");
-        assert!(begin_device_capture().is_null());
+        let frozen_rec = begin_device_capture();
+        assert!(end_device_capture(&frozen_rec).is_null());
 
         // Restore globals cleanly.
         let cleanup = js_sys::Function::new_no_args(

@@ -519,9 +519,12 @@ fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     }
     if (!inside && r2 > 1.0e4 * rho2) {
         // Closest-approach form avoids f32 cancellation in |d|^2 - rho^2 at large |d|.
+        // Widen rho by 4e-6 * |d| so f32 rounding of t_ca cannot miss a distant bubble;
+        // the ray steps conservatively to the widened sphere and re-tests closer.
         let t_ca = -0.5 * b / a;
         let p = d + t_ca * m;
-        let h2 = rho2 - dot(p, p);
+        let rho_eff = rho + 4.0e-6 * sqrt(r2);
+        let h2 = rho_eff * rho_eff - dot(p, p);
         if (h2 < 0.0) {
             return NO_STEP_CAP;
         }

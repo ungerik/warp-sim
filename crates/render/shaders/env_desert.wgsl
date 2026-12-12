@@ -1561,6 +1561,10 @@ fn plant_walk_opt(p0: vec3f, d: vec3f, ta: f32, tb: f32, tree: bool, work: ptr<f
     let block_origin = origin >> vec2u(2u);
     let bcell = 4.0 * cell;
     let start = p0.xy + ta * d.xy;
+    // Guard against i32 overflow in bij * 4 at extreme camera coordinates.
+    if (!baked && max(abs(start.x), abs(start.y)) > 2.5e8 * bcell) {
+        return plant_miss();
+    }
     var bij = vec2i(floor(start / bcell));
     let step = vec2i(sign(d.xy));
     var t_next = vec2f(3e38);
