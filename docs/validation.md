@@ -97,7 +97,7 @@ at its floor (10⁻⁴ pixel and below).
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 2.9×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 224.1 ms |
+| Oracle render time (18 CPU threads) | 243.2 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -150,7 +150,7 @@ still judged so the shadow itself stays black.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.2×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 155.2 ms |
+| Oracle render time (18 CPU threads) | 159.8 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -187,7 +187,7 @@ smeared into thin stripes.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.8×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 15 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.0×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 98.9 ms |
+| Oracle render time (18 CPU threads) | 99.2 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -449,7 +449,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 272.1 ms |
+| Oracle render time (18 CPU threads) | 304.3 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -575,12 +575,12 @@ residual does not depend on where the sky is:
 <!-- generated:begin performance -->
 | Image | Rays | GPU step tolerance | GPU column (fastest of 5) | GPU rays per second |
 |---|---:|---:|---:|---:|
-| 320×180 | 57600 | 10⁻⁶ | 2.3 ms | 24.6 million |
-| 960×540 | 518400 | 5.0×10⁻⁷ | 8.7 ms | 59.4 million |
-| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 33.8 ms | 61.3 million |
-| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 120.9 ms | 68.6 million |
+| 320×180 | 57600 | 10⁻⁶ | 1.7 ms | 34.2 million |
+| 960×540 | 518400 | 5.0×10⁻⁷ | 8.2 ms | 63.5 million |
+| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 32.2 ms | 64.5 million |
+| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 121.7 ms | 68.2 million |
 
-The f64 oracle renders the 320×180 image in 224.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 243.2 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -594,7 +594,7 @@ dispatch runs long
 enough for a browser to kill it, whatever the scene.
 
 <!-- generated:begin laptop-estimate -->
-**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 92 to 170 ms there (6 to 11 frames per second), and a 960×540 frame roughly 24 to 45 ms (22 to 42 frames per second): frames of about half of full-HD resolution reach about real time (24 frames per second, within the timing's noise) on the slower and more on the faster.
+**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 87 to 160 ms there (6 to 11 frames per second), and a 960×540 frame roughly 22 to 42 ms (24 to 45 frames per second): frames of about half of full-HD resolution reach about real time (24 frames per second, within the timing's noise) on the slower and more on the faster.
 <!-- generated:end laptop-estimate -->
 
 This is an estimate of how fast such a GPU traces, not a measurement: the
@@ -673,7 +673,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-12 from commit [`70b20ead0cbd`](https://github.com/ungerik/warp-sim/commit/70b20ead0cbd88bb59bc6c4bd69c7d22cd25f9ed) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-12 from commit [`f887aa3539fe`](https://github.com/ungerik/warp-sim/commit/f887aa3539feeeaae191d05f558aeb34a4886806) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -683,10 +683,10 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 
 | Path | Git tree |
 |---|---|
-| `crates/metric` | `581a1dea600843e9a41d5d2863e2ea1ba1e5de68` |
+| `crates/metric` | `40df4d9d518ad023a1703f91edf4d1273306f804` |
 | `crates/geodesic` | `8e023ef9aeeae855bfe3dda5c6e322d92477f787` |
 | `crates/oracle` | `fe4d55b62242085fb09fa86c6780438f66f0e89c` |
-| `crates/render` | `266d9e173cce51f4bac87be984ab4eab909ac9ce` |
+| `crates/render` | `adba0256406524e73019c6de535a3dc81ec0c4bc` |
 | `crates/diff` | `971bc6a89ccd930baecfe13834f21fb5b336a342` |
 | `crates/scene` | `04427913a9b6802989343efe44f579d989d5bb20` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
