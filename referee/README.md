@@ -1,37 +1,52 @@
 # Symbolic referee
 
-The hand-written metrics are checked against SymPy in a chain that ends at a
-published source:
+The hand-written metrics are verified against SymPy in a chain that terminates
+at published sources:
 
-1. `catalogue/`: Schwarzschild Christoffel symbols transcribed from the
-   Catalogue of Spacetimes (Müller and Grave, arXiv:0904.4184v3), plus the
-   Kerr-Schild charts derived from them. `check_catalogue.py` verifies the
-   transcription and the derivations symbolically.
-2. `metrics/*.json`: the metric strings (the form the milestone-2 compiler
-   will consume). `sympy_referee.py` checks them against their anchor, then
-   evaluates the metric, inverse, Christoffel symbols and the geodesic
-   acceleration at fixed sample points in 40-digit arithmetic (or the
-   definition's `precision_digits`). Schwarzschild's strings must equal the
-   catalogue-derived charts. The warp bubbles' (`flat_slice_bubbles.json`,
-   and `flat_slice_heart.json`, Lazar's heart-shaped bubble beside a
-   sphere; Showcase Demo 6) must equal their ADM line element
-   ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)², and in the parameter set marked
-   `alcubierre` Alcubierre's line element and top hat
-   ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)), lowered and
-   rescaled by 2⁻²⁴ as the Rust and WGSL copies do. They are evaluated at 120
-   digits: SymPy differentiates tanh as 1 − tanh², which cancels at 40 digits
-   deep inside a thin-walled bubble.
-3. `fixtures/<name>.<hash>.json`: those values, keyed by the first 16 hex
-   digits of the SHA-256 of the metric file. `crates/metric/tests/sympy_referee.rs`
-   compares the Rust implementation against them at a relative 1e-10.
+## Verification chain
+
+1. **Published catalogue ([`catalogue/`](catalogue/README.md)):** Schwarzschild
+   Christoffel symbols transcribed from the *Catalogue of Spacetimes* (Müller
+   and Grave, [arXiv:0904.4184v3](https://arxiv.org/abs/0904.4184v3)), plus the
+   Kerr-Schild charts derived from them.
+   [`catalogue/check_catalogue.py`](catalogue/check_catalogue.py) verifies the
+   transcription and the coordinate derivations symbolically.
+2. **Metric definitions ([`metrics/`](metrics/)):** symbolic metric strings
+   (the format the milestone-2 compiler will consume).
+   [`sympy_referee.py`](sympy_referee.py) checks each definition against its
+   anchor, then evaluates the metric, inverse, Christoffel symbols, and
+   geodesic acceleration at fixed sample points in 40-digit arithmetic (or the
+   definition's `precision_digits`):
+   - [`schwarzschild_kerr_schild.json`](metrics/schwarzschild_kerr_schild.json)
+     must match the catalogue-derived Kerr-Schild charts.
+   - The Showcase Demo 6 warp bubbles
+     ([`flat_slice_bubbles.json`](metrics/flat_slice_bubbles.json) and
+     [`flat_slice_heart.json`](metrics/flat_slice_heart.json), Lazar's
+     heart-shaped bubble beside a sphere) must match their ADM line element
+     ds² = −α² dt² + Σᵢ (dxⁱ − βⁱ dt)². In the parameter set marked `alcubierre`,
+     the metric must also match Alcubierre's line element and top hat
+     ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)), lowered and
+     rescaled by 2⁻²⁴ just as the Rust and WGSL implementations do. These are
+     evaluated at 120 digits because SymPy differentiates `tanh` as `1 − tanh²`,
+     which suffers cancellation at 40 digits deep inside a thin-walled bubble.
+3. **Evaluated fixtures ([`fixtures/`](fixtures/)):** written as
+   `fixtures/<name>.<hash>.json`, keyed by the first 16 hex digits of the
+   metric file's SHA-256.
+   [`crates/metric/tests/sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs)
+   compares the Rust implementation against them to a relative tolerance of
+   `1e-10`.
+
+## Running the checks
 
 ```sh
 uv venv referee/.venv --python 3.13
 uv pip install --python referee/.venv/bin/python -r referee/requirements.txt
 referee/.venv/bin/python referee/catalogue/check_catalogue.py
-referee/.venv/bin/python referee/sympy_referee.py           # regenerate
-referee/.venv/bin/python referee/sympy_referee.py --check   # what CI runs
+referee/.venv/bin/python referee/sympy_referee.py           # regenerate fixtures
+referee/.venv/bin/python referee/sympy_referee.py --check   # check fixtures (what CI runs)
 ```
 
-Editing a metric string changes its hash: regenerate the fixture and commit
-both, or the Rust test cannot find its fixture.
+Editing a metric file changes its hash: regenerate the fixture and commit both
+files, otherwise the Rust test will not find its matching fixture. See
+[`docs/dev-setup.md`](../docs/dev-setup.md#sympy-referee) for updating the
+hashed dependency lock [`requirements.txt`](requirements.txt).

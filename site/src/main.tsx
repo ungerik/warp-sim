@@ -1,4 +1,4 @@
-// The site's one page so far: the showcase's Demo 1, a black hole the
+// The site's front page: the showcase's Demo 1, a black hole the
 // reader flies around (task T14), then the figures of task T8, each the
 // oracle's still until it scrolls into view and the GPU renders it live.
 // Explainer page 1 (task T10) and the demo gallery (task T19) grow from here.
@@ -48,7 +48,7 @@ function Page() {
       </p>
       <p>
         Next door: <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake
-        as Bob Lazar describes it, and soon the warp bubble around it.
+        as Bob Lazar describes it, inside a warp bubble you can tune live.
       </p>
       <h2>How we know the picture is right</h2>
       <p>

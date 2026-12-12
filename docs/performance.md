@@ -1,18 +1,26 @@
 # Where the GPU's time goes
 
 This page records what costs time when warp-sim draws a picture on the GPU,
-how to measure it, and what made it faster or did not. Its measurements come
-from Showcase Demo 6, the S4 hover test (`site/s4.html`,
+how to measure it, and what made it faster (or did not). Its measurements come
+from Showcase Demo 6, the S4 hover test ([`site/s4.html`](../site/s4.html),
 [`docs/designs/s4-demo.md`](designs/s4-demo.md)): the most expensive scene
-the site renders live, with every part of the GPU column in it (the
-integrator in a warp bubble's curved spacetime, the ground's height field,
-the plants, the hull, the sky). The lessons about the GPU hold for every
-scene. All numbers are from the Apple M5 Pro (Metal, native wgpu), measured
-on 2026-10-27 and, for the second round of changes, on 2026-11-21 (before
-T22's lensed light landed and again on top of it), and the two lessons from
-T22 in Chrome on 2026-11-21;
-[`validation.md`](validation.md#speed) has the speed of the black-hole
-scenes and the live canvas in Chrome.
+the site renders live, exercising every part of the GPU column (geodesic
+integration in a warp bubble's curved spacetime, the ground height field,
+plants, hull, and sky). The GPU lessons apply to every scene.
+
+All native numbers were measured on an Apple M5 Pro (Metal, native `wgpu`) on
+2026-10-27 and, for the second round of changes, on 2026-11-21 (before T22's
+lensed light landed and again on top of it), alongside the two T22 lessons in
+Chrome on 2026-11-21. For the black-hole scenes and the live canvas in Chrome,
+see [`validation.md`](validation.md#speed).
+
+- [Measuring](#measuring)
+- [What a frame costs](#what-a-frame-costs)
+- [Lessons for the GPU column](#lessons-for-the-gpu-column)
+- [Starting a figure, and each edit](#starting-a-figure-and-each-edit)
+- [Results](#results)
+- [What would help next](#what-would-help-next)
+- [Sources](#sources)
 
 ## Measuring
 
@@ -118,7 +126,7 @@ long everyone waits, as the next section explains.
 **The GPU runs threads 32 at a time, in lockstep.** A group of 32 threads
 executes one instruction for all of them; where their paths differ it runs
 each path in turn with the others idle, and it finishes when its slowest
-thread does (Aila and Laine 2009). Three consequences:
+thread does ([Aila & Laine 2009](#sources)). Three consequences:
 
 - *Neighbouring pixels belong together.* The integrator used to give a group
   32 pixels of one row; rays through an 8 × 4 tile of pixels take more similar
@@ -148,11 +156,11 @@ had to keep for the whole `advance` kernel; as a constant copied inside the
 one function that loops over it, it costs nothing outside it: 6% faster for
 every view, not only those with the hull in sight. One `advance` kernel holds
 the integrator, the ground, the plants, the hull and the shading at once (a
-"megakernel", Laine, Karras and Aila 2013), so its heaviest part sets the
+"megakernel", [Laine, Karras & Aila 2013](#sources)), so its heaviest part sets the
 cost of all of them.
 
 **Start a hierarchy where the query's size calls for.** The ground's march
-skips empty space with a maximum pyramid (Tevs, Ihrke and Seidel 2008) and
+skips empty space with a maximum pyramid ([Tevs, Ihrke & Seidel 2008](#sources)) and
 started every chord at the pyramid's top, the whole grid. In the bubble's
 wall a step is half a metre, and every step descended ten levels, a texture
 load each, to reach the cells it crosses. Starting at the level whose nodes
@@ -224,7 +232,7 @@ puts more work into one dispatch than the page can present around. With
 the previews' size held fixed in Chrome, looking around from the hangar
 yard: at 100,000 rays every frame took 16.8 ms, at 150,000 one run in six
 had a frame of 33 ms, at 300,000 every run had frames of 33 to 100 ms. The
-preview policy (`site/src/live/budget.ts`) judges the pictures' rate, not
+preview policy ([`site/src/live/budget.ts`](../site/src/live/budget.ts)) judges the pictures' rate, not
 the frames', so it grew the previews into that range and most three-second
 looks around dropped a frame. The second rule took the previewed image's
 own batch without a cap: right on a canvas of 748×421, and the first rule
@@ -233,28 +241,27 @@ is 1496×842 and its batch a million rays (a frame of 33 ms in five looks
 around of five). The cap is a quarter of that, under the 315,000 rays of
 the canvas the rule was first measured on.
 
-In Chrome on top of T22 (the site's WebGPU tests,
-`site/tests/e2e/webgpu.spec.ts`, main and this round run in turn; the
-canvas is 748×421, and 1496×842 with the test's device scale factor set to
-2; for the Min FPS 60 rows the test that looks around was run with the
-page's Min FPS set to 60; five to ten looks around a cell at Min FPS 30,
-three to six at 60, three to six flows):
+Measured in Chrome on top of T22 with the site's WebGPU tests
+([`site/tests/e2e/webgpu.spec.ts`](../site/tests/e2e/webgpu.spec.ts)),
+alternating `main` and this round. The canvas is 748×421 at 1× scale and
+1496×842 at a device scale factor of 2 (five to ten looks around per cell at
+Min FPS 30, three to six at Min FPS 60, and three to six flows):
 
-| In Chrome, with the bubble | Before | After |
-|---|---|---|
-| looking around from the hangar yard, Min FPS 30: the previews' size | 135×76 to 224×126 | 368×207 to 447×251 |
-| and new pictures a second (the FPS readout) | 28 to 32 | 33 to 36 |
-| the same at Min FPS 60: the previews' size | 133×75, the smallest | 247×139 to 276×155 |
-| and new pictures a second | 34 to 37 | 51 to 53 |
-| a 2c flow through the Hover bubble, rendered to done | 1.85 s | 1.35 s (1.86 s once in four) |
-| the page's longest frame | 16.8 ms | 16.8 ms |
-| on the 1496×842 canvas, Min FPS 30: the previews' size | 156×88 to 217×122 | 336×189 to 429×241 |
-| and new pictures a second | 28 to 31 | 32 to 39 |
-| the same at Min FPS 60: the previews' size | 133×75 | 200×112 to 260×146 |
-| and new pictures a second | 34 to 36 | 46 to 52 |
-| the longest frame while looking around | 16.8 ms | 16.8 ms |
-| the 2c flow on that canvas, rendered to done | 2.84 s | 2.34 s |
-| and its longest frame | 67 ms | 50 ms |
+| Canvas | Scenario (with the bubble) | Before | After |
+|---|---|---|---|
+| 748×421 | Hangar yard, Min FPS 30 — preview size | 135×76 to 224×126 | 368×207 to 447×251 |
+| 748×421 | Hangar yard, Min FPS 30 — new pictures/s (FPS readout) | 28 to 32 | 33 to 36 |
+| 748×421 | Hangar yard, Min FPS 60 — preview size | 133×75 (minimum) | 247×139 to 276×155 |
+| 748×421 | Hangar yard, Min FPS 60 — new pictures/s | 34 to 37 | 51 to 53 |
+| 748×421 | 2c flow through Hover bubble, rendered to done | 1.85 s | 1.35 s (1.86 s once in four) |
+| 748×421 | Longest frame | 16.8 ms | 16.8 ms |
+| 1496×842 | Hangar yard, Min FPS 30 — preview size | 156×88 to 217×122 | 336×189 to 429×241 |
+| 1496×842 | Hangar yard, Min FPS 30 — new pictures/s | 28 to 31 | 32 to 39 |
+| 1496×842 | Hangar yard, Min FPS 60 — preview size | 133×75 | 200×112 to 260×146 |
+| 1496×842 | Hangar yard, Min FPS 60 — new pictures/s | 34 to 36 | 46 to 52 |
+| 1496×842 | Longest frame while looking around | 16.8 ms | 16.8 ms |
+| 1496×842 | 2c flow, rendered to done | 2.84 s | 2.34 s |
+| 1496×842 | 2c flow — longest frame | 67 ms | 50 ms |
 
 The previews have about four times the pixels at a higher rate, and no
 frame is longer than before. The flow's full image keeps its budget; the
@@ -268,7 +275,7 @@ full image's, but on a slower GPU the previews are small, and a small
 preview's dispatch is now up to eight times what it was: the page may
 paint at a lower rate there while the reader steers, where before it kept
 its rate and took more frames a preview. `max_budget_scale` and
-`PREVIEW_BUDGET_BATCH` are the two dials (TODOS.md, "Measure the preview
+`PREVIEW_BUDGET_BATCH` are the two dials ([`TODOS.md`](../TODOS.md), "Measure the preview
 budget at the presets on a slow GPU").
 
 Two guesses at where the budget's time went were wrong. It is not the
@@ -278,14 +285,14 @@ finished rays' threads: telling a finished ray by its status word alone,
 instead of loading its 112 bytes first, gained 2% (kept, in `advance`).
 
 **A ray's last act must fit a dispatch too.** A dispatch gives each ray 32
-trials, and the shading at a surface, a ray's last act, ran in one go
-beyond that. With T22's lensed light a shading traces its shadow ray
+trials, and surface shading—a ray's last act—used to run in one go
+beyond that. With T22's lensed light, shading traces its shadow ray
 through a bubble up to nine times (Broyden's corrections towards the sun)
 and its reflection once, 150 to 600 trials, and the longest frame looking
 along the ground rose from 16.8 ms to 550 ms; capping those trials at a few
-budgets still left 100 to 200 ms frames, and the shadows wrong. The
-shading is resumable now: the ray hands it to the environment, which keeps
-its state in a 160-byte record per ray slot and goes on within each later
+budgets still left 100 to 200 ms frames, and the shadows wrong. Shading
+is resumable now: the ray hands it to the environment, which keeps
+its state in a 160-byte record per ray slot and continues within each later
 dispatch's budget (`env_shade_begin`, `env_shade_continue` in
 [`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl)). The longest
 frame is 16.8 ms again, and the work is no more than before: a 2c flow
@@ -296,7 +303,7 @@ other rays of a group no longer wait for the slow shadings
 **Compile only what a scene shows.** The first night scene filled the Milky
 Way's density map with the stars' integrator, built for it: 617 ms of a
 frame on a cold shader cache. The map has a module of its own now
-(`density_map.wgsl`).
+([`density_map.wgsl`](../crates/render/shaders/density_map.wgsl)).
 
 ## Starting a figure, and each edit
 
@@ -345,7 +352,7 @@ finished image takes sixteen):
 The previews are 21% faster and the full images 24%, with every pixel as
 before. In Chrome the page spends the gain on larger previews: in the
 site's WebGPU test that looks around from the hangar yard for three
-seconds at Min FPS 30 (`site/tests/e2e/webgpu.spec.ts`), the previews
+seconds at Min FPS 30 ([`site/tests/e2e/webgpu.spec.ts`](../site/tests/e2e/webgpu.spec.ts)), the previews
 settled at 571×321 and 607×341 against 447×251 and 499×281 before, about
 1.5 times the pixels, at up to 40 new pictures a second against 37, the
 page painting at 60 Hz throughout (two runs of each build, in turn).
@@ -455,7 +462,7 @@ the benchmark is not this shader.
 
 Prototypes of 2026-11-21 that did not earn their place:
 
-- **Compacting the active rays between dispatches** (TODOS.md, "Active-ray
+- **Compacting the active rays between dispatches** ([`TODOS.md`](../TODOS.md), "Active-ray
   compaction between dispatches"). From the right-hand-side evaluations of
   every ray: the 8 × 4 tiles keep a thread group 89 to 96% busy in the six
   views (a group's work is its slowest ray's; rows of 32 pixels gave 70 to

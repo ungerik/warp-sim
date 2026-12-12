@@ -7,8 +7,8 @@ latest arXiv version on 2026-10-18. The PDF has SHA-256
 
 | File | Contents |
 |---|---|
-| `schwarzschild.json` | Transcription, plus derived Kerr-Schild charts (clearly separated) |
-| `check_catalogue.py` | SymPy checker; exits 1 on any mismatch |
+| [`schwarzschild.json`](schwarzschild.json) | Transcription, plus derived Kerr-Schild charts (clearly separated) |
+| [`check_catalogue.py`](check_catalogue.py) | SymPy checker; exits 1 on any mismatch |
 
 ## What was transcribed
 
@@ -61,7 +61,7 @@ With c = 1 and r_s = 2M, the Cartesian rows are the project's ingoing and outgoi
 ## Running the checker
 
 ```sh
-python referee/catalogue/check_catalogue.py        # needs only sympy; ~4 s
+referee/.venv/bin/python referee/catalogue/check_catalogue.py   # needs only sympy; ~4 s
 ```
 
 For each transcribed chart, the checker does two things:
