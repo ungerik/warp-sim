@@ -128,18 +128,6 @@
 **Priority:** P3
 **Depends on:** T22.
 
-### Active-ray compaction between dispatches
-
-**What:** Compact the indices of still-active rays after each round (prefix sum or an atomic append list) so advance dispatches cover active rays only.
-
-**Why:** A batch keeps dispatching one invocation per ray until its slowest ray terminates; near-photon-ring rays take many more steps than the rest, so late rounds run mostly idle threads (noted as the cost of decision D10).
-
-**Context:** `crates/render/shaders/integrator.wgsl` `advance` and `crates/render/src/dispatch.rs` `submit_rounds`. Measure first: the default scene renders 320×180 in a few milliseconds and 3840×2160 in about a tenth of a second on an M5 Pro (docs/validation.md, Speed), so compaction matters once scenes have long-lived rays (milestone 2 lobes, Van Den Broeck necks). Measured on Demo 6's warp bubble (2026-11-21, docs/performance.md, "Measured and set aside"): the 8 × 4 pixel tiles already keep the thread groups 89 to 96% busy, so compaction could save a tenth of the integration there at most, and a finished ray's thread reads one word; not worth building for that scene.
-
-**Effort:** M
-**Priority:** P3
-**Depends on:** A scene with long-lived rays to measure on.
-
 ### Non-blocking probe readback for the live canvas
 
 **What:** A public probe readback through a staging ring that the component polls each frame, like the counter and batch-ray rings, instead of the probe read in `Session::read_frame`, which waits for the GPU.
@@ -629,6 +617,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Active-ray compaction between dispatches
+
+**Completed:** branch `perf/optimize-s4-lazar-renderer` (2026-12-12). `crates/render/shaders/integrator.wgsl` and `crates/render/src/dispatch.rs` split active rays into three ping-pong indirect-dispatch queues (`prim`, `shade`, `wait` across six queue slots, with entry points `prepare_queues`, `advance`, `advance_shade`, and `resolve_waits`) and scale the per-dispatch budget dynamically as active rays shrink (docs/performance.md). Together with GPU-baked desert plant grids, 2×2 secondary-ray anchor reuse, and shader fast paths, S4 Lazar previews run 2.15–2.25× faster and 1280×720 renders run 2.42–2.50× faster with 0.000% black-hole oracle diff.
 
 ### Showcase Demo 6, part 3: Lazar's configurations and lensed light (T22)
 

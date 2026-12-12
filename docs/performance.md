@@ -218,9 +218,9 @@ about 50 a second ([s4-demo.md](designs/s4-demo.md), "The craft's dials").
 a dispatch's work, rays times budget, and a preview has a third to a
 thirtieth of the rays of the image it previews. A live view's previews now
 spend as many times 224 per ray as they have fewer rays than that image's
-batch, at most 8 times, and the batch counts for at most 262,144 rays
-(`SessionOptions::budget_batch`, `batch_budget`; `render::LiveRender` sets
-it through `preview_budget_batch`). A preview's dispatch does at most the
+batch, at most 8 times, and the batch counts for at most 262,144 rays in the second round—raised to
+524,288 (`1 << 19`) in the third round below (`SessionOptions::budget_batch`,
+`batch_budget`; `render::LiveRender` sets it through `preview_budget_batch`). A preview's dispatch does at most the
 work of one of the full image's dispatches, which the page ran before, and
 its slowest rays end in a few dispatches instead of ten and more. The full
 image keeps 224, as does any session traced alone. No pixel depends on the
@@ -320,7 +320,7 @@ start builds therefore matters as much as what it traces:
 | the black-hole scenes' integrator, their star map and the metric probe's pipeline, which Demo 6 does not use by day (at night, since T22, it fills the star map with a module of its own) | built with the device: 869 ms on a cold shader cache, 15 ms warm | built when a scene first needs them; the device takes 9 to 14 ms |
 | the terrain: hashing and decoding 2.7 MB of height PNGs | 18 to 38 ms of the page's main thread (WASM in Node) | once a page: the view freed hands its terrains to the next (`Grounds::with_built`) |
 | the terrain's maximum pyramids | 6 to 9 ms (WASM) at every upload | once a terrain (`Terrain::pyramid`), kept with it: about 9.5 MB of the page's memory beside the terrain's 7 MB of heights, for each of the two terrains a page keeps |
-| the desert's integrator, the sky's tables, the terrain's textures | about 1.2 s on a cold shader cache, 29 ms warm | unchanged: a new device needs them |
+| the desert's integrator, the sky's tables, the terrain's textures | about 1.2 s on a cold shader cache, 29 ms warm | new devices still build them, while cold compute pipelines now precompile asynchronously via `createComputePipelineAsync` once per environment family per page (`render::shader::prewarm_modules`, `crates/web/src/live.rs`) behind a phase-aware loading overlay (`site/src/components/Renderer.tsx`) so the page stays responsive |
 
 Keeping one device for the page across starts would remove the last row
 too; it is a larger change, to the device's lifecycle and to how the page
@@ -406,7 +406,7 @@ to 8% apart from 960×540 up, and 1.4 ms against 3.7 at 320×180.)
 
 ### The third round (2026-12-12)
 
-Seven changes stacked together to cut the S4 renderer's time by more than half
+Five groups of changes stacked together to cut the S4 renderer's time by more than half
 while keeping oracle geodesic accuracy (`<= 0.05 px` in `gpu_flat_slice`),
 null-bubble consistency (`0.066%` > 1/255, max `20/255` in `bubble_scenes`),
 and visually indistinguishable frames (PSNR 27.4–39.1 dB, MAE 0.26–1.37 / 255
@@ -446,7 +446,7 @@ against the second round):
    Lensed shadow and hull reflection rays integrate with 3-RHS `bs32_step`
    (cached FSAL across `shade_run` iterations, flat-space jumps outside bubbles,
    guarded horizon checks, Broyden divergence bailout, and normal-free
-   `env_occluded_masked` for shadows). Rough metallic hull reflections skip
+   `env_hit_core` (`need_normal = false`) for shadows). Rough metallic hull reflections skip
    small desert plants, and aerial perspective (`atmo_scatter`) adapts its
    quadrature steps to span length (1 step under 500 m, up to 8 beyond 20 km).
 4. **Wavefront active-ray compaction, separate `advance`/`advance_shade`/`resolve_waits`
@@ -560,7 +560,7 @@ plant `hit_eps` — landed in the third round above.)
 Prototypes of 2026-11-21 that did not earn their place:
 
 - **Compacting the active rays between dispatches** ([`TODOS.md`](../TODOS.md), "Active-ray
-  compaction between dispatches"). From the right-hand-side evaluations of
+  compaction between dispatches" — later revisited and landed in the third round above using separate `prim`/`shade`/`wait` queues with dynamic budgets). From the right-hand-side evaluations of
   every ray: the 8 × 4 tiles keep a thread group 89 to 96% busy in the six
   views (a group's work is its slowest ray's; rows of 32 pixels gave 70 to
   92%). Perfectly packed groups would save a tenth of the integration at
