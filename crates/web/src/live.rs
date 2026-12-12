@@ -35,6 +35,7 @@
 //! the page's next view takes them over (`BUILT`).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use diff::columns::DesertInputs;
 use render::{LiveRender, Presenter, RenderError, Renderer, SessionOptions};
@@ -53,12 +54,144 @@ pub const STEPS_PER_FRAME: u32 = 12;
 /// about a second at 60 Hz.
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 
+#[wasm_bindgen(inline_js = r#"
+let hookDepth = 0;
+let origRequestDevice = null;
+let origCreateBgl = null;
+let capturedDevice = null;
+let capturedLayouts = new Map();
+
+export function begin_device_capture() {
+  if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) return;
+  capturedDevice = null;
+  capturedLayouts = new Map();
+  if (hookDepth === 0) {
+    origRequestDevice = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = function (...args) {
+      const p = origRequestDevice.apply(this, args);
+      return p.then((dev) => {
+        capturedDevice = dev;
+        return dev;
+      });
+    };
+    if (typeof GPUDevice !== 'undefined' && GPUDevice.prototype) {
+      origCreateBgl = GPUDevice.prototype.createBindGroupLayout;
+      GPUDevice.prototype.createBindGroupLayout = function (desc) {
+        const bgl = origCreateBgl.call(this, desc);
+        if (this === capturedDevice && desc && desc.label) {
+          capturedLayouts.set(desc.label, bgl);
+        }
+        return bgl;
+      };
+    }
+  }
+  hookDepth += 1;
+}
+
+export function end_device_capture() {
+  if (hookDepth > 0) {
+    hookDepth -= 1;
+    if (hookDepth === 0) {
+      if (origRequestDevice) {
+        GPUAdapter.prototype.requestDevice = origRequestDevice;
+        origRequestDevice = null;
+      }
+      if (origCreateBgl && typeof GPUDevice !== 'undefined' && GPUDevice.prototype) {
+        GPUDevice.prototype.createBindGroupLayout = origCreateBgl;
+        origCreateBgl = null;
+      }
+    }
+  }
+  const result = capturedDevice ? { device: capturedDevice, layouts: capturedLayouts } : null;
+  capturedDevice = null;
+  capturedLayouts = new Map();
+  return result;
+}
+
+export async function prewarm_on_device(captured, specs) {
+  if (!captured || !captured.device || typeof captured.device.createComputePipelineAsync !== 'function') {
+    return false;
+  }
+  const { device, layouts } = captured;
+  const tasks = [];
+  for (const [code, layoutLabels, entries] of specs) {
+    const module = device.createShaderModule({ code });
+    const useExplicit =
+      layoutLabels.length > 0 && layoutLabels.every((label) => layouts.has(label));
+    const layout = useExplicit
+      ? device.createPipelineLayout({
+          bindGroupLayouts: layoutLabels.map((label) => layouts.get(label)),
+        })
+      : 'auto';
+    for (const entryPoint of entries) {
+      tasks.push(
+        device.createComputePipelineAsync({
+          layout,
+          compute: { module, entryPoint },
+        }),
+      );
+    }
+  }
+  await Promise.all(tasks);
+  return true;
+}
+"#)]
+extern "C" {
+    fn begin_device_capture();
+    fn end_device_capture() -> JsValue;
+    fn prewarm_on_device(captured: &JsValue, specs: js_sys::Array) -> js_sys::Promise;
+}
+
 thread_local! {
     /// The terrains the page's views built, kept when a view is freed or a
     /// start fails ([`keep_built`]): a figure that starts again (scrolled
     /// back into view, or a Retry) takes them over instead of decoding its
     /// height assets again ([`Grounds::with_built`]).
     static BUILT: RefCell<Vec<DesertInputs>> = const { RefCell::new(Vec::new()) };
+    /// Environment shader families already pre-compiled asynchronously into
+    /// this page's browser shader cache (keyed by `render::shader::prewarm_modules`).
+    static PREWARMED: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+}
+
+fn push_module_spec(specs: &js_sys::Array, code: &str, layouts: &[&str], entries: &[&str]) {
+    let tuple = js_sys::Array::new();
+    tuple.push(&JsValue::from_str(code));
+    let layout_list = js_sys::Array::new();
+    for &label in layouts {
+        layout_list.push(&JsValue::from_str(label));
+    }
+    tuple.push(&layout_list);
+    let entry_list = js_sys::Array::new();
+    for &ep in entries {
+        entry_list.push(&JsValue::from_str(ep));
+    }
+    tuple.push(&entry_list);
+    specs.push(&tuple);
+}
+
+/// Pre-compiles every compute pipeline `job` needs in parallel on the
+/// already-created `GPUDevice` via `createComputePipelineAsync` using the exact
+/// `GPUBindGroupLayout` objects `wgpu` created, so Dawn generates identical MSL
+/// and hits the warm cache when `wgpu` calls synchronous `createComputePipeline`.
+async fn prewarm_pipelines_for(captured: &JsValue, job: &render::GpuJob) {
+    if captured.is_null() || captured.is_undefined() {
+        return;
+    }
+    let (key, modules) = render::shader::prewarm_modules(job);
+    if PREWARMED.with_borrow(|done| done.contains(key)) {
+        return;
+    }
+    let specs = js_sys::Array::new();
+    for module in &modules {
+        push_module_spec(&specs, &module.source, module.layouts, module.entries);
+    }
+    if let Ok(ok) = wasm_bindgen_futures::JsFuture::from(prewarm_on_device(captured, specs)).await
+        && ok.as_bool() == Some(true)
+    {
+        PREWARMED.with_borrow_mut(|done| {
+            done.insert(key);
+        });
+    }
 }
 
 /// Keeps `built` for the page's next view (BUILT).
@@ -180,9 +313,11 @@ impl LiveView {
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
             .map_err(js)?;
-        let renderer = Renderer::create(&instance, Some(&surface))
-            .await
-            .map_err(js)?;
+        begin_device_capture();
+        let created = Renderer::create(&instance, Some(&surface)).await;
+        let raw_device = end_device_capture();
+        let renderer = created.map_err(js)?;
+        prewarm_pipelines_for(&raw_device, &full).await;
         // From here on a device exists: a failed setup destroys it.
         let setup = || -> Result<(Presenter, LiveRender), RenderError> {
             let format = renderer.configure_surface(&surface, width, height)?;

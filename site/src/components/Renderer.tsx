@@ -74,7 +74,7 @@ export function sourceLabel(
   const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
-      return `${still} · ${startingNote ?? 'starting the GPU'}`;
+      return `${still} · ${startingNote ?? 'compiling GPU shaders'}`;
     case 'live':
       return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
@@ -275,6 +275,7 @@ export function FigureFrame({
   width,
   height,
   alt,
+  startingNote,
   className,
   children,
   ...rest
@@ -284,9 +285,17 @@ export function FigureFrame({
   width?: number;
   height?: number;
   alt: string;
+  /** What the start waits for now, shown in the loading overlay while starting. */
+  startingNote?: string;
   className?: string;
   children?: ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
+  const startingTitle = startingNote
+    ? `${startingNote[0].toUpperCase()}${startingNote.slice(1)}…`
+    : 'Compiling GPU shaders…';
+  const startingDetail = startingNote
+    ? 'Preparing the live WebGPU renderer'
+    : 'First load takes a few seconds — the page is not frozen';
   return (
     <div
       ref={live.frame}
@@ -295,6 +304,17 @@ export function FigureFrame({
       {...rest}
     >
       {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
+      {live.snapshot.state === 'starting' && (
+        <div className="warp-loading" role="status" aria-live="polite">
+          <div className="warp-loading-card">
+            <span className="warp-spinner" aria-hidden="true" />
+            <span className="warp-loading-text">
+              <span className="warp-loading-title">{startingTitle}</span>
+              <span className="warp-loading-detail">{startingDetail}</span>
+            </span>
+          </div>
+        </div>
+      )}
       {children}
     </div>
   );

@@ -300,4 +300,27 @@ describe('Renderer', () => {
       /^GPU unavailable \(no GPU adapter\), and there is no oracle still for this scene\./,
     );
   });
+
+  it('shows a spinner and explanation while compiling shaders, then hides it once live', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    const status = screen.getByRole('status');
+    expect(status.classList.contains('warp-loading')).toBe(true);
+    expect(status.querySelector('.warp-spinner')).toBeTruthy();
+    expect(status.textContent).toMatch(/Compiling GPU shaders/);
+    expect(screen.getByText(/f64 oracle still · compiling GPU shaders/)).toBeTruthy();
+
+    await act(async () => {
+      engine.resolve();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+  });
 });
