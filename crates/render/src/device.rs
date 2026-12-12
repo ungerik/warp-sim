@@ -577,6 +577,11 @@ impl Renderer {
             }
         }
         let origin = snap_plant_origin(camera[0], camera[1]);
+        if origin == crate::environment::UNBAKED_PLANT_ORIGIN {
+            // Camera is outside the safe i32 cell range: fall back to procedural plants.
+            #[allow(clippy::arc_with_non_send_sync)]
+            return (Arc::new(GpuPlants::empty(&self.device)), origin);
+        }
         let params = desert.params_with_plants(origin);
         let baker = self
             .pipelines

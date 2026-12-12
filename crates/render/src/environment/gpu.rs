@@ -372,34 +372,100 @@ pub(crate) struct GpuPlants {
     textures: [wgpu::Texture; 2],
 }
 
+impl GpuPlants {
+    /// Minimal 1×1×2 placeholder textures for cameras outside the `i32` plant
+    /// grid range (when `plant_origin` is `[i32::MAX; 4]` and shaders fall back
+    /// to procedural placement).
+    pub(crate) fn empty(device: &wgpu::Device) -> Self {
+        let make = |label| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let cells_tex = make("warp-sim plant cells (empty)");
+        let blocks_tex = make("warp-sim plant blocks (empty)");
+        let view = |tex: &wgpu::Texture| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let cells = view(&cells_tex);
+        let blocks = view(&blocks_tex);
+        Self {
+            cells,
+            blocks,
+            textures: [cells_tex, blocks_tex],
+        }
+    }
+}
+
 impl Drop for GpuPlants {
     fn drop(&mut self) {
         self.textures.iter().for_each(wgpu::Texture::destroy);
     }
 }
 
+/// Unbaked sentinel in `DesertParams::plant_origin`: shaders fall back to
+/// procedural placement when the camera lies outside the safe `i32` cell range.
+pub(crate) const UNBAKED_PLANT_ORIGIN: [i32; 4] = [i32::MAX; 4];
+
+fn cell_i64(v: f64, cell: f64) -> Option<i64> {
+    if !v.is_finite() {
+        return None;
+    }
+    let f = (v / cell).floor();
+    // Safe margin so origin, origin + PLANT_GRID_CELLS, and rel = c - ox stay
+    // well inside i32 without overflowing or colliding with i32::MAX.
+    const LIMIT: f64 = 1.0e9;
+    if !f.is_finite() || f.abs() > LIMIT {
+        return None;
+    }
+    Some(f as i64)
+}
+
 /// Snaps a camera coordinate `(x, y)` to a multiple-of-4 origin for the
-/// 320×320 shrub & tree grids.
+/// 320×320 shrub & tree grids, or [`UNBAKED_PLANT_ORIGIN`] when out of range.
 pub(crate) fn snap_plant_origin(cam_x: f64, cam_y: f64) -> [i32; 4] {
-    let snap = |v: f64, cell: f64| -> i32 {
-        let c = (v / cell).floor() as i32;
-        (c - (PLANT_GRID_CELLS as i32) / 2) & !3
+    let snap = |v: f64, cell: f64| -> Option<i32> {
+        let c = cell_i64(v, cell)?;
+        let origin = (c - i64::from(PLANT_GRID_CELLS) / 2) & !3;
+        i32::try_from(origin).ok().filter(|&o| o != i32::MAX)
     };
-    [
+    let (Some(sx), Some(sy), Some(tx), Some(ty)) = (
         snap(cam_x, SHRUB_CELL_M),
         snap(cam_y, SHRUB_CELL_M),
         snap(cam_x, TREE_CELL_M),
         snap(cam_y, TREE_CELL_M),
-    ]
+    ) else {
+        return UNBAKED_PLANT_ORIGIN;
+    };
+    [sx, sy, tx, ty]
 }
 
 /// Whether `(cam_x, cam_y)` still has the full shrub (300 m) and tree
 /// (2000 m) ranges inside the baked grids starting at `origin`.
 pub(crate) fn plant_origin_covers(origin: [i32; 4], cam_x: f64, cam_y: f64) -> bool {
-    let fits = |v: f64, cell: f64, ox: i32, range_cells: i32| -> bool {
-        let c = (v / cell).floor() as i32;
-        let rel = c - ox;
-        rel >= range_cells && rel < (PLANT_GRID_CELLS as i32) - range_cells
+    if origin == UNBAKED_PLANT_ORIGIN {
+        return false;
+    }
+    let fits = |v: f64, cell: f64, ox: i32, range_cells: i64| -> bool {
+        let Some(c) = cell_i64(v, cell) else {
+            return false;
+        };
+        let rel = c - i64::from(ox);
+        rel >= range_cells && rel < i64::from(PLANT_GRID_CELLS) - range_cells
     };
     fits(cam_x, SHRUB_CELL_M, origin[0], 122)
         && fits(cam_y, SHRUB_CELL_M, origin[1], 122)
@@ -488,5 +554,25 @@ mod tests {
             tree_only_edge[3],
         ];
         assert!(!plant_origin_covers(past_neg_tree, -210.1, 0.0));
+
+        // Extreme valid camera coordinates outside safe i32 range fall back to
+        // UNBAKED_PLANT_ORIGIN without panicking or wrapping.
+        for &(x, y) in &[
+            (-6.0e9, 0.0),
+            (6.0e9, 0.0),
+            (0.0, -6.0e9),
+            (0.0, 6.0e9),
+            (1.0e15, -1.0e15),
+            (f64::NAN, 0.0),
+            (f64::INFINITY, 0.0),
+        ] {
+            assert_eq!(
+                snap_plant_origin(x, y),
+                UNBAKED_PLANT_ORIGIN,
+                "expected unbaked fallback for ({x}, {y})"
+            );
+            assert!(!plant_origin_covers(origin, x, y));
+            assert!(!plant_origin_covers(UNBAKED_PLANT_ORIGIN, 0.0, 0.0));
+        }
     }
 }

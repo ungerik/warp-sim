@@ -2565,8 +2565,9 @@ fn sec_trial_cached(s: ptr<function, Shade>, shadow_only: bool, cached_f: ptr<fu
     (*s).k = k1;
     (*s).ctl = next_ctl;
     (*s).trials = trials + 1u;
-    // Reuse f1 as FSAL when projection barely moved k^t; otherwise recompute.
-    if (abs(k1.x - y1.k.x) <= 1e-4 * abs(k1.x)) {
+    // Reuse f1 as FSAL only when projection left k^t unchanged, so secondary
+    // integration stays strictly independent of dispatch boundaries.
+    if (k1.x == y1.k.x) {
         *cached_f = f1;
         *f_valid = true;
     } else {

@@ -507,27 +507,27 @@ fn bubble_accel(x: vec4f, k: vec4f) -> vec4f {
 // sphere, or one rounding puts on the other side, meets it at once.
 fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     let a = dot(m, m);
-    let b = 2.0 * dot(d, m);
-    let c = dot(d, d) - rho * rho;
-    if (!(a > 0.0) || (!inside && b >= 0.0)) {
+    let dm = dot(d, m);
+    if (!(a > 0.0) || (!inside && dm >= 0.0)) {
         return NO_STEP_CAP;
     }
-    if ((inside && c >= 0.0) || (!inside && c <= 0.0)) {
+    let r2 = dot(d, d);
+    let rho2 = rho * rho;
+    if ((inside && r2 >= rho2) || (!inside && r2 <= rho2)) {
         return 0.0;
     }
-    let disc = b * b - 4.0 * a * c;
-    if (disc < 0.0) {
+    // Closest-approach form avoids f32 cancellation in |d|^2 - rho^2 at large |d|.
+    let t_ca = -dm / a;
+    let p = d + t_ca * m;
+    let h2 = rho2 - dot(p, p);
+    if (h2 < 0.0) {
         return NO_STEP_CAP;
     }
-    let root = sqrt(disc);
-    // Each root in the form that does not cancel.
+    let dt = sqrt(h2 / a);
     if (!inside) {
-        return 2.0 * c / (root - b);
+        return max(0.0, t_ca - dt);
     }
-    if (b <= 0.0) {
-        return (root - b) / (2.0 * a);
-    }
-    return -2.0 * c / (b + root);
+    return t_ca + dt;
 }
 
 // Adaptive integrator step cap for warp bubbles: keeps the exact support-

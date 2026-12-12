@@ -79,7 +79,7 @@ export function sourceLabel(
   const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
-      return `${still} · ${startingNote ?? startNote(s)}`;
+      return `${still} · ${startingNote?.trim() || startNote(s)}`;
     case 'live':
       return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
@@ -295,9 +295,10 @@ export function FigureFrame({
   className?: string;
   children?: ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
-  const note = startingNote ?? startNote(live.snapshot);
-  const startingTitle = `${note[0].toUpperCase()}${note.slice(1)}…`;
-  const startingDetail = startingNote
+  const customNote = startingNote?.trim();
+  const note = customNote || startNote(live.snapshot);
+  const startingTitle = `${note.slice(0, 1).toUpperCase()}${note.slice(1)}…`;
+  const startingDetail = customNote
     ? 'Preparing the live WebGPU renderer'
     : live.snapshot.startPhase === 'gpu'
       ? 'First load takes a few seconds — the page is not frozen'

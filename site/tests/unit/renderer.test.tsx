@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Renderer } from '../../src/components/Renderer';
+import { FigureFrame, Renderer, sourceLabel } from '../../src/components/Renderer';
 import { LiveSlot } from '../../src/live/slot';
 import { FakeEngine, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
@@ -337,5 +337,22 @@ describe('Renderer', () => {
     });
     expect(figure.dataset.state).toBe('live');
     expect(figure.querySelector('.warp-loading')).toBeNull();
+  });
+
+  // Value: protects=sourceLabel and FigureFrame treat an empty or whitespace-only startingNote as absent and fall back to the active startPhase note instead of throwing on note[0].toUpperCase(); fails_when=FigureFrame uses nullish coalescing ?? on startingNote without trimming/fallback; why_new=review finding (outside-voice#10, specialist-batched#2, adversarial-native#6); seam=none; no_claim=custom non-empty startingNote rendering (covered in orbit-view.test.tsx)
+  it('falls back to the phase note when startingNote is empty or whitespace', () => {
+    const snap = { state: 'starting' as const, progress: 0, startPhase: 'loading' as const };
+    expect(sourceLabel(snap, true, 'oracle', '')).toBe('f64 oracle still · loading the scene');
+    expect(sourceLabel(snap, true, 'oracle', '   ')).toBe('f64 oracle still · loading the scene');
+    const live = {
+      controller: {} as never,
+      snapshot: snap,
+      figure: { current: null },
+      frame: { current: null },
+    };
+    const { container } = render(
+      <FigureFrame live={live} poster="poster.png" width={320} height={180} alt="Scene" startingNote="" />,
+    );
+    expect(container.querySelector('.warp-loading-title')!.textContent).toBe('Loading the scene…');
   });
 });

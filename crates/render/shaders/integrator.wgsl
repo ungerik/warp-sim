@@ -917,7 +917,7 @@ fn init_rays(
                 ray.fx = vec4f(1.0, ray.k.yzw / ray.k.x);
                 ray.fk = vec4f(0.0);
                 ray.h = render.length_unit * direction;
-                ray.rhs = 2u;
+                ray.rhs = 0u;
                 alive = true;
             } else {
                 let f = rhs(y);
@@ -1114,7 +1114,7 @@ fn advance(
                         if (surface.status == ENV_SURFACE) {
                             code = surface.code;
                             met = surface;
-                            met_along = normalize(seg);
+                            met_along = normalize(chord);
                             shaded = true;
                             break;
                         }
@@ -1138,10 +1138,6 @@ fn advance(
                         // percent across a bubble's wall.
                         if (all(y1.k == y.k)) {
                             y1 = Y(mix(y.x, y1.x, surface.s), y1.k);
-                        } else if (surface.status == ENV_SURFACE) {
-                            // Ending at a surface: Hermite is already within env_sag_at of the
-                            // geodesic and accept_state projects k back onto the light cone.
-                            y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
                         } else {
                             let cut = dp_step(y, f, surface.s * h_taken);
                             used += 6u;
@@ -1423,15 +1419,14 @@ fn resolve_waits(
                     var geom_checked = false;
                     if (wants_sh) {
                         if ((ast & STATUS_SHADOW_DONE) != 0u) {
-                            if ((ast & STATUS_SHADOW_LIT) != 0u) {
-                                lit_count += 1u;
-                                lit_anchor = ai;
-                                has_lit_anchor = true;
-                            }
                             geom_ok = env_shade_compatible(i, ai);
                             geom_checked = true;
                             if (!geom_ok) {
                                 sh_compat = false;
+                            } else if ((ast & STATUS_SHADOW_LIT) != 0u) {
+                                lit_count += 1u;
+                                lit_anchor = ai;
+                                has_lit_anchor = true;
                             }
                         } else if (is_active) {
                             waiting = true;

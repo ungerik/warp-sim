@@ -1119,9 +1119,20 @@ fn shadow_rays_find_the_sun_through_a_lens_and_stay_blocked_by_the_hull() {
 fn baked_plant_grid_matches_procedural_plants_across_sites_and_doors() {
     use super::DoorRow;
 
-    // Sloped terrain: west side x < -20 drops below -5 m (Papoose playa), east side rises past 0 m.
+    // Three-band terrain around Papoose's DoorRow (floor -0.6 m, start at x ≈ 57 m):
+    //   x < -20 m: -8.0 m (below -5 m playa exclusion)
+    //   -20 m <= x < 55 m: -0.6 m (door yard: level > -5 m and rise = 0 < 0.2 m)
+    //   x >= 55 m: 2.0 m (hillside behind the hangar doors)
     let sloped = Terrain::new(
-        vec![layer(129, 10.0, |x, _| if x < -20.0 { -8.0 } else { 2.0 })],
+        vec![layer(129, 10.0, |x, _| {
+            if x < -20.0 {
+                -8.0
+            } else if x < 55.0 {
+                -0.6
+            } else {
+                2.0
+            }
+        })],
         0.0,
     );
     let papoose = Desert {
@@ -1145,15 +1156,23 @@ fn baked_plant_grid_matches_procedural_plants_across_sites_and_doors() {
         let Some(p) = probe(scene, [0.0, 0.0, 2.0]) else {
             return;
         };
-        for (kind, tree) in [("shrub", 0.0_f32), ("tree", 1.0_f32)] {
-            // Sample a 16×16 cell patch around the origin (4×4 coarse blocks).
-            let cases: Vec<[[f32; 4]; 2]> = (-8..8)
-                .flat_map(|ix| (-8..8).map(move |iy| [[ix as f32, iy as f32, tree, 0.0], [0.0; 4]]))
+        for (kind, tree, cell_m, ix_range, iy_range) in [
+            ("shrub", 0.0_f32, 2.5_f32, -16..28_i32, -8..8_i32),
+            ("tree", 1.0_f32, 14.0_f32, -8..8_i32, -8..8_i32),
+        ] {
+            let cases: Vec<[[f32; 4]; 2]> = ix_range
+                .flat_map(|ix| {
+                    iy_range
+                        .clone()
+                        .map(move |iy| [[ix as f32, iy as f32, tree, 0.0], [0.0; 4]])
+                })
                 .collect();
             let procedural = p.run("probe_procedural_plant", &cases);
             let baked = p.run("probe_baked_plant", &cases);
             let mut occupied = 0usize;
             let mut empty = 0usize;
+            let mut playa_empty = 0usize;
+            let mut yard_empty = 0usize;
             for ((case, proc_out), bake_out) in cases.iter().zip(&procedural).zip(&baked) {
                 let proc_exists = proc_out[0][2] > -1e8;
                 let bake_exists = bake_out[0][2] > -1e8;
@@ -1197,12 +1216,24 @@ fn baked_plant_grid_matches_procedural_plants_across_sites_and_doors() {
                     );
                 } else {
                     empty += 1;
+                    let approx_x = (case[0][0] + 0.5) * cell_m;
+                    if approx_x < -25.0 {
+                        playa_empty += 1;
+                    } else if approx_x > 0.0 && approx_x < 50.0 {
+                        yard_empty += 1;
+                    }
                 }
             }
             assert!(
                 occupied > 0 && empty > 0,
                 "{name}/{kind}: expected both occupied ({occupied}) and empty ({empty}) cells"
             );
+            if name == "papoose" {
+                assert!(
+                    playa_empty > 0 && yard_empty > 0,
+                    "{name}/{kind}: expected playa ({playa_empty}) and door-yard ({yard_empty}) exclusions"
+                );
+            }
         }
     }
 }

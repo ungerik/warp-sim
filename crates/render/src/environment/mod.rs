@@ -35,8 +35,8 @@ use std::sync::Arc;
 pub(crate) use atmosphere::Atmosphere;
 pub use doors::{DoorRow, papoose_terrain};
 pub(crate) use gpu::{
-    GpuPlants, GpuTerrain, PlantBaker, PlantKey, desert_layout, plant_origin_covers,
-    snap_plant_origin,
+    GpuPlants, GpuTerrain, PlantBaker, PlantKey, UNBAKED_PLANT_ORIGIN, desert_layout,
+    plant_origin_covers, snap_plant_origin,
 };
 pub use terrain::{
     AssetBytes, AssetError, GridSpec, Layer, MAX_LAYERS, PLANET_RADIUS, SHRUB_MAX_RADIUS, Terrain,
