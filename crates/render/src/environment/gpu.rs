@@ -208,9 +208,12 @@ impl GpuTerrain {
 }
 
 /// What a cached baked plant grid depends on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct PlantKey {
-    pub terrain_ptr: usize,
+    /// The terrain the grid was baked on. A `Weak` rather than the raw
+    /// address, so a new terrain that the allocator places where a dropped
+    /// one was is not mistaken for it: a dead `Weak` never matches.
+    pub terrain: std::sync::Weak<Terrain>,
     pub site: u32,
     pub seed: u32,
     pub doors_flags: u32,
@@ -402,4 +405,88 @@ pub(crate) fn plant_origin_covers(origin: [i32; 4], cam_x: f64, cam_y: f64) -> b
         && fits(cam_y, SHRUB_CELL_M, origin[1], 122)
         && fits(cam_x, TREE_CELL_M, origin[2], 145)
         && fits(cam_y, TREE_CELL_M, origin[3], 145)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Value: protects=snap_plant_origin aligns every baked grid origin to a 4-cell block boundary for positive, negative and fractional coordinates, always covers its own snapped camera position, stays covered inside the 300 m shrub / 2000 m tree margins, and invalidates once either axis crosses either margin; fails_when=the 4-cell alignment mask & !3 breaks (misaligning 4x4 plant_blocks), negative floor rounding drifts, or margin bounds fail to invalidate before visible plants leave the 320x320 grid; why_new=neither snap_plant_origin nor plant_origin_covers had any unit test and GPU tests only render near the origin; seam=none; no_claim=GPU plant_bake.wgsl shader execution (probe.rs)
+    #[test]
+    fn plant_origin_snaps_to_block_boundary_and_tracks_shrub_and_tree_margins() {
+        for &(x, y) in &[
+            (0.0, 0.0),
+            (-0.01, -0.01),
+            (2.49, -2.51),
+            (13.99, -14.01),
+            (123.4, -567.8),
+            (-4321.9, 9876.1),
+        ] {
+            let origin = snap_plant_origin(x, y);
+            for (k, o) in origin.iter().enumerate() {
+                assert_eq!(
+                    o.rem_euclid(PLANT_BLOCK_SIDE as i32),
+                    0,
+                    "origin[{k}]={o} for ({x}, {y}) must align to 4-cell blocks"
+                );
+            }
+            assert!(
+                plant_origin_covers(origin, x, y),
+                "snapped origin {origin:?} must cover ({x}, {y})"
+            );
+            // Full 300 m shrub and 2000 m tree reach around (x, y) stays inside [origin, origin + 320).
+            for &(v, cell, ox, reach) in &[
+                (x, SHRUB_CELL_M, origin[0], 300.0),
+                (y, SHRUB_CELL_M, origin[1], 300.0),
+                (x, TREE_CELL_M, origin[2], 2000.0),
+                (y, TREE_CELL_M, origin[3], 2000.0),
+            ] {
+                let lo = ((v - reach) / cell).floor() as i32;
+                let hi = ((v + reach) / cell).floor() as i32;
+                assert!(lo >= ox, "low reach {lo} < origin {ox} for v={v}");
+                assert!(
+                    hi < ox + PLANT_GRID_CELLS as i32,
+                    "high reach {hi} >= origin+320 for v={v}"
+                );
+            }
+        }
+
+        // Exact shrub boundary around origin = [-160, -160, -160, -160]:
+        // valid shrub cells are [-38, 37] -> [-95.0 m, 95.0 m).
+        let origin = snap_plant_origin(0.0, 0.0);
+        assert_eq!(origin, [-160, -160, -160, -160]);
+        assert!(plant_origin_covers(origin, -95.0, 0.0));
+        assert!(plant_origin_covers(origin, 94.9, 0.0));
+        assert!(plant_origin_covers(origin, 0.0, -95.0));
+        assert!(plant_origin_covers(origin, 0.0, 94.9));
+        assert!(!plant_origin_covers(origin, -95.1, 0.0));
+        assert!(!plant_origin_covers(origin, 95.0, 0.0));
+        assert!(!plant_origin_covers(origin, 0.0, -95.1));
+        assert!(!plant_origin_covers(origin, 0.0, 95.0));
+
+        // Tree boundary triggers independently even if shrub origin is kept centered.
+        let tree_only_edge = [origin[0], origin[1], -160, -160];
+        // Valid tree cells are [-15, 14] -> [-210.0 m, 210.0 m).
+        let shifted = [
+            snap_plant_origin(209.0, 0.0)[0],
+            0 - 160,
+            tree_only_edge[2],
+            tree_only_edge[3],
+        ];
+        assert!(plant_origin_covers(shifted, 209.0, 0.0));
+        let past_tree = [
+            snap_plant_origin(210.0, 0.0)[0],
+            0 - 160,
+            tree_only_edge[2],
+            tree_only_edge[3],
+        ];
+        assert!(!plant_origin_covers(past_tree, 210.0, 0.0));
+        let past_neg_tree = [
+            snap_plant_origin(-210.1, 0.0)[0],
+            0 - 160,
+            tree_only_edge[2],
+            tree_only_edge[3],
+        ];
+        assert!(!plant_origin_covers(past_neg_tree, -210.1, 0.0));
+    }
 }

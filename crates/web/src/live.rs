@@ -55,22 +55,34 @@ pub const STEPS_PER_FRAME: u32 = 12;
 pub const MAX_FRAMES_WITHOUT_TEXTURE: u32 = 60;
 
 #[wasm_bindgen(inline_js = r#"
-let hookDepth = 0;
+// One record per view start: begin_device_capture returns it, the
+// requestDevice wrapper fills in the device, and end_device_capture takes
+// it back. Views can start at overlapping times (two figures scrolled into
+// view together), so no capture shares state with another: each
+// requestDevice call takes the oldest record still waiting for a device,
+// and a bind group layout goes to the record of the device it was made on.
+// Two overlapping views may each get the other's device; both are kept
+// alive by their views and each record's layouts match its device, so a
+// prewarm is still valid and fills the same browser shader cache.
 let origRequestDevice = null;
 let origCreateBgl = null;
-let capturedDevice = null;
-let capturedLayouts = new Map();
+const active = new Set();
+const awaitingDevice = [];
+const byDevice = new Map();
 
 export function begin_device_capture() {
-  if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) return;
-  capturedDevice = null;
-  capturedLayouts = new Map();
-  if (hookDepth === 0) {
+  if (typeof GPUAdapter === 'undefined' || !GPUAdapter.prototype) return null;
+  if (active.size === 0) {
     origRequestDevice = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = function (...args) {
       const p = origRequestDevice.apply(this, args);
+      const record = awaitingDevice.shift();
+      if (!record) return p;
       return p.then((dev) => {
-        capturedDevice = dev;
+        if (active.has(record)) {
+          record.device = dev;
+          byDevice.set(dev, record);
+        }
         return dev;
       });
     };
@@ -78,34 +90,37 @@ export function begin_device_capture() {
       origCreateBgl = GPUDevice.prototype.createBindGroupLayout;
       GPUDevice.prototype.createBindGroupLayout = function (desc) {
         const bgl = origCreateBgl.call(this, desc);
-        if (this === capturedDevice && desc && desc.label) {
-          capturedLayouts.set(desc.label, bgl);
+        const record = byDevice.get(this);
+        if (record && desc && desc.label) {
+          record.layouts.set(desc.label, bgl);
         }
         return bgl;
       };
     }
   }
-  hookDepth += 1;
+  const record = { device: null, layouts: new Map() };
+  active.add(record);
+  awaitingDevice.push(record);
+  return record;
 }
 
-export function end_device_capture() {
-  if (hookDepth > 0) {
-    hookDepth -= 1;
-    if (hookDepth === 0) {
-      if (origRequestDevice) {
-        GPUAdapter.prototype.requestDevice = origRequestDevice;
-        origRequestDevice = null;
-      }
-      if (origCreateBgl && typeof GPUDevice !== 'undefined' && GPUDevice.prototype) {
-        GPUDevice.prototype.createBindGroupLayout = origCreateBgl;
-        origCreateBgl = null;
-      }
+export function end_device_capture(record) {
+  if (!record || !active.has(record)) return null;
+  active.delete(record);
+  const waiting = awaitingDevice.indexOf(record);
+  if (waiting >= 0) awaitingDevice.splice(waiting, 1);
+  if (record.device) byDevice.delete(record.device);
+  if (active.size === 0) {
+    if (origRequestDevice) {
+      GPUAdapter.prototype.requestDevice = origRequestDevice;
+      origRequestDevice = null;
+    }
+    if (origCreateBgl && typeof GPUDevice !== 'undefined' && GPUDevice.prototype) {
+      GPUDevice.prototype.createBindGroupLayout = origCreateBgl;
+      origCreateBgl = null;
     }
   }
-  const result = capturedDevice ? { device: capturedDevice, layouts: capturedLayouts } : null;
-  capturedDevice = null;
-  capturedLayouts = new Map();
-  return result;
+  return record.device ? { device: record.device, layouts: record.layouts } : null;
 }
 
 export async function prewarm_on_device(captured, specs) {
@@ -137,8 +152,8 @@ export async function prewarm_on_device(captured, specs) {
 }
 "#)]
 extern "C" {
-    fn begin_device_capture();
-    fn end_device_capture() -> JsValue;
+    fn begin_device_capture() -> JsValue;
+    fn end_device_capture(record: &JsValue) -> JsValue;
     fn prewarm_on_device(captured: &JsValue, specs: js_sys::Array) -> js_sys::Promise;
 }
 
@@ -313,9 +328,9 @@ impl LiveView {
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
             .map_err(js)?;
-        begin_device_capture();
+        let capture = begin_device_capture();
         let created = Renderer::create(&instance, Some(&surface)).await;
-        let raw_device = end_device_capture();
+        let raw_device = end_device_capture(&capture);
         let renderer = created.map_err(js)?;
         prewarm_pipelines_for(&raw_device, &full).await;
         // From here on a device exists: a failed setup destroys it.

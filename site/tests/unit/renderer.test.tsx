@@ -301,12 +301,27 @@ describe('Renderer', () => {
     );
   });
 
-  it('shows a spinner and explanation while compiling shaders, then hides it once live', async () => {
+  // Value: protects=the loading overlay and the source line name the wait a start is in: the scene download first, the GPU's shaders only once the scene is in; fails_when=the controller stops setting startPhase, or the overlay falls back to 'Compiling GPU shaders' for every starting state (a slow scene fetch, before any shader exists); why_new=review finding (the overlay said shaders were compiling while the scene file was still loading); seam=the global fetch, held open; no_claim=how long either wait takes
+  it('says the scene is loading until it is in, then that shaders compile, then hides once live', async () => {
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    );
     const engine = new FakeEngine();
     engine.hold = true;
     const { figure } = mount(engine);
     await act(async () => {
       intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the scene…/);
+    expect(screen.getByRole('status').textContent).not.toMatch(/shaders/);
+    expect(screen.getByText(/f64 oracle still · loading the scene/)).toBeTruthy();
+
+    await act(async () => {
+      answer(new Response('{"scene": true}', { status: 200 }));
       await settle();
     });
     expect(figure.dataset.state).toBe('starting');

@@ -294,13 +294,14 @@ pub struct Session {
     /// its size since it began. Nothing between two batches rewrites a
     /// buffer the GPU may still be reading.
     finished: wgpu::Buffer,
-    /// Wavefront active-ray ping-pong queues: 4 × batch_size u32s
-    /// (prim A, prim B, shade A, shade B).
+    /// Wavefront active-ray ping-pong queues: 6 × batch_size u32s
+    /// (prim A, prim B, shade A, shade B, wait A, wait B), 24 bytes a ray.
     queue: wgpu::Buffer,
-    /// Wavefront queue control state (48 bytes): indirect dispatch args for
-    /// primary and shading queues, active counts, output atomics, parity and stride.
+    /// Wavefront queue control state (64 bytes, WGSL `QueueState`): indirect
+    /// dispatch args for the primary, shading and wait queues, their active
+    /// counts, their output atomics and the ping-pong parity.
     qstate: wgpu::Buffer,
-    /// Indirect dispatch arguments copied from the first 24 bytes of `qstate`
+    /// Indirect dispatch arguments copied from the first 36 bytes of `qstate`
     /// between compute passes (kept separate from `qstate` so WebGPU never
     /// sees the same buffer as both INDIRECT and STORAGE_READ_WRITE).
     indirect: wgpu::Buffer,
@@ -557,7 +558,7 @@ impl Session {
         let queue = buffer(
             "warp-sim active queue",
             24 * u64::from(batch_size),
-            U::STORAGE,
+            U::STORAGE | U::COPY_SRC,
         );
         let qstate = buffer(
             "warp-sim queue state",
@@ -1468,6 +1469,9 @@ impl Drop for Session {
         for buffer in [
             &self.rays,
             &self.finished,
+            &self.queue,
+            &self.qstate,
+            &self.indirect,
             &self.probe_list,
             &self.probe_rays,
         ]
@@ -1542,15 +1546,21 @@ mod tests {
                 s.traced_fraction() < 1.0,
                 "{what}: the session is still tracing"
             );
-            let read: Vec<wgpu::Buffer> =
-                [s.rays.clone(), s.finished.clone(), s.probe_rays.clone()]
+            let read: Vec<wgpu::Buffer> = [
+                s.rays.clone(),
+                s.finished.clone(),
+                s.queue.clone(),
+                s.qstate.clone(),
+                s.probe_rays.clone(),
+            ]
+            .into_iter()
+            .chain(s.in_flight.as_ref().map(|f| f.params.clone()))
+            .collect();
+            let written: Vec<wgpu::Buffer> =
+                [s.qstate.clone(), s.indirect.clone(), s.probe_list.clone()]
                     .into_iter()
-                    .chain(s.in_flight.as_ref().map(|f| f.params.clone()))
+                    .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
                     .collect();
-            let written: Vec<wgpu::Buffer> = [s.probe_list.clone()]
-                .into_iter()
-                .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
-                .collect();
             let textures = [s.image.clone(), s.diagnostics.clone()];
             // Controls: every probe works on a live resource.
             for (k, b) in read.iter().enumerate() {
@@ -1863,13 +1873,18 @@ mod tests {
                     "{name}: the diagnostics at {budget}"
                 );
             }
+            // The camera rays cross flat space (the bubble sits on shadow
+            // rays only), where one exact step reaches the ground or the
+            // sky. The work that spans dispatches is the bubble's shading,
+            // checked by its evaluations below.
             let trials = whole.diagnostics.iter().map(|d| d[1]).max().unwrap();
-            assert!(trials >= 1, "{name}: {trials} steps at most");
+            assert_eq!(trials, 1, "{name}: {trials} steps at most");
             most.push(whole.diagnostics.iter().map(|d| d[2]).max().unwrap());
         }
-        // The bubble's lensed shadow rays span multiple dispatches at both the
-        // one-trial and four-trial budgets and spend far more RHS evaluations
-        // than the plain desert's exact flat-space steps.
+        // The bubble's lensed shadow rays spend more RHS evaluations than four
+        // trials allow (4 × TRIAL_COST), so they span several dispatches at
+        // both the one-trial and four-trial budgets, and far more than the
+        // plain desert's exact flat-space steps.
         assert!(
             most[1] > 4 * TRIAL_COST && most[1] > 3 * most[0],
             "{} evaluations at most with the bubble against {} without",
@@ -2044,6 +2059,38 @@ mod tests {
         assert_eq!(workgroups(64), 1);
         assert_eq!(workgroups(65), 2);
         assert_eq!(workgroups(0), 0);
+    }
+
+    // Value: protects=1-pixel-wide and 1-pixel-tall multi-sample desert renders with warp bubbles terminate cleanly without deadlocking in resolve_waits on samples where ox=1 or oy=1 leaves no anchor pixel; fails_when=advance places pixels into STATUS_SHADOW_WAIT on 1-pixel strips or resolve_waits waits on another STATUS_SHADOW_WAIT pixel; why_new=review finding (specialist-batched): GpuJob::validate allows width==1 or height==1 and no existing test rendered 1xN or Nx1 multi-sample lensed deserts; seam=none; no_claim=visual accuracy of 1-pixel strips
+    #[test]
+    fn one_pixel_strip_desert_with_bubble_terminates() {
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        let base = flat_desert_job(4);
+        let bubble_metric = metric::Analytic::FlatSlice(
+            metric::FlatSlice::new(&[metric::WarpBubble {
+                centre: [-15.8, -41.3, 17.2],
+                radius: 5.0,
+                sigma: 1.0,
+                speed: 0.0,
+                direction: [0.0, 0.0, 1.0],
+                lapse: 1.0,
+                shape: metric::BubbleShape::Sphere,
+            }])
+            .expect("a valid bubble"),
+        );
+        for (width, height) in [(1, 4), (4, 1)] {
+            let mut job = base.clone();
+            job.metric = bubble_metric;
+            job.camera.width = width;
+            job.camera.height = height;
+            job.camera.aspect = f64::from(width) / f64::from(height);
+            let frame = r
+                .render(&job, SessionOptions::default(), |_| {})
+                .unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+            assert_eq!(frame.rgba.len(), (width * height * 4) as usize);
+        }
     }
 
     #[test]

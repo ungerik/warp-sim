@@ -134,27 +134,23 @@ pub struct PipelineModule {
 /// Every browser demo goes through this single manifest in `LiveView::open` so
 /// new environments automatically inherit parallel `createComputePipelineAsync`
 /// compilation and the shared loading overlay.
+///
+/// Only modules whose bind-group layouts `Renderer::create` builds are listed:
+/// the browser prewarm can name only layouts that exist when the device is
+/// captured. The atmosphere tables (`Atmosphere::new`) and the plant bake
+/// (`PlantBaker::new`) make their layouts lazily on the first desert frame, so
+/// a prewarm of theirs would need the 'auto' layout, which is a different
+/// Dawn cache entry than the pipeline wgpu later asks for: it would compile
+/// them twice and delay the view's start for nothing.
 pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule>) {
     if job.desert.is_some() {
         (
             "desert",
-            vec![
-                PipelineModule {
-                    source: integrator_source(metric::wgsl::METRIC_WGSL, &desert_environment()),
-                    layouts: &["warp-sim frame", "warp-sim revision", "warp-sim desert"],
-                    entries: &INTEGRATOR_ENTRIES,
-                },
-                PipelineModule {
-                    source: atmosphere_luts_source(),
-                    layouts: &[],
-                    entries: &[TRANSMITTANCE_LUT, MULTI_SCATTERING_LUT, SKY_VIEW_LUT],
-                },
-                PipelineModule {
-                    source: PLANT_BAKE_WGSL.to_owned(),
-                    layouts: &[],
-                    entries: &[BAKE_PLANTS],
-                },
-            ],
+            vec![PipelineModule {
+                source: integrator_source(metric::wgsl::METRIC_WGSL, &desert_environment()),
+                layouts: &["warp-sim frame", "warp-sim revision", "warp-sim desert"],
+                entries: &INTEGRATOR_ENTRIES,
+            }],
         )
     } else {
         (

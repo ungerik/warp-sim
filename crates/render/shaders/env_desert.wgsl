@@ -2663,15 +2663,20 @@ fn shade_run(s: ptr<function, Shade>, budget: u32) -> u32 {
         let n = (*s).n.xyz;
         let bits = (*s).hit;
         let is_hull = (bits & 0xffu) == CLASS_HULL;
+        let needs_tail_shadow = phase == SHADE_DONE && (*s).n.w < -0.5;
         let needs_tail_reflect = phase == SHADE_DONE && is_hull && (*s).reflected.w == 0.0;
-        if ((phase == SHADE_DONE && !needs_tail_reflect) || (used > 0u && used + BS32_COST > budget)) {
+        if ((phase == SHADE_DONE && !needs_tail_shadow && !needs_tail_reflect) || (used > 0u && used + BS32_COST > budget)) {
             break;
         }
-        // Straight-ray request (0 = none, 1 = shadow tail, 2 = reflection tail, 3 = straight shadow before reflect aim).
+        // Straight-ray request (0 = none, 1 = shadow tail, 2 = reflection tail, 3 = straight shadow).
         var straight_kind = 0u;
         var sr_p = vec3f(0.0);
         var sr_dir = vec3f(0.0, 0.0, 1.0);
-        if (needs_tail_reflect) {
+        if (needs_tail_shadow) {
+            straight_kind = 3u;
+            sr_p = p + 0.05 * n;
+            sr_dir = desert.sun.xyz;
+        } else if (needs_tail_reflect) {
             straight_kind = 2u;
             sr_p = p + 0.02 * n;
             sr_dir = reflect((*s).d, n);
@@ -2861,7 +2866,7 @@ fn env_shade_continue(i: u32, budget: u32) -> ShadeStep {
     let used = shade_run(&s, budget);
     shades[i] = s;
     let hit = shade_hit(&s);
-    if (shade_phase(&s) != SHADE_DONE || (hit.code == CLASS_HULL && s.reflected.w == 0.0)) {
+    if (shade_phase(&s) != SHADE_DONE || s.n.w < -0.5 || (hit.code == CLASS_HULL && s.reflected.w == 0.0)) {
         return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), used);
     }
     return ShadeStep(true, hit.code, shade_surface_resolved(hit, s.p, s.d, s.n.w, s.reflected.rgb), used);
@@ -2979,7 +2984,7 @@ fn env_shade_try_bilinear_reflect(
 
 fn env_shade_finish_if_done(i: u32) -> ShadeStep {
     var s = shades[i];
-    if (shade_phase(&s) != SHADE_DONE) {
+    if (shade_phase(&s) != SHADE_DONE || s.n.w < -0.5) {
         return ShadeStep(false, CLASS_ACTIVE, vec3f(0.0), 0u);
     }
     let hit = shade_hit(&s);

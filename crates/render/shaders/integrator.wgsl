@@ -1124,7 +1124,12 @@ fn advance(
                         }
                         continue;
                     }
+                    // Whether f1 is the rate at y1: the full step's FSAL stage, or
+                    // the re-taken cut's. A chord or Hermite cut keeps the full
+                    // step's end rate, so the next step must evaluate rhs afresh.
+                    var f1_exact = true;
                     if (surface.status != ENV_MISS) {
+                        f1_exact = false;
                         // Cut the step where the chord meets the surface or its march
                         // stopped: on the chord when the momentum did not change (flat
                         // space, where the chord is the ray, exactly); a curved step is
@@ -1144,6 +1149,7 @@ fn advance(
                             if (cut.finite) {
                                 y1 = cut.y;
                                 f1 = cut.f;
+                                f1_exact = true;
                             } else {
                                 y1 = hermite_at(y, f, y1, f1, h_taken, surface.s);
                             }
@@ -1195,8 +1201,10 @@ fn advance(
                         break;
                     }
                     // The FSAL stage of the projected state: skip re-evaluation on
-                    // warp bubbles when null projection moved k^t within f32 precision.
-                    if (!has_bubbles() || abs(y.k.x - kt_before) > 1e-6 * abs(y.k.x)) {
+                    // warp bubbles when f is the exact rate at y and null projection
+                    // moved k^t within f32 precision.
+                    if (!f1_exact || !has_bubbles()
+                        || abs(y.k.x - kt_before) > 1e-6 * abs(y.k.x)) {
                         f = rhs(y);
                         used += 1u;
                         ray.rhs = add_rhs(ray.rhs, 1u);
@@ -1218,7 +1226,10 @@ fn advance(
                         let py = pix / render.width;
                         let ox = batch.sample & 1u;
                         let oy = (batch.sample >> 1u) & 1u;
-                        if ((((px ^ ox) | (py ^ oy)) & 1u) != 0u && env_shade_can_wait(i)) {
+                        if (render.width >= 2u
+                            && render.height >= 2u
+                            && (((px ^ ox) | (py ^ oy)) & 1u) != 0u
+                            && env_shade_can_wait(i)) {
                             ray.status |= STATUS_SHADOW_WAIT;
                             go_wait = true;
                         } else {
@@ -1407,7 +1418,7 @@ fn resolve_waits(
                     let ai = ap - batch.offset;
                     ai_arr[k] = ai;
                     let ast = rays[ai].status;
-                    let is_active = (ast & STATUS_CLASS_MASK) == CLASS_ACTIVE;
+                    let is_active = (ast & STATUS_CLASS_MASK) == CLASS_ACTIVE && (ast & STATUS_SHADOW_WAIT) == 0u;
                     var geom_ok = false;
                     var geom_checked = false;
                     if (wants_sh) {

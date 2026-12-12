@@ -334,12 +334,15 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [ready, setReady] = useState(false);
   /** prepareStart is running. */
   const [preparing, setPreparing] = useState(false);
+  /** Latest loadScene call that entered prepareStart, so stale finally blocks cannot clear it. */
+  const preparingLoad = useRef(0);
 
   const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
     // A figure back in view starts from the file it loaded; a Retry fetches
     // the file and the assets again.
     const again = failedBefore.current;
     failedBefore.current = false;
+    const loadToken = ++preparingLoad.current;
     if (prepareStart) setPreparing(true);
     let file: SceneFile;
     let view: V;
@@ -369,7 +372,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         prepared.current = {};
       }
     } finally {
-      if (prepareStart) setPreparing(false);
+      if (prepareStart && preparingLoad.current === loadToken) setPreparing(false);
     }
     // The renderer loaded while the file and its assets did: its helper
     // moves a camera out of a flow too near light's speed (world.staticPoint),

@@ -59,8 +59,16 @@ export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done
  */
 export type Failure = 'scene' | 'crash' | 'load' | 'gpu';
 
+/** The two phases of a start, each with its own timeout. */
+export type StartPhase = 'loading' | 'gpu';
+
 export interface Snapshot {
   state: FigureState;
+  /**
+   * What a start waits for: the scene file, its assets and the renderer's
+   * download ('loading'), then the GPU device and its shaders ('gpu').
+   */
+  startPhase?: StartPhase;
   /** Share of the image traced (0 to 1). */
   progress: number;
   /** Why the figure failed. */
@@ -416,6 +424,7 @@ export class FigureController {
     const run = ++this.run;
     this.set({
       state: 'starting',
+      startPhase: 'loading',
       progress: 0,
       error: undefined,
       failure: undefined,
@@ -446,6 +455,7 @@ export class FigureController {
       canvas.setAttribute('aria-hidden', 'true');
       frame.append(canvas);
       this.canvas = canvas;
+      this.set({ startPhase: 'gpu' });
       arm(() => new Error(`the GPU did not start within ${s} s`));
       const abort = new AbortController();
       this.abandon = () => abort.abort(new Error('the figure gave its start up'));
