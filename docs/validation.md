@@ -3,7 +3,7 @@
 warp-sim draws what a camera would record near curved spacetime. It has two
 renderers. The **oracle** is slow, runs on the CPU in double precision (f64)
 and is the precision authority. The **GPU column** is fast, runs in single
-precision (f32) on the graphics card and is what the live canvas will use.
+precision (f32) on the graphics card, and is what the live canvas uses.
 The oracle is checked against published exact answers and independent codes;
 the GPU column is checked against the oracle, pixel by pixel.
 
@@ -118,13 +118,14 @@ The same camera, now with a black hole of mass M at the origin.
   explain why each ring is exponentially thinner than the last).
 
 The heatmap is brightest next to the shadow: there the rays pass closest to
-the photon sphere, where a small error grows fastest. The critical mask
-(next section), sky rays that came within 3.3 M of the hole and whose
-displacement is measured but not judged, is an annulus only about a third
-of a pixel wide at this resolution: it catches several dozen dimmed pixels
-on the shadow's rim, and the bright band just outside it is judged.
-Captured rays come that close too, but their class is still judged, so the
-shadow itself stays black.
+the photon sphere, where a small error grows fastest. The sky-ray portion of
+the critical mask ([How the two are compared](#how-the-two-are-compared))—sky
+rays that came within 3.3 M of the hole and whose displacement is measured
+but not judged—is an annulus only about a third of a pixel wide at this
+resolution: it catches several dozen dimmed pixels on the shadow's rim, while
+the bright band just outside it is judged. Captured rays come that close too
+(accounting for almost all 2,260 masked pixels above), and their class is
+still judged so the shadow itself stays black.
 
 ### On the photon sphere
 
@@ -342,7 +343,7 @@ part of the oracle, so a failure points at its cause.
   the oracle is also compared with an independent high-precision evaluation
   of each table node ([`fixtures/bruneton`](../fixtures/bruneton/README.md)).
 - **Dop853**, the 8th-order Dormand-Prince integrator of
-  [Hairer, Nørsett & Wanner](#sources) (through the
+  [Hairer, Nørsett & Wanner 1993](#sources) (through the
   [`ode_solvers`](https://crates.io/crates/ode_solvers) crate), integrates
   the same equation: if the oracle and Dop853 agree but a physics referee
   disagrees, the fault is in the physics, not in the stepper.
@@ -545,13 +546,13 @@ The white ring is the shadow's edge sweeping a pixel to the side: those
 pixels changed class in both renderers in the same frame. A magenta pixel
 would be the GPU changing alone.
 
-What the check sees depends on the pan step. A GPU class edge that sits
-off the oracle's by more than a step but less than a pixel is excused in
-each frame as a moved edge, yet it crosses each pixel a frame or more
-after the oracle's and counts as a change the oracle did not make; within
-a step, a GPU change in the same frame pair as the oracle's is matched even
-if it is spurious. Here the two edges coincide in every frame, so neither
-case arises; a finer pan would resolve a smaller offset.
+What the check catches depends on the pan step. A GPU class edge that sits
+off the oracle's by more than one step (but less than a pixel) is excused in
+each individual frame as a moved edge, yet it crosses each pixel a frame or
+more after the oracle's and counts as an unmatched change. Conversely, within
+one step, a GPU change occurring in the same frame pair as the oracle's is
+matched even if it is spurious. Here the two edges coincide in every frame,
+so neither case arises; a finer pan would resolve a smaller offset.
 
 ### Sky radius
 
@@ -613,23 +614,23 @@ every star near a pixel needs, is a cube map the GPU fills once per
 renderer; computing it star by star took 65 ms and 259 ms.
 
 While the reader steers, each new view is traced first as a preview and at
-full resolution once no edit has come for 100 ms. Two preview sessions take
-turns, so a new preview can start while the last one's completion is read
-back, and the page sizes the previews to the GPU: larger while they arrive
-at the rate the reader chose as the minimum (Min FPS: 30, 60 or 120 a
-second, 60 at first), smaller when the views have to wait
-(`site/src/live/budget.ts`). In Chrome on the M5 Pro, on a 1496×842 canvas
-at Min FPS 60, a drag kept the page
-at 60 frames per second with no frame longer than 17 ms and put 59 to 60
-new pictures a second on the canvas, the previews settling at about a
-million pixels, four fifths of the canvas, and reaching the full image when
-the page tries a larger size, at the opening view and the innermost stable
-orbit alike; the picture rate dips to about 53 for a quarter of a second
-during such a try (the demo's FPS readout, 20 s of dragging each, measured
-on 2026-10-25). On a laptop GPU 2.7 to 5.1 times slower, the same rule would
-settle at about a third to a fifth of that size, roughly 200 000 to 370 000
-pixels on that canvas: an estimate from the benchmark ratios above, not a
-measurement.
+full resolution once no edit arrives for 100 ms. Two preview sessions take
+turns so a new preview can start while the previous one's completion is read
+back. The page adapts preview resolution to the GPU: growing it while
+previews arrive at the reader's chosen minimum rate (**Min FPS**: 30, 60, or
+120 pictures per second, 60 by default), and shrinking it when views have to
+wait ([`site/src/live/budget.ts`](../site/src/live/budget.ts)).
+
+In Chrome on the M5 Pro, on a 1496×842 canvas at Min FPS 60, 20 seconds of
+dragging kept the page at 60 Hz with no frame longer than 17 ms and delivered
+59 to 60 new pictures per second (measured on 2026-10-25 via the demo's FPS
+readout, at both the opening view and the innermost stable orbit). Previews
+settled at roughly one million pixels—four fifths of the canvas—occasionally
+probing full resolution, during which the picture rate dips to about 53 for a
+quarter of a second. On a laptop GPU 2.7 to 5.1 times slower, the same policy
+would settle at roughly a third to a fifth of that size (about 200,000 to
+370,000 pixels on that canvas): an estimate from the benchmark ratios above,
+not a measurement.
 
 ## Regenerating this page
 
@@ -640,27 +641,35 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 
 The test ([`crates/diff/tests/validation_page.rs`](../crates/diff/tests/validation_page.rs))
 renders every scene with both renderers, runs the referee measurements and
-the error atlas, and fails if any claim of this page does not hold; the
-error atlas's larger sizes, which take most of a minute, are measured only
-when writing. With `WARP_SIM_UPDATE_DOCS=1` it also rewrites the scene
-files, images and charts in [`docs/validation/`](validation/), the numbers
-in [`docs/validation/data.json`](validation/data.json), the generated
-blocks of this page and its HTML rendering, `docs/validation.html`. Every
-table, sentence and chart in a generated block is made from `data.json` by
-[`crates/diff/src/evidence.rs`](../crates/diff/src/evidence.rs) and
-[`atlas.rs`](../crates/diff/src/atlas.rs), and CI
-([`validation_files.rs`](../crates/diff/tests/validation_files.rs)) makes
-them again from the committed data and checks the claims, so the page
-cannot drift from its data. Regenerate after any change to `crates/metric`,
-`crates/geodesic`, `crates/oracle`, `crates/render`, `crates/diff`,
-`crates/scene`, the referee fixtures in `fixtures/gyoto` and
-`fixtures/bruneton`, or `Cargo.lock`: those are the inputs of every figure,
-recorded below as the evidence fingerprint. After editing only the prose,
-`WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files`
-re-renders the HTML without a GPU. Every scene file, those of the error
-atlas in `sizes/` and `pan/` too, renders on its own with
+the error atlas, and fails if any claim on this page does not hold (the error
+atlas's larger sizes, which take most of a minute, are measured only when
+writing).
+
+- **Full regeneration (`WARP_SIM_UPDATE_DOCS=1`):** rewrites the scene files,
+  images, and charts in [`docs/validation/`](validation/), the numbers in
+  [`docs/validation/data.json`](validation/data.json), the generated blocks
+  of this page, and its standalone HTML rendering
+  ([`docs/validation.html`](validation.html)). Every generated table, sentence,
+  and chart is built from `data.json` by
+  [`crates/diff/src/evidence.rs`](../crates/diff/src/evidence.rs) and
+  [`atlas.rs`](../crates/diff/src/atlas.rs), and CI
+  ([`validation_files.rs`](../crates/diff/tests/validation_files.rs))
+  rebuilds and verifies them so the page cannot drift from its data.
+- **When to regenerate:** after any change to `crates/metric`,
+  `crates/geodesic`, `crates/oracle`, `crates/render`, `crates/diff`,
+  `crates/scene`, the referee fixtures in `fixtures/gyoto` and
+  `fixtures/bruneton`, or `Cargo.lock` (all recorded below as the evidence
+  fingerprint).
+- **Prose-only edits (no GPU needed):** re-render `docs/validation.html` with:
+
+  ```sh
+  WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files
+  ```
+
+Every scene file—including the error atlas scenes in `sizes/` and `pan/`—can
+also be rendered on its own with
 `warp-sim render docs/validation/scenes/<scene>.json`, which maps it onto
-both renderers with the same code as this page
+both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->

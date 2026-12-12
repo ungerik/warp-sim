@@ -3,11 +3,19 @@
 Everything below was run on macOS (Apple Silicon); Linux differs only in the
 package manager.
 
+- [Rust](#rust)
+- [WASM](#wasm)
+- [SymPy referee](#sympy-referee)
+- [GPU tests](#gpu-tests)
+- [Site (the live component and the explainer pages)](#site-the-live-component-and-the-explainer-pages)
+- [Releases](#releases)
+- [Gyoto (one-time, for the probe-ray fixture)](#gyoto-one-time-for-the-probe-ray-fixture)
+
 ## Rust
 
-`rust-toolchain.toml` pins the toolchain (1.99.1 with rustfmt, clippy and the
-`wasm32-unknown-unknown` target). rustup installs it on first use; to do it
-explicitly:
+[`rust-toolchain.toml`](../rust-toolchain.toml) pins the toolchain (1.99.1 with
+`rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target). `rustup` installs
+it on first use; to install it explicitly:
 
 ```sh
 rustup toolchain install          # reads rust-toolchain.toml
@@ -17,8 +25,8 @@ cargo test --workspace
 
 ## WASM
 
-The `web` crate pins `wasm-bindgen` to an exact version, and the CLI must
-match it:
+The `web` crate pins `wasm-bindgen` to an exact version, and `wasm-bindgen-cli`
+must match it:
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
@@ -26,185 +34,241 @@ cargo build --target wasm32-unknown-unknown -p web
 ```
 
 `cargo test --target wasm32-unknown-unknown -p web` runs the Rust/WASM
-revision-id parity test in Node through `wasm-bindgen-test-runner`
-(`.cargo/config.toml`).
+revision-id parity test in Node through `wasm-bindgen-test-runner` (configured
+in [`.cargo/config.toml`](../.cargo/config.toml)).
 
-When bumping `wasm-bindgen` (root `Cargo.toml`, together with
-`wasm-bindgen-test`, and `wasm-bindgen-futures`, `web-sys` and `js-sys`,
-which require it exactly), bump the CLI version in the same commit
-everywhere it is named: this file, `.github/workflows/ci.yml`,
-`.cargo/config.toml`, `AGENTS.md` and `.gstack/pregate.json`.
+When bumping `wasm-bindgen` in the root [`Cargo.toml`](../Cargo.toml) (together
+with `wasm-bindgen-test`, `wasm-bindgen-futures`, `web-sys`, and `js-sys`, which
+require it to match), update the CLI version in the same commit everywhere it is
+pinned:
+
+- this file (`docs/dev-setup.md`)
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+- [`.cargo/config.toml`](../.cargo/config.toml)
+- [`AGENTS.md`](../AGENTS.md)
+- [`.gstack/pregate.json`](../.gstack/pregate.json)
 
 ## SymPy referee
 
-The symbolic referee (`referee/`) runs in its own virtual environment:
+The symbolic referee ([`referee/`](../referee/README.md)) runs in its own
+virtual environment:
 
 ```sh
 uv venv referee/.venv --python 3.13
 uv pip install --python referee/.venv/bin/python -r referee/requirements.txt
 referee/.venv/bin/python -c "import sympy; print(sympy.__version__)"
+referee/.venv/bin/python referee/catalogue/check_catalogue.py
 referee/.venv/bin/python referee/sympy_referee.py --check
 ```
 
-`referee/requirements.txt` is a hashed lock compiled from
-`referee/requirements.in`; after changing a pin there, recompile it:
+[`referee/requirements.txt`](../referee/requirements.txt) is a hashed lock
+compiled from [`referee/requirements.in`](../referee/requirements.in). After
+changing a pin there, recompile it:
 
 ```sh
 cd referee && uv pip compile requirements.in --generate-hashes --python-version 3.13 -o requirements.txt
 ```
 
-How the referee chain works and when to regenerate fixtures: `referee/README.md`.
+See [`referee/README.md`](../referee/README.md) for how the referee chain works
+and when to regenerate fixtures.
 
 ## GPU tests
 
-GPU tests and the validation ladder's GPU column run locally only (decision
-D7 B): GitHub-hosted runners have no GPU. They are gated by
-`WARP_GPU_TESTS=1`; without it they return at once, and with it a missing
-adapter fails the run:
+GPU tests and the validation ladder's GPU column run locally only
+([decision D7 B](designs/warp-sim.md)), because GitHub-hosted runners have no
+GPU. They are gated by `WARP_GPU_TESTS=1`; without it they return immediately,
+and with it a missing adapter fails the run:
 
 ```sh
 WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
 ```
 
-They check the WGSL metric module against the f64 metric (relative 1e-5),
-that neither the dispatch budget nor the batch size changes any ray, the
-revision rules of an edit mid-flight and of a live view's retrace,
-near-horizon cameras, that no ray ends in a failure class anywhere in the
-live canvas's camera range, that the star sky changes no ray and a preview
-shows the same stars as the full image, as bright and in the same places,
-Demo 6's ground, hull, plants and sky tables against analytic answers and
-the Rust terrain, and shadow rays that find the sun through a lens and stay
-blocked by the hull (`env_probe`, `crates/render/src/environment/probe.rs`),
-curved steps that find the hull's rim and a trunk their chords miss, the
-WGSL warp bubbles (the heart-shaped one too), their step caps and their
-horizon rule against f64, the extreme bubbles
-ending every ray SKY or TRAPPED within 2,000 steps from near and far, rays
-through bubble walls against the oracle
-(`crates/render/tests/gpu_flat_slice.rs`), the null bubble and bubbles
-around the craft in the desert (`crates/cli/tests/bubble_scenes.rs`), that
-the demo posters are today's GPU stills, and the GPU image and the CLI's
-GPU probe dump against the oracle. Run them before
-merging any change to `crates/render`, `crates/metric/shaders` or the
-camera code. Without a GPU, `cargo test -p render` still validates the
-assembled shaders and their buffer layouts with naga.
+Run these before merging any change to `crates/render`, `crates/metric/shaders`,
+or the camera code. Without a GPU, `cargo test -p render` still validates the
+assembled shaders and their buffer layouts with `naga`.
 
-The same run measures the evidence page [`docs/validation.md`](validation.md)
-and fails if a number misses its line; adding `WARP_SIM_UPDATE_DOCS=1`
-rewrites the page's images, charts and generated blocks and its HTML
-rendering `docs/validation.html` (commit them with the code they come from).
-After editing only the page's prose, `WARP_SIM_UPDATE_DOCS=1 cargo test -p
-diff --test validation_files` re-renders the HTML without a GPU; CI fails
-when the two disagree.
+What the GPU suite covers:
+
+- **Metric and integrator:** the WGSL metric against the f64 metric (relative
+  `1e-5`); dispatch-budget and batch-size invariance; revision rules for
+  mid-flight edits and live retraces; near-horizon cameras; zero failure-class
+  rays across the live canvas's camera range.
+- **Star sky:** verifying that the star sky changes no ray and that previews
+  show the same stars as the full image, at the same brightness and positions.
+- **Demo 6 environment and warp bubbles:** ground, hull, plants, and sky tables
+  against analytic answers and Rust terrain; lensed shadow rays finding the sun
+  and staying blocked by the hull (`env_probe` in
+  [`crates/render/src/environment/probe.rs`](../crates/render/src/environment/probe.rs));
+  curved steps catching the hull's rim and trunks their chords miss; WGSL warp
+  bubbles (including the heart-shaped bubble), step caps, and horizon rules
+  against f64; extreme bubbles terminating every ray `SKY` or `TRAPPED` within
+  2,000 steps; rays through bubble walls against the oracle
+  ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
+  null and desert bubble scenes
+  ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
+- **Posters and CLI parity:** demo posters matching today's GPU stills, and the
+  GPU image and CLI GPU probe dump against the oracle.
+
+### Updating the validation page
+
+The GPU test run also checks the evidence page
+[`docs/validation.md`](validation.md) and fails if any measured number misses
+its threshold. Add `WARP_SIM_UPDATE_DOCS=1` to rewrite its images, charts,
+generated blocks, and HTML rendering ([`docs/validation.html`](validation.html)),
+and commit them with the code they came from:
+
+```sh
+WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
+```
+
+After editing only the prose of `docs/validation.md`, re-render the HTML without
+a GPU (CI fails if the Markdown and HTML disagree):
+
+```sh
+WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files
+```
+
+### CLI GPU column behaviour
 
 The CLI renders its GPU column (`<stem>.gpu.png` and `<stem>.gpu.probes.json`)
-on a hardware adapter only, up to 64 Mpx; a software adapter (llvmpipe,
-lavapipe, WARP) is used only with `WARP_SIM_SOFTWARE_GPU=1`. A run without a
-GPU column removes the GPU files an earlier run left next to the PNG.
+on a hardware adapter only, up to 64 Mpx. A software adapter (`llvmpipe`,
+`lavapipe`, `WARP`) is used only when `WARP_SIM_SOFTWARE_GPU=1` is set. A run
+without a GPU column removes any stale GPU files left next to the PNG by an
+earlier run.
 
 ## Site (the live component and the explainer pages)
 
-`site/` is a Vite, React and TypeScript project (decision D13: vitest and
-Playwright). It needs Node 24 and the same wasm-bindgen-cli as above:
+[`site/`](../site/) is a Vite, React, and TypeScript project (decision D13:
+Vitest and Playwright). It requires Node 24 and the matching `wasm-bindgen-cli`
+version from [WASM](#wasm):
 
 ```sh
 cd site
 npm ci
-npm run wasm          # the web crate for wasm32, through wasm-bindgen, into src/wasm/
+npm run wasm                # build crates/web for wasm32 into src/wasm/
 npm run typecheck
-npm test              # vitest: the figure's lifecycle, the tile queue, Demo 1's controls and preview budget, Demo 6's walking camera, bubble dials, Lazar's lobes, corona and night, and terrain fetch, Rust/WASM id parity
-npm run dev           # http://localhost:5173/
-npm run build         # dist/, the static site
+npm test                    # Vitest unit tests
+npm run dev                 # dev server at http://localhost:5173/
+npm run build               # static site into dist/
 npx playwright install chromium
-npx playwright test   # the built site without a GPU: poster first, fallbacks, lazy activation, the demo files, Demo 1's layout, Demo 6's poster and its "terrain missing" fallback
+npx playwright test         # browser tests without a GPU
 ```
 
-How to use the demos once `npm run dev` runs (browsers, controls): the
-README's "Run the demos". `npm run wasm -- --dev` builds faster and
-unoptimised. The scene files and
-posters the pages show are the evidence page's (`docs/validation/` is the
-site's public directory), so they stay checked against the code (D18). The
-showcase's scenes and their posters are the site's own, in `site/public/demo/`
-(served at `demo/`); a poster there is the GPU column's still of its scene
-file, which `cargo test -p web --test demo_files` checks, and of today's
-shader, which the GPU lane's `crates/cli/tests/demo_posters.rs` checks on the
-adapter the poster records. After editing a demo scene or the star sky's
-shader (`sky_stars.wgsl`), render its poster again:
+- `npm test` (Vitest) covers the figure lifecycle, tile queue, Demo 1 controls
+  and preview budget, Demo 6 walking camera, bubble dials, Lazar's lobes,
+  corona and night mode, terrain fetch, and Rust/WASM revision-id parity.
+- `npx playwright test` (without a GPU) checks the built site: poster-first
+  loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
+  poster, and the missing-terrain fallback.
+- `npm run wasm -- --dev` builds faster without optimisations.
+
+See [Run the demos](../README.md#run-the-demos) in `README.md` for supported
+browsers and demo controls.
+
+### Posters and terrain assets
+
+The validation scene files and oracle posters shown on the pages come directly
+from [`docs/validation/`](validation/) (Vite's primary `publicDir`), keeping
+them checked against the code (decision D18). The showcase's own scenes and GPU
+posters live in [`site/public/demo/`](../site/public/demo/) (served at `/demo/`):
+`cargo test -p web --test demo_files` checks that each poster matches its scene
+file, and the GPU suite's
+[`crates/cli/tests/demo_posters.rs`](../crates/cli/tests/demo_posters.rs) checks
+it against today's shader on the adapter recorded in the poster.
+
+After editing Demo 1's scene or the star sky shader
+([`crates/render/shaders/sky_stars.wgsl`](../crates/render/shaders/sky_stars.wgsl)),
+re-render its poster:
 
 ```sh
 cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
 cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
 
-Demo 6's poster is rendered the same way from `site/public/demo/s4/papoose.json`,
-after editing that scene or its terrain, the desert's shaders (`env_desert.wgsl`,
-`atmosphere.wgsl`, `atmosphere_luts.wgsl`) or the warp bubble's metric (the
-flat slice in `crates/metric/shaders/metric.wgsl`); the CLI reads the
-height assets from `assets/` beside the scene file:
+After editing Demo 6's scene, its terrain, the desert shaders
+([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
+[`atmosphere.wgsl`](../crates/render/shaders/atmosphere.wgsl),
+[`atmosphere_luts.wgsl`](../crates/render/shaders/atmosphere_luts.wgsl)), or the
+flat-slice bubble metric in
+[`crates/metric/shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl),
+re-render its poster (the CLI reads height assets from `assets/` beside the
+scene file):
 
 ```sh
 cargo run --release -p cli -- render site/public/demo/s4/papoose.json -o target/demo/s4/papoose.png
 cp target/demo/s4/papoose.gpu.png site/public/demo/s4/papoose.png
 ```
 
-The terrain comes from `scripts/fetch_papoose_terrain.py` (Python with
-numpy); its docstring lists the steps that put a new fetch on the site.
+The Papoose terrain assets are fetched by
+[`scripts/fetch_papoose_terrain.py`](../scripts/fetch_papoose_terrain.py)
+(Python with NumPy); its docstring lists the steps to update the site with a
+fresh fetch.
 
-The WebGPU cases run locally only (decision D7 B), in Google Chrome, which
-Playwright drives with `channel: 'chrome'`:
+### Live WebGPU browser tests
+
+The WebGPU end-to-end tests run locally only (decision D7 B) in Google Chrome,
+which Playwright drives via `channel: 'chrome'`:
 
 ```sh
 WARP_GPU_TESTS=1 npx playwright test
 ```
 
-They check that the live canvas renders the black-hole scene to the oracle's
-still pixel for pixel, that one canvas is live at a time, the device-lost
-fallback and its Retry, that the page keeps painting while a full-HD and
-a 4K frame render (the batch size and dispatch budget on the browser), and,
-for Demo 1, that every change of the view is a new revision, the same camera
-gives the same frame, and the page keeps painting while the reader drags,
-with more than 45 new pictures a second. For Demo 6 they check that the
-desert renders live on its terrain, that every preset, the other site and
-the open hangar door are new revisions while the same view gives the same
-frame byte for byte, that the page keeps painting (no frame longer than
-50 ms) while the reader looks along the ground, with Min FPS at its
-starting 30 and at least 27 new pictures a second, that a flow past the
-horizon renders black without stalling the page, that a camera
-standing in that flow is moved out of it, and that Lazar's Omicron, Delta
-and Heart, the night and the corona each render live as a revision of
-their own (Omicron's horizon black under the craft) with no frame longer
-than 50 ms.
+What they verify:
+
+- **Core live canvas:** the black-hole scene renders pixel-for-pixel against the
+  oracle still; only one canvas is live at a time; device-lost fallback and
+  **Retry** recover cleanly; the page stays responsive while full-HD and 4K
+  frames trace.
+- **Demo 1:** every view change creates a new revision; identical cameras
+  produce identical frames; dragging keeps the page painting with more than 45
+  new pictures per second.
+- **Demo 6:** the desert renders live on its terrain; every preset, site switch,
+  and hangar-door toggle creates a new revision while identical views match byte
+  for byte; looking along the ground keeps frames under 50 ms at Min FPS 30
+  (at least 27 new pictures per second); a superluminal flow renders black
+  without stalling the page and pushes cameras standing in it outside the flow;
+  Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
+  as distinct revisions (with Omicron's horizon black under the craft) with no
+  frame longer than 50 ms.
 
 ## Releases
 
-A version tag publishes the `warp-sim` CLI as a GitHub Release
-(`.github/workflows/release.yml`):
+Pushing a version tag publishes the `warp-sim` CLI as a GitHub Release via
+[`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
-1. Set `version` in the root `Cargo.toml` (`[workspace.package]`) and run
-   `cargo check --workspace`, which updates `Cargo.lock`. `Cargo.lock` is
-   part of the evidence fingerprint (D18), so after committing the bump,
-   regenerate the evidence page (GPU tests above) and commit it too.
-2. Once that is on `main`, tag the commit and push the tag:
+1. Bump `version` under `[workspace.package]` in the root
+   [`Cargo.toml`](../Cargo.toml) and run `cargo check --workspace` to update
+   `Cargo.lock`. Because `Cargo.lock` is part of the evidence fingerprint
+   (decision D18), commit the bump, regenerate the evidence page (see
+   [Updating the validation page](#updating-the-validation-page)), and commit
+   that too.
+2. Once on `main`, create and push an annotated tag:
 
    ```sh
    git tag -a v0.1.0 -m "warp-sim 0.1.0"
    git push origin v0.1.0
    ```
 
-The workflow builds the binary for macOS (Apple silicon), Linux (x86-64, on
-the oldest hosted Ubuntu for glibc 2.35) and Windows (x86-64, static C
-runtime). On each platform it checks that the binary reports the tag's
-version, validates and renders `fixtures/scenes/schwarzschild-tiny.json`, and
-packs the binary with the README, both licences and the third-party notices.
-It then publishes the archives with `SHA256SUMS` and release notes saying the
-binaries are unsigned (macOS notarisation is a TODO). A tag with a suffix
-(`v0.2.0-rc.1`) is published as a pre-release. A pull request that changes
-the workflow, or a manual run (Actions → Release → Run workflow), builds and
-tests the archives without publishing them.
+The workflow builds binaries for macOS (Apple silicon), Linux (x86-64, on the
+oldest hosted Ubuntu for glibc 2.35), and Windows (x86-64, static C runtime).
+On each platform it checks `--version` against the tag, validates and renders
+[`fixtures/scenes/schwarzschild-tiny.json`](../fixtures/scenes/schwarzschild-tiny.json),
+and packs the binary with `README.md`, both licences, and the third-party
+notices. It publishes the archives with `SHA256SUMS` and release notes stating
+that the binaries are unsigned (macOS notarisation is tracked in
+[`TODOS.md`](../TODOS.md)).
 
-The third-party notices come from cargo-about, configured in
-`crates/cli/about.toml` (accepted licences) and `crates/cli/about.hbs` (the
-text file). CI runs the same check, which fails on a dependency under a
-licence the list does not accept:
+- A tag with a suffix (e.g. `v0.2.0-rc.1`) is published as a pre-release.
+- A pull request modifying the workflow, or a manual run
+  (**Actions → Release → Run workflow**), builds and tests the archives without
+  publishing.
+
+### Third-party notices
+
+Third-party notices are generated by `cargo-about`, configured in
+[`crates/cli/about.toml`](../crates/cli/about.toml) (accepted licences) and
+[`crates/cli/about.hbs`](../crates/cli/about.hbs) (output template). CI runs
+this check and fails if any dependency uses a licence outside the accepted list:
 
 ```sh
 cargo install cargo-about --version 0.9.2 --features cli --locked
@@ -214,5 +278,7 @@ cargo about generate --locked --fail -m crates/cli/Cargo.toml \
 
 ## Gyoto (one-time, for the probe-ray fixture)
 
-Gyoto is GPL and never linked; it is built once, outside the repository, to
-generate `fixtures/gyoto/`. Build steps: `fixtures/gyoto/BUILD.md`.
+Gyoto is GPL-licensed and never linked; it is built once outside the repository
+to generate [`fixtures/gyoto/`](../fixtures/gyoto/README.md). See
+[`fixtures/gyoto/BUILD.md`](../fixtures/gyoto/BUILD.md) for the exact build
+steps.

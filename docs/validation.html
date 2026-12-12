@@ -30,7 +30,7 @@ summary { cursor: pointer; }
 <p>warp-sim draws what a camera would record near curved spacetime. It has two
 renderers. The <strong>oracle</strong> is slow, runs on the CPU in double precision (f64)
 and is the precision authority. The <strong>GPU column</strong> is fast, runs in single
-precision (f32) on the graphics card and is what the live canvas will use.
+precision (f32) on the graphics card, and is what the live canvas uses.
 The oracle is checked against published exact answers and independent codes;
 the GPU column is checked against the oracle, pixel by pixel.</p>
 <p>This page shows that evidence. Every image, chart and measured number below
@@ -132,13 +132,14 @@ more times around the hole before escaping (<a href="#sources">Johnson et al. 20
 explain why each ring is exponentially thinner than the last).</li>
 </ul>
 <p>The heatmap is brightest next to the shadow: there the rays pass closest to
-the photon sphere, where a small error grows fastest. The critical mask
-(next section), sky rays that came within 3.3 M of the hole and whose
-displacement is measured but not judged, is an annulus only about a third
-of a pixel wide at this resolution: it catches several dozen dimmed pixels
-on the shadow's rim, and the bright band just outside it is judged.
-Captured rays come that close too, but their class is still judged, so the
-shadow itself stays black.</p>
+the photon sphere, where a small error grows fastest. The sky-ray portion of
+the critical mask (<a href="#how-the-two-are-compared">How the two are compared</a>)—sky
+rays that came within 3.3 M of the hole and whose displacement is measured
+but not judged—is an annulus only about a third of a pixel wide at this
+resolution: it catches several dozen dimmed pixels on the shadow's rim, while
+the bright band just outside it is judged. Captured rays come that close too
+(accounting for almost all 2,260 masked pixels above), and their class is
+still judged so the shadow itself stays black.</p>
 <h3 id="on-the-photon-sphere">On the photon sphere</h3>
 <!-- generated:begin scene-photon-sphere -->
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
@@ -342,7 +343,7 @@ of each table node (<a href="https://github.com/ungerik/warp-sim/blob/main/fixtu
 </li>
 <li>
 <p><strong>Dop853</strong>, the 8th-order Dormand-Prince integrator of
-<a href="#sources">Hairer, Nørsett &amp; Wanner</a> (through the
+<a href="#sources">Hairer, Nørsett &amp; Wanner 1993</a> (through the
 <a href="https://crates.io/crates/ode_solvers"><code>ode_solvers</code></a> crate), integrates
 the same equation: if the oracle and Dop853 agree but a physics referee
 disagrees, the fault is in the physics, not in the stepper.</p>
@@ -512,13 +513,13 @@ to the next, over nine frames: one pixel in all.</p>
 <p>The white ring is the shadow's edge sweeping a pixel to the side: those
 pixels changed class in both renderers in the same frame. A magenta pixel
 would be the GPU changing alone.</p>
-<p>What the check sees depends on the pan step. A GPU class edge that sits
-off the oracle's by more than a step but less than a pixel is excused in
-each frame as a moved edge, yet it crosses each pixel a frame or more
-after the oracle's and counts as a change the oracle did not make; within
-a step, a GPU change in the same frame pair as the oracle's is matched even
-if it is spurious. Here the two edges coincide in every frame, so neither
-case arises; a finer pan would resolve a smaller offset.</p>
+<p>What the check catches depends on the pan step. A GPU class edge that sits
+off the oracle's by more than one step (but less than a pixel) is excused in
+each individual frame as a moved edge, yet it crosses each pixel a frame or
+more after the oracle's and counts as an unmatched change. Conversely, within
+one step, a GPU change occurring in the same frame pair as the oracle's is
+matched even if it is spurious. Here the two edges coincide in every frame,
+so neither case arises; a finer pan would resolve a smaller offset.</p>
 <h3 id="sky-radius">Sky radius</h3>
 <p>The sky sphere sits at 10⁴ M, not at infinity, while the referees' answers
 are for light coming from infinity. The oracle's comparison with Darwin
@@ -569,50 +570,61 @@ measured on 2026-10-25). The Milky Way's density of faint stars, which
 every star near a pixel needs, is a cube map the GPU fills once per
 renderer; computing it star by star took 65 ms and 259 ms.</p>
 <p>While the reader steers, each new view is traced first as a preview and at
-full resolution once no edit has come for 100 ms. Two preview sessions take
-turns, so a new preview can start while the last one's completion is read
-back, and the page sizes the previews to the GPU: larger while they arrive
-at the rate the reader chose as the minimum (Min FPS: 30, 60 or 120 a
-second, 60 at first), smaller when the views have to wait
-(<code>site/src/live/budget.ts</code>). In Chrome on the M5 Pro, on a 1496×842 canvas
-at Min FPS 60, a drag kept the page
-at 60 frames per second with no frame longer than 17 ms and put 59 to 60
-new pictures a second on the canvas, the previews settling at about a
-million pixels, four fifths of the canvas, and reaching the full image when
-the page tries a larger size, at the opening view and the innermost stable
-orbit alike; the picture rate dips to about 53 for a quarter of a second
-during such a try (the demo's FPS readout, 20 s of dragging each, measured
-on 2026-10-25). On a laptop GPU 2.7 to 5.1 times slower, the same rule would
-settle at about a third to a fifth of that size, roughly 200 000 to 370 000
-pixels on that canvas: an estimate from the benchmark ratios above, not a
-measurement.</p>
+full resolution once no edit arrives for 100 ms. Two preview sessions take
+turns so a new preview can start while the previous one's completion is read
+back. The page adapts preview resolution to the GPU: growing it while
+previews arrive at the reader's chosen minimum rate (<strong>Min FPS</strong>: 30, 60, or
+120 pictures per second, 60 by default), and shrinking it when views have to
+wait (<a href="https://github.com/ungerik/warp-sim/blob/main/site/src/live/budget.ts"><code>site/src/live/budget.ts</code></a>).</p>
+<p>In Chrome on the M5 Pro, on a 1496×842 canvas at Min FPS 60, 20 seconds of
+dragging kept the page at 60 Hz with no frame longer than 17 ms and delivered
+59 to 60 new pictures per second (measured on 2026-10-25 via the demo's FPS
+readout, at both the opening view and the innermost stable orbit). Previews
+settled at roughly one million pixels—four fifths of the canvas—occasionally
+probing full resolution, during which the picture rate dips to about 53 for a
+quarter of a second. On a laptop GPU 2.7 to 5.1 times slower, the same policy
+would settle at roughly a third to a fifth of that size (about 200,000 to
+370,000 pixels on that canvas): an estimate from the benchmark ratios above,
+not a measurement.</p>
 <h2 id="regenerating-this-page">Regenerating this page</h2>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 cargo test -p diff --test validation_page          # measure and check only
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <p>The test (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_page.rs"><code>crates/diff/tests/validation_page.rs</code></a>)
 renders every scene with both renderers, runs the referee measurements and
-the error atlas, and fails if any claim of this page does not hold; the
-error atlas's larger sizes, which take most of a minute, are measured only
-when writing. With <code>WARP_SIM_UPDATE_DOCS=1</code> it also rewrites the scene
-files, images and charts in <a href="https://github.com/ungerik/warp-sim/tree/main/docs/validation"><code>docs/validation/</code></a>, the numbers
-in <a href="validation/data.json"><code>docs/validation/data.json</code></a>, the generated
-blocks of this page and its HTML rendering, <code>docs/validation.html</code>. Every
-table, sentence and chart in a generated block is made from <code>data.json</code> by
+the error atlas, and fails if any claim on this page does not hold (the error
+atlas's larger sizes, which take most of a minute, are measured only when
+writing).</p>
+<ul>
+<li>
+<p><strong>Full regeneration (<code>WARP_SIM_UPDATE_DOCS=1</code>):</strong> rewrites the scene files,
+images, and charts in <a href="https://github.com/ungerik/warp-sim/tree/main/docs/validation"><code>docs/validation/</code></a>, the numbers in
+<a href="validation/data.json"><code>docs/validation/data.json</code></a>, the generated blocks
+of this page, and its standalone HTML rendering
+(<a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.html"><code>docs/validation.html</code></a>). Every generated table, sentence,
+and chart is built from <code>data.json</code> by
 <a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/evidence.rs"><code>crates/diff/src/evidence.rs</code></a> and
 <a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/atlas.rs"><code>atlas.rs</code></a>, and CI
-(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_files.rs"><code>validation_files.rs</code></a>) makes
-them again from the committed data and checks the claims, so the page
-cannot drift from its data. Regenerate after any change to <code>crates/metric</code>,
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/validation_files.rs"><code>validation_files.rs</code></a>)
+rebuilds and verifies them so the page cannot drift from its data.</p>
+</li>
+<li>
+<p><strong>When to regenerate:</strong> after any change to <code>crates/metric</code>,
 <code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>, <code>crates/diff</code>,
 <code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
-<code>fixtures/bruneton</code>, or <code>Cargo.lock</code>: those are the inputs of every figure,
-recorded below as the evidence fingerprint. After editing only the prose,
-<code>WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files</code>
-re-renders the HTML without a GPU. Every scene file, those of the error
-atlas in <code>sizes/</code> and <code>pan/</code> too, renders on its own with
+<code>fixtures/bruneton</code>, or <code>Cargo.lock</code> (all recorded below as the evidence
+fingerprint).</p>
+</li>
+<li>
+<p><strong>Prose-only edits (no GPU needed):</strong> re-render <code>docs/validation.html</code> with:</p>
+<pre><code class="language-sh">WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_files
+</code></pre>
+</li>
+</ul>
+<p>Every scene file—including the error atlas scenes in <code>sizes/</code> and <code>pan/</code>—can
+also be rendered on its own with
 <code>warp-sim render docs/validation/scenes/&lt;scene&gt;.json</code>, which maps it onto
-both renderers with the same code as this page
+both renderers using the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
 <p>Generated on 2026-11-21 from commit <a href="https://github.com/ungerik/warp-sim/commit/512c287ad1e9f03adc592fbd5abe320933acb00e"><code>512c287ad1e9</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
