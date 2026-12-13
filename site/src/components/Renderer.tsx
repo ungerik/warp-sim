@@ -60,10 +60,15 @@ function stillName(poster: boolean, source: PosterSource): string {
   return source === 'oracle' ? 'f64 oracle still' : 'f32 GPU still';
 }
 
+/** What a start waits for, said in the source line and the loading overlay. */
+function startNote(s: Snapshot): string {
+  return s.startPhase === 'gpu' ? 'compiling GPU shaders' : 'loading the scene';
+}
+
 /**
  * The source label: which renderer the reader is looking at (no still is
- * claimed without a poster); `startingNote` says what a start waits for
- * instead of the GPU.
+ * claimed without a poster); `startingNote` says what a start waits for in
+ * place of its phase's own note (startNote).
  */
 export function sourceLabel(
   s: Snapshot,
@@ -74,7 +79,7 @@ export function sourceLabel(
   const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
-      return `${still} · ${startingNote ?? 'starting the GPU'}`;
+      return `${still} · ${startingNote?.trim() || startNote(s)}`;
     case 'live':
       return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
@@ -275,6 +280,7 @@ export function FigureFrame({
   width,
   height,
   alt,
+  startingNote,
   className,
   children,
   ...rest
@@ -284,9 +290,19 @@ export function FigureFrame({
   width?: number;
   height?: number;
   alt: string;
+  /** What the start waits for now, shown in the loading overlay while starting. */
+  startingNote?: string;
   className?: string;
   children?: ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
+  const customNote = startingNote?.trim();
+  const note = customNote || startNote(live.snapshot);
+  const startingTitle = `${note.slice(0, 1).toUpperCase()}${note.slice(1)}…`;
+  const startingDetail = customNote
+    ? 'Preparing the live WebGPU renderer'
+    : live.snapshot.startPhase === 'gpu'
+      ? 'First load takes a few seconds — the page is not frozen'
+      : 'Fetching the scene file and the renderer';
   return (
     <div
       ref={live.frame}
@@ -295,6 +311,17 @@ export function FigureFrame({
       {...rest}
     >
       {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
+      {live.snapshot.state === 'starting' && (
+        <div className="warp-loading" role="status" aria-live="polite">
+          <div className="warp-loading-card">
+            <span className="warp-spinner" aria-hidden="true" />
+            <span className="warp-loading-text">
+              <span className="warp-loading-title">{startingTitle}</span>
+              <span className="warp-loading-detail">{startingDetail}</span>
+            </span>
+          </div>
+        </div>
+      )}
       {children}
     </div>
   );
@@ -315,7 +342,7 @@ export function FigureStatus({
   posterSource?: PosterSource;
   /** Said after the label of a browser without WebGPU: what the reader misses. */
   unsupportedNote?: string;
-  /** What the start waits for now, in place of "starting the GPU". */
+  /** What the start waits for now, in place of its phase's own note (startNote). */
   startingNote?: string;
 }) {
   const { snapshot, controller, figure } = live;

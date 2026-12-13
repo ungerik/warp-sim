@@ -9,10 +9,11 @@ integration in a warp bubble's curved spacetime, the ground height field,
 plants, hull, and sky). The GPU lessons apply to every scene.
 
 All native numbers were measured on an Apple M5 Pro (Metal, native `wgpu`) on
-2026-10-27 and, for the second round of changes, on 2026-11-21 (before T22's
-lensed light landed and again on top of it), alongside the two T22 lessons in
-Chrome on 2026-11-21. For the black-hole scenes and the live canvas in Chrome,
-see [`validation.md`](validation.md#speed).
+2026-10-27, on 2026-11-21 (second round, before and on top of T22's lensed
+light), and on 2026-12-12 (third round: wavefront compaction, baked plant
+grid, adaptive 2×2 lensed shading, and metric/integrator fast paths). For the
+black-hole scenes and the live canvas in Chrome, see
+[`validation.md`](validation.md#speed).
 
 - [Measuring](#measuring)
 - [What a frame costs](#what-a-frame-costs)
@@ -50,8 +51,10 @@ one to the integrator.
 Five habits made the measurements below trustworthy:
 
 - **Keep the pixels.** `--save` before a change and `--compare` after it say
-  whether an optimisation changed the picture. The changes below changed no
-  pixel, in all six views, preview and full image.
+  whether an optimisation changed the picture. The first and second rounds'
+  changes changed no pixel, in all six views, preview and full image; the third
+  round's approximations keep full-resolution PSNR at 27–39 dB (MAE 0.3–1.4/255)
+  with every black-hole and validation claim unchanged.
 - **Interleave.** The GPU is shared with the desktop, and the same build
   varies by a few per cent from run to run. Compare the old build and the
   new one run after run, A B A B, and take the fastest of several renders
@@ -215,9 +218,9 @@ about 50 a second ([s4-demo.md](designs/s4-demo.md), "The craft's dials").
 a dispatch's work, rays times budget, and a preview has a third to a
 thirtieth of the rays of the image it previews. A live view's previews now
 spend as many times 224 per ray as they have fewer rays than that image's
-batch, at most 8 times, and the batch counts for at most 262,144 rays
-(`SessionOptions::budget_batch`, `batch_budget`; `render::LiveRender` sets
-it through `preview_budget_batch`). A preview's dispatch does at most the
+batch, at most 8 times, and the batch counts for at most 262,144 rays in the second round—raised to
+524,288 (`1 << 19`) in the third round below (`SessionOptions::budget_batch`,
+`batch_budget`; `render::LiveRender` sets it through `preview_budget_batch`). A preview's dispatch does at most the
 work of one of the full image's dispatches, which the page ran before, and
 its slowest rays end in a few dispatches instead of ten and more. The full
 image keeps 224, as does any session traced alone. No pixel depends on the
@@ -317,7 +320,7 @@ start builds therefore matters as much as what it traces:
 | the black-hole scenes' integrator, their star map and the metric probe's pipeline, which Demo 6 does not use by day (at night, since T22, it fills the star map with a module of its own) | built with the device: 869 ms on a cold shader cache, 15 ms warm | built when a scene first needs them; the device takes 9 to 14 ms |
 | the terrain: hashing and decoding 2.7 MB of height PNGs | 18 to 38 ms of the page's main thread (WASM in Node) | once a page: the view freed hands its terrains to the next (`Grounds::with_built`) |
 | the terrain's maximum pyramids | 6 to 9 ms (WASM) at every upload | once a terrain (`Terrain::pyramid`), kept with it: about 9.5 MB of the page's memory beside the terrain's 7 MB of heights, for each of the two terrains a page keeps |
-| the desert's integrator, the sky's tables, the terrain's textures | about 1.2 s on a cold shader cache, 29 ms warm | unchanged: a new device needs them |
+| the desert's integrator, the sky's tables, the terrain's textures | about 1.2 s on a cold shader cache, 29 ms warm | new devices still build them, while cold compute pipelines now precompile asynchronously via `createComputePipelineAsync` once per environment family per page (`render::shader::prewarm_modules`, `crates/web/src/live.rs`) behind a phase-aware loading overlay (`site/src/components/Renderer.tsx`) so the page stays responsive |
 
 Keeping one device for the page across starts would remove the last row
 too; it is a larger change, to the device's lifecycle and to how the page
@@ -401,43 +404,137 @@ budget. (The page's
 own times are of whole stills with the readback, taken a month apart: up
 to 8% apart from 960×540 up, and 1.4 ms against 3.7 at 320×180.)
 
+### The third round (2026-12-12)
+
+Five groups of changes stacked together to cut the S4 renderer's time by more than half
+while keeping oracle geodesic accuracy (`<= 0.05 px` in `gpu_flat_slice`),
+null-bubble consistency (`0.066%` > 1/255, max `20/255` in `bubble_scenes`),
+and visually indistinguishable frames (PSNR 27.4–39.1 dB, MAE 0.26–1.37 / 255
+against the second round):
+
+1. **Exact flat-space stepping and adaptive bubble wall chords**
+   ([`metric.wgsl`](../crates/metric/shaders/metric.wgsl),
+   [`integrator.wgsl`](../crates/render/shaders/integrator.wgsl)):
+   `metric_flat_step` jumps straight across Minkowski space and up to half a
+   wall chord outside each bubble's support sphere, skipping DOPRI5, null
+   re-projection, and FSAL re-evaluation completely (no-bubble mean RHS falls
+   from 101 to 2). Inside the wall shell, `metric_integrator_step_cap` relaxes
+   the hard `0.25/σ` cap to `2.5/σ` (`0.5/σ` tail floor) so DOPRI5's 5th-order
+   error controller sets the step size while never jumping over a wall. A
+   rank-1 single-bubble path in `bubble_accel`, a lightweight
+   `bubble_alpha_beta` path for `accept_state`/`accept_secondary`, spherical
+   step-cap fast paths, and single-`exp()` `bubble_profile` cut per-RHS cost.
+   Distance-adaptive Hermite sag (`env_sag_at`, 5 mm near the camera, 0.35 px
+   at distance) and Hermite surface endpoints avoid redundant sub-chords and
+   6-RHS `dp_step` cuts on surface hits.
+2. **GPU-baked plant grid with 4×4 coarse block accelerator and hoisted SDFs**
+   ([`plant_bake.wgsl`](../crates/render/shaders/plant_bake.wgsl),
+   [`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
+   [`environment/gpu.rs`](../crates/render/src/environment/gpu.rs)):
+   A `320×320×2` `Rgba32Float` cell grid and `80×80×2` `4×4` coarse block
+   texture (`max_top_z, min_base_z, mask16`) are baked once per camera window
+   and cached on `Renderer`, with a procedural fallback outside the window so
+   results are bit-identical regardless of cache history. Shrub and Joshua tree
+   geometry is hoisted out of the 48-step sphere trace loop, normals use 4-tap
+   tetrahedral differences (skipped on shadow rays), `hit_eps` is hoisted to
+   camera distance (fixing the chord-length sensitivity noted below), the hull
+   uses a tight bounding cylinder, and `env_step_can_hit_mask` returns a
+   `CAN_HULL | CAN_GROUND | CAN_PLANTS` bitmask so each step tests only the
+   surfaces it can reach.
+3. **Bogacki-Shampine RK3(2) secondary rays and fast shadow occlusion**
+   ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl)):
+   Lensed shadow and hull reflection rays integrate with 3-RHS `bs32_step`
+   (cached FSAL across `shade_run` iterations, flat-space jumps outside bubbles,
+   guarded horizon checks, Broyden divergence bailout, and normal-free
+   `env_hit_core` (`need_normal = false`) for shadows). Rough metallic hull reflections skip
+   small desert plants, and aerial perspective (`atmo_scatter`) adapts its
+   quadrature steps to span length (1 step under 500 m, up to 8 beyond 20 km).
+4. **Wavefront active-ray compaction, separate `advance`/`advance_shade`/`resolve_waits`
+   passes, dynamic dispatch budgets, and adaptive 2×2 lensed shading**
+   ([`integrator.wgsl`](../crates/render/shaders/integrator.wgsl),
+   [`dispatch.rs`](../crates/render/src/dispatch.rs),
+   [`live.rs`](../crates/render/src/live.rs)):
+   Three ping-pong queues (`prim`, `shade`, `wait`) in one storage buffer keep
+   every compute pass at 100% active warp utilization (total 8 storage buffers,
+   within WebGPU 1.0 core limits) and allow `prepare_queues` right after
+   `advance` so primary rays and anchors execute in the same round. As active
+   queues shrink, `dynamic_budget` scales per-ray RHS up to `max_rhs_budget`
+   within the dispatch's total work budget (`PREVIEW_BUDGET_BATCH` raised to
+   `1 << 19`). Smooth ground and hull pixels reuse agreeing 2×2 anchor shadows
+   and smooth bilinear reflections in `resolve_waits` (rotating the 2×2 anchor
+   phase across anti-aliasing samples); shadow-edge pixels warm-start Broyden
+   from a neighbouring lit anchor's converged aim and Jacobian, and shrubs
+   trace directly with anchors.
+
+5. **Call-site deduplication for Metal/Dawn cold shader compilation**
+   ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
+   [`integrator.wgsl`](../crates/render/shaders/integrator.wgsl)):
+   Metal's LLVM backend aggressively inlines helper functions into each compute
+   entry point, causing superlinear compile times when multiple entry points
+   (`advance`, `advance_shade`, `resolve_waits`) each call `env_hit`,
+   `plant_walk`, and `straight_visible` from several sites (initially 17.5 s
+   cold in Chrome/Electron WebGPU vs 8.8 s on the second round). Unifying
+   `env_hit_masked`, `env_occluded_masked`, and `straight_visible` into one
+   `env_hit_core`, collapsing the three `plant_walk_opt` DDA loops and
+   trees/shrubs passes, splitting `shade_surface_resolved` so `resolve_waits`
+   never references ray marching, and funneling `shade_run` and `env_shade`
+   straight-ray tails through a single call site cut cold WebGPU pipeline
+   compilation to **4.1 s** (`advance` 2.2 s, `advance_shade` 1.8 s,
+   `resolve_waits` 16 ms — over 2× faster than the second round's 8.8 s) and
+   lowered register pressure enough to speed up warm 1920×1080 16-AA renders
+   in Chrome from 2.14 s to **1.92 s** (and native previews to **63.9 ms**).
+
+Interleaved A/B (`s4_profile --full`, full-LTO `--release`, two alternating
+runs each, Apple M5 Pro):
+
+| View | Preview 421×237 before | after | Speedup | Full 1280×720 before | after | Speedup | Full PSNR / MAE |
+|---|---:|---:|---:|---:|---:|---:|---|
+| opening view, "Time distortion" bubble | 39.0 ms | 18.5 ms | 2.11× | 174.3 ms | 68.5 ms | 2.54× | 32.0 dB / 0.69 |
+| opening view, no bubble | 5.8 ms | 3.1 ms | 1.87× | 36.8 ms | 14.3 ms | 2.57× | 33.6 dB / 0.46 |
+| opening view, "Hover" bubble | 41.4 ms | 18.4 ms | 2.25× | 186.7 ms | 74.3 ms | 2.51× | 27.4 dB / 1.37 |
+| outside the hangar | 41.6 ms | 17.6 ms | 2.36× | 178.3 ms | 68.6 ms | 2.60× | 31.9 dB / 0.52 |
+| outside the hangar, no bubble | 5.4 ms | 2.7 ms | 2.00× | 35.8 ms | 12.7 ms | 2.83× | 35.5 dB / 0.26 |
+| under the craft | 10.9 ms | 6.6 ms | 1.66× | 73.9 ms | 36.2 ms | 2.04× | 39.1 dB / 0.31 |
+| **all six** | **144.0 ms** | **66.8 ms** | **2.15×** | **685.8 ms** | **274.5 ms** | **2.50×** | |
+
+In Google Chrome (`WARP_GPU_TESTS=1 npx playwright test` on the 748×421 canvas),
+looking around from the hangar yard at Min FPS 30 now holds **736×414** previews
+(near full canvas resolution, up from 368×207–447×251) at **44.1 fps** (up to
+**52 pictures/s**) with every frame at **16.8 ms** (180/180 frames at 60 Hz);
+the 2c Hover-bubble flow finishes all 16 AA samples in **842 ms** (down from
+1.35 s) with longest frame **16.8 ms**, and Demo 1's black-hole canvas remains
+`0.000 %` different from the oracle poster.
+
+Two third-round prototypes were measured and discarded:
+
+- **3D pure-metric sun-aim LUT (`32×32×24`)**: saved only 4–5 ms on S4 while
+  adding ~450 lines of shader/cache code and dropping Hover-bubble PSNR to
+  21.7 dB where pure-metric warm starts steered around the hull differently
+  from Broyden starting from `(0, 0)`. Screen-space 2×2 anchor aim seeding
+  captured the warm-start benefit with zero extra textures.
+- **Mixing waiting 2×2 fill pixels in the same `advance_shade` queue as anchors**:
+  reduced mean RHS by ~25% but *increased* wall-clock time (92 → 111 ms preview)
+  because 3/4 of every 8×4 tile warp sat idle waiting for its 8 anchor threads
+  and serialized anchor and edge rounds. Splitting waiting pixels into a
+  separate compacted `wait` queue resolved immediately after `advance_shade`
+  by `resolve_waits` restored 100% warp utilization and turned the regression
+  into a ~25 ms preview / ~75 ms full win.
+
 **On an average laptop.** The [validation page](validation.md#speed)
 scales the M5 Pro's times to typical laptop GPUs by a cross-vendor compute
 benchmark: they are 2.7 to 5.1 times slower. By those ratios the opening
-view's 421×237 preview would take roughly 100 to 195 ms there instead of
-38 ms. In Chrome at Min FPS 30 the M5 Pro holds about 35 previews a second
-of the bubble at about 400×225; a GPU 2.7 to 5.1 times slower would hold 30
-a second at a quarter to a half of those pixels, roughly 190×110 to
-265×150. This is an estimate from the benchmark ratios, not a measurement:
-the benchmark is not this shader.
+view's 421×237 preview now takes roughly 50 to 95 ms there instead of 18.5 ms
+(down from 100 to 195 ms after the second round). In Chrome at Min FPS 30 the
+M5 Pro holds 44 previews a second of the bubble at 736×414; a GPU 2.7 to 5.1
+times slower would hold 30 a second at roughly 380×215 to 520×295. This is an
+estimate from the benchmark ratios, not a measurement: the benchmark is not
+this shader.
 
 ## What would help next
 
-- **A plant grid per revision.** The plants are hashed instances, nothing
-  stored (decision D6 A): every cell a ray crosses is hashed, its cluster
-  noise and ground height computed, again for every ray and every step. A
-  compute pass per revision could write the plants within range of the
-  camera into a grid, each cell its plant's footprint, height and foot, and
-  a coarser level marking empty blocks, as the ground's pyramid does. A
-  cell would cost one load for every thread, and the walk could skip empty
-  blocks: still the largest lever left, though the shrubs' reach took the
-  cells walked far above the ground out of it.
-- **A straight ray's first step.** A ray starts with the step controller's
-  cautious first guess and grows it tenfold a step at most: about seven of
-  a straight ray's fourteen steps, each with its tests against the ground,
-  the plants and the hull, are spent before the first chord of full length
-  (starting at the cap, the opening view without its bubble takes 54
-  evaluations a ray instead of 101). Where the ray has no acceleration at
-  its start (flat
-  space, or outside every bubble's support sphere) it is straight as far as
-  the step cap reaches and could start there. Measured as a prototype on
-  top of the second round: the previews 9.5% faster, the full images 13%,
-  the views without a bubble 22 to 34%. It moves where chords begin and
-  end, so pixels change: 0.1 to 0.5% of them, most by 1/255, up to a
-  hundred a view at the plants' edges by more (a plant's hit tolerance grows
-  with the distance from its chord's start, `plant_cell_hit`; it should
-  grow with the distance from the camera first). The posters and the
-  validation page would be rendered again.
+(Two items from the second round's list — a GPU-baked plant grid with a coarse
+empty-block accelerator, and straight-ray flat-space jumps with camera-distance
+plant `hit_eps` — landed in the third round above.)
 - **The full image on a canvas of a million rays.** Since T22 a full image
   whose batches hold a million rays (a figure 1496×842 on a screen of two
   device pixels a CSS pixel) holds frames of 50 to 67 ms while a bubble's
@@ -463,7 +560,7 @@ the benchmark is not this shader.
 Prototypes of 2026-11-21 that did not earn their place:
 
 - **Compacting the active rays between dispatches** ([`TODOS.md`](../TODOS.md), "Active-ray
-  compaction between dispatches"). From the right-hand-side evaluations of
+  compaction between dispatches" — later revisited and landed in the third round above using separate `prim`/`shade`/`wait` queues with dynamic budgets). From the right-hand-side evaluations of
   every ray: the 8 × 4 tiles keep a thread group 89 to 96% busy in the six
   views (a group's work is its slowest ray's; rows of 32 pixels gave 70 to
   92%). Perfectly packed groups would save a tenth of the integration at

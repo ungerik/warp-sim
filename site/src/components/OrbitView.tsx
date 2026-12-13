@@ -334,42 +334,45 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [ready, setReady] = useState(false);
   /** prepareStart is running. */
   const [preparing, setPreparing] = useState(false);
+  /** Latest loadScene call that entered prepareStart, so stale finally blocks cannot clear it. */
+  const preparingLoad = useRef(0);
 
   const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
     // A figure back in view starts from the file it loaded; a Retry fetches
     // the file and the assets again.
     const again = failedBefore.current;
     failedBefore.current = false;
-    const text = await sceneText.load(scene, again);
-    // Anything the view cannot make of the file (no JSON, no camera, a
-    // camera without its vectors) is the scene's fault, not the GPU's.
-    const notAScene = (err: unknown) =>
-      new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
+    const loadToken = ++preparingLoad.current;
+    if (prepareStart) setPreparing(true);
     let file: SceneFile;
     let view: V;
+    const notAScene = (err: unknown) =>
+      new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     try {
-      file = JSON.parse(text) as SceneFile;
-      if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
-      view = viewRef.current ?? model.viewOf(file);
-    } catch (err) {
-      throw notAScene(err);
-    }
-    // The view, and with it the controls, is the figure's from here on,
-    // whether or not the assets and the renderer load.
-    if (!viewRef.current) {
-      viewRef.current = view;
-      setView(view);
-      setStart({ file, view });
-    }
-    if (prepareStart) {
-      setPreparing(true);
+      const text = await sceneText.load(scene, again);
+      // Anything the view cannot make of the file (no JSON, no camera, a
+      // camera without its vectors) is the scene's fault, not the GPU's.
       try {
-        prepared.current = await prepareStart(scene, text, again);
-      } finally {
-        setPreparing(false);
+        file = JSON.parse(text) as SceneFile;
+        if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
+        view = viewRef.current ?? model.viewOf(file);
+      } catch (err) {
+        throw notAScene(err);
       }
-    } else {
-      prepared.current = {};
+      // The view, and with it the controls, is the figure's from here on,
+      // whether or not the assets and the renderer load.
+      if (!viewRef.current) {
+        viewRef.current = view;
+        setView(view);
+        setStart({ file, view });
+      }
+      if (prepareStart) {
+        prepared.current = await prepareStart(scene, text, again);
+      } else {
+        prepared.current = {};
+      }
+    } finally {
+      if (prepareStart && preparingLoad.current === loadToken) setPreparing(false);
     }
     // The renderer loaded while the file and its assets did: its helper
     // moves a camera out of a flow too near light's speed (world.staticPoint),
@@ -623,6 +626,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         width={width}
         height={height}
         alt={alt}
+        startingNote={preparing ? preparingNote : undefined}
         className="warp-orbit-frame"
         role="application"
         aria-roledescription={model.roleDescription}

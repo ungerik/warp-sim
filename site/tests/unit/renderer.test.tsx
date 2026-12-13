@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Renderer } from '../../src/components/Renderer';
+import { FigureFrame, Renderer, sourceLabel } from '../../src/components/Renderer';
 import { LiveSlot } from '../../src/live/slot';
 import { FakeEngine, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
@@ -299,5 +299,60 @@ describe('Renderer', () => {
     expect(screen.getByRole('alert').textContent).toMatch(
       /^GPU unavailable \(no GPU adapter\), and there is no oracle still for this scene\./,
     );
+  });
+
+  // Value: protects=the loading overlay and the source line name the wait a start is in: the scene download first, the GPU's shaders only once the scene is in; fails_when=the controller stops setting startPhase, or the overlay falls back to 'Compiling GPU shaders' for every starting state (a slow scene fetch, before any shader exists); why_new=review finding (the overlay said shaders were compiling while the scene file was still loading); seam=the global fetch, held open; no_claim=how long either wait takes
+  it('says the scene is loading until it is in, then that shaders compile, then hides once live', async () => {
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    );
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const { figure } = mount(engine);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the scene…/);
+    expect(screen.getByRole('status').textContent).not.toMatch(/shaders/);
+    expect(screen.getByText(/f64 oracle still · loading the scene/)).toBeTruthy();
+
+    await act(async () => {
+      answer(new Response('{"scene": true}', { status: 200 }));
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    const status = screen.getByRole('status');
+    expect(status.classList.contains('warp-loading')).toBe(true);
+    expect(status.querySelector('.warp-spinner')).toBeTruthy();
+    expect(status.textContent).toMatch(/Compiling GPU shaders/);
+    expect(screen.getByText(/f64 oracle still · compiling GPU shaders/)).toBeTruthy();
+
+    await act(async () => {
+      engine.resolve();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+  });
+
+  // Value: protects=sourceLabel and FigureFrame treat an empty or whitespace-only startingNote as absent and fall back to the active startPhase note instead of throwing on note[0].toUpperCase(); fails_when=FigureFrame uses nullish coalescing ?? on startingNote without trimming/fallback; why_new=review finding (outside-voice#10, specialist-batched#2, adversarial-native#6); seam=none; no_claim=custom non-empty startingNote rendering (covered in orbit-view.test.tsx)
+  it('falls back to the phase note when startingNote is empty or whitespace', () => {
+    const snap = { state: 'starting' as const, progress: 0, startPhase: 'loading' as const };
+    expect(sourceLabel(snap, true, 'oracle', '')).toBe('f64 oracle still · loading the scene');
+    expect(sourceLabel(snap, true, 'oracle', '   ')).toBe('f64 oracle still · loading the scene');
+    const live = {
+      controller: {} as never,
+      snapshot: snap,
+      figure: { current: null },
+      frame: { current: null },
+    };
+    const { container } = render(
+      <FigureFrame live={live} poster="poster.png" width={320} height={180} alt="Scene" startingNote="" />,
+    );
+    expect(container.querySelector('.warp-loading-title')!.textContent).toBe('Loading the scene…');
   });
 });

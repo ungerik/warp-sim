@@ -143,7 +143,8 @@ fn render_and_batch_params_layouts_match_rust() {
             ("probe_count", offset_of!(BatchParams, probe_count)),
             ("base", offset_of!(BatchParams, base)),
             ("sample", offset_of!(BatchParams, sample)),
-            ("_pad", offset_of!(BatchParams, _pad)),
+            ("max_rhs_budget", offset_of!(BatchParams, max_rhs_budget)),
+            ("work_budget", offset_of!(BatchParams, work_budget)),
         ],
     );
 }
@@ -186,9 +187,12 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     got.sort();
     let mut want: Vec<_> = [
         shader::ADVANCE,
+        shader::ADVANCE_SHADE,
         shader::CANCEL,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
+        shader::PREPARE_QUEUES,
+        shader::RESOLVE_WAITS,
     ]
     .iter()
     .map(|n| (n.to_string(), wg))
@@ -199,9 +203,12 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     desert.sort();
     let mut want: Vec<_> = [
         shader::ADVANCE,
+        shader::ADVANCE_SHADE,
         shader::CANCEL,
         shader::GATHER_PROBES,
         shader::INIT_RAYS,
+        shader::PREPARE_QUEUES,
+        shader::RESOLVE_WAITS,
     ]
     .iter()
     .map(|n| (n.to_string(), wg))
@@ -247,6 +254,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
             ("density_map", 0, 7),
+            ("queue", 0, 8),
+            ("qstate", 0, 9),
             ("scene", 1, 0),
             ("render", 1, 1),
         ])
@@ -274,6 +283,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("probe_pixels", 0, 5),
             ("probe_rays", 0, 6),
             ("density_map", 0, 7),
+            ("queue", 0, 8),
+            ("qstate", 0, 9),
             ("scene", 1, 0),
             ("render", 1, 1),
             ("desert", 2, 0),
@@ -285,6 +296,8 @@ fn bindings_match_the_bind_group_layouts() {
             ("sky_view", 2, 6),
             ("atmo_sampler", 2, 7),
             ("shades", 2, 8),
+            ("plant_cells", 2, 9),
+            ("plant_blocks", 2, 10),
         ])
     );
     assert_eq!(
@@ -590,6 +603,7 @@ fn desert_params_layout_matches_rust() {
             ("top", offset_of!(DesertParams, top)),
             ("altitude", offset_of!(DesertParams, altitude)),
             ("exposure", offset_of!(DesertParams, exposure)),
+            ("plant_origin", offset_of!(DesertParams, plant_origin)),
         ],
     );
     assert_eq!(
@@ -701,4 +715,170 @@ fn the_sky_table_passes_match_their_pipelines() {
     };
     assert_eq!(vec2("TRANSMITTANCE_SIZE"), TRANSMITTANCE_SIZE);
     assert_eq!(vec2("SKY_VIEW_SIZE"), SKY_VIEW_SIZE);
+}
+
+// Value: protects=prewarm_modules names every entry point and exact bind-group layout label for each prewarmed module (so browser createComputePipelineAsync hits Dawn's cache instead of falling back to 'auto'), and plant_bake.wgsl's DesertParams layout, bindings and 4x4x1 workgroup size match Rust's PlantBaker; fails_when=an entry point is dropped from INTEGRATOR_ENTRIES or prewarm_modules, a layout label drifts from Pipelines::new/desert_layout or the shader's @group indices, or plant_bake.wgsl's DesertParams copy/bindings/workgroup size drifts from PlantBaker; why_new=the existing test parsed WGSL and checked entry point names only without verifying layout labels, bind-group counts, or plant_bake.wgsl's layout and bindings; seam=none; no_claim=Dawn's browser cache hit rate (verified locally in Chrome)
+#[test]
+fn prewarm_modules_parse_and_name_every_entry_point() {
+    use render::environment::{Desert, Layer, Site, Terrain, sun_direction};
+    use render::layout::{DesertParams, TerrainLayer};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    // Verify plant_bake.wgsl's struct layouts, bindings and 4×4×1 workgroup size match PlantBaker.
+    let bake = validated(shader::PLANT_BAKE_WGSL);
+    assert_eq!(
+        entry_points(&bake),
+        vec![(shader::BAKE_PLANTS.to_string(), [4, 4, 1])]
+    );
+    assert_eq!(
+        bindings(&bake),
+        vec![
+            ("desert".into(), 0, 0),
+            ("terrain_heights".into(), 0, 1),
+            ("plant_cells_out".into(), 0, 2),
+            ("plant_blocks_out".into(), 0, 3),
+        ]
+    );
+    assert_layout(
+        &bake,
+        "TerrainLayer",
+        size_of::<TerrainLayer>(),
+        &[
+            ("west", offset_of!(TerrainLayer, west)),
+            ("north", offset_of!(TerrainLayer, north)),
+            ("cell", offset_of!(TerrainLayer, cell)),
+            ("band", offset_of!(TerrainLayer, band)),
+            ("columns", offset_of!(TerrainLayer, columns)),
+            ("rows", offset_of!(TerrainLayer, rows)),
+            ("levels", offset_of!(TerrainLayer, levels)),
+            ("shrub_rise", offset_of!(TerrainLayer, shrub_rise)),
+        ],
+    );
+    assert_layout(
+        &bake,
+        "DesertParams",
+        size_of::<DesertParams>(),
+        &[
+            ("layers", offset_of!(DesertParams, layers)),
+            ("sun", offset_of!(DesertParams, sun)),
+            ("sun_light", offset_of!(DesertParams, sun_light)),
+            ("sky_light", offset_of!(DesertParams, sky_light)),
+            ("hull_origin", offset_of!(DesertParams, hull_origin)),
+            ("hull_x", offset_of!(DesertParams, hull_x)),
+            ("hull_y", offset_of!(DesertParams, hull_y)),
+            ("hull_z", offset_of!(DesertParams, hull_z)),
+            ("door_start", offset_of!(DesertParams, door_start)),
+            ("door_axes", offset_of!(DesertParams, door_axes)),
+            ("door_size", offset_of!(DesertParams, door_size)),
+            ("layer_count", offset_of!(DesertParams, layer_count)),
+            ("site", offset_of!(DesertParams, site)),
+            ("seed", offset_of!(DesertParams, seed)),
+            ("flags", offset_of!(DesertParams, flags)),
+            ("base", offset_of!(DesertParams, base)),
+            ("top", offset_of!(DesertParams, top)),
+            ("altitude", offset_of!(DesertParams, altitude)),
+            ("exposure", offset_of!(DesertParams, exposure)),
+            ("plant_origin", offset_of!(DesertParams, plant_origin)),
+        ],
+    );
+
+    let base = render::GpuJob {
+        metric: metric::Analytic::Minkowski,
+        camera: render::CameraRays {
+            position: [0.0, 0.0, -10.0, 2.0],
+            u: [1.0, 0.0, 0.0, 0.0],
+            forward: [0.0, 0.0, 1.0, 0.0],
+            right: [0.0, 1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 0.0, 1.0],
+            width: 16,
+            height: 9,
+            tan_half_fov: 0.5,
+            aspect: 16.0 / 9.0,
+        },
+        r_sky: 100.0,
+        capture_delta: 0.01,
+        length_unit: 1.0,
+        settings: Default::default(),
+        sky: render::Sky::Stars,
+        desert: None,
+        revision: [0; 32],
+    };
+    let layer = Layer {
+        west: -40.0,
+        north: 40.0,
+        cell: 10.0,
+        columns: 9,
+        rows: 9,
+        heights: vec![0.0; 81],
+    };
+    let desert_job = render::GpuJob {
+        desert: Some(Desert {
+            site: Site::Papoose,
+            terrain: Arc::new(Terrain::new(vec![layer], 0.0)),
+            sun: sun_direction(30.0, 200.0),
+            hull: None,
+            seed: 0,
+            doors: None,
+            doors_open: false,
+            altitude: 1000.0,
+            samples: 1,
+        }),
+        ..base.clone()
+    };
+    let known_layouts = [
+        "warp-sim frame",
+        "warp-sim revision",
+        "warp-sim desert",
+        "warp-sim density map",
+    ];
+    for (expected_key, expected_integrator_layouts, job) in [
+        ("stars", &["warp-sim frame", "warp-sim revision"][..], &base),
+        (
+            "desert",
+            &["warp-sim frame", "warp-sim revision", "warp-sim desert"][..],
+            &desert_job,
+        ),
+    ] {
+        let (key, modules) = shader::prewarm_modules(job);
+        assert_eq!(key, expected_key);
+        assert!(!modules.is_empty());
+        // The first module is always the integrator with all INTEGRATOR_ENTRIES and exact bind-group layouts.
+        assert_eq!(modules[0].layouts, expected_integrator_layouts);
+        assert_eq!(modules[0].entries, &shader::INTEGRATOR_ENTRIES);
+        for spec in modules {
+            let parsed = validated(&spec.source);
+            let names: Vec<&str> = parsed
+                .entry_points
+                .iter()
+                .map(|ep| ep.name.as_str())
+                .collect();
+            for &entry in spec.entries {
+                assert!(
+                    names.contains(&entry),
+                    "{key}: missing entry point {entry} in {names:?}"
+                );
+            }
+            // An empty list would prewarm with the 'auto' layout, a different
+            // Dawn cache entry than the pipeline wgpu builds: compiled twice.
+            assert!(
+                !spec.layouts.is_empty(),
+                "{key}: module with entries {:?} prewarms with the 'auto' layout",
+                spec.entries
+            );
+            let groups: BTreeSet<u32> = bindings(&parsed).into_iter().map(|(_, g, _)| g).collect();
+            let expected_groups: BTreeSet<u32> = (0..spec.layouts.len() as u32).collect();
+            assert_eq!(
+                groups, expected_groups,
+                "{key}: explicit layout labels {:?} must cover shader groups {groups:?}",
+                spec.layouts
+            );
+            for &label in spec.layouts {
+                assert!(
+                    known_layouts.contains(&label),
+                    "{key}: unknown bind-group layout label {label:?}"
+                );
+            }
+        }
+    }
 }

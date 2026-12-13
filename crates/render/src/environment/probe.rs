@@ -43,9 +43,10 @@ fn probe_step(@builtin(global_invocation_id) gid: vec3u) {
     let y1 = Y(vec4f(1.0, c.b.xyz), k);
     let f0 = Y(vec4f(1.0, delta + 4.0 * bend), vec4f(0.0));
     let f1 = Y(vec4f(1.0, delta - 4.0 * bend), vec4f(0.0));
-    let pieces = chord_pieces(y0, f0, y1, f1, 1.0);
+    var mask = 0u;
+    let pieces = chord_pieces(y0, f0, y1, f1, 1.0, &mask);
     var chord: vec3f;
-    let h = step_hit(y0, f0, y1, f1, 1.0, pieces, &chord);
+    let h = step_hit(y0, f0, y1, f1, 1.0, pieces, mask, &chord);
     probe_out[2u * gid.x] = vec4f(h.s, f32(h.status), f32(h.code), f32(pieces));
     probe_out[2u * gid.x + 1u] = vec4f(h.normal, f32(h.work));
 }
@@ -115,6 +116,47 @@ fn probe_plant(@builtin(global_invocation_id) gid: vec3u) {
     let p = plant_candidate(vec2i(c.a.xy), c.a.z > 0.5);
     probe_out[2u * gid.x] = vec4f(p.base, p.radius);
     probe_out[2u * gid.x + 1u] = vec4f(p.height, 0.0, 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_procedural_plant(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let ij = vec2i(c.a.xy);
+    let tree = c.a.z > 0.5;
+    var p = plant_candidate(ij, tree);
+    var exists = false;
+    if (p.base.z > -1e8) {
+        let ground = terrain_height(p.base.x, p.base.y);
+        let level = ground + curvature(p.base.x, p.base.y);
+        if (!((desert.site == SITE_PAPOOSE && level < -5.0)
+            || door_spot(vec3f(p.base.xy, ground)).kind != SPOT_NONE)) {
+            p.base.z = ground - 0.05;
+            exists = true;
+        }
+    }
+    if (!exists) {
+        p.base = vec3f(0.0, 0.0, -1e9);
+        p.radius = 0.0;
+    }
+    probe_out[2u * gid.x] = vec4f(p.base, p.radius);
+    probe_out[2u * gid.x + 1u] = vec4f(p.height, 0.0, 0.0, 0.0);
+}
+
+@compute @workgroup_size(1)
+fn probe_baked_plant(@builtin(global_invocation_id) gid: vec3u) {
+    let c = probe_cases[gid.x];
+    let ij = vec2i(c.a.xy);
+    let tree = c.a.z > 0.5;
+    let origin = select(desert.plant_origin.xy, desert.plant_origin.zw, tree);
+    let local = ij - origin;
+    let layer = select(0, 1, tree);
+    let tex = textureLoad(plant_cells, local, layer, 0);
+    let blk = textureLoad(plant_blocks, local / 4, layer, 0);
+    let bit = u32((local.y & 3) * 4 + (local.x & 3));
+    let occ = (u32(blk.z) & (1u << bit)) != 0u;
+    let p = plant_from_baked(ij, tree, tex);
+    probe_out[2u * gid.x] = vec4f(p.base, p.radius);
+    probe_out[2u * gid.x + 1u] = vec4f(p.height, select(0.0, 1.0, occ), blk.x, blk.y);
 }
 
 // The first shrub on the chord a.xyz → b.xyz, walking every cell it
@@ -245,7 +287,19 @@ impl Probe {
         };
         let scene = buffer(bytemuck::bytes_of(&self.scene), U::UNIFORM);
         let render = buffer(bytemuck::bytes_of(&render), U::UNIFORM);
-        let params = buffer(bytemuck::bytes_of(&self.desert.params()), U::UNIFORM);
+        let (plants, plant_origin) = r.plants(
+            &self.desert,
+            &self.terrain,
+            [
+                f64::from(self.camera[0]),
+                f64::from(self.camera[1]),
+                f64::from(self.camera[2]),
+            ],
+        );
+        let params = buffer(
+            bytemuck::bytes_of(&self.desert.params_with_plants(plant_origin)),
+            U::UNIFORM,
+        );
         let means = buffer(&[0u8; 8], U::STORAGE);
         let shades = buffer(&[0u8; super::SHADE_BYTES as usize], U::STORAGE);
         let atmosphere = r.atmosphere();
@@ -298,6 +352,8 @@ impl Probe {
                     (6, wgpu::BindingResource::TextureView(&sky_view)),
                     (7, wgpu::BindingResource::Sampler(&atmosphere.sampler)),
                     (8, shades.as_entire_binding()),
+                    (9, wgpu::BindingResource::TextureView(&plants.cells)),
+                    (10, wgpu::BindingResource::TextureView(&plants.blocks)),
                 ],
             ),
         ];
@@ -804,9 +860,22 @@ fn curved_steps_find_the_rim_and_a_trunk_their_chords_miss() {
     // rim's height: straight, the chord misses; bent 0.5 m towards the
     // axis, the path cuts the rim.
     let (a, b) = ([8.3, -20.0, 1.59], [8.3, 20.0, 1.59]);
-    let found = p.steps(&[(a, b, [0.0, 0.0]), (a, b, [-0.5, 0.0])]);
+    // Straight through the axis at the same height, the chord meets the hull.
+    let (c, d) = ([0.0, -20.0, 1.59], [0.0, 20.0, 1.59]);
+    let found = p.steps(&[(a, b, [0.0, 0.0]), (a, b, [-0.5, 0.0]), (c, d, [0.0, 0.0])]);
+    // The straight chord past the rim touches no surface's bounds, so the
+    // mask skips it: no chord is tested at all.
     let (straight, pieces) = &found[0];
-    assert_eq!((straight.status, *pieces), (0, 1), "{straight:?}");
+    assert!(
+        straight.status == 0 && *pieces == 0,
+        "straight step: {straight:?}, pieces={pieces}"
+    );
+    // A straight step that can reach a surface is tested as one chord.
+    let (through, pieces) = &found[2];
+    assert!(
+        through.status == SURFACE && through.code == HULL && *pieces == 1,
+        "straight step through the hull: {through:?}, pieces={pieces}"
+    );
     let (bent, pieces) = &found[1];
     assert_eq!((bent.status, bent.code), (SURFACE, HULL), "{bent:?}");
     // M = 8|B| = 4: ten sub-chords keep within 5 mm of the path.
@@ -1043,4 +1112,128 @@ fn shadow_rays_find_the_sun_through_a_lens_and_stay_blocked_by_the_hull() {
         (1.0, 1.0, 1.0),
         "{sun_out:?}"
     );
+}
+
+// Value: protects=plant_bake.wgsl bakes the exact same plant existence, base position, radius, height, and 4x4 block vertical/occupancy bounds as env_desert.wgsl's procedural plant_candidate across both Papoose (with its <-5 m playa exclusion and hangar door exclusion) and Arizona for both shrubs and trees; fails_when=any duplicated constant, hash, noise, height sampling, playa cutoff, door exclusion, or block-reduction index drifts between plant_bake.wgsl and env_desert.wgsl (causing plants to pop or vanish when crossing the 320x320 grid edge); why_new=plant_bake.wgsl is a new 253-line shader duplicating plant placement and no existing test compared baked texels/blocks against plant_candidate; seam=none; no_claim=plant SDF ray-marching geometry (a_seeded_plant_stands_in_its_cell_and_rays_meet_it)
+#[test]
+fn baked_plant_grid_matches_procedural_plants_across_sites_and_doors() {
+    use super::DoorRow;
+
+    // Three-band terrain around Papoose's DoorRow (floor -0.6 m, start at x ≈ 57 m):
+    //   x < -20 m: -8.0 m (below -5 m playa exclusion)
+    //   -20 m <= x < 55 m: -0.6 m (door yard: level > -5 m and rise = 0 < 0.2 m)
+    //   x >= 55 m: 2.0 m (hillside behind the hangar doors)
+    let sloped = Terrain::new(
+        vec![layer(129, 10.0, |x, _| {
+            if x < -20.0 {
+                -8.0
+            } else if x < 55.0 {
+                -0.6
+            } else {
+                2.0
+            }
+        })],
+        0.0,
+    );
+    let papoose = Desert {
+        site: Site::Papoose,
+        terrain: Arc::new(sloped),
+        sun: sun_direction(35.0, 220.0),
+        hull: None,
+        seed: 7,
+        doors: Some(DoorRow::papoose()),
+        doors_open: false,
+        altitude: 1000.0,
+        samples: 1,
+    };
+    let arizona = Desert {
+        site: Site::Arizona,
+        doors: None,
+        ..papoose.clone()
+    };
+
+    for (name, scene) in [("papoose", papoose), ("arizona", arizona)] {
+        let Some(p) = probe(scene, [0.0, 0.0, 2.0]) else {
+            return;
+        };
+        for (kind, tree, cell_m, ix_range, iy_range) in [
+            ("shrub", 0.0_f32, 2.5_f32, -16..28_i32, -8..8_i32),
+            ("tree", 1.0_f32, 14.0_f32, -8..8_i32, -8..8_i32),
+        ] {
+            let cases: Vec<[[f32; 4]; 2]> = ix_range
+                .flat_map(|ix| {
+                    iy_range
+                        .clone()
+                        .map(move |iy| [[ix as f32, iy as f32, tree, 0.0], [0.0; 4]])
+                })
+                .collect();
+            let procedural = p.run("probe_procedural_plant", &cases);
+            let baked = p.run("probe_baked_plant", &cases);
+            let mut occupied = 0usize;
+            let mut empty = 0usize;
+            let mut playa_empty = 0usize;
+            let mut yard_empty = 0usize;
+            for ((case, proc_out), bake_out) in cases.iter().zip(&procedural).zip(&baked) {
+                let proc_exists = proc_out[0][2] > -1e8;
+                let bake_exists = bake_out[0][2] > -1e8;
+                let blk_occ = bake_out[1][1] > 0.5;
+                assert_eq!(
+                    (bake_exists, blk_occ),
+                    (proc_exists, proc_exists),
+                    "{name}/{kind} cell ({}, {}): proc={proc_out:?} bake={bake_out:?}",
+                    case[0][0],
+                    case[0][1]
+                );
+                if proc_exists {
+                    occupied += 1;
+                    for c in 0..4 {
+                        assert!(
+                            (proc_out[0][c] - bake_out[0][c]).abs() < 1e-4,
+                            "{name}/{kind} cell ({}, {}) field {c}: proc={} bake={}",
+                            case[0][0],
+                            case[0][1],
+                            proc_out[0][c],
+                            bake_out[0][c]
+                        );
+                    }
+                    assert!(
+                        (proc_out[1][0] - bake_out[1][0]).abs() < 1e-4,
+                        "{name}/{kind} cell ({}, {}) height: proc={} bake={}",
+                        case[0][0],
+                        case[0][1],
+                        proc_out[1][0],
+                        bake_out[1][0]
+                    );
+                    let base_z = bake_out[0][2];
+                    let top_z = base_z + bake_out[1][0];
+                    let blk_max = bake_out[1][2];
+                    let blk_min = bake_out[1][3];
+                    assert!(
+                        base_z >= blk_min - 1e-4 && top_z <= blk_max + 1e-4,
+                        "{name}/{kind} cell ({}, {}): [{base_z}, {top_z}] outside block [{blk_min}, {blk_max}]",
+                        case[0][0],
+                        case[0][1]
+                    );
+                } else {
+                    empty += 1;
+                    let approx_x = (case[0][0] + 0.5) * cell_m;
+                    if approx_x < -25.0 {
+                        playa_empty += 1;
+                    } else if approx_x > 0.0 && approx_x < 50.0 {
+                        yard_empty += 1;
+                    }
+                }
+            }
+            assert!(
+                occupied > 0 && empty > 0,
+                "{name}/{kind}: expected both occupied ({occupied}) and empty ({empty}) cells"
+            );
+            if name == "papoose" {
+                assert!(
+                    playa_empty > 0 && yard_empty > 0,
+                    "{name}/{kind}: expected playa ({playa_empty}) and door-yard ({yard_empty}) exclusions"
+                );
+            }
+        }
+    }
 }

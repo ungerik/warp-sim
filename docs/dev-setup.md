@@ -34,8 +34,8 @@ cargo build --target wasm32-unknown-unknown -p web
 ```
 
 `cargo test --target wasm32-unknown-unknown -p web` runs the Rust/WASM
-revision-id parity test in Node through `wasm-bindgen-test-runner` (configured
-in [`.cargo/config.toml`](../.cargo/config.toml)).
+tests (revision-id parity and the WebGPU prewarm shim) in Node through
+`wasm-bindgen-test-runner` (configured in [`.cargo/config.toml`](../.cargo/config.toml)).
 
 When bumping `wasm-bindgen` in the root [`Cargo.toml`](../Cargo.toml) (together
 with `wasm-bindgen-test`, `wasm-bindgen-futures`, `web-sys`, and `js-sys`, which
@@ -187,6 +187,7 @@ cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 
 After editing Demo 6's scene, its terrain, the desert shaders
 ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
+[`plant_bake.wgsl`](../crates/render/shaders/plant_bake.wgsl),
 [`atmosphere.wgsl`](../crates/render/shaders/atmosphere.wgsl),
 [`atmosphere_luts.wgsl`](../crates/render/shaders/atmosphere_luts.wgsl)), or the
 flat-slice bubble metric in

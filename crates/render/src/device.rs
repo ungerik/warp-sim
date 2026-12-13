@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use metric::wgsl::{METRIC_WGSL, SceneParams};
 
-use crate::environment::{Atmosphere, GpuTerrain, Terrain, desert_layout};
+use crate::environment::{
+    Atmosphere, Desert, GpuPlants, GpuTerrain, PlantBaker, PlantKey, Terrain, desert_layout,
+    plant_origin_covers, snap_plant_origin,
+};
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
 use crate::staging::StagingRing;
 use crate::{AdapterSummary, JobError, shader};
@@ -38,6 +41,9 @@ pub enum RenderError {
 pub(crate) struct Integrator {
     pub init: wgpu::ComputePipeline,
     pub advance: wgpu::ComputePipeline,
+    pub advance_shade: wgpu::ComputePipeline,
+    pub resolve_waits: wgpu::ComputePipeline,
+    pub prepare: wgpu::ComputePipeline,
     pub cancel: wgpu::ComputePipeline,
     pub gather: wgpu::ComputePipeline,
 }
@@ -86,6 +92,9 @@ impl Integrator {
         Self {
             init: pipeline(shader::INIT_RAYS),
             advance: pipeline(shader::ADVANCE),
+            advance_shade: pipeline(shader::ADVANCE_SHADE),
+            resolve_waits: pipeline(shader::RESOLVE_WAITS),
+            prepare: pipeline(shader::PREPARE_QUEUES),
             cancel: pipeline(shader::CANCEL),
             gather: pipeline(shader::GATHER_PROBES),
         }
@@ -112,6 +121,8 @@ pub(crate) struct Pipelines {
     /// `@group(2)` of the desert environment, and its integrator.
     pub desert_layout: wgpu::BindGroupLayout,
     pub desert: Arc<OnceLock<Integrator>>,
+    /// The desert's plant-grid baking pass, built on first use.
+    pub plant_bake: Arc<OnceLock<PlantBaker>>,
     /// The density map's fill pass's one binding, the map to write.
     pub fill_density_layout: wgpu::BindGroupLayout,
     /// `@group(0)` and `@group(1)` of the probe harness, and its pipeline.
@@ -150,6 +161,9 @@ pub struct Renderer {
     /// Terrains on the GPU, by the terrain they hold, while it lives: as
     /// many as the jobs hold (a page's `Grounds` keeps two).
     terrains: Arc<Mutex<Vec<KeptTerrain>>>,
+    /// Most recently baked plant grid (reused while camera stays within its
+    /// margin and terrain/seed/doors match).
+    plants: Arc<Mutex<Option<KeptPlants>>>,
     /// Hillaire's transmittance and multi-scattering tables.
     atmosphere: Arc<OnceLock<Atmosphere>>,
     /// The adapter itself, for the capabilities of a surface to present to.
@@ -223,6 +237,8 @@ fn density_map_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 /// A terrain's GPU textures, kept while the terrain lives.
 type KeptTerrain = (Weak<Terrain>, GpuTerrain);
+/// The most recently baked plant grid and the key it was baked for.
+type KeptPlants = (PlantKey, Arc<GpuPlants>);
 
 /// Format of the image texture: 8-bit sRGB values / 255 now, room for the
 /// HDR shading of milestone 3.
@@ -250,6 +266,9 @@ impl Pipelines {
                 storage(5, true, 4),
                 storage(6, false, size_of::<GpuRay>()),
                 density_map_entry(7),
+                // Wavefront active-ray ping-pong queues and queue control state.
+                storage(8, false, 24),
+                storage(9, false, 64),
             ],
         });
         // The fill pass binds the map it writes alone.
@@ -288,6 +307,7 @@ impl Pipelines {
             density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
+            plant_bake: Default::default(),
             fill_density_layout,
             probe_io_layout,
             probe_scene_layout,
@@ -389,6 +409,7 @@ impl Renderer {
             no_density_map,
             no_shades,
             terrains: Default::default(),
+            plants: Default::default(),
             atmosphere: Default::default(),
             handle: adapter,
             adapter: Arc::new(summary),
@@ -514,6 +535,71 @@ impl Renderer {
         let gpu = GpuTerrain::upload(&self.device, &self.queue, terrain);
         kept.push((Arc::downgrade(terrain), gpu.clone()));
         gpu
+    }
+
+    /// The desert's plant-grid textures around `(cam_x, cam_y)`, baked on the
+    /// GPU when the camera moves outside the cached grid or the terrain/seed/
+    /// doors change.
+    pub(crate) fn plants(
+        &self,
+        desert: &Desert,
+        terrain: &GpuTerrain,
+        camera: [f64; 3],
+    ) -> (Arc<GpuPlants>, [i32; 4]) {
+        let params_base = desert.params();
+        let door_bits = [
+            params_base.door_start[0].to_bits(),
+            params_base.door_start[1].to_bits(),
+            params_base.door_start[2].to_bits(),
+            params_base.door_start[3].to_bits(),
+            params_base.door_axes[0].to_bits(),
+            params_base.door_axes[1].to_bits(),
+            params_base.door_axes[2].to_bits(),
+            params_base.door_axes[3].to_bits(),
+            params_base.door_size[0].to_bits(),
+            params_base.door_size[1].to_bits(),
+            params_base.door_size[2].to_bits(),
+            params_base.door_size[3].to_bits(),
+        ];
+        let doors_flags = params_base.flags & crate::environment::FLAG_DOORS;
+        {
+            let guard = self.plants.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((key, gpu)) = guard.as_ref()
+                && key.terrain.strong_count() > 0
+                && std::ptr::eq(key.terrain.as_ptr(), Arc::as_ptr(&desert.terrain))
+                && key.site == params_base.site
+                && key.seed == params_base.seed
+                && key.doors_flags == doors_flags
+                && key.door_bits == door_bits
+                && plant_origin_covers(key.origin, camera[0], camera[1])
+            {
+                return (gpu.clone(), key.origin);
+            }
+        }
+        let origin = snap_plant_origin(camera[0], camera[1]);
+        if origin == crate::environment::UNBAKED_PLANT_ORIGIN {
+            // Camera is outside the safe i32 cell range: fall back to procedural plants.
+            #[allow(clippy::arc_with_non_send_sync)]
+            return (Arc::new(GpuPlants::empty(&self.device)), origin);
+        }
+        let params = desert.params_with_plants(origin);
+        let baker = self
+            .pipelines
+            .plant_bake
+            .get_or_init(|| PlantBaker::new(&self.device));
+        // Renderer is Send + Sync natively while wgpu::Texture is !Send on wasm32.
+        #[allow(clippy::arc_with_non_send_sync)]
+        let gpu = Arc::new(baker.bake(&self.device, &self.queue, &params, terrain));
+        let key = PlantKey {
+            terrain: Arc::downgrade(&desert.terrain),
+            site: params.site,
+            seed: params.seed,
+            doors_flags,
+            door_bits,
+            origin,
+        };
+        *self.plants.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, gpu.clone()));
+        (gpu, origin)
     }
 
     /// The adapter the device was created on.
@@ -1132,6 +1218,117 @@ mod tests {
             .render(&sky, options, |_| {})
             .expect("the stars");
         assert_eq!(after.rgba, fresh.rgba);
+    }
+
+    // Value: protects=Renderer::plants builds PlantBaker lazily on first desert bake, reuses the cached Arc<GpuPlants> while the camera stays within plant_origin_covers (including when doors_open toggles), and invalidates/re-bakes whenever the camera moves past the margin or site, seed, doors, or terrain changes; fails_when=any PlantKey field stops invalidating the cache (stale plants after switching Papoose/Arizona, changing seed, toggling doors, or walking >95 m) or the cache always misses and re-bakes every frame; why_new=no existing test verifies Renderer::plants cache reuse vs invalidation or PlantBaker lazy initialization; seam=none; no_claim=plant geometry accuracy (probe.rs)
+    #[test]
+    fn plant_grid_cache_reuses_within_margin_and_invalidates_on_key_changes() {
+        use crate::environment::{Desert, DoorRow, Layer, Site, sun_direction};
+
+        let Some(r) = crate::present::tests::renderer() else {
+            return;
+        };
+        assert!(
+            r.pipelines.plant_bake.get().is_none(),
+            "plant_bake pipeline must stay unbuilt before first desert bake"
+        );
+        let make_terrain = || {
+            Arc::new(Terrain::new(
+                vec![Layer {
+                    west: -500.0,
+                    north: 500.0,
+                    cell: 100.0,
+                    columns: 11,
+                    rows: 11,
+                    heights: vec![0.0; 121],
+                }],
+                0.0,
+            ))
+        };
+        let terrain_a = make_terrain();
+        let gpu_a = r.terrain(&terrain_a);
+        let base = Desert {
+            site: Site::Papoose,
+            terrain: terrain_a.clone(),
+            sun: sun_direction(35.0, 220.0),
+            hull: None,
+            seed: 1,
+            doors: None,
+            doors_open: false,
+            altitude: 1000.0,
+            samples: 1,
+        };
+
+        let (p0, o0) = r.plants(&base, &gpu_a, [0.0, 0.0, 2.0]);
+        assert!(r.pipelines.plant_bake.get().is_some());
+
+        // Camera move within the 95 m shrub margin reuses the exact cached Arc and origin.
+        let (p_near, o_near) = r.plants(&base, &gpu_a, [40.0, -30.0, 2.0]);
+        assert!(
+            Arc::ptr_eq(&p0, &p_near),
+            "expected cache hit within margin"
+        );
+        assert_eq!(o0, o_near);
+
+        // Camera move past the 95 m shrub margin invalidates and re-bakes at a new origin.
+        let (p_far, o_far) = r.plants(&base, &gpu_a, [120.0, 0.0, 2.0]);
+        assert!(!Arc::ptr_eq(&p0, &p_far), "expected re-bake outside margin");
+        assert_ne!(o0, o_far);
+
+        // Site change invalidates even at the same camera position.
+        let arizona = Desert {
+            site: Site::Arizona,
+            ..base.clone()
+        };
+        let (p_az, _) = r.plants(&arizona, &gpu_a, [120.0, 0.0, 2.0]);
+        assert!(
+            !Arc::ptr_eq(&p_far, &p_az),
+            "expected re-bake on site change"
+        );
+
+        // Seed change invalidates.
+        let seed2 = Desert {
+            seed: 2,
+            ..arizona.clone()
+        };
+        let (p_seed, _) = r.plants(&seed2, &gpu_a, [120.0, 0.0, 2.0]);
+        assert!(
+            !Arc::ptr_eq(&p_az, &p_seed),
+            "expected re-bake on seed change"
+        );
+
+        // Adding doors invalidates, while toggling doors_open (same exclusion zone) reuses cache.
+        let with_doors = Desert {
+            doors: Some(DoorRow::papoose()),
+            ..seed2.clone()
+        };
+        let (p_doors, _) = r.plants(&with_doors, &gpu_a, [120.0, 0.0, 2.0]);
+        assert!(
+            !Arc::ptr_eq(&p_seed, &p_doors),
+            "expected re-bake when doors added"
+        );
+        let doors_open = Desert {
+            doors_open: true,
+            ..with_doors.clone()
+        };
+        let (p_doors_open, _) = r.plants(&doors_open, &gpu_a, [120.0, 0.0, 2.0]);
+        assert!(
+            Arc::ptr_eq(&p_doors, &p_doors_open),
+            "toggling doors_open keeps the same plant exclusion footprint"
+        );
+
+        // A different Terrain allocation invalidates (PlantKey keeps a Weak to the baked one).
+        let terrain_b = make_terrain();
+        let gpu_b = r.terrain(&terrain_b);
+        let other_terrain = Desert {
+            terrain: terrain_b,
+            ..doors_open
+        };
+        let (p_tb, _) = r.plants(&other_terrain, &gpu_b, [120.0, 0.0, 2.0]);
+        assert!(
+            !Arc::ptr_eq(&p_doors_open, &p_tb),
+            "expected re-bake on new terrain"
+        );
     }
 
     // Value: protects=the live canvas is configured with premultiplied alpha in a browser, so untraced pixels show the oracle's still instead of black, and with a non-sRGB format everywhere; fails_when=the choice goes back to trusting the listed alpha modes (wgpu's WebGPU backend lists only Opaque), or picks an sRGB format and the presenter's sRGB values are encoded twice; why_new=red-team review: the browser test compares pixels only once every ray is traced, when alpha no longer matters; seam=surface_choice (pure); no_claim=what a browser does with the configuration

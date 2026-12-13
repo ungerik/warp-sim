@@ -1279,4 +1279,190 @@ describe('OrbitView with the desert model', () => {
     const select = screen.getByLabelText('Min FPS', { exact: false }) as HTMLSelectElement;
     expect(select.value).toBe('30');
   });
+
+  // Value: protects=OrbitView's two-stage loading overlay shows capitalized preparingNote immediately while fetching the scene file and running prepareStart, transitions to 'Compiling GPU shaders…' once prepareStart completes and the GPU compiles, hides once live or scrolled out of view, and resets preparing in finally when prepareStart fails so a subsequent Retry starts cleanly; fails_when=setPreparing(true) moves back after sceneText.load (flashing shader text during scene fetch), startingNote stops reaching FigureFrame, finally drops setPreparing(false) on error, or .warp-loading remains mounted on failed/poster states; why_new=renderer.test.tsx tests only Renderer without startingNote on the happy path starting -> live and never covers OrbitView's preparing lifecycle or error/cancel paths; seam=none; no_claim=CSS spinner animation or WebGPU shader compile duration in Chrome
+  it('shows preparingNote during scene/asset load, switches to shader compile, and clears on live, failure, or scroll-away', async () => {
+    let releaseFetch = () => {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseFetch = () => resolve(new Response(s4Text, { status: 200 }));
+          }),
+      ),
+    );
+    let releaseAssets: () => void = () => {};
+    let rejectAssets: (err: Error) => void = () => {};
+    const prepareStart = vi.fn(
+      () =>
+        new Promise<Partial<StartOptions>>((resolve, reject) => {
+          releaseAssets = () => resolve({});
+          rejectAssets = reject;
+        }),
+    );
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        model={ground}
+        prepareStart={prepareStart}
+        preparingNote="loading the terrain"
+        alt="the desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    // Before scrolling into view: no loading overlay.
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+
+    // While fetching scene JSON: already shows preparingNote (not shader compile).
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    let overlay = figure.querySelector('.warp-loading')!;
+    expect(overlay).toBeTruthy();
+    expect(overlay.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+    expect(overlay.querySelector('.warp-loading-detail')!.textContent).toBe('Preparing the live WebGPU renderer');
+    expect(screen.getByText(/f32 GPU still · loading the terrain/)).toBeTruthy();
+
+    // Scene JSON arrives, now waiting on prepareStart; fails with terrain missing.
+    await act(async () => {
+      releaseFetch();
+      await settle();
+    });
+    expect(prepareStart).toHaveBeenCalledTimes(1);
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+
+    await act(async () => {
+      rejectAssets(new SceneError('terrain missing (HTTP 404)'));
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('failed');
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('terrain missing (HTTP 404)');
+
+    // Retry: preparing transitions to shader compile once prepareStart resolves, then hides on live.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+
+    await act(async () => {
+      releaseAssets();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    overlay = figure.querySelector('.warp-loading')!;
+    expect(overlay.querySelector('.warp-loading-title')!.textContent).toBe('Compiling GPU shaders…');
+    expect(overlay.querySelector('.warp-loading-detail')!.textContent).toBe(
+      'First load takes a few seconds — the page is not frozen',
+    );
+    expect(screen.getByText(/f32 GPU still · compiling GPU shaders/)).toBeTruthy();
+
+    // Scrolling out of view while compiling shaders hides the overlay.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('poster');
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+
+    // Scrolling back in completes through shader compile to live and unmounts the overlay.
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    await act(async () => {
+      releaseAssets();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Compiling GPU shaders…');
+    await act(async () => {
+      engine.resolve();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('live');
+    expect(figure.querySelector('.warp-loading')).toBeNull();
+  });
+
+  // Value: protects=OrbitView's preparingLoad token prevents a stale prepareStart finally block from clearing the loading note when a figure scrolls out and back in before the first prepareStart settles; fails_when=loadScene unconditionally calls setPreparing(false) in finally without checking invocation ownership; why_new=review finding (specialist-batched): overlapping scroll-out/scroll-back during prepareStart was untested; seam=none; no_claim=real browser IntersectionObserver timing
+  it('keeps preparingNote when a stale prepareStart settles after scroll-out and scroll-back', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(s4Text, { status: 200 })),
+    );
+    const resolvers: Array<() => void> = [];
+    const prepareStart = vi.fn(
+      () =>
+        new Promise<Record<string, never>>((resolve) => {
+          resolvers.push(() => resolve({}));
+        }),
+    );
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const view = render(
+      <OrbitView
+        scene="demo/s4/papoose.json"
+        model={ground}
+        prepareStart={prepareStart}
+        preparingNote="loading the terrain"
+        poster="demo/s4/papoose.png"
+        width={1280}
+        height={720}
+        alt="Desert"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+
+    // Start #1 enters prepareStart.
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(resolvers).toHaveLength(1);
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+
+    // Scroll out then immediately back in: start #2 enters prepareStart while #1 is still pending.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(resolvers).toHaveLength(2);
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+
+    // Stale start #1 settles first: overlay must still show preparingNote for start #2.
+    await act(async () => {
+      resolvers[0]();
+      await settle();
+    });
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Loading the terrain…');
+
+    // Active start #2 settles: transitions to GPU shader compile.
+    await act(async () => {
+      resolvers[1]();
+      await settle();
+    });
+    expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Compiling GPU shaders…');
+  });
 });

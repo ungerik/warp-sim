@@ -55,6 +55,10 @@ pub const SKY_VIEW_LUT: &str = "sky_view_lut";
 /// [`FILL_DENSITY_MAP`] ([`density_map_source`]).
 pub const DENSITY_MAP_WGSL: &str = include_str!("../shaders/density_map.wgsl");
 
+/// The desert's plant-grid baking pass: entry point [`BAKE_PLANTS`].
+pub const PLANT_BAKE_WGSL: &str = include_str!("../shaders/plant_bake.wgsl");
+pub const BAKE_PLANTS: &str = "bake_plants";
+
 /// The density map's own small module: the star-sky piece and its fill
 /// pass, so that filling the map compiles no integrator.
 pub fn density_map_source() -> String {
@@ -82,10 +86,24 @@ pub const PROBE_WGSL: &str = include_str!("../shaders/probe.wgsl");
 
 pub const INIT_RAYS: &str = "init_rays";
 pub const ADVANCE: &str = "advance";
+pub const ADVANCE_SHADE: &str = "advance_shade";
+pub const RESOLVE_WAITS: &str = "resolve_waits";
+pub const PREPARE_QUEUES: &str = "prepare_queues";
 pub const CANCEL: &str = "cancel";
 pub const GATHER_PROBES: &str = "gather_probes";
 pub const FILL_DENSITY_MAP: &str = "fill_density_map";
 pub const PROBE_METRIC: &str = "probe_metric";
+
+/// Every compute entry point of an assembled integrator module.
+pub const INTEGRATOR_ENTRIES: [&str; 7] = [
+    INIT_RAYS,
+    ADVANCE,
+    ADVANCE_SHADE,
+    RESOLVE_WAITS,
+    PREPARE_QUEUES,
+    CANCEL,
+    GATHER_PROBES,
+];
 
 /// Invocations per workgroup of every entry point (`@workgroup_size(64)`).
 pub const WORKGROUP_SIZE: u32 = 64;
@@ -100,4 +118,55 @@ pub fn integrator_source(metric: &str, environment: &str) -> String {
 /// The probe-harness module over `metric`.
 pub fn probe_source(metric: &str) -> String {
     format!("{metric}\n{PROBE_WGSL}")
+}
+
+/// One WGSL module, its bind-group layout labels (matching `Pipelines::new` so
+/// Dawn generates identical MSL bindings and hits the exact same cache entry
+/// as `wgpu::Device::create_compute_pipeline`), and its compute entry points,
+/// returned by [`prewarm_modules`] for asynchronous browser shader compilation.
+pub struct PipelineModule {
+    pub source: String,
+    pub layouts: &'static [&'static str],
+    pub entries: &'static [&'static str],
+}
+
+/// Returns the cache key and compute shader modules a [`crate::GpuJob`] needs.
+/// Every browser demo goes through this single manifest in `LiveView::open` so
+/// new environments automatically inherit parallel `createComputePipelineAsync`
+/// compilation and the shared loading overlay.
+///
+/// Only modules whose bind-group layouts `Renderer::create` builds are listed:
+/// the browser prewarm can name only layouts that exist when the device is
+/// captured. The atmosphere tables (`Atmosphere::new`) and the plant bake
+/// (`PlantBaker::new`) make their layouts lazily on the first desert frame, so
+/// a prewarm of theirs would need the 'auto' layout, which is a different
+/// Dawn cache entry than the pipeline wgpu later asks for: it would compile
+/// them twice and delay the view's start for nothing.
+pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule>) {
+    if job.desert.is_some() {
+        (
+            "desert",
+            vec![PipelineModule {
+                source: integrator_source(metric::wgsl::METRIC_WGSL, &desert_environment()),
+                layouts: &["warp-sim frame", "warp-sim revision", "warp-sim desert"],
+                entries: &INTEGRATOR_ENTRIES,
+            }],
+        )
+    } else {
+        (
+            "stars",
+            vec![
+                PipelineModule {
+                    source: integrator_source(metric::wgsl::METRIC_WGSL, &stars_environment()),
+                    layouts: &["warp-sim frame", "warp-sim revision"],
+                    entries: &INTEGRATOR_ENTRIES,
+                },
+                PipelineModule {
+                    source: density_map_source(),
+                    layouts: &["warp-sim density map"],
+                    entries: &[FILL_DENSITY_MAP],
+                },
+            ],
+        )
+    }
 }

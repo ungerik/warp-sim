@@ -144,7 +144,7 @@ fn metric_valid(x: vec4f) -> bool {
     let finite = all(exponent != vec4u(0x7f800000u));
     if (has_bubbles()) {
         // A non-finite position gives no fields worth testing.
-        return finite && bubble_fields(x).alpha > 0.0;
+        return finite && bubble_alpha_beta(x).x > 0.0;
     }
     if (!has_black_hole()) {
         return finite;
@@ -168,6 +168,41 @@ fn metric_inside_horizon(x: vec4f) -> bool {
 
 // No cap (an f32 infinity, which fast math does not keep).
 const NO_STEP_CAP: f32 = 3.0e38;
+
+// Largest |Δt| from x moving along motion = dx⃗/d|t| across exact flat space
+// (Minkowski, or outside every warp bubble's support sphere before entering
+// one): NO_STEP_CAP when the line never meets a support sphere, or -1.0 when
+// spacetime at x is curved (a black hole, inside a support sphere, or on its
+// boundary moving inward).
+fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
+    if (has_black_hole()) {
+        return -1.0;
+    }
+    if (!has_bubbles()) {
+        return NO_STEP_CAP;
+    }
+    var cap = NO_STEP_CAP;
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        if (e.kind != ENTITY_WARP_BUBBLE) {
+            continue;
+        }
+        let d = x.yzw - e.p0.xyz;
+        let sup = e.p2.w;
+        if (dot(d, d) < sup * sup) {
+            return -1.0;
+        }
+        let t = time_to_sphere(d, motion, sup, false);
+        if (t < NO_STEP_CAP) {
+            let chord = WALL_CHORD / (e.p1.w * bubble_steepness(e));
+            if (t <= chord) {
+                return -1.0;
+            }
+            cap = min(cap, t - chord * 0.5);
+        }
+    }
+    return cap;
+}
 
 // The bubbles' caps (flat_slice.rs `step_cap`); the black hole and empty
 // space keep the integrator's cap around the origin.
@@ -220,7 +255,7 @@ fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
     if (!has_bubbles()) {
         return false;
     }
-    return bubble_fields(x).alpha * abs(k.x) > TRAP_BLUESHIFT * abs(energy);
+    return bubble_alpha_beta(x).x * abs(k.x) > TRAP_BLUESHIFT * abs(energy);
 }
 
 // Warp bubbles on a flat slice, as crates/metric/src/flat_slice.rs:
@@ -253,7 +288,12 @@ fn bubble_profile(e: EntityParams, r: f32) -> vec2f {
     let q = e.p2.y;
     let numerator = e.p2.z;
     let e_plus = exp(2.0 * s * (r - radius));
-    let e_minus = exp(-2.0 * s * (r + radius));
+    var e_minus = 0.0;
+    if (q > 1e-18 && e_plus > 1e-30) {
+        e_minus = q * q / e_plus;
+    } else {
+        e_minus = exp(-2.0 * s * (r + radius));
+    }
     let d = 1.0 + q * q + e_plus + e_minus;
     let u = 2.0 * s * r;
     var difference_over_r: f32;
@@ -316,6 +356,63 @@ struct BubbleFields {
     jac: mat3x3f,
 }
 
+// Value f(r) only (no derivative), for metric_at / metric_valid / trap checks.
+fn bubble_profile_value(e: EntityParams, r: f32) -> f32 {
+    if (r >= e.p2.w) {
+        return 0.0;
+    }
+    let radius = e.p0.w;
+    let s = e.p1.w;
+    let q = e.p2.y;
+    let numerator = e.p2.z;
+    let e_plus = exp(2.0 * s * (r - radius));
+    var e_minus = 0.0;
+    if (q > 1e-18 && e_plus > 1e-30) {
+        e_minus = q * q / e_plus;
+    } else {
+        e_minus = exp(-2.0 * s * (r + radius));
+    }
+    let d = 1.0 + q * q + e_plus + e_minus;
+    let rescale = 1.0 / (1.0 - PROFILE_CUTOFF);
+    return (numerator / d - PROFILE_CUTOFF) * rescale;
+}
+
+// Shaped radius r_s only (no gradient).
+fn bubble_shaped_r(e: EntityParams, d: vec3f) -> f32 {
+    let r = length(d);
+    let k = e.p3.w;
+    if (k == 0.0 || r == 0.0) {
+        return r;
+    }
+    let z = dot(e.p3.xyz, d);
+    return (1.0 + k) * r * r / (r - k * z);
+}
+
+// Lightweight (alpha, beta) evaluation without gradients or Jacobian.
+fn bubble_alpha_beta(x: vec4f) -> vec4f {
+    var alpha = 1.0;
+    var beta = vec3f(0.0);
+    let count = min(scene.entity_count, MAX_ENTITIES);
+    for (var i = 0u; i < count; i++) {
+        let e = scene.entities[i];
+        if (e.kind != ENTITY_WARP_BUBBLE) {
+            continue;
+        }
+        let d = x.yzw - e.p0.xyz;
+        if (dot(d, d) >= e.p2.w * e.p2.w) {
+            continue;
+        }
+        let r = bubble_shaped_r(e, d);
+        let f = bubble_profile_value(e, r);
+        if (f == 0.0) {
+            continue;
+        }
+        alpha -= e.p2.x * f;
+        beta += e.p1.xyz * f;
+    }
+    return vec4f(alpha, beta);
+}
+
 fn bubble_fields(x: vec4f) -> BubbleFields {
     var out = BubbleFields(1.0, vec3f(0.0), vec3f(0.0), mat3x3f(vec3f(0.0), vec3f(0.0), vec3f(0.0)));
     for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
@@ -323,7 +420,11 @@ fn bubble_fields(x: vec4f) -> BubbleFields {
         if (e.kind != ENTITY_WARP_BUBBLE) {
             continue;
         }
-        let shaped = bubble_shaped(e, x.yzw - e.p0.xyz);
+        let d = x.yzw - e.p0.xyz;
+        if (dot(d, d) >= e.p2.w * e.p2.w) {
+            continue;
+        }
+        let shaped = bubble_shaped(e, d);
         let p = bubble_profile(e, shaped.r);
         if (p.x == 0.0) {
             continue;
@@ -341,15 +442,17 @@ fn bubble_fields(x: vec4f) -> BubbleFields {
 // g_tt = −α² + |β|², g_ti = −βⁱ, g_ij = δ_ij; g^μν = diag(0, 1, 1, 1) − n⊗n/α²
 // with n = (1, β).
 fn bubble_metric(x: vec4f) -> Metric {
-    let b = bubble_fields(x);
-    let a2 = b.alpha * b.alpha;
+    let ab = bubble_alpha_beta(x);
+    let alpha = ab.x;
+    let beta = ab.yzw;
+    let a2 = alpha * alpha;
     let g = mat4x4f(
-        vec4f(-a2 + dot(b.beta, b.beta), -b.beta),
-        vec4f(-b.beta.x, 1.0, 0.0, 0.0),
-        vec4f(-b.beta.y, 0.0, 1.0, 0.0),
-        vec4f(-b.beta.z, 0.0, 0.0, 1.0),
+        vec4f(-a2 + dot(beta, beta), -beta),
+        vec4f(-beta.x, 1.0, 0.0, 0.0),
+        vec4f(-beta.y, 0.0, 1.0, 0.0),
+        vec4f(-beta.z, 0.0, 0.0, 1.0),
     );
-    let n = vec4f(1.0, b.beta);
+    let n = vec4f(1.0, beta);
     let spatial = mat4x4f(vec4f(0.0), vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0, 0.0, 1.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
     return Metric(g, spatial - outer4(n, n) * (1.0 / a2));
 }
@@ -359,9 +462,38 @@ fn bubble_metric(x: vec4f) -> Metric {
 // B⃗ = (kᵗ)² (−α∇α + Jᵀβ) − kᵗ Jᵀk⃗ + kᵗ J k⃗,
 // W = (B_t + β·B⃗)/α², aᵗ = −W, a⃗ = B⃗ − β W.
 fn bubble_accel(x: vec4f, k: vec4f) -> vec4f {
-    let b = bubble_fields(x);
     let kt = k.x;
     let kv = k.yzw;
+    // Fast rank-1 path for a single warp bubble (avoids building a 3×3 Jacobian).
+    if (scene.entity_count == 1u) {
+        let e = scene.entities[0];
+        let d = x.yzw - e.p0.xyz;
+        if (dot(d, d) >= e.p2.w * e.p2.w) {
+            return vec4f(0.0);
+        }
+        let shaped = bubble_shaped(e, d);
+        let p = bubble_profile(e, shaped.r);
+        if (p.x == 0.0) {
+            return vec4f(0.0);
+        }
+        let alpha = 1.0 - e.p2.x * p.x;
+        let grad_f = p.y * shaped.grad;
+        let grad_alpha = -e.p2.x * grad_f;
+        let flow = e.p1.xyz;
+        if (all(flow == vec3f(0.0))) {
+            let w = 2.0 * kt * dot(kv, grad_alpha) / alpha;
+            return vec4f(-w, -kt * kt * alpha * grad_alpha);
+        }
+        let beta = flow * p.x;
+        let jk = flow * dot(grad_f, kv);
+        let jtb = grad_f * dot(flow, beta);
+        let jtk = grad_f * dot(flow, kv);
+        let b_t = 2.0 * alpha * kt * dot(kv, grad_alpha) - 2.0 * kt * dot(beta, jk) + dot(kv, jk);
+        let b_s = kt * kt * (-alpha * grad_alpha + jtb) - kt * jtk + kt * jk;
+        let w = (b_t + dot(beta, b_s)) / (alpha * alpha);
+        return vec4f(-w, b_s - beta * w);
+    }
+    let b = bubble_fields(x);
     let jk = b.jac * kv;
     let b_t = 2.0 * b.alpha * kt * dot(kv, b.grad_alpha) - 2.0 * kt * dot(b.beta, jk) + dot(kv, jk);
     let b_s = kt * kt * (-b.alpha * b.grad_alpha + b.beta * b.jac) - kt * (kv * b.jac) + kt * jk;
@@ -376,12 +508,27 @@ fn bubble_accel(x: vec4f, k: vec4f) -> vec4f {
 fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     let a = dot(m, m);
     let b = 2.0 * dot(d, m);
-    let c = dot(d, d) - rho * rho;
+    let r2 = dot(d, d);
+    let rho2 = rho * rho;
+    let c = r2 - rho2;
     if (!(a > 0.0) || (!inside && b >= 0.0)) {
         return NO_STEP_CAP;
     }
     if ((inside && c >= 0.0) || (!inside && c <= 0.0)) {
         return 0.0;
+    }
+    if (!inside && r2 > 1.0e4 * rho2) {
+        // Closest-approach form avoids f32 cancellation in |d|^2 - rho^2 at large |d|.
+        // Widen rho by 4e-6 * |d| so f32 rounding of t_ca cannot miss a distant bubble;
+        // the ray steps conservatively to the widened sphere and re-tests closer.
+        let t_ca = -0.5 * b / a;
+        let p = d + t_ca * m;
+        let rho_eff = rho + 4.0e-6 * sqrt(r2);
+        let h2 = rho_eff * rho_eff - dot(p, p);
+        if (h2 < 0.0) {
+            return NO_STEP_CAP;
+        }
+        return max(0.0, t_ca - sqrt(h2 / a));
     }
     let disc = b * b - 4.0 * a * c;
     if (disc < 0.0) {
@@ -398,6 +545,89 @@ fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     return -2.0 * c / (b + root);
 }
 
+// Adaptive integrator step cap for warp bubbles: keeps the exact support-
+// sphere and gap-to-shell caps of bubble_step_cap, but allows DOPRI5's own
+// 5th-order error controller to step up to 1.0/σ across the wall shell
+// (instead of hard-clamping at 0.25/σ) while never skipping the wall.
+const INTEGRATOR_WALL_CHORD: f32 = 2.5;
+const INTEGRATOR_TAIL_CHORD: f32 = 0.5;
+
+fn bubble_integrator_step_cap(e: EntityParams, x: vec4f, motion: vec3f) -> f32 {
+    let d = x.yzw - e.p0.xyz;
+    let r = length(d);
+    let speed = length(motion);
+    if (!(speed > 0.0)) {
+        return NO_STEP_CAP;
+    }
+    if (e.p3.w == 0.0) {
+        let inv_s = 1.0 / (e.p1.w * speed);
+        let tail_time = INTEGRATOR_TAIL_CHORD * inv_s;
+        if (r >= e.p2.w) {
+            let t = time_to_sphere(d, motion, e.p2.w, false);
+            return select(max(t, tail_time), NO_STEP_CAP, t >= NO_STEP_CAP);
+        }
+        let radius = e.p0.w;
+        let w = WALL_SHELL / e.p1.w;
+        let outer = radius + w;
+        if (r >= outer) {
+            let t = time_to_sphere(d, motion, outer, false);
+            return max(min(t, (r - outer) / speed), tail_time);
+        }
+        let inner = radius - w;
+        if (r <= inner) {
+            let t = time_to_sphere(d, motion, inner, true);
+            return max(min(t, (inner - r) / speed), tail_time);
+        }
+        return INTEGRATOR_WALL_CHORD * inv_s;
+    }
+    let steep = bubble_steepness(e);
+    let tail_time = INTEGRATOR_TAIL_CHORD / (e.p1.w * steep) / speed;
+    let wall_time = INTEGRATOR_WALL_CHORD / (e.p1.w * steep) / speed;
+    if (r >= e.p2.w) {
+        let t = time_to_sphere(d, motion, e.p2.w, false);
+        if (t >= NO_STEP_CAP) {
+            return NO_STEP_CAP;
+        }
+        return max(t, tail_time);
+    }
+    let radius = e.p0.w;
+    let w = WALL_SHELL / e.p1.w;
+    let inner = (radius - w) / steep;
+    let outer = radius + w;
+    let rs = bubble_shaped(e, d).r;
+    let most = bubble_gradient_bound(e);
+    var t = NO_STEP_CAP;
+    var gap: f32;
+    if (rs >= radius + w) {
+        if (r >= outer) {
+            t = time_to_sphere(d, motion, outer, false);
+        }
+        gap = max(r - outer, (rs - outer) / most);
+    } else if (rs <= radius - w) {
+        if (r <= inner) {
+            t = time_to_sphere(d, motion, inner, true);
+        }
+        gap = max(inner - r, (radius - w - rs) / most);
+    } else {
+        return wall_time;
+    }
+    return max(min(t, gap / speed), tail_time);
+}
+
+fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    if (!has_bubbles()) {
+        return -1.0;
+    }
+    var cap = NO_STEP_CAP;
+    for (var i = 0u; i < min(scene.entity_count, MAX_ENTITIES); i++) {
+        let e = scene.entities[i];
+        if (e.kind == ENTITY_WARP_BUBBLE) {
+            cap = min(cap, bubble_integrator_step_cap(e, x, motion));
+        }
+    }
+    return cap;
+}
+
 // One bubble's cap (flat_slice.rs `Lobe::step_cap`): outside its support
 // sphere at most to it; in its wall shell |r_s − R| < WALL_SHELL/σ at most
 // a WALL_CHORD/σ chord;
@@ -410,6 +640,26 @@ fn bubble_step_cap(e: EntityParams, x: vec4f, motion: vec3f) -> f32 {
     let speed = length(motion);
     if (!(speed > 0.0)) {
         return NO_STEP_CAP;
+    }
+    if (e.p3.w == 0.0) {
+        let chord_time = WALL_CHORD / (e.p1.w * speed);
+        if (r >= e.p2.w) {
+            let t = time_to_sphere(d, motion, e.p2.w, false);
+            return select(max(t, chord_time), NO_STEP_CAP, t >= NO_STEP_CAP);
+        }
+        let radius = e.p0.w;
+        let w = WALL_SHELL / e.p1.w;
+        let outer = radius + w;
+        if (r >= outer) {
+            let t = time_to_sphere(d, motion, outer, false);
+            return max(min(t, (r - outer) / speed), chord_time);
+        }
+        let inner = radius - w;
+        if (r <= inner) {
+            let t = time_to_sphere(d, motion, inner, true);
+            return max(min(t, (inner - r) / speed), chord_time);
+        }
+        return chord_time;
     }
     // A heart's wall is up to its steepness times as steep, and its wall
     // shell |r_s − R| < w lies between the inner sphere shrunk by that
