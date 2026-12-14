@@ -18,10 +18,10 @@
 <text transform="translate(18 192.0) rotate(-90)" text-anchor="middle">largest angular error (rad)</text>
 <line x1="346.5" y1="36" x2="346.5" y2="348.0" stroke="#555555" stroke-dasharray="6 4"/><text x="350.5" y="342.0" fill="#555555">mask edge</text>
 <circle cx="172.8" cy="111.9" r="3.5" fill="#d62728"/>
-<circle cx="199.9" cy="135.0" r="3.5" fill="#d62728"/>
+<circle cx="199.9" cy="135.2" r="3.5" fill="#d62728"/>
 <circle cx="254.2" cy="152.1" r="3.5" fill="#d62728"/>
 <circle cx="281.2" cy="167.4" r="3.5" fill="#d62728"/>
-<circle cx="308.4" cy="183.9" r="3.5" fill="#d62728"/>
+<circle cx="308.4" cy="184.0" r="3.5" fill="#d62728"/>
 <circle cx="335.4" cy="197.0" r="3.5" fill="#d62728"/>
 <circle cx="362.6" cy="212.2" r="3.5" fill="#d62728"/>
 <circle cx="389.6" cy="226.3" r="3.5" fill="#d62728"/>
@@ -32,13 +32,13 @@
 <circle cx="525.1" cy="282.7" r="3.5" fill="#d62728"/>
 <circle cx="552.2" cy="292.5" r="3.5" fill="#d62728"/>
 <circle cx="172.8" cy="124.7" r="3.5" fill="#ff7f0e"/>
-<circle cx="199.9" cy="148.1" r="3.5" fill="#ff7f0e"/>
+<circle cx="199.9" cy="148.5" r="3.5" fill="#ff7f0e"/>
 <circle cx="254.2" cy="165.0" r="3.5" fill="#ff7f0e"/>
 <circle cx="281.2" cy="179.7" r="3.5" fill="#ff7f0e"/>
 <circle cx="308.4" cy="195.3" r="3.5" fill="#ff7f0e"/>
 <circle cx="335.4" cy="209.1" r="3.5" fill="#ff7f0e"/>
 <circle cx="362.6" cy="223.1" r="3.5" fill="#ff7f0e"/>
-<circle cx="389.6" cy="237.0" r="3.5" fill="#ff7f0e"/>
+<circle cx="389.6" cy="236.9" r="3.5" fill="#ff7f0e"/>
 <circle cx="416.8" cy="250.9" r="3.5" fill="#ff7f0e"/>
 <circle cx="443.9" cy="264.2" r="3.5" fill="#ff7f0e"/>
 <circle cx="470.9" cy="276.8" r="3.5" fill="#ff7f0e"/>
@@ -47,14 +47,14 @@
 <circle cx="552.2" cy="294.5" r="3.5" fill="#ff7f0e"/>
 <circle cx="172.8" cy="132.2" r="3.5" fill="#1f77b4"/>
 <circle cx="199.9" cy="154.1" r="3.5" fill="#1f77b4"/>
-<circle cx="254.2" cy="171.5" r="3.5" fill="#1f77b4"/>
+<circle cx="254.2" cy="171.8" r="3.5" fill="#1f77b4"/>
 <circle cx="281.2" cy="185.5" r="3.5" fill="#1f77b4"/>
 <circle cx="308.4" cy="201.3" r="3.5" fill="#1f77b4"/>
 <circle cx="335.4" cy="212.9" r="3.5" fill="#1f77b4"/>
 <circle cx="362.6" cy="228.3" r="3.5" fill="#1f77b4"/>
 <circle cx="389.6" cy="241.1" r="3.5" fill="#1f77b4"/>
 <circle cx="416.8" cy="253.3" r="3.5" fill="#1f77b4"/>
-<circle cx="443.9" cy="268.5" r="3.5" fill="#1f77b4"/>
+<circle cx="443.9" cy="268.2" r="3.5" fill="#1f77b4"/>
 <circle cx="470.9" cy="277.7" r="3.5" fill="#1f77b4"/>
 <circle cx="498.1" cy="289.1" r="3.5" fill="#1f77b4"/>
 <circle cx="525.1" cy="292.9" r="3.5" fill="#1f77b4"/>

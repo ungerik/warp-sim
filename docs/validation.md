@@ -57,7 +57,7 @@ r = 3M.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 2.4×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 1 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 9.5 ms |
+| Oracle render time (18 CPU threads) | 7.5 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -86,8 +86,8 @@ at its floor (10⁻⁴ pixel and below).
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 55340 | 2260 (3.92 % of the image) |
-| Sky displacement: max / 99th percentile / median | 0.0296 / 0.0025 / 3.5×10⁻⁵ px | 0.2672 / 0.2654 / 0.0749 px |
-| Travel time / frequency ratio: largest relative difference | 5.1×10⁻⁷ / 6.2×10⁻⁶ | 1.2×10⁻⁶ / 1.4×10⁻⁵ |
+| Sky displacement: max / 99th percentile / median | 0.0296 / 0.0025 / 3.5×10⁻⁵ px | 0.2672 / 0.2663 / 0.0749 px |
+| Travel time / frequency ratio: largest relative difference | 5.3×10⁻⁷ / 6.2×10⁻⁶ | 1.1×10⁻⁶ / 1.4×10⁻⁵ |
 | Pixels whose colour differs | 0 | 0 |
 
 | Whole image | |
@@ -97,7 +97,7 @@ at its floor (10⁻⁴ pixel and below).
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 3.0×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 942.6 ms |
+| Oracle render time (18 CPU threads) | 293.7 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -139,7 +139,7 @@ still judged so the shadow itself stays black.
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.2646 / 0.0362 / 1.4×10⁻⁴ px |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.2631 / 0.0363 / 1.4×10⁻⁴ px |
 | Travel time / frequency ratio: largest relative difference | no sky pixels | 1.1×10⁻⁶ / 1.8×10⁻⁵ |
 | Pixels whose colour differs | no pixels | 10 |
 
@@ -150,7 +150,7 @@ still judged so the shadow itself stays black.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.3×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 666.0 ms |
+| Oracle render time (18 CPU threads) | 219.2 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -176,7 +176,7 @@ smeared into thin stripes.
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 0 | 57600 (100.00 % of the image) |
-| Sky displacement: max / 99th percentile / median | no sky pixels | 0.6977 / 0.0182 / 7.5×10⁻⁴ px |
+| Sky displacement: max / 99th percentile / median | no sky pixels | 0.6977 / 0.0181 / 7.5×10⁻⁴ px |
 | Travel time / frequency ratio: largest relative difference | no sky pixels | 5.0×10⁻⁶ / 4.1×10⁻⁵ |
 | Pixels whose colour differs | no pixels | 3 |
 
@@ -184,10 +184,10 @@ smeared into thin stripes.
 |---|---|
 | Class flips: judged / where the oracle's class edge moved by less than a pixel (380 edge pixels) | 0 / 0 |
 | Rays that failed in both columns (a failure class, never an agreement) | 0 |
-| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.7×10⁻⁶ |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.6×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 15 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.0×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 314.0 ms |
+| Oracle render time (18 CPU threads) | 127.7 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -380,7 +380,7 @@ scenes of milestone 4.
 | Row | Milestone | What it stresses | Measured | Verdict |
 |---|:---:|---|---|---|
 | [The photon ring](#the-photon-ring) | 1 | rays passing close to the photon sphere, where an error grows as 1/(b − b_c) | error just outside the mask: 2.7×10⁻⁴ rad at tolerance 10⁻⁶, 7.4×10⁻⁵ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.2124 px | the law bounds every judged measurement; the zoomed view meets the line |
-| [Image size and tolerance](#image-size-and-tolerance) | 1 | smaller pixels at larger sizes | largest judged displacement at the chosen tolerance: 0.0296 px at 320×180, 0.0704 px at 960×540, 0.0836 px at 1920×1080, 0.1549 px at 3840×2160 | the line holds at every size |
+| [Image size and tolerance](#image-size-and-tolerance) | 1 | smaller pixels at larger sizes | largest judged displacement at the chosen tolerance: 0.0296 px at 320×180, 0.0704 px at 960×540, 0.0844 px at 1920×1080, 0.1549 px at 3840×2160 | the line holds at every size |
 | [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras 1000 and 5000 M away with narrow fields of view | rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0124 px | below the line |
 | [Frame stability](#frame-stability) | 1 | a camera panning 0.125 px per frame | GPU class changes the oracle does not make: 0 of 104 | stable |
 | [Sky radius](#sky-radius) | 1 | the sky sphere at 10³, 10⁴, 10⁵ M (oracle) | residual against Darwin with the tail beyond the sky: worst 1.6×10⁻¹⁰ | below 10⁻⁷ |
@@ -438,7 +438,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Measure | Outside the mask: displacement judged | Critical mask (r < 3.3 M): displacement for information |
 |---|---|---|
 | Pixels | 24504 | 33096 (57.46 % of the image) |
-| Sky displacement: max / 99th percentile / median | 0.2124 / 0.102 / 0.0067 px | 574.5275 / 9.6189 / 0.2274 px |
+| Sky displacement: max / 99th percentile / median | 0.2124 / 0.1015 / 0.0067 px | 574.5275 / 9.6189 / 0.2274 px |
 | Travel time / frequency ratio: largest relative difference | 4.2×10⁻⁷ / 1.0×10⁻⁶ | 8.6×10⁻⁵ / 2.4×10⁻⁶ |
 | Pixels whose colour differs | 2 | 4 |
 
@@ -449,7 +449,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 1.12 s |
+| Oracle render time (18 CPU threads) | 356.5 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -482,7 +482,7 @@ each rendered at every tolerance of the sweep:
 |---|---:|---:|---:|---:|---:|:---:|---|
 | 320×180 | 0.0027 rad | 10⁻⁶ | 0.145 px | 0.0296 / 0.0296 px | 0.0025 px | yes | [`black-hole.json`](validation/scenes/black-hole.json) |
 | 960×540 | 9.0×10⁻⁴ rad | 5.0×10⁻⁷ | 0.25 px | 0.1196 / 0.0704 px | 0.0038 px | yes | [`sizes/black-hole-960x540.json`](validation/scenes/sizes/black-hole-960x540.json) |
-| 1920×1080 | 4.5×10⁻⁴ rad | 1.7×10⁻⁷ | 0.25 px | 0.2567 / 0.0836 px | 0.0027 px | yes | [`sizes/black-hole-1920x1080.json`](validation/scenes/sizes/black-hole-1920x1080.json) |
+| 1920×1080 | 4.5×10⁻⁴ rad | 1.7×10⁻⁷ | 0.25 px | 0.2567 / 0.0844 px | 0.0027 px | yes | [`sizes/black-hole-1920x1080.json`](validation/scenes/sizes/black-hole-1920x1080.json) |
 | 3840×2160 | 2.2×10⁻⁴ rad | 1.2×10⁻⁷ | 0.4266 px | 0.5097 / 0.1549 px | 0.0045 px | yes | [`sizes/black-hole-3840x2160.json`](validation/scenes/sizes/black-hole-3840x2160.json) |
 
 With the tolerance it chooses, the GPU column meets the line at every size of the row.
@@ -575,12 +575,12 @@ residual does not depend on where the sky is:
 <!-- generated:begin performance -->
 | Image | Rays | GPU step tolerance | GPU column (fastest of 5) | GPU rays per second |
 |---|---:|---:|---:|---:|
-| 320×180 | 57600 | 10⁻⁶ | 9.8 ms | 5.9 million |
-| 960×540 | 518400 | 5.0×10⁻⁷ | 54.5 ms | 9.5 million |
-| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 112.8 ms | 18.4 million |
-| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 379.2 ms | 21.9 million |
+| 320×180 | 57600 | 10⁻⁶ | 3.1 ms | 18.8 million |
+| 960×540 | 518400 | 5.0×10⁻⁷ | 11.4 ms | 45.4 million |
+| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 46.4 ms | 44.7 million |
+| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 170.5 ms | 48.6 million |
 
-The f64 oracle renders the 320×180 image in 942.6 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 293.7 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -594,7 +594,7 @@ dispatch runs long
 enough for a browser to kill it, whatever the scene.
 
 <!-- generated:begin laptop-estimate -->
-**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 310 to 580 ms there (2 to 3 frames per second), and a 960×540 frame roughly 150 to 280 ms (4 to 7 frames per second): on the slower of them even half of full-HD resolution stays below real time (24 frames per second).
+**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 130 to 240 ms there (4 to 8 frames per second), and a 960×540 frame roughly 31 to 58 ms (17 to 32 frames per second): on the slower of them even half of full-HD resolution stays below real time (24 frames per second).
 <!-- generated:end laptop-estimate -->
 
 This is an estimate of how fast such a GPU traces, not a measurement: the
@@ -673,7 +673,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-14 from commit [`8aea894c70a9`](https://github.com/ungerik/warp-sim/commit/8aea894c70a9b6a7bf9f99a5833887a7ca9df2a6) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-14 from commit [`8512ceaa29c1`](https://github.com/ungerik/warp-sim/commit/8512ceaa29c184d7645d67ad73ce64d3422c176b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -683,9 +683,9 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 
 | Path | Git tree |
 |---|---|
-| `crates/metric-compiler` | `e8aa58a947ddd8dfe61bf54e6d136f58d9da8804` |
-| `crates/metric` | `1ce0ecb22b9ccdd068d176453d462450945638a5` |
-| `crates/geodesic` | `b5a575089cfcc1a9b05a07bc16bfe0341291ded1` |
+| `crates/metric-compiler` | `c500c63726644bb16c9014f43db0e87e2c14d296` |
+| `crates/metric` | `40f97f07db75ac98afd53cad2132b2f858685050` |
+| `crates/geodesic` | `1461137d00d9ab9777bbe48d5823b08a33133fb8` |
 | `crates/oracle` | `5673affd0ced91c381d2fb76635b1e99777cfbd4` |
 | `crates/render` | `e2859a6b171fbc3ac29230df961ac832090d3799` |
 | `crates/diff` | `193d4eb8dd03474f27b7d70b9d9fe8d98a42e68f` |
