@@ -14,7 +14,8 @@
 //! task T13's implicit let-bound subexpression node.
 
 use crate::{
-    Chart, Christoffel, ChristoffelSymbols, KerrSchildOrientation, Mat4, MetricProvider, Vec4,
+    Chart, Christoffel, ChristoffelSymbols, KerrSchildOrientation, Mat4, MetricDerivatives,
+    MetricJet2, MetricProvider, Vec4,
 };
 
 #[allow(clippy::all, dead_code, unused_variables)]
@@ -154,5 +155,13 @@ impl MetricProvider for Kerr {
 impl Christoffel for Kerr {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         generated::christoffel(x, self.mass, self.spin, self.orientation.sign())
+    }
+}
+
+impl MetricDerivatives for Kerr {
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
+        let (g, g_inv, dg, d2g) =
+            generated::metric_jet2(x, self.mass, self.spin, self.orientation.sign());
+        MetricJet2 { g, g_inv, dg, d2g }
     }
 }

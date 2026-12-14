@@ -22,6 +22,21 @@ pub const PROFILE_CUTOFF: f64 = 1.0 / 16_777_216.0;
 ///
 /// Parameter order: `[mass, ks_sign]`.
 pub fn compile_schwarzschild(limits: CompileLimits) -> Result<CompiledMetric, CompileError> {
+    compile_schwarzschild_inner(limits, false)
+}
+
+/// Compiles Schwarzschild including Tier-2 first and second metric derivatives
+/// (`metric_jet2`) for `layers::curvature`.
+pub fn compile_schwarzschild_with_jet2(
+    limits: CompileLimits,
+) -> Result<CompiledMetric, CompileError> {
+    compile_schwarzschild_inner(limits, true)
+}
+
+fn compile_schwarzschild_inner(
+    limits: CompileLimits,
+    include_jet2: bool,
+) -> Result<CompiledMetric, CompileError> {
     let mut g = ExprGraph::new();
     let [_, x, y, z] = g.coords();
     let mass = g.param_bound("mass", "mass", "scene.entities[0].p0.x");
@@ -47,7 +62,11 @@ pub fn compile_schwarzschild(limits: CompileLimits) -> Result<CompiledMetric, Co
         name: "schwarzschild_kerr_schild".to_owned(),
         form: MetricForm::KerrSchild { f, l },
     };
-    CompiledMetric::compile(&mut g, &spec, limits)
+    if include_jet2 {
+        CompiledMetric::compile_with_jet2(&mut g, &spec, limits)
+    } else {
+        CompiledMetric::compile(&mut g, &spec, limits)
+    }
 }
 
 /// Compiles Kerr in Cartesian Kerr-Schild coordinates (both orientations,
@@ -67,6 +86,19 @@ pub fn compile_schwarzschild(limits: CompileLimits) -> Result<CompiledMetric, Co
 ///
 /// Parameter order: `[mass, spin, ks_sign]`.
 pub fn compile_kerr(limits: CompileLimits) -> Result<CompiledMetric, CompileError> {
+    compile_kerr_inner(limits, false)
+}
+
+/// Compiles Kerr including Tier-2 first and second metric derivatives
+/// (`metric_jet2`) for `layers::curvature`.
+pub fn compile_kerr_with_jet2(limits: CompileLimits) -> Result<CompiledMetric, CompileError> {
+    compile_kerr_inner(limits, true)
+}
+
+fn compile_kerr_inner(
+    limits: CompileLimits,
+    include_jet2: bool,
+) -> Result<CompiledMetric, CompileError> {
     let mut g = ExprGraph::new();
     let [_, x, y, z] = g.coords();
     let mass = g.param_bound("mass", "mass", "scene.entities[0].p0.x");
@@ -169,7 +201,11 @@ pub fn compile_kerr(limits: CompileLimits) -> Result<CompiledMetric, CompileErro
         name: "kerr_kerr_schild".to_owned(),
         form: MetricForm::KerrSchild { f, l },
     };
-    CompiledMetric::compile(&mut g, &spec, limits)
+    if include_jet2 {
+        CompiledMetric::compile_with_jet2(&mut g, &spec, limits)
+    } else {
+        CompiledMetric::compile(&mut g, &spec, limits)
+    }
 }
 
 /// Declares the 16 `EntityParams` lanes for a FlatSlice warp bubble, matching
@@ -311,6 +347,21 @@ pub fn compile_flat_slice_pure_ad(
 /// `crates/metric/src/flat_slice.rs` and `crates/metric/shaders/metric.wgsl`
 /// across the full domain including exact bubble centres and f32 thin walls).
 pub fn compile_flat_slice(limits: CompileLimits) -> Result<CompiledComposedAdm, CompileError> {
+    compile_flat_slice_inner(limits, false)
+}
+
+/// Compiles FlatSlice warp bubbles including Tier-2 per-entity second
+/// derivatives (`entity_jet2`) for `layers::curvature`.
+pub fn compile_flat_slice_with_jet2(
+    limits: CompileLimits,
+) -> Result<CompiledComposedAdm, CompileError> {
+    compile_flat_slice_inner(limits, true)
+}
+
+fn compile_flat_slice_inner(
+    limits: CompileLimits,
+    include_jet2: bool,
+) -> Result<CompiledComposedAdm, CompileError> {
     let mut g = ExprGraph::new();
     let [_, x, y, z] = g.coords();
     let b = declare_bubble_params(&mut g);
@@ -321,11 +372,24 @@ pub fn compile_flat_slice(limits: CompileLimits) -> Result<CompiledComposedAdm, 
     let sup2 = g.sqr(b.support);
     let skip_if_nonneg = g.sub(r2, sup2);
 
-    let r_raw = g.sqrt(r2);
-    let r = g.let_explicit("r", r_raw);
     let zero = g.zero();
     let one = g.one();
     let two = g.constant(2.0);
+
+    // Guarded ∂r/∂x^i = d^i / r (0 at exact r = 0): unused by Tier-1 (where
+    // `f` carries its own custom derivative) and keeps Tier-2 second
+    // derivatives finite at bubble centres where g'(r) = 0.
+    let r_raw = g.sqrt(r2);
+    let r = g.let_custom_deriv("r", r_raw, |g, r_ref| {
+        let inv_r = g.div(one, r_ref);
+        let inv_r_safe = g.select(CmpOp::Eq, r_ref, zero, zero, inv_r);
+        [
+            zero,
+            g.mul(d[0], inv_r_safe),
+            g.mul(d[1], inv_r_safe),
+            g.mul(d[2], inv_r_safe),
+        ]
+    });
 
     // Shaped radius r_s (safe at r == 0).
     let z_ax = g.dot3(b.axis, d);
@@ -446,5 +510,9 @@ pub fn compile_flat_slice(limits: CompileLimits) -> Result<CompiledComposedAdm, 
         delta_alpha,
         delta_beta,
     };
-    CompiledComposedAdm::compile(&mut g, &spec, limits)
+    if include_jet2 {
+        CompiledComposedAdm::compile_with_jet2(&mut g, &spec, limits)
+    } else {
+        CompiledComposedAdm::compile(&mut g, &spec, limits)
+    }
 }

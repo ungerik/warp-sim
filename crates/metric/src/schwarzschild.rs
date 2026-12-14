@@ -10,8 +10,8 @@
 //! single symbolic definition shared with the WGSL module.
 
 use crate::{
-    Chart, Christoffel, ChristoffelSymbols, KerrSchildOrientation, Mat4, MetricProvider, Vec4,
-    spatial_norm,
+    Chart, Christoffel, ChristoffelSymbols, KerrSchildOrientation, Mat4, MetricDerivatives,
+    MetricJet2, MetricProvider, Vec4, spatial_norm,
 };
 
 #[allow(clippy::all, dead_code, unused_variables)]
@@ -86,5 +86,12 @@ impl MetricProvider for Schwarzschild {
 impl Christoffel for Schwarzschild {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         generated::christoffel(x, self.mass, self.orientation.sign())
+    }
+}
+
+impl MetricDerivatives for Schwarzschild {
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
+        let (g, g_inv, dg, d2g) = generated::metric_jet2(x, self.mass, self.orientation.sign());
+        MetricJet2 { g, g_inv, dg, d2g }
     }
 }

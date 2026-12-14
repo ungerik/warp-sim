@@ -100,6 +100,62 @@ pub fn emit_rust_metric(compiled: &CompiledMetric) -> String {
     let _ = writeln!(out, "    gamma");
     let _ = writeln!(out, "}}");
 
+    // Optional Tier-2 metric_jet2: (g, g_inv, dg, d2g)
+    if let Some(jet2) = &compiled.metric_jet2 {
+        let jp = &jet2.params;
+        let jo = &jet2.outputs;
+        let _ = writeln!(
+            out,
+            "\npub fn metric_jet2(x: &[f64; 4]{params_sig}) -> ([[f64; 4]; 4], [[f64; 4]; 4], [[[f64; 4]; 4]; 4], [[[[f64; 4]; 4]; 4]; 4]) {{"
+        );
+        emit_block(&mut out, &jet2.body, jp, 1);
+        let _ = writeln!(out, "    let g =");
+        emit_sym4_return(&mut out, &jo[0..10], jp);
+        let _ = writeln!(out, "    ;");
+        let _ = writeln!(out, "    let g_inv =");
+        emit_sym4_return(&mut out, &jo[10..20], jp);
+        let _ = writeln!(out, "    ;");
+        let _ = writeln!(out, "    let mut dg = [[[0.0_f64; 4]; 4]; 4];");
+        let mut idx = 20;
+        for alpha in 0..4 {
+            for &(m, n) in &SYM4_PAIRS {
+                let val = fmt_atom(jo[idx], jp);
+                if !matches!(jo[idx], Atom::Const(c) if c == 0.0) {
+                    if m == n {
+                        let _ = writeln!(out, "    dg[{alpha}][{m}][{n}] = {val};");
+                    } else {
+                        let _ = writeln!(out, "    let dg_{idx} = {val};");
+                        let _ = writeln!(out, "    dg[{alpha}][{m}][{n}] = dg_{idx};");
+                        let _ = writeln!(out, "    dg[{alpha}][{n}][{m}] = dg_{idx};");
+                    }
+                }
+                idx += 1;
+            }
+        }
+        let _ = writeln!(out, "    let mut d2g = [[[[0.0_f64; 4]; 4]; 4]; 4];");
+        for &(a, b) in &SYM4_PAIRS {
+            for &(m, n) in &SYM4_PAIRS {
+                let val = fmt_atom(jo[idx], jp);
+                if !matches!(jo[idx], Atom::Const(c) if c == 0.0) {
+                    let _ = writeln!(out, "    let d2_{idx} = {val};");
+                    let _ = writeln!(out, "    d2g[{a}][{b}][{m}][{n}] = d2_{idx};");
+                    if m != n {
+                        let _ = writeln!(out, "    d2g[{a}][{b}][{n}][{m}] = d2_{idx};");
+                    }
+                    if a != b {
+                        let _ = writeln!(out, "    d2g[{b}][{a}][{m}][{n}] = d2_{idx};");
+                        if m != n {
+                            let _ = writeln!(out, "    d2g[{b}][{a}][{n}][{m}] = d2_{idx};");
+                        }
+                    }
+                }
+                idx += 1;
+            }
+        }
+        let _ = writeln!(out, "    (g, g_inv, dg, d2g)");
+        let _ = writeln!(out, "}}");
+    }
+
     out
 }
 
@@ -306,6 +362,117 @@ pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[[f64; 4]; 4]; 
 }}
 "#
     );
+
+    if let Some(jet2) = &compiled.entity_jet2 {
+        let _ = writeln!(
+            out,
+            "\nfn entity_jet2(x: &[f64; 4], e: &[[f64; 4]; 4]) -> [f64; 60] {{"
+        );
+        emit_block(&mut out, &jet2.body, &jet2.params, 1);
+        let jp = &jet2.params;
+        let _ = writeln!(out, "    [");
+        for atom in &jet2.outputs {
+            let _ = writeln!(out, "        {},", fmt_atom(*atom, jp));
+        }
+        let _ = writeln!(out, "    ]");
+        let _ = writeln!(out, "}}\n");
+
+        let _ = write!(
+            out,
+            r#"pub fn metric_jet2(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> ([[f64; 4]; 4], [[f64; 4]; 4], [[[f64; 4]; 4]; 4], [[[[f64; 4]; 4]; 4]; 4]) {{
+    const PAIRS: [(usize, usize); 10] = [
+        (0, 0), (0, 1), (0, 2), (0, 3), (1, 1),
+        (1, 2), (1, 3), (2, 2), (2, 3), (3, 3),
+    ];
+    let mut alpha = 1.0_f64;
+    let mut d_alpha = [0.0_f64; 4];
+    let mut d2_alpha = [[0.0_f64; 4]; 4];
+    let mut beta = [0.0_f64; 3];
+    let mut d_beta = [[0.0_f64; 4]; 3];
+    let mut d2_beta = [[[0.0_f64; 4]; 4]; 3];
+    for e in entities {{
+{skip_check}        let v = entity_jet2(x, e);
+        alpha += v[0];
+        for mu in 0..4 {{
+            d_alpha[mu] += v[1 + mu];
+        }}
+        for (p, &(a, b)) in PAIRS.iter().enumerate() {{
+            let val = v[5 + p];
+            d2_alpha[a][b] += val;
+            if a != b {{
+                d2_alpha[b][a] += val;
+            }}
+        }}
+        for i in 0..3 {{
+            let base = 15 + i * 15;
+            beta[i] += v[base];
+            for mu in 0..4 {{
+                d_beta[i][mu] += v[base + 1 + mu];
+            }}
+            for (p, &(a, b)) in PAIRS.iter().enumerate() {{
+                let val = v[base + 5 + p];
+                d2_beta[i][a][b] += val;
+                if a != b {{
+                    d2_beta[i][b][a] += val;
+                }}
+            }}
+        }}
+    }}
+    let b2 = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
+    let g = [
+        [-alpha * alpha + b2, -beta[0], -beta[1], -beta[2]],
+        [-beta[0], 1.0, 0.0, 0.0],
+        [-beta[1], 0.0, 1.0, 0.0],
+        [-beta[2], 0.0, 0.0, 1.0],
+    ];
+    let inv_a2 = 1.0 / (alpha * alpha);
+    let mut g_inv = [
+        [-inv_a2, -beta[0] * inv_a2, -beta[1] * inv_a2, -beta[2] * inv_a2],
+        [-beta[0] * inv_a2, 1.0, 0.0, 0.0],
+        [-beta[1] * inv_a2, 0.0, 1.0, 0.0],
+        [-beta[2] * inv_a2, 0.0, 0.0, 1.0],
+    ];
+    for i in 0..3 {{
+        for j in 0..3 {{
+            g_inv[i + 1][j + 1] -= beta[i] * beta[j] * inv_a2;
+        }}
+    }}
+    let mut dg = [[[0.0_f64; 4]; 4]; 4];
+    for a in 0..4 {{
+        let b_dot_db = beta[0] * d_beta[0][a] + beta[1] * d_beta[1][a] + beta[2] * d_beta[2][a];
+        dg[a][0][0] = -2.0 * alpha * d_alpha[a] + 2.0 * b_dot_db;
+        for i in 0..3 {{
+            dg[a][0][i + 1] = -d_beta[i][a];
+            dg[a][i + 1][0] = -d_beta[i][a];
+        }}
+    }}
+    let mut d2g = [[[[0.0_f64; 4]; 4]; 4]; 4];
+    for a in 0..4 {{
+        for b in a..4 {{
+            let db_dot_db = d_beta[0][a] * d_beta[0][b]
+                + d_beta[1][a] * d_beta[1][b]
+                + d_beta[2][a] * d_beta[2][b];
+            let b_dot_d2b = beta[0] * d2_beta[0][a][b]
+                + beta[1] * d2_beta[1][a][b]
+                + beta[2] * d2_beta[2][a][b];
+            let tt = -2.0 * (d_alpha[a] * d_alpha[b] + alpha * d2_alpha[a][b])
+                + 2.0 * (db_dot_db + b_dot_d2b);
+            d2g[a][b][0][0] = tt;
+            d2g[b][a][0][0] = tt;
+            for i in 0..3 {{
+                let ti = -d2_beta[i][a][b];
+                d2g[a][b][0][i + 1] = ti;
+                d2g[a][b][i + 1][0] = ti;
+                d2g[b][a][0][i + 1] = ti;
+                d2g[b][a][i + 1][0] = ti;
+            }}
+        }}
+    }}
+    (g, g_inv, dg, d2g)
+}}
+"#
+        );
+    }
 
     out
 }

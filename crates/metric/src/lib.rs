@@ -166,6 +166,27 @@ pub trait Christoffel {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols;
 }
 
+/// Tier-2 metric jet at a single 4-position: metric tensor, inverse, first
+/// partial derivatives `dg[α][μ][ν] = ∂_α g_μν`, and second partial
+/// derivatives `d2g[α][β][μ][ν] = ∂_α ∂_β g_μν`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MetricJet2 {
+    pub g: Mat4,
+    pub g_inv: Mat4,
+    /// `dg[α][μ][ν] = ∂_α g_μν`.
+    pub dg: [[[f64; 4]; 4]; 4],
+    /// `d2g[α][β][μ][ν] = ∂_α ∂_β g_μν` (symmetric in `(α, β)` and `(μ, ν)`).
+    pub d2g: [[[[f64; 4]; 4]; 4]; 4],
+}
+
+/// Tier-2 metric provider contract, supplying exact (or AD-evaluated) first
+/// and second coordinate derivatives for `layers::curvature` and the
+/// quantum-plausibility diagnostics. Not on the integrators' hot path.
+pub trait MetricDerivatives: MetricProvider {
+    /// Metric tensor, inverse, and first/second coordinate derivatives at `x`.
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2;
+}
+
 /// An analytic metric generator. Exposes the chart each tracing direction
 /// needs through [`Analytic::provider`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,6 +293,12 @@ impl MetricProvider for AnalyticProvider {
 impl Christoffel for AnalyticProvider {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         dispatch!(self, p => p.christoffel(x))
+    }
+}
+
+impl MetricDerivatives for AnalyticProvider {
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
+        dispatch!(self, p => p.metric_jet2(x))
     }
 }
 

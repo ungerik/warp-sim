@@ -17,7 +17,8 @@ pub mod ir;
 pub mod metric_spec;
 
 pub use builtins::{
-    compile_flat_slice, compile_flat_slice_pure_ad, compile_kerr, compile_schwarzschild,
+    compile_flat_slice, compile_flat_slice_pure_ad, compile_flat_slice_with_jet2, compile_kerr,
+    compile_kerr_with_jet2, compile_schwarzschild, compile_schwarzschild_with_jet2,
 };
 pub use emit_rust::{emit_rust_composed_adm, emit_rust_metric};
 pub use emit_wgsl::{
@@ -30,5 +31,6 @@ pub use expr::{
 };
 pub use ir::{Program, ProgramStats};
 pub use metric_spec::{
-    CompiledComposedAdm, CompiledMetric, ComposedAdmSpec, MetricForm, MetricSpec, SYM4_PAIRS,
+    CompiledComposedAdm, CompiledMetric, ComposedAdmSpec, MetricForm, MetricSpec, RawMetricJet2,
+    SYM4_PAIRS,
 };

@@ -59,6 +59,15 @@ pub struct MetricSpec {
     pub form: MetricForm,
 }
 
+/// Raw tuple returned by `metric_jet2` evaluators: `(g, g_inv, dg, d2g)` where
+/// `dg[α][μ][ν] = ∂_α g_μν` and `d2g[α][β][μ][ν] = ∂_α ∂_β g_μν`.
+pub type RawMetricJet2 = (
+    [[f64; 4]; 4],
+    [[f64; 4]; 4],
+    [[[f64; 4]; 4]; 4],
+    [[[[f64; 4]; 4]; 4]; 4],
+);
+
 /// Compiled SSA programs for a single-source analytic metric.
 #[derive(Clone, Debug)]
 pub struct CompiledMetric {
@@ -73,15 +82,38 @@ pub struct CompiledMetric {
     pub geodesic_accel: Program,
     /// 40 independent components `Γ^μ_αβ` (`μ ∈ 0..4`, `(α, β) ∈ SYM4_PAIRS`).
     pub christoffel: Program,
+    /// Optional Tier-2 jet program (160 outputs: 10 `g`, 10 `g_inv`, 40 `dg`,
+    /// 100 `d2g` in [`SYM4_PAIRS`] order) for curvature & stress-energy.
+    pub metric_jet2: Option<Program>,
 }
 
 impl CompiledMetric {
-    /// Compiles `spec` from `graph`, deriving the inverse metric (when not
-    /// provided), contracted geodesic acceleration, and Christoffel symbols.
+    /// Compiles `spec` from `graph` (Tier 1 only), deriving the inverse metric
+    /// (when not provided), contracted geodesic acceleration, and Christoffel
+    /// symbols.
     pub fn compile(
         graph: &mut ExprGraph,
         spec: &MetricSpec,
         limits: CompileLimits,
+    ) -> Result<Self, CompileError> {
+        Self::compile_inner(graph, spec, limits, false)
+    }
+
+    /// Compiles `spec` from `graph` including Tier-2 first and second metric
+    /// derivatives (`metric_jet2`) for the `layers::curvature` module.
+    pub fn compile_with_jet2(
+        graph: &mut ExprGraph,
+        spec: &MetricSpec,
+        limits: CompileLimits,
+    ) -> Result<Self, CompileError> {
+        Self::compile_inner(graph, spec, limits, true)
+    }
+
+    fn compile_inner(
+        graph: &mut ExprGraph,
+        spec: &MetricSpec,
+        limits: CompileLimits,
+        include_jet2: bool,
     ) -> Result<Self, CompileError> {
         let mut ad = DiffCache::new();
         let (g, g_inv, accel_exprs) = match &spec.form {
@@ -113,6 +145,30 @@ impl CompiledMetric {
         both_out.extend_from_slice(&g_out);
         both_out.extend_from_slice(&g_inv_out);
 
+        let metric_jet2 = if include_jet2 {
+            let mut jet_out = Vec::with_capacity(160);
+            jet_out.extend_from_slice(&g_out);
+            jet_out.extend_from_slice(&g_inv_out);
+            let mut dg_sym = [[graph.zero(); 10]; 4];
+            for c in Coord::ALL {
+                for (p, &(m, n)) in SYM4_PAIRS.iter().enumerate() {
+                    let d = ad.diff_coord(graph, g[m][n], c)?;
+                    dg_sym[c.index()][p] = d;
+                    jet_out.push(d);
+                }
+            }
+            for &(a, b) in &SYM4_PAIRS {
+                let cb = Coord::ALL[b];
+                for p in 0..10 {
+                    let d2 = ad.diff_coord(graph, dg_sym[a][p], cb)?;
+                    jet_out.push(d2);
+                }
+            }
+            Some(Program::lower(graph, &jet_out, limits)?)
+        } else {
+            None
+        };
+
         Ok(Self {
             name: spec.name.clone(),
             metric: Program::lower(graph, &g_out, limits)?,
@@ -120,6 +176,7 @@ impl CompiledMetric {
             metric_and_inverse: Program::lower(graph, &both_out, limits)?,
             geodesic_accel: Program::lower(graph, &accel_exprs, limits)?,
             christoffel: Program::lower(graph, &christoffel_exprs, limits)?,
+            metric_jet2,
         })
     }
 
@@ -143,6 +200,36 @@ impl CompiledMetric {
 
     pub fn eval_christoffel(&self, x: &[f64; 4], params: &[f64]) -> [[[f64; 4]; 4]; 4] {
         unpack_christoffel(&self.christoffel.eval(x, &[0.0; 4], params))
+    }
+
+    /// Evaluates `(g, g_inv, dg, d2g)` if compiled with [`Self::compile_with_jet2`].
+    pub fn eval_metric_jet2(&self, x: &[f64; 4], params: &[f64]) -> Option<RawMetricJet2> {
+        let prog = self.metric_jet2.as_ref()?;
+        let v = prog.eval(x, &[0.0; 4], params);
+        let g = unpack_sym4(&v[0..10]);
+        let g_inv = unpack_sym4(&v[10..20]);
+        let mut dg = [[[0.0; 4]; 4]; 4];
+        let mut idx = 20;
+        for alpha in 0..4 {
+            for &(m, n) in &SYM4_PAIRS {
+                let val = v[idx];
+                dg[alpha][m][n] = val;
+                dg[alpha][n][m] = val;
+                idx += 1;
+            }
+        }
+        let mut d2g = [[[[0.0; 4]; 4]; 4]; 4];
+        for &(a, b) in &SYM4_PAIRS {
+            for &(m, n) in &SYM4_PAIRS {
+                let val = v[idx];
+                d2g[a][b][m][n] = val;
+                d2g[a][b][n][m] = val;
+                d2g[b][a][m][n] = val;
+                d2g[b][a][n][m] = val;
+                idx += 1;
+            }
+        }
+        Some((g, g_inv, dg, d2g))
     }
 }
 
@@ -184,6 +271,10 @@ pub struct CompiledComposedAdm {
     ///   Δβ_y, ∂_t Δβ_y, ∂_x Δβ_y, ∂_y Δβ_y, ∂_z Δβ_y,
     ///   Δβ_z, ∂_t Δβ_z, ∂_x Δβ_z, ∂_y Δβ_z, ∂_z Δβ_z]`.
     pub entity_fields: Program,
+    /// Optional Tier-2 per-entity jet program (60 outputs): for each of
+    /// `(Δα, Δβ_x, Δβ_y, Δβ_z)`, 1 value + 4 first partials + 10 second
+    /// partials in [`SYM4_PAIRS`] order.
+    pub entity_jet2: Option<Program>,
 }
 
 impl CompiledComposedAdm {
@@ -191,6 +282,23 @@ impl CompiledComposedAdm {
         graph: &mut ExprGraph,
         spec: &ComposedAdmSpec,
         limits: CompileLimits,
+    ) -> Result<Self, CompileError> {
+        Self::compile_inner(graph, spec, limits, false)
+    }
+
+    pub fn compile_with_jet2(
+        graph: &mut ExprGraph,
+        spec: &ComposedAdmSpec,
+        limits: CompileLimits,
+    ) -> Result<Self, CompileError> {
+        Self::compile_inner(graph, spec, limits, true)
+    }
+
+    fn compile_inner(
+        graph: &mut ExprGraph,
+        spec: &ComposedAdmSpec,
+        limits: CompileLimits,
+        include_jet2: bool,
     ) -> Result<Self, CompileError> {
         let mut ad = DiffCache::new();
         let mut d_alpha = [graph.zero(); 4];
@@ -221,13 +329,135 @@ impl CompiledComposedAdm {
             field_out.extend_from_slice(&d_beta[i]);
         }
 
+        let entity_jet2 = if include_jet2 {
+            let mut jet_out = Vec::with_capacity(60);
+            jet_out.push(spec.delta_alpha);
+            jet_out.extend_from_slice(&d_alpha);
+            for &(a, b) in &SYM4_PAIRS {
+                jet_out.push(ad.diff_coord(graph, d_alpha[a], Coord::ALL[b])?);
+            }
+            for i in 0..3 {
+                jet_out.push(spec.delta_beta[i]);
+                jet_out.extend_from_slice(&d_beta[i]);
+                for &(a, b) in &SYM4_PAIRS {
+                    jet_out.push(ad.diff_coord(graph, d_beta[i][a], Coord::ALL[b])?);
+                }
+            }
+            Some(Program::lower(graph, &jet_out, limits)?)
+        } else {
+            None
+        };
+
         Ok(Self {
             name: spec.name.clone(),
             is_static,
             skip_test,
             entity_values: Program::lower(graph, &val_out, limits)?,
             entity_fields: Program::lower(graph, &field_out, limits)?,
+            entity_jet2,
         })
+    }
+
+    /// Evaluates `(g, g_inv, dg, d2g)` across all `entities` if compiled with
+    /// [`Self::compile_with_jet2`].
+    pub fn eval_metric_jet2(&self, x: &[f64; 4], entities: &[Vec<f64>]) -> Option<RawMetricJet2> {
+        let prog = self.entity_jet2.as_ref()?;
+        let mut alpha = 1.0_f64;
+        let mut d_alpha = [0.0_f64; 4];
+        let mut d2_alpha = [[0.0_f64; 4]; 4];
+        let mut beta = [0.0_f64; 3];
+        let mut d_beta = [[0.0_f64; 4]; 3];
+        let mut d2_beta = [[[0.0_f64; 4]; 4]; 3];
+        for params in entities {
+            if let Some(skip) = &self.skip_test
+                && skip.eval(x, &[0.0; 4], params)[0] >= 0.0
+            {
+                continue;
+            }
+            let v = prog.eval(x, &[0.0; 4], params);
+            alpha += v[0];
+            for mu in 0..4 {
+                d_alpha[mu] += v[1 + mu];
+            }
+            for (p, &(a, b)) in SYM4_PAIRS.iter().enumerate() {
+                let val = v[5 + p];
+                d2_alpha[a][b] += val;
+                if a != b {
+                    d2_alpha[b][a] += val;
+                }
+            }
+            for i in 0..3 {
+                let base = 15 + i * 15;
+                beta[i] += v[base];
+                for mu in 0..4 {
+                    d_beta[i][mu] += v[base + 1 + mu];
+                }
+                for (p, &(a, b)) in SYM4_PAIRS.iter().enumerate() {
+                    let val = v[base + 5 + p];
+                    d2_beta[i][a][b] += val;
+                    if a != b {
+                        d2_beta[i][b][a] += val;
+                    }
+                }
+            }
+        }
+
+        let b2 = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
+        let g = [
+            [-alpha * alpha + b2, -beta[0], -beta[1], -beta[2]],
+            [-beta[0], 1.0, 0.0, 0.0],
+            [-beta[1], 0.0, 1.0, 0.0],
+            [-beta[2], 0.0, 0.0, 1.0],
+        ];
+        let inv_a2 = 1.0 / (alpha * alpha);
+        let mut g_inv = [
+            [
+                -inv_a2,
+                -beta[0] * inv_a2,
+                -beta[1] * inv_a2,
+                -beta[2] * inv_a2,
+            ],
+            [-beta[0] * inv_a2, 1.0, 0.0, 0.0],
+            [-beta[1] * inv_a2, 0.0, 1.0, 0.0],
+            [-beta[2] * inv_a2, 0.0, 0.0, 1.0],
+        ];
+        for i in 0..3 {
+            for j in 0..3 {
+                g_inv[i + 1][j + 1] -= beta[i] * beta[j] * inv_a2;
+            }
+        }
+        let mut dg = [[[0.0; 4]; 4]; 4];
+        for a in 0..4 {
+            let b_dot_db = beta[0] * d_beta[0][a] + beta[1] * d_beta[1][a] + beta[2] * d_beta[2][a];
+            dg[a][0][0] = -2.0 * alpha * d_alpha[a] + 2.0 * b_dot_db;
+            for i in 0..3 {
+                dg[a][0][i + 1] = -d_beta[i][a];
+                dg[a][i + 1][0] = -d_beta[i][a];
+            }
+        }
+        let mut d2g = [[[[0.0; 4]; 4]; 4]; 4];
+        for a in 0..4 {
+            for b in a..4 {
+                let db_dot_db = d_beta[0][a] * d_beta[0][b]
+                    + d_beta[1][a] * d_beta[1][b]
+                    + d_beta[2][a] * d_beta[2][b];
+                let b_dot_d2b = beta[0] * d2_beta[0][a][b]
+                    + beta[1] * d2_beta[1][a][b]
+                    + beta[2] * d2_beta[2][a][b];
+                let tt = -2.0 * (d_alpha[a] * d_alpha[b] + alpha * d2_alpha[a][b])
+                    + 2.0 * (db_dot_db + b_dot_d2b);
+                d2g[a][b][0][0] = tt;
+                d2g[b][a][0][0] = tt;
+                for i in 0..3 {
+                    let ti = -d2_beta[i][a][b];
+                    d2g[a][b][0][i + 1] = ti;
+                    d2g[a][b][i + 1][0] = ti;
+                    d2g[b][a][0][i + 1] = ti;
+                    d2g[b][a][i + 1][0] = ti;
+                }
+            }
+        }
+        Some((g, g_inv, dg, d2g))
     }
 
     fn accumulate_values(&self, x: &[f64; 4], entities: &[Vec<f64>]) -> (f64, [f64; 3]) {

@@ -52,7 +52,10 @@
 use std::fmt;
 
 use crate::wgsl::MAX_ENTITIES;
-use crate::{Chart, Christoffel, ChristoffelSymbols, Mat4, MetricProvider, Vec4};
+use crate::{
+    Chart, Christoffel, ChristoffelSymbols, Mat4, MetricDerivatives, MetricJet2, MetricProvider,
+    Vec4,
+};
 
 #[allow(clippy::all, dead_code, unused_variables)]
 mod generated {
@@ -756,6 +759,16 @@ impl Christoffel for FlatSlice {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         let (buf, count) = self.packed_entities();
         generated::christoffel(x, &buf[..count])
+    }
+}
+
+impl MetricDerivatives for FlatSlice {
+    /// First and second metric derivatives over the N-entity parameter loop,
+    /// generated at build time by `metric-compiler`.
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
+        let (buf, count) = self.packed_entities();
+        let (g, g_inv, dg, d2g) = generated::metric_jet2(x, &buf[..count]);
+        MetricJet2 { g, g_inv, dg, d2g }
     }
 }
 
