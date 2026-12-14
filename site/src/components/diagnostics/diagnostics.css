@@ -60,7 +60,7 @@
 
 .diag-oracle-canvas {
   width: 100%;
-  max-width: 560px;
+  image-rendering: auto;
 }
 
 .diag-svg {

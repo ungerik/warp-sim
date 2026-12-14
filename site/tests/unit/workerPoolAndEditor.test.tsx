@@ -217,4 +217,43 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     startSpy.mockRestore();
     availSpy.mockRestore();
   });
+
+  it('falls back cleanly to the f64 oracle even if both frame() and free() throw', async () => {
+    const availSpy = vi.spyOn(wasmEngine, 'available').mockReturnValue(true);
+    let rafCb: FrameRequestCallback | null = null;
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafCb = cb;
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const startSpy = vi.spyOn(wasmEngine, 'start').mockResolvedValue({
+      adapter: 'MockGPU',
+      done: false,
+      previewing: false,
+      frame: () => {
+        throw new Error('simulated WASM trap');
+      },
+      update: () => 'rev',
+      free: () => {
+        throw new Error('secondary trap on free');
+      },
+    } as unknown as LiveHandle);
+
+    render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(rafCb).not.toBeNull();
+    await act(async () => {
+      rafCb!(16);
+    });
+    expect(screen.getByText(/falling back to f64 WASM oracle/i)).toBeTruthy();
+
+    startSpy.mockRestore();
+    availSpy.mockRestore();
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
 });

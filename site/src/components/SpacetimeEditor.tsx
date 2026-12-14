@@ -131,16 +131,21 @@ function LiveCameraPanel({
 
   const [gpuAvailable] = useState(() => wasmEngine.available());
   const [liveReady, setLiveReady] = useState<boolean>(false);
+  const [startUnlocked, setStartUnlocked] = useState<boolean>(() => !paused);
   const [status, setStatus] = useState<string>(
     gpuAvailable ? 'Starting WebGPU renderer…' : 'WebGPU unavailable — showing f64 WASM oracle',
   );
   const [fallbackOracle, setFallbackOracle] = useState(!gpuAvailable);
 
-  // Lifecycle effect: start WebGPU once per mount/fallback transition, guarded
-  // by a monotonic token so StrictMode remounts or rapid scene edits can never
-  // race two WebGPU starts or wedge startup.
+  if (!paused && !startUnlocked) {
+    setStartUnlocked(true);
+  }
+
+  // Lifecycle effect: wait until a valid scene has been observed (`startUnlocked`),
+  // then start WebGPU once per mount/fallback transition. Guarded by a monotonic
+  // token so StrictMode remounts or rapid edits cannot wedge startup or corrupt state.
   useEffect(() => {
-    if (!gpuAvailable || fallbackOracle) return;
+    if (!gpuAvailable || fallbackOracle || !startUnlocked) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const token = ++startTokenRef.current;
@@ -151,7 +156,11 @@ function LiveCameraPanel({
       .start(canvas, initialScene, abort.signal, { interactive: true })
       .then((handle) => {
         if (abort.signal.aborted || startTokenRef.current !== token) {
-          handle.free();
+          try {
+            handle.free();
+          } catch {
+            // Ignore trap errors freeing an aborted/superseded handle.
+          }
           return;
         }
         handleRef.current = handle;
@@ -168,12 +177,16 @@ function LiveCameraPanel({
     return () => {
       startTokenRef.current += 1;
       abort.abort();
-      handleRef.current?.free();
+      try {
+        handleRef.current?.free();
+      } catch {
+        // Ignore WASM trap errors during unmount cleanup.
+      }
       handleRef.current = null;
       appliedSceneRef.current = null;
       setLiveReady(false);
     };
-  }, [gpuAvailable, fallbackOracle]);
+  }, [gpuAvailable, fallbackOracle, startUnlocked]);
 
   // Scene update & animation loop effect: runs whenever the handle is ready
   // and unpaused, applying any scene changes made while startup was in flight.
@@ -186,6 +199,7 @@ function LiveCameraPanel({
         appliedSceneRef.current = sceneJson;
       } catch (err) {
         setStatus(`Scene rejected: ${err instanceof Error ? err.message : String(err)}`);
+        return;
       }
     }
 
@@ -206,7 +220,11 @@ function LiveCameraPanel({
                 : `f32 WebGPU tracing · ${Math.round(prog * 100)}%`,
           );
         } catch (err) {
-          handleRef.current?.free();
+          try {
+            handleRef.current?.free();
+          } catch {
+            // Ignore secondary WASM trap errors while tearing down a crashed handle.
+          }
           handleRef.current = null;
           appliedSceneRef.current = null;
           setLiveReady(false);
@@ -274,6 +292,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [twoUp, setTwoUp] = useState<boolean>(false);
   const [secondaryTab, setSecondaryTab] = useState<EditorTab>('curvature');
   const [oracleOverlay, setOracleOverlay] = useState<'oracle' | 'frequency_shift'>('oracle');
+  const [oracleScale, setOracleScale] = useState<number>(2);
   const [curvatureField, setCurvatureField] = useState<GrOverlayField>('wec_min_margin');
   const [slicePlane, setSlicePlane] = useState<SlicePlane>('xy');
   const [playing, setPlaying] = useState<boolean>(false);
@@ -316,6 +335,27 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         },
       }),
     [scene, liveCameraWidth, liveCameraHeight],
+  );
+
+  // User-selectable f64 WASM Oracle / Diff resolution (default 2× = 480×288;
+  // progressive 48×48 tiles across Web Workers up to 4× = 960×576).
+  const oracleWidth = Math.min(1280, scene.camera.width * oracleScale);
+  const oracleHeight = Math.round(
+    (oracleWidth * scene.camera.height) / Math.max(1, scene.camera.width),
+  );
+  const oracleSceneJson = useMemo(
+    () =>
+      oracleScale === 1
+        ? sceneJson
+        : serializeEditorScene({
+            ...scene,
+            camera: {
+              ...scene.camera,
+              width: oracleWidth,
+              height: oracleHeight,
+            },
+          }),
+    [scene, sceneJson, oracleScale, oracleWidth, oracleHeight],
   );
 
   // Compute canonical Rust/WASM revision ID and validate synchronously on every edit.
@@ -581,23 +621,69 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                   <option value="frequency_shift">GR Frequency Shift (ν_cam / ν_sky)</option>
                 </select>
               </label>
+              <label>
+                Resolution:{' '}
+                <select
+                  aria-label="Oracle resolution"
+                  value={oracleScale}
+                  onChange={(e) => setOracleScale(Number(e.target.value))}
+                >
+                  <option value={1}>
+                    {scene.camera.width}×{scene.camera.height} (Fast)
+                  </option>
+                  <option value={2}>
+                    {scene.camera.width * 2}×{scene.camera.height * 2} (Sharp)
+                  </option>
+                  <option value={3}>
+                    {scene.camera.width * 3}×{scene.camera.height * 3} (High)
+                  </option>
+                  <option value={4}>
+                    {scene.camera.width * 4}×{scene.camera.height * 4} (HD)
+                  </option>
+                </select>
+              </label>
             </div>
             <OracleCanvas
-              sceneJson={sceneJson}
-              width={scene.camera.width}
-              height={scene.camera.height}
+              sceneJson={oracleSceneJson}
+              width={oracleWidth}
+              height={oracleHeight}
               mode={oracleOverlay}
             />
           </div>
         );
       case 'diff':
         return (
-          <OracleCanvas
-            sceneJson={sceneJson}
-            width={scene.camera.width}
-            height={scene.camera.height}
-            mode="diff"
-          />
+          <div>
+            <div className="ed-view-controls" style={{ marginBottom: '0.45rem' }}>
+              <label>
+                Resolution:{' '}
+                <select
+                  aria-label="Diff resolution"
+                  value={oracleScale}
+                  onChange={(e) => setOracleScale(Number(e.target.value))}
+                >
+                  <option value={1}>
+                    {scene.camera.width}×{scene.camera.height} (Fast)
+                  </option>
+                  <option value={2}>
+                    {scene.camera.width * 2}×{scene.camera.height * 2} (Sharp)
+                  </option>
+                  <option value={3}>
+                    {scene.camera.width * 3}×{scene.camera.height * 3} (High)
+                  </option>
+                  <option value={4}>
+                    {scene.camera.width * 4}×{scene.camera.height * 4} (HD)
+                  </option>
+                </select>
+              </label>
+            </div>
+            <OracleCanvas
+              sceneJson={oracleSceneJson}
+              width={oracleWidth}
+              height={oracleHeight}
+              mode="diff"
+            />
+          </div>
         );
       case 'curvature':
         return (
