@@ -118,29 +118,73 @@ function LiveCameraPanel({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const handleRef = useRef<LiveHandle | null>(null);
-  const startingRef = useRef<boolean>(false);
+  const startTokenRef = useRef<number>(0);
   const latestSceneRef = useRef<string>(sceneJson);
-  const mountedRef = useRef<boolean>(true);
+  const appliedSceneRef = useRef<string | null>(null);
   latestSceneRef.current = sceneJson;
 
   const [gpuAvailable] = useState(() => wasmEngine.available());
+  const [liveReady, setLiveReady] = useState<boolean>(false);
   const [status, setStatus] = useState<string>(
     gpuAvailable ? 'Starting WebGPU renderer…' : 'WebGPU unavailable — showing f64 WASM oracle',
   );
   const [fallbackOracle, setFallbackOracle] = useState(!gpuAvailable);
 
-  // Start / update WebGPU live handle when WebGPU is present, serializing
-  // `wasmEngine.start` so StrictMode double-effects and rapid slider edits
-  // never race two WebGPU contexts on the same <canvas>.
+  // Lifecycle effect: start WebGPU once per mount/fallback transition, guarded
+  // by a monotonic token so StrictMode remounts or rapid scene edits can never
+  // race two WebGPU starts or wedge startup.
   useEffect(() => {
-    mountedRef.current = true;
-    if (!gpuAvailable || fallbackOracle || paused) return;
+    if (!gpuAvailable || fallbackOracle) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const token = ++startTokenRef.current;
+    const abort = new AbortController();
+    const initialScene = latestSceneRef.current;
+
+    wasmEngine
+      .start(canvas, initialScene, abort.signal, { interactive: true })
+      .then((handle) => {
+        if (abort.signal.aborted || startTokenRef.current !== token) {
+          handle.free();
+          return;
+        }
+        handleRef.current = handle;
+        appliedSceneRef.current = initialScene;
+        setStatus(`f32 WebGPU live (${handle.adapter})`);
+        setLiveReady(true);
+      })
+      .catch((err) => {
+        if (abort.signal.aborted || startTokenRef.current !== token) return;
+        setStatus(`WebGPU fallback (${err instanceof Error ? err.message : String(err)})`);
+        setFallbackOracle(true);
+      });
+
+    return () => {
+      startTokenRef.current += 1;
+      abort.abort();
+      handleRef.current?.free();
+      handleRef.current = null;
+      appliedSceneRef.current = null;
+      setLiveReady(false);
+    };
+  }, [gpuAvailable, fallbackOracle]);
+
+  // Scene update & animation loop effect: runs whenever the handle is ready
+  // and unpaused, applying any scene changes made while startup was in flight.
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (!liveReady || paused || !handle) return;
+    if (appliedSceneRef.current !== sceneJson) {
+      try {
+        handle.update(sceneJson);
+        appliedSceneRef.current = sceneJson;
+      } catch (err) {
+        setStatus(`Scene rejected: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     let raf = 0;
     let cancelled = false;
-    const abort = new AbortController();
-
     const tick = (now: number) => {
       if (cancelled) return;
       const h = handleRef.current;
@@ -157,6 +201,8 @@ function LiveCameraPanel({
         } catch (err) {
           handleRef.current?.free();
           handleRef.current = null;
+          appliedSceneRef.current = null;
+          setLiveReady(false);
           setStatus(
             `WebGPU error (${err instanceof Error ? err.message : String(err)}); falling back to f64 WASM oracle`,
           );
@@ -166,69 +212,20 @@ function LiveCameraPanel({
       }
       raf = requestAnimationFrame(tick);
     };
-
-    if (!handleRef.current && !startingRef.current) {
-      startingRef.current = true;
-      const initialScene = sceneJson;
-      wasmEngine
-        .start(canvas, initialScene, abort.signal, { interactive: true })
-        .then((handle) => {
-          startingRef.current = false;
-          if (!mountedRef.current || cancelled || abort.signal.aborted) {
-            handle.free();
-            return;
-          }
-          handleRef.current = handle;
-          if (latestSceneRef.current !== initialScene) {
-            try {
-              handle.update(latestSceneRef.current);
-            } catch (err) {
-              setStatus(`Scene rejected: ${err instanceof Error ? err.message : String(err)}`);
-            }
-          }
-          setStatus(`f32 WebGPU live (${handle.adapter})`);
-          raf = requestAnimationFrame(tick);
-        })
-        .catch((err) => {
-          startingRef.current = false;
-          if (!mountedRef.current || cancelled || abort.signal.aborted) return;
-          setStatus(
-            `WebGPU fallback (${err instanceof Error ? err.message : String(err)})`,
-          );
-          setFallbackOracle(true);
-        });
-    } else if (handleRef.current) {
-      try {
-        handleRef.current.update(sceneJson);
-      } catch (err) {
-        setStatus(`Scene rejected: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      raf = requestAnimationFrame(tick);
-    }
+    raf = requestAnimationFrame(tick);
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
-      if (!handleRef.current) {
-        abort.abort();
-      }
     };
-  }, [gpuAvailable, fallbackOracle, paused, sceneJson]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      startingRef.current = false;
-      handleRef.current?.free();
-      handleRef.current = null;
-    };
-  }, []);
+  }, [liveReady, paused, sceneJson]);
 
   if (fallbackOracle) {
     return (
       <div className="ed-live-canvas-box">
-        <OracleCanvas sceneJson={sceneJson} width={width} height={height} mode="oracle" />
+        {!paused && (
+          <OracleCanvas sceneJson={sceneJson} width={width} height={height} mode="oracle" />
+        )}
         <p className="ed-status-note">{status}</p>
       </div>
     );

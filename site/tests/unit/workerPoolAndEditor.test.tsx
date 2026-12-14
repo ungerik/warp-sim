@@ -1,8 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(cleanup);
 
 import { SpacetimeEditor } from '../../src/components/SpacetimeEditor';
 import { EDITOR_PRESETS, serializeEditorScene } from '../../src/editorPresets';
+import { type LiveHandle, wasmEngine } from '../../src/live/engine';
 import type { WorkerRequest, WorkerResponse } from '../../src/workers/oracle.worker';
 import { OracleWorkerPool, splitTiles, type WorkerLike } from '../../src/workers/pool';
 
@@ -170,5 +173,48 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     // Switch to Curvature tab and verify GR field selector appears.
     fireEvent.click(screen.getByRole('tab', { name: 'Curvature' }));
     expect(screen.getByLabelText(/Field:/i)).toBeTruthy();
+  });
+
+  it('does not wedge WebGPU startup when scene edits occur while wasmEngine.start is in flight', async () => {
+    const availSpy = vi.spyOn(wasmEngine, 'available').mockReturnValue(true);
+    let resolveStart!: (handle: LiveHandle) => void;
+    const updates: string[] = [];
+    const freeSpy = vi.fn();
+    const startSpy = vi.spyOn(wasmEngine, 'start').mockImplementation(
+      () =>
+        new Promise<LiveHandle>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+
+    const { unmount } = render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+    expect(startSpy).toHaveBeenCalledTimes(1);
+
+    // Edit the scene while wasmEngine.start() is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
+    expect(startSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveStart({
+        adapter: 'MockGPU',
+        done: true,
+        previewing: false,
+        frame: () => 1,
+        update: (json: string) => {
+          updates.push(json);
+          return 'mock-revision';
+        },
+        free: freeSpy,
+      } as unknown as LiveHandle);
+    });
+
+    // Startup must not wedge: the latest edited scene is pushed via update().
+    expect(updates.length).toBe(1);
+    expect(updates[0]).toContain('shift_lobe-4');
+
+    unmount();
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+    startSpy.mockRestore();
+    availSpy.mockRestore();
   });
 });
