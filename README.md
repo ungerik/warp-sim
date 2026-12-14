@@ -202,7 +202,10 @@ it to `main`), with three secrets: `SSH_HOST` (the server's address),
 `SSH_PRIVATE_KEY` (the key of the `deploy-warp-sim` user, OpenSSH, no
 passphrase) and `SSH_KNOWN_HOSTS` (the server's `known_hosts` lines, from
 `ssh-keygen -F <server>` on a machine that already trusts it). CI never
-fetches the host key itself, and host key checking stays on.
+fetches the host key itself, and host key checking stays on. The job runs
+only once the repository variable `DEPLOY_SITE` is `true`
+(`gh variable set DEPLOY_SITE --body true`): until then CI builds and tests
+the release on `main` but uploads nothing.
 
 **What the host must provide** (its manifest, kind `static`):
 

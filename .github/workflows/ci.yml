@@ -172,11 +172,13 @@ jobs:
   # deploy-warp-sim user's key, OpenSSH, no passphrase) and SSH_KNOWN_HOSTS
   # (the server's known_hosts lines, `ssh-keygen -F <server>` on a machine
   # that trusts it). The host key is never fetched at run time, so a server
-  # answering in its place gets no upload.
+  # answering in its place gets no upload. The repository variable
+  # DEPLOY_SITE=true switches the job on: until the server has the
+  # deploy-warp-sim user, main's CI stays green without it.
   deploy-site:
     name: Deploy the site to warp-sim.unger.software
     needs: [rust, site, referee, site-release]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_SITE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
