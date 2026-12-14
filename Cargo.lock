@@ -851,6 +851,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "libm",
+ "metric-compiler",
  "naga",
  "serde",
  "serde_json",
@@ -860,6 +861,18 @@ dependencies = [
 [[package]]
 name = "metric-compiler"
 version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "metric",
+ "naga",
+ "pollster",
+ "render",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "wgpu",
+]
 
 [[package]]
 name = "minicov"

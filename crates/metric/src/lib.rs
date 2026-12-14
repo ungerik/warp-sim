@@ -15,11 +15,13 @@
 //! metrics), `Sampled` (milestone 2 onwards).
 
 pub mod flat_slice;
+mod kerr;
 mod minkowski;
 mod schwarzschild;
 pub mod wgsl;
 
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
+pub use kerr::{Kerr, kerr_outer_photon_orbit_radius, kerr_radius};
 pub use minkowski::Minkowski;
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
@@ -176,6 +178,9 @@ pub enum Analytic {
     Minkowski,
     /// A Schwarzschild black hole of the given mass at the spatial origin.
     Schwarzschild { mass: f64 },
+    /// A spinning Kerr black hole of mass `mass` and physical spin `spin`
+    /// (`|spin| < mass`) along `+z` at the spatial origin.
+    Kerr { mass: f64, spin: f64 },
     /// Warp bubbles on flat space (Showcase Demo 6).
     FlatSlice(FlatSlice),
 }
@@ -187,6 +192,11 @@ impl Analytic {
             Self::Minkowski => AnalyticProvider::Minkowski(Minkowski),
             Self::Schwarzschild { mass } => AnalyticProvider::Schwarzschild(Schwarzschild::new(
                 mass,
+                KerrSchildOrientation::for_direction(direction),
+            )),
+            Self::Kerr { mass, spin } => AnalyticProvider::Kerr(Kerr::new(
+                mass,
+                spin,
                 KerrSchildOrientation::for_direction(direction),
             )),
             // Static and in Cartesian coordinates: one chart for both
@@ -205,6 +215,7 @@ impl Analytic {
 pub enum AnalyticProvider {
     Minkowski(Minkowski),
     Schwarzschild(Schwarzschild),
+    Kerr(Kerr),
     FlatSlice(FlatSlice),
 }
 
@@ -213,6 +224,7 @@ macro_rules! dispatch {
         match $self {
             AnalyticProvider::Minkowski($p) => $e,
             AnalyticProvider::Schwarzschild($p) => $e,
+            AnalyticProvider::Kerr($p) => $e,
             AnalyticProvider::FlatSlice($p) => $e,
         }
     };

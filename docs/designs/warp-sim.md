@@ -1173,7 +1173,7 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: Scope S7 (surface-check)
   - Files: rust-toolchain.toml, referee/requirements.txt, docs/dev-setup.md
   - Verify: `cargo build --target wasm32-unknown-unknown -p web` and `python3 -c "import sympy"` succeed
-- [ ] **T13 (P3, human: ~1 day / CC: ~10 min)** — metric-compiler (milestone 2) — Let-bound subexpression node for the implicit Kerr-Schild radius; include in the compiler spike
+- [x] **T13 (P3, human: ~1 day / CC: ~10 min)** — metric-compiler (milestone 2) — Let-bound subexpression node for the implicit Kerr-Schild radius; include in the compiler spike
   - Surfaced by: Section 1 A3
   - Files: crates/metric-compiler/src/expr.rs
   - Verify: compiled Kerr matches hand-written f64 at 1e-10 (milestone-2 gate)

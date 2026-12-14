@@ -186,7 +186,8 @@ impl WarpBubble {
     }
 }
 
-/// A black hole. Milestone 1: Schwarzschild (spin 0) at the spatial origin.
+/// A black hole at the spatial origin: Schwarzschild (`spin == 0`) or Kerr
+/// (`0 < |spin| < 1`, spinning about `+z`, milestone 2).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlackHole {
@@ -195,9 +196,9 @@ pub struct BlackHole {
     pub id: Option<String>,
     /// Mass M in geometric units; finite and positive.
     pub mass: f64,
-    /// Dimensionless spin a/M; must be 0 until Kerr arrives (milestone 2).
+    /// Dimensionless spin a/M in (−1, 1); 0 is Schwarzschild, non-zero is Kerr.
     pub spin: f64,
-    /// Spatial position; must be the origin in milestone 1.
+    /// Spatial position; must be the origin.
     pub position: [f64; 3],
 }
 

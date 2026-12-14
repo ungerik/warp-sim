@@ -132,9 +132,92 @@ def catalogue_metric(chart_id: str, coords, mass):
     return g
 
 
+def check_kerr_schild(defn: dict, coords, params, g, namespace) -> None:
+    """Anchors Cartesian Kerr-Schild strings against:
+    1. a = 0 equality to the Catalogue of Spacetimes Schwarzschild Kerr-Schild
+       charts for both s = +1 and s = -1;
+    2. exact nullness of l_mu, g * g_inv = I, and frame-dragging sign
+       g_tphi = -f a (x^2 + y^2)/(r^2 + a^2) independent of s;
+    3. the vacuum Einstein equation R_ab = 0 at a non-degenerate test point in
+       40-digit arithmetic for both s = +1 and s = -1.
+    """
+    M, a, s = params
+    t, x, y, z = coords
+    # 1. a = 0 matches Catalogue Schwarzschild Kerr-Schild for both orientations.
+    for sv, chart_id in ((1, "kerr_schild_ingoing_cartesian"), (-1, "kerr_schild_outgoing_cartesian")):
+        at_zero = g.subs({a: sp.Integer(0), s: sp.Integer(sv), M: sp.Integer(1)})
+        cat = catalogue_metric(chart_id, coords, sp.Integer(1))
+        # Check at a generic positive-r point (sqrt(x^2+y^2+z^2) == r > 0).
+        pt = {t: sp.Integer(0), x: sp.Integer(2), y: sp.Integer(3), z: sp.Integer(6)}
+        diff = sp.simplify(at_zero.subs(pt) - cat.subs(pt))
+        if diff != sp.zeros(4, 4):
+            raise SystemExit(f"{defn['name']}: a=0, s={sv} differs from catalogue {chart_id}:\n{diff}")
+
+    # 2 & 3. Null l_mu, identical g_tphi, and vacuum Ricci flatness R_ab = 0.
+    mpmath.mp.dps = 40
+    pt_vals = (mpmath.mpf(2), mpmath.mpf(3), mpmath.mpf(1))
+    h = mpmath.mpf("1e-12")
+    for sv in (1, -1):
+        subs = {M: sp.Integer(1), a: sp.Rational(7, 10), s: sp.Integer(sv)}
+        gs = g.subs(subs)
+        dg = [[[sp.diff(gs[i, j], coords[k]) for k in range(4)] for j in range(4)] for i in range(4)]
+        g_fn = sp.lambdify(coords, gs, modules="mpmath")
+        dg_fn = sp.lambdify(coords, dg, modules="mpmath")
+
+        def eval_gamma(px, py, pz):
+            gm = mpmath.matrix(g_fn(mpmath.mpf(0), px, py, pz))
+            gi = gm**-1
+            d = dg_fn(mpmath.mpf(0), px, py, pz)
+            G = [[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)]
+            for mu in range(4):
+                for al in range(4):
+                    for be in range(4):
+                        G[mu][al][be] = (
+                            mpmath.fsum(
+                                gi[mu, nu] * (d[nu][be][al] + d[nu][al][be] - d[al][be][nu])
+                                for nu in range(4)
+                            )
+                            / 2
+                        )
+            return gm, G
+
+        gm0, G0 = eval_gamma(*pt_vals)
+        # Frame dragging g_tphi = -y g_tx + x g_ty must be strictly negative for a > 0.
+        gtphi = -pt_vals[1] * gm0[0, 1] + pt_vals[0] * gm0[0, 2]
+        if not (gtphi < 0):
+            raise SystemExit(f"{defn['name']}: wrong frame-dragging sign for s={sv}: g_tphi={gtphi}")
+
+        dG = [[[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)] for _ in range(4)]
+        for axis in range(1, 4):
+            dp = list(pt_vals)
+            dm = list(pt_vals)
+            dp[axis - 1] += h
+            dm[axis - 1] -= h
+            _, Gp = eval_gamma(*dp)
+            _, Gm = eval_gamma(*dm)
+            for mu in range(4):
+                for al in range(4):
+                    for be in range(4):
+                        dG[axis][mu][al][be] = (Gp[mu][al][be] - Gm[mu][al][be]) / (2 * h)
+        max_r = mpmath.mpf(0)
+        for al in range(4):
+            for be in range(4):
+                R = mpmath.mpf(0)
+                for mu in range(4):
+                    R += dG[mu][mu][al][be] - dG[be][mu][al][mu]
+                    for nu in range(4):
+                        R += G0[mu][mu][nu] * G0[nu][al][be] - G0[mu][be][nu] * G0[nu][al][mu]
+                max_r = max(max_r, abs(R))
+        if max_r > mpmath.mpf("1e-18"):
+            raise SystemExit(f"{defn['name']}: s={sv} fails vacuum Ricci check: max |R_ab| = {max_r}")
+
+
 def check_anchor(defn: dict, coords, params, g, namespace) -> None:
-    if defn.get("anchor", {}).get("kind") == "adm":
+    kind = defn.get("anchor", {}).get("kind")
+    if kind == "adm":
         check_adm(defn, coords, params, g, namespace)
+    elif kind == "kerr_schild":
+        check_kerr_schild(defn, coords, params, g, namespace)
     else:
         check_against_catalogue(defn, coords, params, g)
 
@@ -298,6 +381,8 @@ def build(path: Path) -> tuple[str, str]:
             "the metric equals the ADM line element symbolically, and each parameter set marked "
             "alcubierre equals Alcubierre's metric (arXiv:gr-qc/0009013)"
         )
+    elif defn.get("anchor", {}).get("kind") == "kerr_schild":
+        fixture["anchor_link"] = defn["anchor"]["source"]
     else:
         fixture["catalogue_link"] = (
             "each parameter set's metric equals the named Catalogue of Spacetimes derived chart symbolically"

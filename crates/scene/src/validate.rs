@@ -111,11 +111,11 @@ fn black_hole_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
         } else if bh.mass < MIN_LENGTH {
             issues.push(too_small(format!("{path}.mass"), bh.mass));
         }
-        if !(bh.spin == 0.0) {
+        if !(bh.spin.is_finite() && bh.spin.abs() < 1.0) {
             issues.push(Issue::new(
                 format!("{path}.spin"),
                 format!(
-                    "must be 0 in milestone 1 (spinning Kerr black holes arrive in milestone 2), got {}",
+                    "must be finite with |spin| < 1 (dimensionless a/M), got {}",
                     format_f64(bh.spin)
                 ),
             ));
@@ -606,18 +606,40 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
         return;
     };
     let distance = radius(&camera.position);
-    if let Some(r_h) = horizon_radius(draft)
-        && r_h > 0.0
-        && !(distance > r_h)
+    if let Some((_, bh)) = black_holes(draft).next()
+        && draft.entities_complete
+        && bh.mass.is_finite()
+        && bh.mass > 0.0
     {
-        issues.push(Issue::new(
-            "camera.position",
-            format!(
-                "must lie strictly outside the horizon r = 2M = {}, got |position| = {}",
-                format_f64(r_h),
-                format_f64(distance)
-            ),
-        ));
+        if bh.spin == 0.0 {
+            let r_h = 2.0 * bh.mass;
+            if !(distance > r_h) {
+                issues.push(Issue::new(
+                    "camera.position",
+                    format!(
+                        "must lie strictly outside the horizon r = 2M = {}, got |position| = {}",
+                        format_f64(r_h),
+                        format_f64(distance)
+                    ),
+                ));
+            }
+        } else if bh.spin.is_finite() && bh.spin.abs() < 1.0 {
+            let kerr = metric::Kerr::new(
+                bh.mass,
+                bh.spin * bh.mass,
+                metric::KerrSchildOrientation::Outgoing,
+            );
+            let [x, y, z] = camera.position;
+            if kerr.stationarity_frame(&[camera.time, x, y, z]).is_none() {
+                issues.push(Issue::new(
+                    "camera.position",
+                    format!(
+                        "must lie strictly outside the Kerr ergosphere (where a static observer exists, g_tt < 0), got |position| = {}",
+                        format_f64(distance)
+                    ),
+                ));
+            }
+        }
     }
     if !(distance < sky.r_sky) {
         issues.push(Issue::new(

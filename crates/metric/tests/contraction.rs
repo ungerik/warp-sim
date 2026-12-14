@@ -2,7 +2,8 @@
 //! the contraction of the referee-path Christoffel symbols.
 
 use metric::{
-    Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild, Vec4, WarpBubble,
+    Christoffel, FlatSlice, Kerr, KerrSchildOrientation, MetricProvider, Schwarzschild, Vec4,
+    WarpBubble,
 };
 
 /// SplitMix64: a deterministic generator so the probe points never change.
@@ -140,6 +141,28 @@ fn bubble_acceleration_equals_christoffel_contraction() {
                     rng.uniform(-2.0, 2.0),
                 ];
                 check_contraction(&metric, &x, &k, &format!("bubbles {bubbles:?}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn kerr_acceleration_equals_christoffel_contraction() {
+    let mut rng = SplitMix64(0x5157_a2c4_11d0_0003);
+    for orientation in [
+        KerrSchildOrientation::Ingoing,
+        KerrSchildOrientation::Outgoing,
+    ] {
+        for (mass, chi) in [(1.0, 0.0), (1.0, 0.5), (1.0, 0.95), (2.3, -0.998)] {
+            let metric = Kerr::new(mass, chi * mass, orientation);
+            for _ in 0..500 {
+                let (x, k) = probe(&mut rng, mass);
+                check_contraction(
+                    &metric,
+                    &x,
+                    &k,
+                    &format!("Kerr {orientation:?} M={mass} chi={chi}"),
+                );
             }
         }
     }

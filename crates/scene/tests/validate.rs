@@ -86,14 +86,27 @@ fn lengths_must_not_underflow() {
 }
 
 #[test]
-fn black_hole_spin_must_be_zero() {
-    assert_only_issue(
-        &with(|v| v["entities"][0]["spin"] = json!(0.5)),
-        "entities[0] (bh).spin",
-        "must be 0 in milestone 1",
-    );
-    // −0.0 is zero.
+fn black_hole_spin_must_be_sub_extremal() {
+    for spin in [1.0, -1.0, 1.5, -2.0] {
+        assert_only_issue(
+            &with(|v| v["entities"][0]["spin"] = json!(spin)),
+            "entities[0] (bh).spin",
+            "must be finite with |spin| < 1",
+        );
+    }
+    // Zero (−0.0 normalised) and sub-extremal Kerr spins are valid.
     assert!(scene::parse(&with(|v| v["entities"][0]["spin"] = json!(-0.0))).is_ok());
+    assert!(scene::parse(&with(|v| v["entities"][0]["spin"] = json!(0.5))).is_ok());
+    assert!(scene::parse(&with(|v| v["entities"][0]["spin"] = json!(-0.95))).is_ok());
+    // A camera inside the Kerr ergosphere (equator at r = 1.9M for a/M = 0.9) is rejected.
+    assert_only_issue(
+        &with(|v| {
+            v["entities"][0]["spin"] = json!(0.9);
+            v["camera"]["position"] = json!([1.9, 0.0, 0.0]);
+        }),
+        "camera.position",
+        "outside the Kerr ergosphere",
+    );
 }
 
 #[test]
@@ -311,7 +324,7 @@ fn boundary_values_pass() {
 fn every_failure_is_reported_not_just_the_first() {
     let json = with(|v| {
         v["entities"][0]["mass"] = json!(-1.0);
-        v["entities"][0]["spin"] = json!(0.9);
+        v["entities"][0]["spin"] = json!(1.2);
         v["camera"]["vertical_fov_deg"] = json!(0.0);
         v["camera"]["width"] = json!(0);
         v["oracle"]["rtol"] = json!(0.0);

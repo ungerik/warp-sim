@@ -54,7 +54,7 @@ fn non_positive_mass_exits_2_with_the_entity_path() {
 fn every_issue_is_listed() {
     let dir = TempDir::new("validate-all");
     let scene = scene_with(dir.path(), "bad.json", |v| {
-        v["entities"][0]["spin"] = json!(0.5);
+        v["entities"][0]["spin"] = json!(1.0);
         v["camera"]["width"] = json!(0);
         v["oracle"]["capture_delta"] = json!(0.7);
     });
