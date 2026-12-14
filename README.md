@@ -161,6 +161,82 @@ warp-sim validate scene.json            # check a scene and print its revision i
 warp-sim render scene.json -o out.png   # render the oracle still, plus the GPU column when a GPU is present
 ```
 
+## Deploying the site
+
+The site is published at <https://warp-sim.unger.software> as static files:
+no process of this project runs on the server. Every push to `main` deploys
+the site, once CI passes:
+
+1. **Build.** [`site/scripts/release.mjs`](site/scripts/release.mjs) turns the
+   commit into one gzipped tar. Its `public/` holds every page (`index.html`,
+   `s4.html`), the WASM renderer, the scenes and the images. The same commit
+   gives the same bytes wherever it is built: the tar's entries are sorted and
+   carry the commit's time, and the WASM build maps the machine's source
+   paths to fixed ones.
+2. **Test.** CI unpacks the tar and serves `public/` with Caddy as a plain
+   file server, as the host does.
+   [`site/scripts/check-release.mjs`](site/scripts/check-release.mjs) checks
+   that every file is served with its own bytes and media type, that a
+   missing file is a 404, and runs the browser tests against that server.
+3. **Upload.** The `deploy-site` job in
+   [`.github/workflows/ci.yml`](.github/workflows/ci.yml) sends the tar to the
+   server, under the hosting contract of Erik's server ("Hosting other
+   projects" in the `ungerik/website` README):
+   `ssh deploy-warp-sim@<server> release <commit> < release.tar.gz`. The server
+   unpacks it next to the earlier releases and switches the site to it.
+   `ssh deploy-warp-sim@<server> rollback` switches back.
+
+To build and check a release locally (Docker for Caddy):
+
+```sh
+cd site
+npm run release                       # site/release/warp-sim-site-<commit>.tar.gz
+mkdir -p /tmp/r && tar -xzf release/warp-sim-site-*.tar.gz -C /tmp/r
+docker run --rm -d -p 8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
+  caddy file-server --root /srv --listen :8080
+npm run check-release -- /tmp/r/public http://localhost:8080/   # WARP_GPU_TESTS=1 adds the WebGPU specs
+```
+
+**GitHub setup.** The deploy job uses the environment `production` (limit
+it to `main`), with three secrets: `SSH_HOST` (the server's address),
+`SSH_PRIVATE_KEY` (the key of the `deploy-warp-sim` user, OpenSSH, no
+passphrase) and `SSH_KNOWN_HOSTS` (the server's `known_hosts` lines, from
+`ssh-keygen -F <server>` on a machine that already trusts it). CI never
+fetches the host key itself, and host key checking stays on.
+
+**What the host must provide** (its manifest, kind `static`):
+
+- **Required:**
+  - `file_server` serves the release's `public/` at the root of
+    `warp-sim.unger.software`, with `index.html` as the index.
+  - The site is served over HTTPS: browsers offer WebGPU on secure pages only.
+  - Caddy's default media types apply, most importantly `application/wasm`
+    for `.wasm`. CI checks every file against Caddy 2.11.
+  - A missing file stays a 404. Add no `try_files … /index.html` fallback:
+    the pages are separate files, and the renderer would take an HTML page
+    for a missing scene or terrain file.
+- **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
+  `Cross-Origin-Embedder-Policy`). The renderer uses no threads, no workers
+  and no `SharedArrayBuffer`. If the host sets a Content-Security-Policy, its
+  `script-src` must allow `'wasm-unsafe-eval'`.
+- **Recommended:** compression, and long caching for the files whose names
+  are hashes of their content. This block was tested with Caddy 2.11:
+
+  ```caddyfile
+  encode zstd gzip
+  @hashed path /assets/* /demo/s4/assets/*
+  header @hashed Cache-Control "public, max-age=31536000, immutable"
+  @unhashed not path /assets/* /demo/s4/assets/*
+  header @unhashed Cache-Control "no-cache"
+  ```
+
+  Vite names `/assets/*` by content hash, and the terrain files in
+  `/demo/s4/assets/` are named by the BLAKE3 hash of their bytes. Pages,
+  scenes and images keep their names from release to release, so the browser
+  revalidates them (Caddy's ETag changes with each release, because every
+  file carries the commit's time). Compression shrinks the WASM module from
+  1.0 MB to about 0.4 MB.
+
 ## Layout
 
 | Crate | Role |

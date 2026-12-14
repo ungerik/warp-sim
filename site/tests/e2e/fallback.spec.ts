@@ -147,14 +147,17 @@ test('Retry loads the renderer again after a failed load', async ({ page }) => {
   expect(await adapterRequests(page)).toBe(1);
 });
 
-// Value: protects=the single-figure route with a scene the server does not have (it answers with the page itself) blames the scene, keeps a 16:9 frame without a poster, shows no image a link names (?poster= is gone) and claims no oracle still; fails_when=the scene fetch accepts HTML, the frame collapses without a poster, or a link can put an image under the label 'f64 oracle still'; why_new=exploratory QA (checkpoint 005), security review and Codex; seam=none (vite preview's own fallback); no_claim=hosts that answer 404
+// vite preview answers a file it does not have with the page itself; the
+// release's host (a plain file server, scripts/check-release.mjs) with a 404.
+// Value: protects=the single-figure route with a scene the server does not have blames the scene, keeps a 16:9 frame without a poster, shows no image a link names (?poster= is gone) and claims no oracle still; fails_when=the scene fetch accepts HTML, the frame collapses without a poster, a link can put an image under the label 'f64 oracle still', or the release's host answers a missing file with a page; why_new=exploratory QA (checkpoint 005), security review and Codex; seam=none (vite preview's own fallback, or the host's 404 under WARP_SITE_URL); no_claim=none
 test('the single-figure route: a missing scene, no poster, no foreign images', async ({ page }) => {
   await adapterlessWebGpu(page);
   await page.goto('/?scene=missing.json&poster=https://example.com/still.png');
   const figure = figures(page).first();
   await expect(figure).toHaveAttribute('data-state', 'failed');
+  const why = process.env.WARP_SITE_URL ? 'HTTP 404' : 'the server sent a web page, not a scene file';
   await expect(figure.getByRole('alert')).toContainText(
-    'The scene scenes/missing.json cannot be rendered live (the server sent a web page, not a scene file)',
+    `The scene scenes/missing.json cannot be rendered live (${why})`,
   );
   await expect(figure.getByRole('alert')).not.toContainText("oracle's still");
   await expect(figure.locator('img')).toHaveCount(0);

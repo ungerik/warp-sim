@@ -5,6 +5,10 @@
 //
 //   npm run build && npx playwright test                    # no-gpu
 //   npm run build && WARP_GPU_TESTS=1 npx playwright test   # both (Google Chrome)
+//
+// WARP_SITE_URL tests a server that is already running instead of
+// `vite preview`: scripts/check-release.mjs sets it to a release served by
+// Caddy, as the host serves it.
 
 import { defineConfig, devices } from '@playwright/test';
 
@@ -14,6 +18,7 @@ const gpu = process.env.WARP_GPU_TESTS === '1';
 const port =
   Number(process.env.WARP_SITE_PORT) ||
   4173 + ([...process.cwd()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 500);
+const external = process.env.WARP_SITE_URL;
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -22,13 +27,15 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'github' : 'list',
-  webServer: {
-    command: `npx vite preview --port ${port} --strictPort`,
-    port,
-    // Never another workspace's server on the same port: always this build.
-    reuseExistingServer: false,
-  },
-  use: { baseURL: `http://localhost:${port}/` },
+  webServer: external
+    ? undefined
+    : {
+        command: `npx vite preview --port ${port} --strictPort`,
+        port,
+        // Never another workspace's server on the same port: always this build.
+        reuseExistingServer: false,
+      },
+  use: { baseURL: external ?? `http://localhost:${port}/` },
   projects: [
     {
       name: 'no-gpu',
