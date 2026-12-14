@@ -170,6 +170,18 @@ impl Job {
                     "Schwarzschild mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
                 )));
             }
+            Analytic::Kerr { mass, spin } => {
+                if !(mass.is_finite() && mass >= MIN_LENGTH) {
+                    return Err(JobError::Metric(format!(
+                        "Kerr mass must be finite and at least {MIN_LENGTH:e}, got {mass}"
+                    )));
+                }
+                if !(spin.is_finite() && spin.abs() < mass) {
+                    return Err(JobError::Metric(format!(
+                        "Kerr spin |a| must be strictly less than mass M ({mass}), got {spin}"
+                    )));
+                }
+            }
             // FlatSlice::new validated the bubbles.
             Analytic::Schwarzschild { .. } | Analytic::Minkowski | Analytic::FlatSlice(_) => {}
         }
@@ -203,7 +215,7 @@ impl Job {
     /// space the camera's distance from the origin (1 at the origin).
     pub fn length_unit(&self) -> f64 {
         match self.metric {
-            Analytic::Schwarzschild { mass } => mass,
+            Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => mass,
             Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);

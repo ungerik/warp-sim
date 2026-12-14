@@ -68,7 +68,11 @@ impl DesertInputs {
 /// sky.
 pub fn inputs(scene: &Scene) -> JobInputs {
     let metric = match (scene.black_hole(), scene.flat_slice()) {
-        (Some(bh), _) => Analytic::Schwarzschild { mass: bh.mass },
+        (Some(bh), _) if bh.spin == 0.0 => Analytic::Schwarzschild { mass: bh.mass },
+        (Some(bh), _) => Analytic::Kerr {
+            mass: bh.mass,
+            spin: bh.spin * bh.mass,
+        },
         (None, Some(bubbles)) => Analytic::FlatSlice(bubbles),
         (None, None) => Analytic::Minkowski,
     };
@@ -260,6 +264,11 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
         vertical_fov_deg: inputs.camera.vertical_fov_deg,
         mass: match inputs.metric {
             Analytic::Schwarzschild { mass } => mass,
+            // Scale critical radius 3 M (1 + ε_crit) to the outer (retrograde)
+            // Kerr photon-orbit radius r_ph+(M, a) (reduces to 3M at a = 0).
+            Analytic::Kerr { mass, spin } => {
+                metric::kerr_outer_photon_orbit_radius(mass, spin) / 3.0
+            }
             // No photon sphere to mask.
             Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
         },

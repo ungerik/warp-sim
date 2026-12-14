@@ -202,6 +202,20 @@ impl GpuJob {
                     format!("Schwarzschild mass {mass} must be at least {MIN_LENGTH:e}"),
                 );
             }
+            Analytic::Kerr { mass, spin } => {
+                if !(mass >= MIN_LENGTH && (mass as f32).is_normal()) {
+                    return invalid(
+                        "metric",
+                        format!("Kerr mass {mass} must be at least {MIN_LENGTH:e}"),
+                    );
+                }
+                if !(spin.is_finite() && spin.abs() < mass && (spin as f32).is_finite()) {
+                    return invalid(
+                        "metric",
+                        format!("Kerr spin {spin} must be finite with |a| < M ({mass})"),
+                    );
+                }
+            }
             // FlatSlice::new validated the bubbles; their f32 packing must
             // stay finite, and their lengths normal.
             Analytic::FlatSlice(bubbles) => {
@@ -241,7 +255,10 @@ impl GpuJob {
         positive_f32("camera.tan_half_fov", c.tan_half_fov)?;
         positive_f32("camera.aspect", c.aspect)?;
         if let Some(desert) = &self.desert {
-            if matches!(self.metric, Analytic::Schwarzschild { .. }) {
+            if matches!(
+                self.metric,
+                Analytic::Schwarzschild { .. } | Analytic::Kerr { .. }
+            ) {
                 return invalid(
                     "desert",
                     "a desert needs flat spacetime, or warp bubbles on it",

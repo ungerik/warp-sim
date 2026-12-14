@@ -152,5 +152,6 @@ if (runnable.length < browser.length) {
 }
 
 console.log(`# tests ${ran}`);
+console.log(`# pass ${ran - failed}`);
 console.log(`# fail ${failed}`);
 process.exit(exit !== 0 ? exit : failed > 0 ? 1 : 0);

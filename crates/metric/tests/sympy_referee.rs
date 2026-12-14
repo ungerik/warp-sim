@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use metric::{
-    BubbleShape, Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild,
-    WarpBubble,
+    BubbleShape, Christoffel, FlatSlice, Kerr, KerrSchildOrientation, MetricProvider,
+    Schwarzschild, WarpBubble,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -28,6 +28,16 @@ struct Fixture<S> {
 struct ParameterSet {
     #[serde(rename = "M")]
     mass: String,
+    s: String,
+    orientation: String,
+    points: Vec<Point>,
+}
+
+#[derive(Deserialize)]
+struct KerrSet {
+    #[serde(rename = "M")]
+    mass: String,
+    a: String,
     s: String,
     orientation: String,
     points: Vec<Point>,
@@ -143,6 +153,29 @@ fn rust_metric_matches_sympy_referee() {
         }
     }
     assert!(checked >= 64, "only {checked} points checked");
+}
+
+#[test]
+fn kerr_matches_sympy_referee() {
+    let fixture: Fixture<KerrSet> = fixture("kerr_kerr_schild");
+    let mut checked = 0;
+    for set in &fixture.parameter_sets {
+        let orientation = match (set.s.as_str(), set.orientation.as_str()) {
+            ("1", "ingoing") => KerrSchildOrientation::Ingoing,
+            ("-1", "outgoing") => KerrSchildOrientation::Outgoing,
+            other => panic!("unexpected parameter set {other:?}"),
+        };
+        let metric = Kerr::new(rational(&set.mass), rational(&set.a), orientation);
+        for (i, p) in set.points.iter().enumerate() {
+            check_point(
+                &format!("Kerr M={} a={} {orientation:?} point {i}", set.mass, set.a),
+                &metric,
+                p,
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 64, "only {checked} Kerr points checked");
 }
 
 #[test]

@@ -1,8 +1,17 @@
 //! Tier-1 consistency (decision D9): the hot-path geodesic acceleration equals
 //! the contraction of the referee-path Christoffel symbols.
+//!
+//! Both now come from one `metric-compiler` graph, so their agreement alone
+//! would not catch an error in the graph itself. The black holes are
+//! therefore also checked against a hand-written Kerr-Schild metric whose
+//! Christoffel symbols come from finite differences, at the same random
+//! points (the bubbles against their hand-written closed form, in
+//! `flat_slice.rs`'s unit tests; all of them against SymPy at fixed points
+//! in `sympy_referee.rs`).
 
 use metric::{
-    Christoffel, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild, Vec4, WarpBubble,
+    Christoffel, ETA, FlatSlice, Kerr, KerrSchildOrientation, Mat4, MetricProvider, Schwarzschild,
+    Vec4, WarpBubble,
 };
 
 /// SplitMix64: a deterministic generator so the probe points never change.
@@ -70,6 +79,113 @@ fn check_contraction<M: MetricProvider + Christoffel>(metric: &M, x: &Vec4, k: &
             contracted[mu],
         );
     }
+}
+
+/// g = η + f l⊗l for a Kerr black hole of mass `m` and spin `a` in
+/// Cartesian Kerr-Schild coordinates with orientation sign `s`, written out
+/// by hand rather than taken from `metric-compiler`.
+fn hand_kerr_metric(m: f64, a: f64, s: f64, x: &Vec4) -> (Mat4, Mat4) {
+    let rho2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
+    let a2 = a * a;
+    let u = rho2 - a2;
+    let r2 = 0.5 * (u + (u * u + 4.0 * a2 * x[3] * x[3]).sqrt());
+    let r = r2.sqrt();
+    let f = 2.0 * m * r * r2 / (r2 * r2 + a2 * x[3] * x[3]);
+    let l = [
+        1.0,
+        (s * r * x[1] + a * x[2]) / (r2 + a2),
+        (s * r * x[2] - a * x[1]) / (r2 + a2),
+        s * x[3] / r,
+    ];
+    let l_up = [-1.0, l[1], l[2], l[3]];
+    let mut g = ETA;
+    let mut g_inv = ETA;
+    for mu in 0..4 {
+        for nu in 0..4 {
+            g[mu][nu] += f * l[mu] * l[nu];
+            g_inv[mu][nu] -= f * l_up[mu] * l_up[nu];
+        }
+    }
+    (g, g_inv)
+}
+
+/// −Γ^μ_αβ k^α k^β of [`hand_kerr_metric`], with ∂_i g_μν from fourth-order
+/// central differences (the metric is stationary: ∂_t g = 0).
+fn hand_kerr_acceleration(m: f64, a: f64, s: f64, x: &Vec4, k: &Vec4) -> Vec4 {
+    let (_, g_inv) = hand_kerr_metric(m, a, s, x);
+    let h = 1e-3 * (x[1] * x[1] + x[2] * x[2] + x[3] * x[3]).sqrt();
+    let mut dg = [[[0.0; 4]; 4]; 4];
+    for i in 1..4 {
+        let at = |d: f64| {
+            let mut y = *x;
+            y[i] += d;
+            hand_kerr_metric(m, a, s, &y).0
+        };
+        let (p1, m1, p2, m2) = (at(h), at(-h), at(2.0 * h), at(-2.0 * h));
+        for mu in 0..4 {
+            for nu in 0..4 {
+                dg[i][mu][nu] =
+                    (8.0 * (p1[mu][nu] - m1[mu][nu]) - (p2[mu][nu] - m2[mu][nu])) / (12.0 * h);
+            }
+        }
+    }
+    let mut out = [0.0; 4];
+    for (mu, o) in out.iter_mut().enumerate() {
+        for al in 0..4 {
+            for be in 0..4 {
+                let mut gamma = 0.0;
+                for nu in 0..4 {
+                    gamma +=
+                        0.5 * g_inv[mu][nu] * (dg[al][nu][be] + dg[be][nu][al] - dg[nu][al][be]);
+                }
+                *o -= gamma * k[al] * k[be];
+            }
+        }
+    }
+    out
+}
+
+/// The provider's metric and acceleration against [`hand_kerr_metric`] and
+/// [`hand_kerr_acceleration`]. Points close to the ring singularity, where
+/// the finite differences lose their accuracy, are skipped.
+fn check_against_hand_kerr<M: MetricProvider>(
+    metric: &M,
+    m: f64,
+    a: f64,
+    s: f64,
+    x: &Vec4,
+    k: &Vec4,
+    label: &str,
+) -> bool {
+    let rho2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
+    let ring = ((x[1] * x[1] + x[2] * x[2]).sqrt() - a.abs()).hypot(x[3]);
+    if rho2.sqrt() < 0.5 * m || ring < 0.3 * m {
+        return false;
+    }
+    let (g, _) = hand_kerr_metric(m, a, s, x);
+    let ours = metric.metric(x);
+    for mu in 0..4 {
+        for nu in 0..4 {
+            assert!(
+                (ours[mu][nu] - g[mu][nu]).abs() <= 1e-12 * (1.0 + g[mu][nu].abs()),
+                "{label} x={x:?} g[{mu}][{nu}]: compiled {} vs hand {}",
+                ours[mu][nu],
+                g[mu][nu]
+            );
+        }
+    }
+    let want = hand_kerr_acceleration(m, a, s, x, k);
+    let got = metric.geodesic_acceleration(x, k);
+    let scale = want.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    for mu in 0..4 {
+        assert!(
+            (got[mu] - want[mu]).abs() <= 1e-7 * scale.max(1e-12),
+            "{label} x={x:?} k={k:?} mu={mu}: compiled {} vs hand {} (scale {scale:e})",
+            got[mu],
+            want[mu]
+        );
+    }
+    true
 }
 
 /// The flat-slice bubbles: flow only, clocks only, both, two overlapping
@@ -146,6 +262,40 @@ fn bubble_acceleration_equals_christoffel_contraction() {
 }
 
 #[test]
+fn kerr_acceleration_equals_christoffel_contraction() {
+    let mut rng = SplitMix64(0x5157_a2c4_11d0_0003);
+    for orientation in [
+        KerrSchildOrientation::Ingoing,
+        KerrSchildOrientation::Outgoing,
+    ] {
+        for (mass, chi) in [(1.0, 0.0), (1.0, 0.5), (1.0, 0.95), (2.3, -0.998)] {
+            let metric = Kerr::new(mass, chi * mass, orientation);
+            let label = format!("Kerr {orientation:?} M={mass} chi={chi}");
+            let mut independent = 0;
+            for _ in 0..500 {
+                let (x, k) = probe(&mut rng, mass);
+                check_contraction(&metric, &x, &k, &label);
+                if check_against_hand_kerr(
+                    &metric,
+                    mass,
+                    chi * mass,
+                    orientation.sign(),
+                    &x,
+                    &k,
+                    &label,
+                ) {
+                    independent += 1;
+                }
+            }
+            assert!(
+                independent > 400,
+                "{label}: only {independent} hand-checked points"
+            );
+        }
+    }
+}
+
+#[test]
 fn acceleration_equals_christoffel_contraction() {
     let mut rng = SplitMix64(0x5157_a2c4_11d0_0001);
     for orientation in [
@@ -154,10 +304,19 @@ fn acceleration_equals_christoffel_contraction() {
     ] {
         for mass in [1.0, 0.37, 4.2] {
             let metric = Schwarzschild::new(mass, orientation);
+            let label = format!("{orientation:?} M={mass}");
+            let mut independent = 0;
             for _ in 0..1000 {
                 let (x, k) = probe(&mut rng, mass);
-                check_contraction(&metric, &x, &k, &format!("{orientation:?} M={mass}"));
+                check_contraction(&metric, &x, &k, &label);
+                if check_against_hand_kerr(&metric, mass, 0.0, orientation.sign(), &x, &k, &label) {
+                    independent += 1;
+                }
             }
+            assert!(
+                independent > 900,
+                "{label}: only {independent} hand-checked points"
+            );
         }
     }
 }

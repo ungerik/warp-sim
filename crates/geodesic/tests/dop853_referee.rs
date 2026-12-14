@@ -147,6 +147,41 @@ fn scattered_probe_rays_match_dop853() {
     }
 }
 
+/// Scattered Kerr probe rays (spin a = 0.9 M, prograde, retrograde, and
+/// inclined 3D) compared against Dop853 at 1e-10 (milestone 2 Kerr gate).
+#[test]
+fn kerr_probe_rays_match_dop853() {
+    let metric = Analytic::Kerr {
+        mass: 1.0,
+        spin: 0.9,
+    }
+    .provider(TracingDirection::BackwardNull);
+    for (label, x, k_spatial, t_end) in [
+        (
+            "Kerr a=0.9 prograde",
+            [0.0, 40.0, 0.0, 0.0],
+            [-0.95, 0.3122498999, 0.0],
+            -90.0,
+        ),
+        (
+            "Kerr a=0.9 retrograde",
+            [0.0, 40.0, 0.0, 0.0],
+            [-0.95, -0.3122498999, 0.0],
+            -90.0,
+        ),
+        (
+            "Kerr a=0.9 inclined 3D",
+            [0.0, 30.0, -20.0, 15.0],
+            [-0.8, 0.5, -0.3],
+            -80.0,
+        ),
+    ] {
+        let mut k = [0.0, k_spatial[0], k_spatial[1], k_spatial[2]];
+        k[0] = complete_time_component(&metric, &x, &k, Kind::Null, -1.0).unwrap();
+        compare(label, &metric, RayState { x, k }, t_end);
+    }
+}
+
 /// A captured probe ray followed through the past horizon to r ≈ 1.3 M,
 /// which outgoing Kerr-Schild covers regularly (decision D15).
 #[test]

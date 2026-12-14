@@ -15,6 +15,9 @@ workspace = true
 bytemuck.workspace = true
 libm.workspace = true
 
+[build-dependencies]
+metric-compiler.workspace = true
+
 [dev-dependencies]
 naga.workspace = true
 serde.workspace = true
