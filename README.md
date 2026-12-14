@@ -83,8 +83,10 @@ npm run wasm     # build the browser renderer; re-run after changing Rust code
 npm run dev      # serve the site at http://localhost:5173/
 ```
 
-Open `http://localhost:5173/` for Demo 1 (the black hole) and
-`http://localhost:5173/s4.html` for Demo 6 (the S4 hover test).
+Open `http://localhost:5173/` for Demo 1 (the black hole),
+`http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
+`http://localhost:5173/editor.html` for the Spacetime Editor shell, and
+`http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
 
 To serve the optimised static bundle (`site/dist/`) as it would be published:
 
@@ -263,18 +265,18 @@ the release on `main` but uploads nothing.
 
 | Crate | Role |
 |---|---|
-| [`metric`](crates/metric) | `MetricProvider` contract, analytic metrics, WGSL function set |
-| [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, termination classes |
+| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), coarse bounds, cubic B-spline sampled backend, WGSL function set |
+| [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
-| [`scene`](crates/scene) | Canonical JSON scenes and BLAKE3 revision ids |
-| [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, evidence stamps |
-| [`layers`](crates/layers) | GR overlays, curvature, labelled non-GR layers (milestone 2+) |
+| [`scene`](crates/scene) | Canonical JSON scenes (black holes, warp bubbles, shift/lapse lobes, test particles) and BLAKE3 revision ids |
+| [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
+| [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |
-| [`metric-compiler`](crates/metric-compiler) | Symbolic metrics compiled to Rust and WGSL (milestone 2) |
+| [`metric-compiler`](crates/metric-compiler) | Symbolic expression DAG + AD (`let_implicit` for Kerr-Schild radius) emitting f64 Rust & f32 WGSL |
 | [`cli`](crates/cli) | `warp-sim` native renderer and development harness |
 | [`server`](crates/server) | Optional render server (later) |
-| [`web`](crates/web) | WASM bindings: live WebGPU canvas and scene revision id |
+| [`web`](crates/web) | WASM bindings: live WebGPU canvas, Web Worker f64 oracle/diff/diagnostics API, scene revision id |
 
 [`site/`](site/) holds the embeddable renderer component and explainer pages
 (Vite, React, TypeScript). [`referee/`](referee/README.md) holds the SymPy

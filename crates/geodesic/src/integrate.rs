@@ -116,6 +116,12 @@ pub struct Trace {
     /// Smallest Euclidean coordinate radius along the ray, with periapses
     /// between steps located by cubic Hermite interpolation.
     pub min_radius: f64,
+    /// Number of sampled-brick face crossings taken by the ray (`0` for
+    /// analytic providers without brick faces).
+    pub face_crossings: u32,
+    /// Largest relative constraint drift measured across brick face crossings
+    /// (before face null re-projection).
+    pub max_face_null_drift: f64,
 }
 
 /// dY/dt for Y = (x^μ, k^μ): dx^μ/dt = k^μ/k^t and dk^μ/dt = a^μ/k^t, the
@@ -153,17 +159,15 @@ pub fn constraint_drift<M: MetricProvider + ?Sized>(
     (inner(&g, &state.k, &state.k) - kind.norm()).abs() / scale
 }
 
-/// Solves the constraint g(k,k) = norm for k^t given the spatial components
-/// of `k`, choosing the root whose sign matches `time_sign`. Returns `None`
-/// when no such root exists. Used to complete initial data and, from
-/// milestone 2, to re-project the momentum at brick faces.
-pub fn complete_time_component<M: MetricProvider + ?Sized>(
+/// Solves the constraint `g(k,k) = norm` for `k^t` given the spatial components
+/// of `k`, returning all finite roots whose sign matches `time_sign`.
+fn time_component_roots<M: MetricProvider + ?Sized>(
     metric: &M,
     x: &Vec4,
     k: &Vec4,
     kind: Kind,
     time_sign: f64,
-) -> Option<f64> {
+) -> ([f64; 2], usize) {
     let g = metric.metric(x);
     // g_tt (k^t)² + 2 g_ti k^i k^t + g_ij k^i k^j − norm = 0
     let a = g[0][0];
@@ -175,23 +179,84 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
             c += g[i][j] * k[i] * k[j];
         }
     }
+    let mut out = [0.0_f64; 2];
+    let mut len = 0;
     if a == 0.0 {
         // g_tt = 0 (on a Kerr-Schild horizon): linear in k^t, no root when
         // the linear coefficient vanishes too (a ray tangent to the horizon).
         let t = -c / b;
-        return (t.is_finite() && t * time_sign > 0.0).then_some(t);
+        if t.is_finite() && t * time_sign > 0.0 {
+            out[0] = t;
+            len = 1;
+        }
+        return (out, len);
     }
     let disc = b * b - 4.0 * a * c;
     if disc < 0.0 {
-        return None;
+        return (out, 0);
     }
     // Numerically stable roots.
     let q = -0.5 * (b + b.signum() * disc.sqrt());
-    let roots = [q / a, if q != 0.0 { c / q } else { 0.0 }];
-    roots
-        .into_iter()
-        .filter(|t| t * time_sign > 0.0)
-        .max_by(|p, q| p.abs().total_cmp(&q.abs()))
+    for t in [q / a, if q != 0.0 { c / q } else { 0.0 }] {
+        if t.is_finite() && t * time_sign > 0.0 {
+            out[len] = t;
+            len += 1;
+        }
+    }
+    (out, len)
+}
+
+/// Solves the constraint g(k,k) = norm for k^t given the spatial components
+/// of `k`, choosing the root whose sign matches `time_sign`. Returns `None`
+/// when no such root exists. Used to complete initial data.
+///
+/// Where g_tt < 0 at most one root has the requested sign. Where g_tt > 0
+/// (inside an ergosphere, a Kerr-Schild horizon or a superluminal shift
+/// lobe) both roots can, and this returns the smaller |k^t|. That root is
+/// the one that continues the single root outside the region: as g_tt
+/// rises through 0 the other root arrives from infinity (it behaves like
+/// −b/g_tt), and the two cannot cross without the discriminant vanishing.
+/// In a flow at speed v along k⃗ the chosen root is the light moving
+/// downstream at v + 1, not the light swept along at v − 1. Until milestone
+/// 2 this returned the larger |k^t|, the root that appears from infinity;
+/// no caller started a ray where g_tt > 0 then (the probes start outside
+/// the horizon, the cameras build k from an observer's tetrad).
+pub fn complete_time_component<M: MetricProvider + ?Sized>(
+    metric: &M,
+    x: &Vec4,
+    k: &Vec4,
+    kind: Kind,
+    time_sign: f64,
+) -> Option<f64> {
+    let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
+    roots[..len]
+        .iter()
+        .copied()
+        .min_by(|p, q| p.abs().total_cmp(&q.abs()))
+}
+
+/// Re-projects `k^t` onto the constraint cone `g(k,k) = norm` at a sampled
+/// brick face, preserving branch continuity by choosing the matching-sign
+/// root closest to the incoming `k[0]`.
+pub fn reproject_time_component<M: MetricProvider + ?Sized>(
+    metric: &M,
+    x: &Vec4,
+    k: &Vec4,
+    kind: Kind,
+    time_sign: f64,
+) -> Option<f64> {
+    let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
+    if k[0].is_finite() && k[0] * time_sign > 0.0 {
+        roots[..len]
+            .iter()
+            .copied()
+            .min_by(|p, q| (p - k[0]).abs().total_cmp(&(q - k[0]).abs()))
+    } else {
+        roots[..len]
+            .iter()
+            .copied()
+            .min_by(|p, q| p.abs().total_cmp(&q.abs()))
+    }
 }
 
 /// The Killing energy k_t = g_tμ k^μ of a state, which a ray conserves in
@@ -295,6 +360,8 @@ where
         rhs_evaluations: 0,
         max_null_drift: 0.0,
         min_radius: start.radius(),
+        face_crossings: 0,
+        max_face_null_drift: 0.0,
     };
 
     let direction = start.k[0].signum();
@@ -348,7 +415,24 @@ where
             trace.class = TerminationClass::MaxSteps;
             break;
         }
-        let mut h_try = h.abs().min(h_cap(&y, &f)) * direction;
+        let pos0 = position(&absolute(&y));
+        let brick0 = metric.brick_id(&pos0);
+        let mut h_cap_step = h_cap(&y, &f);
+        if brick0.is_some() {
+            let motion = [f[1] * direction, f[2] * direction, f[3] * direction];
+            let face_floor = 1e-9 * unit;
+            if let Some(t_face) = metric.next_face_time(&pos0, &motion)
+                && t_face.is_finite()
+                && t_face > face_floor
+            {
+                // Clip the step to the brick face plus a tiny nudge so interior
+                // DOPRI5 stages stay inside `brick0` while the endpoint crosses
+                // cleanly into the neighbouring brick without stalling on the face.
+                let face_step = t_face + (1e-11 * t_face).max(1e-12 * unit);
+                h_cap_step = h_cap_step.min(face_step);
+            }
+        }
+        let mut h_try = h.abs().min(h_cap_step) * direction;
         // (t_end, tau_end) when this step is clipped to end on t_end.
         let mut landing = None;
         if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
@@ -431,6 +515,31 @@ where
             // located inside it keeps the crossing's own time.
             state.x[0] = t_end;
         }
+
+        // Sampled-backend brick face crossing: measure pre-projection drift,
+        // re-project k^t onto the constraint cone on the far side, and
+        // re-evaluate f (never carrying stale FSAL across brick boundaries).
+        if let Some(b0) = brick0
+            && let Some(b1) = metric.brick_id(&state.x)
+            && b1 != b0
+        {
+            trace.face_crossings += 1;
+            if state.x.iter().chain(state.k.iter()).all(|v| v.is_finite())
+                && metric.valid(&state.x)
+                && metric.in_domain(&state.x)
+            {
+                let face_drift = constraint_drift(metric, &state, kind);
+                trace.max_face_null_drift = trace.max_face_null_drift.max(face_drift);
+                if let Some(kt) =
+                    reproject_time_component(metric, &state.x, &state.k, kind, direction)
+                {
+                    state.k[0] = kt;
+                    y[4] = kt;
+                    f = rhs_fn(&y);
+                }
+            }
+        }
+
         trace.state = state;
         trace.elapsed = y[0];
         observer(&state);

@@ -9,9 +9,15 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{Analytic, KerrSchildOrientation, TracingDirection};
 
-/// The metric module: Minkowski, Schwarzschild in Cartesian Kerr-Schild
-/// coordinates or warp bubbles on a flat slice, f32.
-pub const METRIC_WGSL: &str = include_str!("../shaders/metric.wgsl");
+/// The metric module: Minkowski, Schwarzschild, Kerr (milestone 2), and
+/// N-entity warp bubbles on a flat slice, generated at build time by
+/// `metric-compiler` from single symbolic definitions.
+pub const METRIC_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/metric.wgsl"));
+
+/// The hand-written half of [`METRIC_WGSL`]: provider dispatch, validity,
+/// horizon, step-cap and trap-rule helpers that `build.rs` appends after the
+/// compiled kernels (`metric_compiler::emit_wgsl_provider_module`).
+pub const METRIC_HELPERS_WGSL: &str = include_str!("../shaders/metric.wgsl");
 
 /// Capacity of the entity array in [`SceneParams`]; equals `MAX_ENTITIES` in
 /// the WGSL module. Smaller than the scene file's cap
@@ -33,6 +39,7 @@ pub const MIN_LENGTH: f64 = 1e-16;
 pub const ENTITY_NONE: u32 = 0;
 pub const ENTITY_SCHWARZSCHILD: u32 = 1;
 pub const ENTITY_WARP_BUBBLE: u32 = 2;
+pub const ENTITY_KERR: u32 = 3;
 
 /// One metric source, mirroring WGSL `EntityParams` (80 bytes).
 #[repr(C)]
@@ -101,6 +108,18 @@ impl SceneParams {
                 params.entities[0] = EntityParams {
                     kind: ENTITY_SCHWARZSCHILD,
                     p0: [mass as f32, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                };
+            }
+            Analytic::Kerr { mass, spin } => {
+                assert!(
+                    (mass as f32).is_normal() && (spin as f32).is_finite(),
+                    "Kerr mass {mass} or spin {spin} has no valid f32 value"
+                );
+                params.entity_count = 1;
+                params.entities[0] = EntityParams {
+                    kind: ENTITY_KERR,
+                    p0: [mass as f32, spin as f32, 0.0, 0.0],
                     ..Default::default()
                 };
             }

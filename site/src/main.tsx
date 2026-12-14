@@ -14,7 +14,9 @@ function Page() {
   return (
     <main>
       <p className="product">
-        warp-sim <span aria-hidden="true">·</span> <a href="s4.html">Next: the S4 hover test</a>
+        warp-sim <span aria-hidden="true">·</span> <a href="s4.html">S4 hover test</a>{' '}
+        <span aria-hidden="true">·</span> <a href="engine.html">How the engine works</a>{' '}
+        <span aria-hidden="true">·</span> <a href="editor.html">Editor</a>
       </p>
       <h1>Fly around a black hole</h1>
       <p>

@@ -14,7 +14,7 @@ mod integrate;
 pub use dopri5::Tolerances;
 pub use integrate::{
     Kind, Limits, MAX_STEP_OVER_R, RayState, Trace, complete_time_component, constraint_drift,
-    integrate, rhs,
+    integrate, reproject_time_component, rhs,
 };
 
 use serde::{Deserialize, Serialize};

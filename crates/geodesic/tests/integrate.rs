@@ -892,3 +892,55 @@ fn trapped_rays_end_by_time_in_a_slow_core_and_by_blueshift_at_a_horizon() {
     assert!(-trace.elapsed < 0.1 * budget, "{}", trace.elapsed);
     assert!(fast.trapped_at_horizon(&trace.state.x, &trace.state.k, 1.0));
 }
+
+// Value: protects=which null branch initial data takes where g_tt > 0 (inside a superluminal core or an ergosphere); fails_when=complete_time_component picks the root that arrives from infinity at g_tt = 0 instead of the one continuing the exterior root; why_new=/code-review finding: the choice changed in milestone 2 with only reproject_time_component pinned
+#[test]
+fn complete_time_component_takes_the_root_continuing_from_outside_the_core() {
+    // Same 2c core as below (g_00 = +3, g_0z = +2): for k^z = +1 the roots
+    // are k^t = -1/3 and k^t = -1, both on the backward side.
+    let fast = bubble(20.0, 1.0, 2.0, 1.0);
+    let k = [0.0, 0.0, 0.0, 1.0];
+    let core = complete_time_component(&fast, &[0.0; 4], &k, Kind::Null, -1.0).unwrap();
+    assert!((core - (-1.0 / 3.0)).abs() < 1e-12, "core root {core}");
+
+    // Walking out through the wall the chosen root never jumps: it stays
+    // the root that is the only one with this sign outside the bubble.
+    let mut prev = core;
+    for i in 1..=2000 {
+        let z = 0.02 * f64::from(i);
+        let kt = complete_time_component(&fast, &[0.0, 0.0, 0.0, z], &k, Kind::Null, -1.0)
+            .unwrap_or_else(|| panic!("no root at z = {z}"));
+        assert!(
+            (kt - prev).abs() < 0.05,
+            "root jumped from {prev} to {kt} at z = {z}"
+        );
+        prev = kt;
+    }
+    assert!((prev - (-1.0)).abs() < 1e-9, "flat-space root {prev}");
+}
+
+#[test]
+fn reproject_time_component_preserves_branch_inside_superluminal_flow() {
+    // Inside a 2c warp core (α = 1, |β| = 2 along -z so g_00 = +3, g_0z = +2):
+    // A backward null ray moving with the flow has k^t < 0 and k^z = +1, so
+    //   3 (k^t)² + 4 k^t + 1 = 0 => k^t = -1/3 and k^t = -1.
+    // Re-projection at a brick face must stay on whichever physical branch
+    // the incoming k^t was on, rather than jumping to the other root.
+    let fast = bubble(20.0, 1.0, 2.0, 1.0);
+    let x = [0.0, 0.0, 0.0, 0.0];
+    let near_small = [-1.0 / 3.0 - 1e-6, 0.0, 0.0, 1.0];
+    let proj_small =
+        geodesic::reproject_time_component(&fast, &x, &near_small, Kind::Null, -1.0).unwrap();
+    assert!(
+        (proj_small - (-1.0 / 3.0)).abs() < 1e-12,
+        "expected continuous -1/3 root, got {proj_small}"
+    );
+
+    let near_large = [-1.0 + 1e-6, 0.0, 0.0, 1.0];
+    let proj_large =
+        geodesic::reproject_time_component(&fast, &x, &near_large, Kind::Null, -1.0).unwrap();
+    assert!(
+        (proj_large - (-1.0)).abs() < 1e-12,
+        "expected continuous -1 root, got {proj_large}"
+    );
+}

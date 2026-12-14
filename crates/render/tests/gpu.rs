@@ -619,6 +619,88 @@ fn edit_mid_flight_cancels_the_old_revision() {
     );
 }
 
+/// Milestone-2 Kerr gate (GPU column vs f64 oracle): a spinning Kerr black
+/// hole (`a = 0.9 M`, viewed at 70° inclination, 320×180) rendered through the
+/// compiler-generated WGSL and Rust kernels meets the acceptance line
+/// (`<= 0.5 px` outside the critical mask `r < r_ph+(M, a) (1 + ε_crit)`,
+/// `0` judged class flips, `0` failed rays).
+#[test]
+fn gpu_kerr_image_agrees_with_the_oracle() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (320, 180);
+    let mass = 1.0;
+    let spin = 0.9;
+    let theta = 70.0_f64.to_radians();
+    let dist = 30.0;
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -dist * theta.sin(), dist * theta.cos()],
+            forward: [0.0, dist * theta.sin(), -dist * theta.cos()],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 60.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x7e; 32],
+    )
+    .expect("valid Kerr job");
+    let job = gpu_job(&oracle);
+    let start = std::time::Instant::now();
+    let (frame, rays) = render(r, &job, SessionOptions::default());
+    let gpu_time = start.elapsed();
+
+    let geometry = diff::acceptance::Geometry {
+        width,
+        height,
+        vertical_fov_deg: 60.0,
+        mass: metric::kerr_outer_photon_orbit_radius(mass, spin) / 3.0,
+    };
+    let tile = oracle::render_tile(
+        &oracle,
+        oracle::Tile {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+    );
+    let gpu_records: Vec<PixelRecord> = rays
+        .iter()
+        .map(|ray| {
+            diff::gpu_record(ray, oracle.metric(), oracle.camera().position[0])
+                .expect("valid GPU record")
+        })
+        .collect();
+    let (report, _outcomes) = diff::acceptance::compare(
+        &geometry,
+        diff::acceptance::Column {
+            records: &tile.pixels,
+            rgba: tile.rgba.as_flattened(),
+        },
+        diff::acceptance::Column {
+            records: &gpu_records,
+            rgba: &frame.rgba,
+        },
+    );
+    eprintln!(
+        "GPU Kerr a=0.9 {width}x{height} in {gpu_time:?} on {}: masked {:.2}%, judged flips {}, \
+         edge moved {}, failed {}, max {:.3e} px, p99 {:.3e} px",
+        r.adapter().name,
+        100.0 * report.critical_fraction(),
+        report.flips.judged,
+        report.flips.edge_moved,
+        report.failed,
+        report.judged.displacement_max_px,
+        report.judged.displacement_p99_px,
+    );
+    assert!(
+        report.accepted(),
+        "Kerr GPU column missed acceptance line: {report:#?}"
+    );
+}
+
 /// The f32 image of the default scene (320×180) against the f64 oracle:
 /// the termination class agrees on every pixel, inside the critical mask
 /// too, except where the class edge moved by less than a pixel; outside the

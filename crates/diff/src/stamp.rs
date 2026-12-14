@@ -7,10 +7,12 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-/// The inputs of every GPU and oracle figure: the render crates, the scene
-/// schema the page's scene files parse under, the referee fixtures and the
-/// dependency lock.
-pub const FINGERPRINT_PATHS: [&str; 9] = [
+/// The inputs of every GPU and oracle figure: the render crates, the metric
+/// compiler that generates `metric`'s Rust and WGSL kernels, the scene schema
+/// the page's scene files parse under, the referee fixtures and the dependency
+/// lock.
+pub const FINGERPRINT_PATHS: [&str; 10] = [
+    "crates/metric-compiler",
     "crates/metric",
     "crates/geodesic",
     "crates/oracle",

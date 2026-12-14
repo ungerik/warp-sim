@@ -40,7 +40,7 @@ export default defineConfig({
   projects: [
     {
       name: 'no-gpu',
-      testMatch: /fallback\.spec\.ts/,
+      testMatch: /(fallback|spine)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
     },
     ...(gpu

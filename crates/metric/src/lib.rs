@@ -14,13 +14,23 @@
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod bounds;
 pub mod flat_slice;
+mod kerr;
 mod minkowski;
+pub mod sampled;
 mod schwarzschild;
 pub mod wgsl;
 
+pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
+pub use kerr::{Kerr, kerr_outer_photon_orbit_radius, kerr_radius};
 pub use minkowski::Minkowski;
+pub use sampled::{
+    AdmLayout, BRICK_CELLS, BRICK_CTRL, BRICK_EMPTY, BRICK_INVALID, ExteriorPolicy,
+    GpuMemoryLayout, SampledConfig, SampledMetric, WEBGPU_STORAGE_BINDING_LIMIT_BYTES,
+    morton_decode3, morton_encode3,
+};
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
 
@@ -155,6 +165,28 @@ pub trait MetricProvider {
     fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4, _energy: f64) -> bool {
         false
     }
+
+    /// Whether spacetime is exactly flat Minkowski (`g = η` in this chart)
+    /// everywhere in the closed box `[min, max]` at coordinate time `time`.
+    /// `false` means the provider cannot certify it, not that the box is
+    /// curved. [`BoundsGrid::from_analytic`](crate::BoundsGrid::from_analytic)
+    /// marks a cell `empty` only when this returns `true`: point samples
+    /// cannot see a thin wall that fits between them.
+    fn flat_in_box(&self, _min: &[f64; 3], _max: &[f64; 3], _time: f64) -> bool {
+        false
+    }
+
+    /// Active brick identifier containing `x` for sampled backends (`None` for
+    /// analytic backends, which have no brick faces to clip or re-project at).
+    fn brick_id(&self, _x: &Vec4) -> Option<u32> {
+        None
+    }
+
+    /// Coordinate-time distance `|Δt|` from `x` along `motion = dx⃗/d|t|` to
+    /// the next brick face for sampled backends (`None` for analytic backends).
+    fn next_face_time(&self, _x: &Vec4, _motion: &[f64; 3]) -> Option<f64> {
+        None
+    }
 }
 
 /// The full Christoffel tensor: a test-and-diagnostics entry point, not on
@@ -162,6 +194,27 @@ pub trait MetricProvider {
 pub trait Christoffel {
     /// Γ^μ_{αβ} at `x`, as `gamma[μ][α][β]`.
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols;
+}
+
+/// Tier-2 metric jet at a single 4-position: metric tensor, inverse, first
+/// partial derivatives `dg[α][μ][ν] = ∂_α g_μν`, and second partial
+/// derivatives `d2g[α][β][μ][ν] = ∂_α ∂_β g_μν`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MetricJet2 {
+    pub g: Mat4,
+    pub g_inv: Mat4,
+    /// `dg[α][μ][ν] = ∂_α g_μν`.
+    pub dg: [[[f64; 4]; 4]; 4],
+    /// `d2g[α][β][μ][ν] = ∂_α ∂_β g_μν` (symmetric in `(α, β)` and `(μ, ν)`).
+    pub d2g: [[[[f64; 4]; 4]; 4]; 4],
+}
+
+/// Tier-2 metric provider contract, supplying exact (or AD-evaluated) first
+/// and second coordinate derivatives for `layers::curvature` and the
+/// quantum-plausibility diagnostics. Not on the integrators' hot path.
+pub trait MetricDerivatives: MetricProvider {
+    /// Metric tensor, inverse, and first/second coordinate derivatives at `x`.
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2;
 }
 
 /// An analytic metric generator. Exposes the chart each tracing direction
@@ -176,6 +229,9 @@ pub enum Analytic {
     Minkowski,
     /// A Schwarzschild black hole of the given mass at the spatial origin.
     Schwarzschild { mass: f64 },
+    /// A spinning Kerr black hole of mass `mass` and physical spin `spin`
+    /// (`|spin| < mass`) along `+z` at the spatial origin.
+    Kerr { mass: f64, spin: f64 },
     /// Warp bubbles on flat space (Showcase Demo 6).
     FlatSlice(FlatSlice),
 }
@@ -187,6 +243,11 @@ impl Analytic {
             Self::Minkowski => AnalyticProvider::Minkowski(Minkowski),
             Self::Schwarzschild { mass } => AnalyticProvider::Schwarzschild(Schwarzschild::new(
                 mass,
+                KerrSchildOrientation::for_direction(direction),
+            )),
+            Self::Kerr { mass, spin } => AnalyticProvider::Kerr(Kerr::new(
+                mass,
+                spin,
                 KerrSchildOrientation::for_direction(direction),
             )),
             // Static and in Cartesian coordinates: one chart for both
@@ -205,6 +266,7 @@ impl Analytic {
 pub enum AnalyticProvider {
     Minkowski(Minkowski),
     Schwarzschild(Schwarzschild),
+    Kerr(Kerr),
     FlatSlice(FlatSlice),
 }
 
@@ -213,6 +275,7 @@ macro_rules! dispatch {
         match $self {
             AnalyticProvider::Minkowski($p) => $e,
             AnalyticProvider::Schwarzschild($p) => $e,
+            AnalyticProvider::Kerr($p) => $e,
             AnalyticProvider::FlatSlice($p) => $e,
         }
     };
@@ -255,11 +318,20 @@ impl MetricProvider for AnalyticProvider {
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
     }
+    fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {
+        dispatch!(self, p => p.flat_in_box(min, max, time))
+    }
 }
 
 impl Christoffel for AnalyticProvider {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         dispatch!(self, p => p.christoffel(x))
+    }
+}
+
+impl MetricDerivatives for AnalyticProvider {
+    fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
+        dispatch!(self, p => p.metric_jet2(x))
     }
 }
 

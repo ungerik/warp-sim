@@ -176,6 +176,20 @@ fn scene_params_pack_the_backward_chart() {
         [0; 32],
     );
     assert_eq!((flat.entity_count, flat.ks_sign), (0, 1.0));
+    let kerr = SceneParams::new(
+        &Analytic::Kerr {
+            mass: 2.0,
+            spin: 1.8,
+        },
+        TracingDirection::BackwardNull,
+        1e4,
+        0.01,
+        [0; 32],
+    );
+    assert_eq!(kerr.entity_count, 1);
+    assert_eq!(kerr.entities[0].kind, metric::wgsl::ENTITY_KERR);
+    assert_eq!(kerr.entities[0].p0, [2.0, 1.8, 0.0, 0.0]);
+    assert_eq!(kerr.ks_sign, -1.0);
     assert_eq!(bytemuck::bytes_of(&flat).len(), 672);
 }
 
@@ -251,6 +265,7 @@ fn entity_constants_match_rust() {
         value("ENTITY_WARP_BUBBLE"),
         metric::wgsl::ENTITY_WARP_BUBBLE
     );
+    assert_eq!(value("ENTITY_KERR"), metric::wgsl::ENTITY_KERR);
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 
     // The bubble profile's cutoff, which the shader applies itself, and the
