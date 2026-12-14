@@ -101,6 +101,31 @@ fn time_to_sphere(d: vec3f, m: vec3f, rho: f32, inside: bool) -> f32 {
     }
     return -2.0f * c / (b + root);
 }
+
+// Cancellation- and overflow-free Kerr-Schild radius r solving
+// r^4 - (x^2 + y^2 + z^2 - a^2) r^2 - a^2 z^2 = 0. The discriminant
+// sqrt(u^2 + 4 a^2 z^2) is scaled by max(|u|, 2|a z|) so u^2 cannot overflow
+// f32 at large radii (metric::kerr::kerr_radius uses hypot).
+fn kerr_radius(x: vec4f, a: f32) -> f32 {
+    let rho2 = dot(x.yzw, x.yzw);
+    let a2 = a * a;
+    let u = rho2 - a2;
+    let z = x.w;
+    let two_az = 2.0f * abs(a * z);
+    let scale = max(abs(u), two_az);
+    let inv_scale = 1.0f / select(1.0f, scale, scale > 0.0f);
+    let u_s = u * inv_scale;
+    let az_s = two_az * inv_scale;
+    let s = scale * sqrt(u_s * u_s + az_s * az_s);
+    var r2: f32;
+    if (u >= 0.0f) {
+        r2 = 0.5f * (u + s);
+    } else {
+        let den = s - u;
+        r2 = select(0.0f, (2.0f * a2 * z * z) / den, den > 0.0f);
+    }
+    return sqrt(max(r2, 0.0f));
+}
 "#;
 
 /// Emits WGSL functions `<prefix>_metric_at(x: vec4f) -> Metric` and
@@ -423,14 +448,19 @@ fn {prefix}_entity_fields(x: vec4f, e: EntityParams) -> {prefix}_EntityDeriv {{
     out
 }
 
-/// Emits a complete WGSL metric provider module implementing warp-sim's fixed
-/// provider contract for Schwarzschild, Kerr, and N-entity FlatSlice bubbles
-/// (suitable for direct assembly with `render::shader::integrator_source` and
-/// `render::shader::probe_source`).
+/// Emits the complete WGSL metric provider module for Schwarzschild, Kerr and
+/// N-entity FlatSlice bubbles: the fixed header, the compiled kernels, then
+/// `helpers`, the hand-written dispatch, validity, horizon, step-cap and
+/// trap-rule contract (`crates/metric/shaders/metric.wgsl`, exported as
+/// `metric::wgsl::METRIC_HELPERS_WGSL`). `crates/metric/build.rs` builds the
+/// shipped `METRIC_WGSL` with it, so a test that calls it with the same
+/// helpers exercises the shader that ships. The result assembles directly
+/// with `render::shader::integrator_source` and `render::shader::probe_source`.
 pub fn emit_wgsl_provider_module(
     schwarzschild: &CompiledMetric,
     kerr: &CompiledMetric,
     flat_slice: &CompiledComposedAdm,
+    helpers: &str,
 ) -> String {
     let mut out = String::new();
     out.push_str(WGSL_PROVIDER_HEADER);
@@ -442,127 +472,8 @@ pub fn emit_wgsl_provider_module(
         "bubble",
         "ENTITY_WARP_BUBBLE",
     ));
-
-    out.push_str(
-        r#"
-fn has_schwarzschild() -> bool {
-    return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_SCHWARZSCHILD;
-}
-
-fn has_kerr() -> bool {
-    return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_KERR;
-}
-
-fn has_bubbles() -> bool {
-    return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_WARP_BUBBLE;
-}
-
-fn kerr_radius(x: vec4f, a: f32) -> f32 {
-    let rho2 = dot(x.yzw, x.yzw);
-    let a2 = a * a;
-    let u = rho2 - a2;
-    let z = x.w;
-    let s = sqrt(u * u + 4.0f * a2 * z * z);
-    var r2: f32;
-    if (u >= 0.0f) {
-        r2 = 0.5f * (u + s);
-    } else {
-        r2 = (2.0f * a2 * z * z) / (s - u);
-    }
-    return sqrt(max(r2, 0.0f));
-}
-
-fn metric_at(x: vec4f) -> Metric {
-    if (has_bubbles()) {
-        return bubble_metric_at(x);
-    }
-    if (has_kerr()) {
-        return kerr_metric_at(x);
-    }
-    if (has_schwarzschild()) {
-        return schwarzschild_metric_at(x);
-    }
-    return Metric(ETA, ETA);
-}
-
-fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
-    if (has_bubbles()) {
-        return bubble_geodesic_accel(x, k);
-    }
-    if (has_kerr()) {
-        return kerr_geodesic_accel(x, k);
-    }
-    if (has_schwarzschild()) {
-        return schwarzschild_geodesic_accel(x, k);
-    }
-    return vec4f(0.0f);
-}
-
-fn metric_valid(x: vec4f) -> bool {
-    let exponent = bitcast<vec4u>(x) & vec4u(0x7f800000u);
-    let finite = all(exponent != vec4u(0x7f800000u));
-    if (has_bubbles()) {
-        return finite && bubble_alpha_beta(x).x > 0.0f;
-    }
-    if (has_kerr()) {
-        let a = scene.entities[0].p0.y;
-        let r = kerr_radius(x, a);
-        let sigma = r * r + a * a * x.w * x.w / max(r * r, 1e-30f);
-        return finite && r > 0.0f && sigma > 0.0f;
-    }
-    if (has_schwarzschild()) {
-        return finite && length(x.yzw) > 0.0f;
-    }
-    return finite;
-}
-
-fn metric_in_domain(x: vec4f) -> bool {
-    return true;
-}
-
-fn metric_inside_horizon(x: vec4f) -> bool {
-    if (has_schwarzschild()) {
-        let r_h = 2.0f * scene.entities[0].p0.x;
-        return length(x.yzw) < r_h * (1.0f - scene.capture_delta);
-    }
-    if (has_kerr()) {
-        let m = scene.entities[0].p0.x;
-        let a = scene.entities[0].p0.y;
-        let r_h = m + sqrt(max(m * m - a * a, 0.0f));
-        return kerr_radius(x, a) < r_h * (1.0f - scene.capture_delta);
-    }
-    return false;
-}
-
-fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
-    if (has_schwarzschild() || has_kerr() || has_bubbles()) {
-        return -1.0f;
-    }
-    return NO_STEP_CAP;
-}
-
-fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {
-    return -1.0f;
-}
-
-fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {
-    return -1.0f;
-}
-
-fn metric_trap_budget() -> f32 {
-    return 0.0f;
-}
-
-fn metric_in_trap_region(x: vec4f) -> bool {
-    return false;
-}
-
-fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
-    return false;
-}
-"#,
-    );
-
+    out.push('\n');
+    out.push_str(helpers);
     out
 }
 
@@ -579,22 +490,7 @@ pub fn emit_wgsl_single_provider(
     out.push('\n');
     out.push_str(&emit_wgsl_metric_fns(compiled, "compiled"));
     let horizon_check = if is_kerr {
-        r#"fn kerr_radius(x: vec4f, a: f32) -> f32 {
-    let rho2 = dot(x.yzw, x.yzw);
-    let a2 = a * a;
-    let u = rho2 - a2;
-    let z = x.w;
-    let s = sqrt(u * u + 4.0f * a2 * z * z);
-    var r2: f32;
-    if (u >= 0.0f) {
-        r2 = 0.5f * (u + s);
-    } else {
-        r2 = (2.0f * a2 * z * z) / (s - u);
-    }
-    return sqrt(max(r2, 0.0f));
-}
-
-fn metric_valid(x: vec4f) -> bool {
+        r#"fn metric_valid(x: vec4f) -> bool {
     let exponent = bitcast<vec4u>(x) & vec4u(0x7f800000u);
     let finite = all(exponent != vec4u(0x7f800000u));
     if (!has_source()) { return finite; }

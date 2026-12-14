@@ -209,6 +209,18 @@ fn time_component_roots<M: MetricProvider + ?Sized>(
 /// Solves the constraint g(k,k) = norm for k^t given the spatial components
 /// of `k`, choosing the root whose sign matches `time_sign`. Returns `None`
 /// when no such root exists. Used to complete initial data.
+///
+/// Where g_tt < 0 at most one root has the requested sign. Where g_tt > 0
+/// (inside an ergosphere, a Kerr-Schild horizon or a superluminal shift
+/// lobe) both roots can, and this returns the smaller |k^t|. That root is
+/// the one that continues the single root outside the region: as g_tt
+/// rises through 0 the other root arrives from infinity (it behaves like
+/// −b/g_tt), and the two cannot cross without the discriminant vanishing.
+/// In a flow at speed v along k⃗ the chosen root is the light moving
+/// downstream at v + 1, not the light swept along at v − 1. Until milestone
+/// 2 this returned the larger |k^t|, the root that appears from infinity;
+/// no caller started a ray where g_tt > 0 then (the probes start outside
+/// the horizon, the cameras build k from an observer's tetrad).
 pub fn complete_time_component<M: MetricProvider + ?Sized>(
     metric: &M,
     x: &Vec4,
@@ -217,9 +229,6 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
     time_sign: f64,
 ) -> Option<f64> {
     let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
-    // When two same-sign roots exist (inside an ergosphere or superluminal
-    // shift lobe where g_tt > 0), the smaller-|k^t| root connects continuously
-    // across g_tt = 0 (where the other root diverges as -b/a).
     roots[..len]
         .iter()
         .copied()

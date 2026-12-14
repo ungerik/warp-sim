@@ -153,18 +153,7 @@ export class OracleWorkerPool {
     };
     worker.onerror = (ev) => {
       const failed = slot.active;
-      slot.active = null;
-      try {
-        worker.terminate();
-      } catch {
-        // Ignore terminate failures on already-dead workers.
-      }
-      if (!this.disposed) {
-        const idx = this.slots.indexOf(slot);
-        if (idx >= 0) {
-          this.slots[idx] = this.spawnSlot();
-        }
-      }
+      this.recycleSlot(slot);
       if (failed) {
         if (failed.settled || failed.signal?.aborted) {
           this.settleReject(failed, new DOMException('Cancelled', 'AbortError'));
@@ -180,6 +169,28 @@ export class OracleWorkerPool {
       this.pump();
     };
     return slot;
+  }
+
+  /**
+   * Terminates `slot`'s worker and puts a fresh one in its place. A WASM
+   * worker cannot be interrupted mid-tile, so this is the only way to free it
+   * from work nobody waits for any more.
+   */
+  private recycleSlot(slot: WorkerSlot): void {
+    slot.active = null;
+    slot.worker.onmessage = null;
+    slot.worker.onerror = null;
+    try {
+      slot.worker.terminate();
+    } catch {
+      // Ignore terminate failures on already-dead workers.
+    }
+    if (!this.disposed) {
+      const idx = this.slots.indexOf(slot);
+      if (idx >= 0) {
+        this.slots[idx] = this.spawnSlot();
+      }
+    }
   }
 
   private pump(): void {
@@ -236,6 +247,14 @@ export class OracleWorkerPool {
             this.queue.splice(idx, 1);
           }
           this.settleReject(task, new DOMException('Cancelled', 'AbortError'));
+          // A superseded task already running would hold its worker until the
+          // tile finishes, and queued tiles of the current revision would
+          // wait behind it: replace that worker instead.
+          const running = this.slots.find((slot) => slot.active === task);
+          if (running) {
+            this.recycleSlot(running);
+            this.pump();
+          }
         };
         task.onAbort = onAbort;
         signal.addEventListener('abort', onAbort, { once: true });

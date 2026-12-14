@@ -479,7 +479,12 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         if (!abort.signal.aborted) setDiagLoading(false);
       });
 
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      // The aborted requests skip their own reset above, and the next run
+      // may return early (an invalid scene) without starting new ones.
+      setDiagLoading(false);
+    };
   }, [sceneJson, validationError, activeViews, curvatureField, slicePlane, preset.halfExtent]);
 
   const selectPreset = (presetId: string) => {
@@ -568,7 +573,11 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       ...prev,
       entities: prev.entities.filter((_, i) => i !== index),
     }));
-    setSelectedIdx((prevIdx) => Math.max(0, Math.min(prevIdx, nextLen - 1)));
+    // Keep the same entity selected: removing one listed above it shifts it
+    // up by one.
+    setSelectedIdx((prevIdx) =>
+      Math.max(0, Math.min(index < prevIdx ? prevIdx - 1 : prevIdx, nextLen - 1)),
+    );
   };
 
   const selected = scene.entities[selectedIdx] ?? null;

@@ -15,7 +15,8 @@ use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
 use metric::wgsl::{
-    ENTITY_KERR, ENTITY_SCHWARZSCHILD, ENTITY_WARP_BUBBLE, EntityParams, METRIC_WGSL, SceneParams,
+    ENTITY_KERR, ENTITY_SCHWARZSCHILD, ENTITY_WARP_BUBBLE, EntityParams, METRIC_HELPERS_WGSL,
+    METRIC_WGSL, SceneParams,
 };
 use metric::{
     Analytic, BubbleShape, FlatSlice, KerrSchildOrientation, MetricProvider, Schwarzschild,
@@ -114,21 +115,6 @@ fn has_bubbles() -> bool {
 
 fn bubble_alpha_beta(x: vec4f) -> vec4f {
     return vec4f(1.0f, 0.0f, 0.0f, 0.0f);
-}
-
-fn kerr_radius(x: vec4f, a: f32) -> f32 {
-    let rho2 = dot(x.yzw, x.yzw);
-    let a2 = a * a;
-    let u = rho2 - a2;
-    let z = x.w;
-    let s = sqrt(u * u + 4.0f * a2 * z * z);
-    var r2: f32;
-    if (u >= 0.0f) {
-        r2 = 0.5f * (u + s);
-    } else {
-        r2 = (2.0f * a2 * z * z) / (s - u);
-    }
-    return sqrt(max(r2, 0.0f));
 }
 
 fn metric_at(x: vec4f) -> Metric {
@@ -307,7 +293,13 @@ fn emitted_wgsl_validates_with_naga_and_matches_provider_layout() {
     let kerr = compile_kerr(CompileLimits::default()).unwrap();
     let flat = compile_flat_slice(CompileLimits::default()).unwrap();
 
-    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat);
+    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, METRIC_HELPERS_WGSL);
+    // The spike measures the shader that ships, step caps and trap rules
+    // included, not a stubbed copy of it.
+    assert!(
+        full_wgsl == METRIC_WGSL,
+        "emit_wgsl_provider_module drifted from the METRIC_WGSL build.rs ships"
+    );
     let (module, _) = validate_wgsl("full compiled provider", &full_wgsl);
 
     // Check SceneParams & EntityParams byte offsets match Rust byte for byte.
@@ -370,7 +362,7 @@ fn wgsl_instruction_count_and_naga_compile_report() {
     let schw_wgsl = emit_wgsl_single_provider(&schw, "ENTITY_SCHWARZSCHILD", false);
     let kerr_wgsl = emit_wgsl_single_provider(&kerr, "ENTITY_KERR", true);
     let hand_kerr = hand_kerr_wgsl();
-    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat);
+    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, METRIC_HELPERS_WGSL);
 
     let hand_schw = hand_schwarzschild_wgsl();
     let (m_hand_schw, t_hand_schw) = validate_wgsl("hand schwarzschild", &hand_schw);
@@ -604,7 +596,7 @@ fn gpu_compiled_wgsl_matches_f64_for_schwarzschild_kerr_and_flat_slice() {
     let schw = compile_schwarzschild(CompileLimits::default()).unwrap();
     let kerr = compile_kerr(CompileLimits::default()).unwrap();
     let flat = compile_flat_slice(CompileLimits::default()).unwrap();
-    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat);
+    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, METRIC_HELPERS_WGSL);
 
     let mut rng = Lcg(0x2026_1214);
     let mut points = Vec::new();
@@ -977,7 +969,7 @@ fn gpu_spike_compile_time_and_throughput_vs_handwritten() {
     let flat = compile_flat_slice(CompileLimits::default()).unwrap();
     let schw_wgsl = emit_wgsl_single_provider(&schw, "ENTITY_SCHWARZSCHILD", false);
     let kerr_wgsl = emit_wgsl_single_provider(&kerr, "ENTITY_KERR", true);
-    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat);
+    let full_wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, METRIC_HELPERS_WGSL);
     let hand_kerr = hand_kerr_wgsl();
 
     let n_rays = 65_536usize;

@@ -14,6 +14,11 @@ use crate::{Analytic, KerrSchildOrientation, TracingDirection};
 /// `metric-compiler` from single symbolic definitions.
 pub const METRIC_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/metric.wgsl"));
 
+/// The hand-written half of [`METRIC_WGSL`]: provider dispatch, validity,
+/// horizon, step-cap and trap-rule helpers that `build.rs` appends after the
+/// compiled kernels (`metric_compiler::emit_wgsl_provider_module`).
+pub const METRIC_HELPERS_WGSL: &str = include_str!("../shaders/metric.wgsl");
+
 /// Capacity of the entity array in [`SceneParams`]; equals `MAX_ENTITIES` in
 /// the WGSL module. Smaller than the scene file's cap
 /// (`scene::MAX_SCENE_ENTITIES`, 64).

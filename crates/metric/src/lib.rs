@@ -166,6 +166,16 @@ pub trait MetricProvider {
         false
     }
 
+    /// Whether spacetime is exactly flat Minkowski (`g = η` in this chart)
+    /// everywhere in the closed box `[min, max]` at coordinate time `time`.
+    /// `false` means the provider cannot certify it, not that the box is
+    /// curved. [`BoundsGrid::from_analytic`](crate::BoundsGrid::from_analytic)
+    /// marks a cell `empty` only when this returns `true`: point samples
+    /// cannot see a thin wall that fits between them.
+    fn flat_in_box(&self, _min: &[f64; 3], _max: &[f64; 3], _time: f64) -> bool {
+        false
+    }
+
     /// Active brick identifier containing `x` for sampled backends (`None` for
     /// analytic backends, which have no brick faces to clip or re-project at).
     fn brick_id(&self, _x: &Vec4) -> Option<u32> {
@@ -307,6 +317,9 @@ impl MetricProvider for AnalyticProvider {
     }
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
+    }
+    fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {
+        dispatch!(self, p => p.flat_in_box(min, max, time))
     }
 }
 

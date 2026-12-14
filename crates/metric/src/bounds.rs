@@ -1,11 +1,16 @@
 //! Coarse 3D bounds and validity structure shared by all backends (analytic
 //! and sampled; `docs/designs/warp-sim.md`, "Two structures, not one").
 //!
-//! Each coarse cell holds conservative per-cell bounds:
-//! - `valid`: whether the metric is certified Lorentzian (`α > 0`, `γ_ij ≻ 0`,
-//!   `det g ≤ −margin`) across the cell.
+//! Each coarse cell holds per-cell bounds:
+//! - `valid`: whether the metric is Lorentzian (`α > 0`, `γ_ij ≻ 0`,
+//!   `det g ≤ −margin`) across the cell. [`BoundsGrid::from_analytic`]
+//!   estimates it from point samples; [`BoundedProvider::valid`] still asks
+//!   the wrapped provider at every point, so a missed invalid pocket never
+//!   lets a ray through.
 //! - `empty`: whether spacetime is flat Minkowski inside the cell (enabling
 //!   a ray to cross the entire cell in a single step without trial steps).
+//!   Always certified, never sampled: [`BoundedProvider`] substitutes `η`
+//!   there.
 //! - `min_lapse`: lower bound on the ADM lapse `α` inside the cell.
 //! - `max_christoffel`: upper bound on `max |Γ^μ_{αβ}|` inside the cell,
 //!   driving step control without using cell size as an error bound.
@@ -174,9 +179,14 @@ impl BoundsGrid {
         }
     }
 
-    /// Builds a conservative bounds grid for any analytic `MetricProvider + Christoffel`
-    /// by probing `sub_samples³` interior points per cell (at least 2 per axis) at `time`
-    /// and inflating the measured Christoffel maximum by `safety_factor` (e.g. `1.5`).
+    /// Builds a bounds grid for any analytic `MetricProvider + Christoffel` at
+    /// `time`. A cell is `empty` only when the provider certifies the whole
+    /// cell flat ([`MetricProvider::flat_in_box`]); point samples cannot,
+    /// because a wall thinner than their spacing hides between them. The
+    /// other cells probe `sub_samples³` interior points (at least 2 per axis)
+    /// for validity, lapse and `det g`, and inflate the measured Christoffel
+    /// maximum by `safety_factor` (e.g. `1.5`): estimates for step control
+    /// and display, not certificates.
     pub fn from_analytic<M: MetricProvider + Christoffel + ?Sized>(
         metric: &M,
         domain: DomainBox,
@@ -193,7 +203,6 @@ impl BoundsGrid {
             ext[2] / dims[2] as f64,
         ];
         let mut cells = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
-        let flat_eps = 1e-13;
 
         for ix in 0..dims[0] {
             let x0 = domain.min[0] + ix as f64 * cell_size[0];
@@ -201,8 +210,13 @@ impl BoundsGrid {
                 let y0 = domain.min[1] + iy as f64 * cell_size[1];
                 for iz in 0..dims[2] {
                     let z0 = domain.min[2] + iz as f64 * cell_size[2];
+                    let cell_min = [x0, y0, z0];
+                    let cell_max = [x0 + cell_size[0], y0 + cell_size[1], z0 + cell_size[2]];
+                    if metric.flat_in_box(&cell_min, &cell_max, time) {
+                        cells.push(CellBounds::FLAT);
+                        continue;
+                    }
                     let mut valid = true;
-                    let mut empty = true;
                     let mut min_lapse = f64::INFINITY;
                     let mut max_chris = 0.0_f64;
                     let mut det_g_upper = f64::NEG_INFINITY;
@@ -219,14 +233,12 @@ impl BoundsGrid {
                                 let x = [time, px, py, pz];
                                 if !metric.valid(&x) {
                                     valid = false;
-                                    empty = false;
                                     break 'cell;
                                 }
                                 let g = metric.metric(&x);
                                 let g_inv = metric.inverse_metric(&x);
                                 if !(g_inv[0][0].is_finite() && g_inv[0][0] < 0.0) {
                                     valid = false;
-                                    empty = false;
                                     break 'cell;
                                 }
                                 let lapse = (-1.0 / g_inv[0][0]).sqrt();
@@ -237,22 +249,10 @@ impl BoundsGrid {
                                     && det_g <= -DET_G_MARGIN)
                                 {
                                     valid = false;
-                                    empty = false;
                                     break 'cell;
                                 }
                                 min_lapse = min_lapse.min(lapse);
                                 det_g_upper = det_g_upper.max(det_g);
-
-                                // Flatness check against η
-                                if empty {
-                                    for a in 0..4 {
-                                        for b in 0..4 {
-                                            if (g[a][b] - ETA[a][b]).abs() > flat_eps {
-                                                empty = false;
-                                            }
-                                        }
-                                    }
-                                }
 
                                 let gamma = metric.christoffel(&x);
                                 let c_max = gamma
@@ -262,11 +262,7 @@ impl BoundsGrid {
                                     .fold(0.0_f64, |m, v| m.max(v.abs()));
                                 if !c_max.is_finite() {
                                     valid = false;
-                                    empty = false;
                                     break 'cell;
-                                }
-                                if c_max > flat_eps {
-                                    empty = false;
                                 }
                                 max_chris = max_chris.max(c_max);
                             }
@@ -275,8 +271,6 @@ impl BoundsGrid {
 
                     if !valid {
                         cells.push(CellBounds::INVALID);
-                    } else if empty {
-                        cells.push(CellBounds::FLAT);
                     } else {
                         cells.push(CellBounds {
                             valid: true,
@@ -504,12 +498,18 @@ impl<M: MetricProvider> MetricProvider for BoundedProvider<M> {
         self.inner.inside_horizon(x, delta)
     }
 
+    /// The bounds grid's cap where it has one, combined with the wrapped
+    /// provider's. Where the grid sets no cap (outside the domain moving
+    /// away, or no motion) the wrapped provider's answer stands, so `None`
+    /// still selects the integrator's own cap around the origin instead of
+    /// lifting every cap.
     fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
         let b_cap = self.bounds.step_cap(x, motion);
-        Some(match self.inner.step_cap(x, motion) {
-            Some(inner_cap) => b_cap.min(inner_cap),
-            None => b_cap,
-        })
+        let inner_cap = self.inner.step_cap(x, motion);
+        if !b_cap.is_finite() {
+            return inner_cap;
+        }
+        Some(inner_cap.map_or(b_cap, |c| b_cap.min(c)))
     }
 
     fn trap_budget(&self) -> Option<f64> {
@@ -522,6 +522,18 @@ impl<M: MetricProvider> MetricProvider for BoundedProvider<M> {
 
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         self.inner.trapped_at_horizon(x, k, energy)
+    }
+
+    fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {
+        self.inner.flat_in_box(min, max, time)
+    }
+
+    fn brick_id(&self, x: &Vec4) -> Option<u32> {
+        self.inner.brick_id(x)
+    }
+
+    fn next_face_time(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
+        self.inner.next_face_time(x, motion)
     }
 }
 
@@ -552,4 +564,120 @@ pub(crate) fn det4(m: &Mat4) -> f64 {
     let c0 = m[2][0] * m[3][1] - m[2][1] * m[3][0];
 
     s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BubbleShape, FlatSlice, KerrSchildOrientation, Minkowski, Schwarzschild, WarpBubble,
+    };
+
+    /// A flat provider with one brick face at x = 0, standing in for a
+    /// sampled backend.
+    struct TwoBricks;
+
+    impl MetricProvider for TwoBricks {
+        fn chart(&self) -> Chart {
+            Chart::Cartesian
+        }
+        fn metric(&self, _x: &Vec4) -> Mat4 {
+            ETA
+        }
+        fn inverse_metric(&self, _x: &Vec4) -> Mat4 {
+            ETA
+        }
+        fn geodesic_acceleration(&self, _x: &Vec4, _k: &Vec4) -> Vec4 {
+            [0.0; 4]
+        }
+        fn valid(&self, _x: &Vec4) -> bool {
+            true
+        }
+        fn stationarity_frame(&self, _x: &Vec4) -> Option<Vec4> {
+            Some([1.0, 0.0, 0.0, 0.0])
+        }
+        fn brick_id(&self, x: &Vec4) -> Option<u32> {
+            Some(u32::from(x[1] >= 0.0))
+        }
+        fn next_face_time(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
+            Some((0.0 - x[1]) / motion[0])
+        }
+    }
+
+    impl Christoffel for TwoBricks {
+        fn christoffel(&self, _x: &Vec4) -> ChristoffelSymbols {
+            [[[0.0; 4]; 4]; 4]
+        }
+    }
+
+    // Value: protects=the integrator's brick-face clipping and k^t re-projection for a sampled backend wrapped in BoundedProvider; fails_when=BoundedProvider stops forwarding brick_id or next_face_time and falls back to the trait's None; why_new=/code-review finding: the wrapper forwarded every other hook but these two
+    #[test]
+    fn bounded_provider_forwards_brick_hooks() {
+        let bounds =
+            BoundsGrid::from_analytic(&TwoBricks, DomainBox::cube(4.0), [2, 2, 2], 0.0, 2, 1.5);
+        let bounded = BoundedProvider::new(TwoBricks, bounds);
+        assert_eq!(bounded.brick_id(&[0.0, -1.0, 0.0, 0.0]), Some(0));
+        assert_eq!(bounded.brick_id(&[0.0, 1.0, 0.0, 0.0]), Some(1));
+        assert_eq!(
+            bounded.next_face_time(&[0.0, -1.0, 0.0, 0.0], &[2.0, 0.0, 0.0]),
+            Some(0.5)
+        );
+    }
+
+    // Value: protects=MAX_STEP_OVER_R × r around a black hole wrapped in BoundedProvider; fails_when=the wrapper turns the grid's "no cap" (infinity) into Some(INFINITY), which lifts the integrator's default cap; why_new=/code-review finding
+    #[test]
+    fn bounded_provider_keeps_the_default_cap_where_the_grid_has_none() {
+        let bh = Schwarzschild::new(1.0, KerrSchildOrientation::Outgoing);
+        let bounds = BoundsGrid::from_analytic(&bh, DomainBox::cube(24.0), [4, 4, 4], 0.0, 2, 1.5);
+        let bounded = BoundedProvider::new(bh, bounds);
+        // Outside the box, moving away: the grid sets no cap.
+        assert_eq!(
+            bounded.step_cap(&[0.0, 100.0, 0.0, 0.0], &[1.0, 0.0, 0.0]),
+            None
+        );
+        // Outside the box, moving towards it: capped at the domain entry.
+        let entry = bounded
+            .step_cap(&[0.0, 100.0, 0.0, 0.0], &[-1.0, 0.0, 0.0])
+            .expect("entry cap");
+        assert!((entry - 76.0).abs() < 1e-6, "entry cap {entry}");
+    }
+
+    // Value: protects=a thin lobe between the sample points keeps its curvature under BoundedProvider and shows as curved in the Tree cells view; fails_when=from_analytic certifies flatness from point samples again; why_new=/code-review finding: a lobe of radius 0.5 hid between samples 1.33 apart
+    #[test]
+    fn a_lobe_between_sample_points_is_not_certified_flat() {
+        // Cells 4 wide, samples at 0.67, 2 and 3.33 within each cell; the
+        // lobe sits at offset 1.33 on every axis of the cell [0, 4]³, more
+        // than its support (0.78) from every sample (1.15 away at least).
+        let centre = [1.33, 1.33, 1.33];
+        let lobe = FlatSlice::new(&[WarpBubble {
+            centre,
+            radius: 0.5,
+            sigma: 30.0,
+            speed: 0.5,
+            direction: [0.0, 0.0, 1.0],
+            lapse: 1.0,
+            shape: BubbleShape::Sphere,
+        }])
+        .expect("valid lobe");
+        let bounds =
+            BoundsGrid::from_analytic(&lobe, DomainBox::cube(24.0), [12, 12, 12], 0.0, 3, 1.5);
+        let cell = bounds.bounds_at(&centre).expect("inside the domain");
+        assert!(!cell.empty, "the lobe's cell must not be certified flat");
+        let far = bounds
+            .bounds_at(&[-20.0, -20.0, -20.0])
+            .expect("inside the domain");
+        assert!(far.empty, "cells beyond the support sphere stay flat");
+
+        let bounded = BoundedProvider::new(lobe, bounds);
+        let x = [0.0, centre[0], centre[1], centre[2]];
+        assert_eq!(bounded.metric(&x), lobe.metric(&x));
+        assert_ne!(bounded.metric(&x), ETA);
+    }
+
+    #[test]
+    fn minkowski_is_flat_everywhere() {
+        let bounds =
+            BoundsGrid::from_analytic(&Minkowski, DomainBox::cube(8.0), [4, 4, 4], 0.0, 2, 1.5);
+        assert_eq!(bounds.empty_volume_fraction(), 1.0);
+    }
 }

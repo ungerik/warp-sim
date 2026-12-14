@@ -728,6 +728,21 @@ impl MetricProvider for FlatSlice {
         )
     }
 
+    /// Flat where the box misses every bubble's support sphere: beyond it
+    /// the profile is exactly zero, so α = 1 and β = 0. The heart's shaped
+    /// radius r_s is never below r, so its support in r_s lies inside the
+    /// same sphere in r.
+    fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], _time: f64) -> bool {
+        self.lobes().iter().all(|lobe| {
+            let gap: [f64; 3] = std::array::from_fn(|a| {
+                (min[a] - lobe.centre[a])
+                    .max(lobe.centre[a] - max[a])
+                    .max(0.0)
+            });
+            length(&gap) >= lobe.support
+        })
+    }
+
     /// TRAP_CROSSINGS crossings of the largest bubble, 2(R + WALL_SHELL/σ)
     /// each (decision D12 A).
     fn trap_budget(&self) -> Option<f64> {
@@ -799,6 +814,95 @@ mod tests {
     /// The top hat lowered and rescaled by the cutoff.
     fn lowered(top_hat: f64) -> f64 {
         (top_hat - PROFILE_CUTOFF) / (1.0 - PROFILE_CUTOFF)
+    }
+
+    /// The hand-written closed form of −Γ^μ_{αβ} k^α k^β from the fields, the
+    /// milestone-1 hot path before `metric-compiler` generated it: a^μ =
+    /// g^μν B_ν with B_ν = ½ ∂_ν g_αβ k^α k^β − k^ρ ∂_ρ g_να k^α. With J the
+    /// shift's Jacobian (J k⃗ = (k⃗·∇)β) and the spatial momentum k⃗:
+    /// B_t = 2α kᵗ (k⃗·∇α) − 2kᵗ β·(J k⃗) + k⃗·(J k⃗),
+    /// B⃗ = (kᵗ)² (−α∇α + Jᵀβ) − kᵗ Jᵀk⃗ + kᵗ J k⃗,
+    /// W = (B_t + β·B⃗)/α², aᵗ = −W, a⃗ = B⃗ − β W.
+    fn closed_form_acceleration(slice: &FlatSlice, x: &Vec4, k: &Vec4) -> Vec4 {
+        let Fields {
+            alpha,
+            grad_alpha,
+            beta,
+            jac,
+        } = slice.fields(x);
+        let kt = k[0];
+        let kv = [k[1], k[2], k[3]];
+        let jk: [f64; 3] = std::array::from_fn(|i| dot(&jac[i], &kv));
+        let column =
+            |v: &[f64; 3], i: usize| jac[0][i] * v[0] + jac[1][i] * v[1] + jac[2][i] * v[2];
+        let b_t =
+            2.0 * alpha * kt * dot(&kv, &grad_alpha) - 2.0 * kt * dot(&beta, &jk) + dot(&kv, &jk);
+        let b: [f64; 3] = std::array::from_fn(|i| {
+            kt * kt * (-alpha * grad_alpha[i] + column(&beta, i)) - kt * column(&kv, i) + kt * jk[i]
+        });
+        let w = (b_t + dot(&beta, &b)) / (alpha * alpha);
+        [
+            -w,
+            b[0] - beta[0] * w,
+            b[1] - beta[1] * w,
+            b[2] - beta[2] * w,
+        ]
+    }
+
+    // Value: protects=the compiled bubble acceleration against an error in metric-compiler's ADM graph, which the generated Christoffel symbols would share; fails_when=the compiled hot path and the hand-written fields-based closed form disagree in the wall, core or tail; why_new=/code-review finding: the contraction tests compared two outputs of one graph
+    #[test]
+    fn compiled_acceleration_matches_the_hand_written_closed_form() {
+        let tilted = WarpBubble {
+            centre: [1.0, -2.0, 3.0],
+            speed: 2.0,
+            direction: [3.0, 0.0, -4.0],
+            lapse: 0.6,
+            ..bubble(8.0, 0.8)
+        };
+        let clocks = WarpBubble {
+            centre: [6.0, 0.0, 0.0],
+            speed: 0.5,
+            direction: [1.0, 1.0, 0.0],
+            lapse: 1.4,
+            ..bubble(6.0, 1.2)
+        };
+        let heart = WarpBubble {
+            shape: BubbleShape::Heart,
+            ..tilted
+        };
+        for set in [vec![tilted], vec![tilted, clocks], vec![heart, clocks]] {
+            let slice = FlatSlice::new(&set).expect("valid bubbles");
+            let mut seed = 0x2026_1214_u64;
+            let mut uniform = |lo: f64, hi: f64| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                lo + (hi - lo) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+            };
+            for _ in 0..600 {
+                let x = [
+                    0.0,
+                    uniform(-14.0, 18.0),
+                    uniform(-14.0, 14.0),
+                    uniform(-10.0, 16.0),
+                ];
+                let k = [
+                    uniform(-2.0, 2.0),
+                    uniform(-2.0, 2.0),
+                    uniform(-2.0, 2.0),
+                    uniform(-2.0, 2.0),
+                ];
+                let want = closed_form_acceleration(&slice, &x, &k);
+                let got = slice.geodesic_acceleration(&x, &k);
+                let scale = want.iter().fold(1e-300_f64, |m, v| m.max(v.abs()));
+                for mu in 0..4 {
+                    assert!(
+                        (got[mu] - want[mu]).abs() <= 1e-12 * scale,
+                        "{set:?} x={x:?} k={k:?} mu={mu}: compiled {} vs closed form {}",
+                        got[mu],
+                        want[mu]
+                    );
+                }
+            }
+        }
     }
 
     #[test]

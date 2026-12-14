@@ -139,9 +139,60 @@ describe('OracleWorkerPool', () => {
     pool.dispose();
     await expect(queued).rejects.toThrow(/disposed/);
   });
+
+  // Value: protects=time-scrubber playback reaching 100%: a cancelled tile must not hold its worker; fails_when=aborting an in-flight task only rejects its promise and the worker keeps grinding the stale tile; why_new=/code-review finding on OracleWorkerPool
+  it('replaces the worker of an aborted in-flight task so the next revision starts at once', async () => {
+    const workers: Array<WorkerLike & { terminated: boolean; posted: WorkerRequest[] }> = [];
+    const factory = (): WorkerLike => {
+      const w = {
+        onmessage: null as WorkerLike['onmessage'],
+        onerror: null as WorkerLike['onerror'],
+        terminated: false,
+        posted: [] as WorkerRequest[],
+        postMessage(req: WorkerRequest) {
+          w.posted.push(req);
+        },
+        terminate() {
+          w.terminated = true;
+        },
+      };
+      workers.push(w);
+      return w;
+    };
+
+    const pool = new OracleWorkerPool({ size: 1, factory });
+    const stale = new AbortController();
+    const old = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4, stale.signal);
+    const current = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4);
+    expect(workers).toHaveLength(1);
+    expect(workers[0].posted).toHaveLength(1);
+
+    stale.abort();
+    await expect(old).rejects.toThrow(/Cancelled/);
+    expect(workers[0].terminated).toBe(true);
+    expect(workers).toHaveLength(2);
+    // The current revision's task went straight to the fresh worker.
+    expect(workers[1].posted).toHaveLength(1);
+    const id = workers[1].posted[0].id;
+    workers[1].onmessage?.({
+      data: { id, ok: true, kind: 'json', json: '{"total_cells_3d":8}' },
+    } as MessageEvent<WorkerResponse>);
+    await expect(current).resolves.toMatchObject({ total_cells_3d: 8 });
+    pool.dispose();
+  });
 });
 
 describe('EDITOR_PRESETS and SpacetimeEditor', () => {
+  // Value: protects=slider drags edit the entity the user selected; fails_when=removing an entity listed above the selection leaves selectedIdx unchanged, so the next entity down becomes selected; why_new=/code-review finding on removeEntity
+  it('keeps the selected entity selected when one above it is removed', () => {
+    render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+    const active = () => document.querySelector('.ed-tree-btn.active')?.textContent ?? '';
+    fireEvent.click(screen.getByRole('button', { name: /^lapse-core/ }));
+    expect(active()).toMatch(/^lapse-core/);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove shift-core' }));
+    expect(active()).toMatch(/^lapse-core/);
+  });
+
   it('serialises every preset cleanly with schema_version 1', () => {
     for (const preset of EDITOR_PRESETS) {
       const parsed = JSON.parse(serializeEditorScene(preset.scene));

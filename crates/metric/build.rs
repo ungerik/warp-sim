@@ -6,9 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use metric_compiler::{
-    CompileLimits, WGSL_PROVIDER_HEADER, compile_flat_slice_with_jet2, compile_kerr_with_jet2,
+    CompileLimits, compile_flat_slice_with_jet2, compile_kerr_with_jet2,
     compile_schwarzschild_with_jet2, emit_rust_composed_adm, emit_rust_metric,
-    emit_wgsl_composed_adm_fns, emit_wgsl_metric_fns,
+    emit_wgsl_provider_module,
 };
 
 fn main() {
@@ -44,18 +44,7 @@ fn main() {
     .expect("write compiled_flat_slice.rs");
 
     let helpers = fs::read_to_string("shaders/metric.wgsl").expect("read shaders/metric.wgsl");
-    let mut wgsl = String::new();
-    wgsl.push_str(WGSL_PROVIDER_HEADER);
-    wgsl.push('\n');
-    wgsl.push_str(&emit_wgsl_metric_fns(&schw, "schwarzschild"));
-    wgsl.push_str(&emit_wgsl_metric_fns(&kerr, "kerr"));
-    wgsl.push_str(&emit_wgsl_composed_adm_fns(
-        &flat,
-        "bubble",
-        "ENTITY_WARP_BUBBLE",
-    ));
-    wgsl.push('\n');
-    wgsl.push_str(&helpers);
+    let wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, &helpers);
 
     fs::write(out_dir.join("metric.wgsl"), wgsl).expect("write generated metric.wgsl");
 }

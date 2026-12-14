@@ -33,6 +33,10 @@ impl MetricProvider for Minkowski {
     fn stationarity_frame(&self, _x: &Vec4) -> Option<Vec4> {
         Some([1.0, 0.0, 0.0, 0.0])
     }
+
+    fn flat_in_box(&self, _min: &[f64; 3], _max: &[f64; 3], _time: f64) -> bool {
+        true
+    }
 }
 
 impl Christoffel for Minkowski {
