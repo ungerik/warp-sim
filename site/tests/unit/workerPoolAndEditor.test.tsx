@@ -1,0 +1,128 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { SpacetimeEditor } from '../../src/components/SpacetimeEditor';
+import { EDITOR_PRESETS, serializeEditorScene } from '../../src/editorPresets';
+import type { WorkerRequest, WorkerResponse } from '../../src/workers/oracle.worker';
+import { OracleWorkerPool, splitTiles, type WorkerLike } from '../../src/workers/pool';
+
+describe('splitTiles', () => {
+  it('covers the full image without overlap or gaps', () => {
+    const tiles = splitTiles(100, 70, 48);
+    expect(tiles).toEqual([
+      { x: 0, y: 0, width: 48, height: 48 },
+      { x: 48, y: 0, width: 48, height: 48 },
+      { x: 96, y: 0, width: 4, height: 48 },
+      { x: 0, y: 48, width: 48, height: 22 },
+      { x: 48, y: 48, width: 48, height: 22 },
+      { x: 96, y: 48, width: 4, height: 22 },
+    ]);
+  });
+});
+
+describe('OracleWorkerPool', () => {
+  it('reassigns an in-flight task when a worker crashes', async () => {
+    let spawned = 0;
+    const factory = (): WorkerLike => {
+      const idx = ++spawned;
+      const w: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage(req: WorkerRequest) {
+          queueMicrotask(() => {
+            if (idx === 1) {
+              w.onerror?.({ message: 'simulated OOM crash' });
+            } else {
+              const res: WorkerResponse = {
+                id: req.id,
+                ok: true,
+                kind: 'json',
+                json: JSON.stringify({
+                  tier: 'general_relativity',
+                  plane: 'xy',
+                  offset: 0,
+                  half_extent: 10,
+                  dims: [4, 4],
+                  total_cells_3d: 64,
+                  empty_fraction_3d: 0.5,
+                  invalid_fraction_3d: 0,
+                  gpu_bytes: 2048,
+                  cells: [],
+                }),
+              };
+              w.onmessage?.({ data: res } as MessageEvent<WorkerResponse>);
+            }
+          });
+        },
+        terminate() {},
+      };
+      return w;
+    };
+
+    const pool = new OracleWorkerPool({ size: 1, maxRetries: 2, factory });
+    const slice = await pool.computeBoundsSlice('{}', 'xy', 0, 10, 4);
+    expect(slice.total_cells_3d).toBe(64);
+    expect(pool.reassignedCount).toBe(1);
+    expect(spawned).toBe(2);
+    pool.dispose();
+  });
+
+  it('cancels queued tasks from superseded revisions via AbortSignal', async () => {
+    const resolvers: Array<() => void> = [];
+    const factory = (): WorkerLike => {
+      const w: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage(req: WorkerRequest) {
+          resolvers.push(() => {
+            w.onmessage?.({
+              data: { id: req.id, ok: true, kind: 'json', json: '{}' },
+            } as MessageEvent<WorkerResponse>);
+          });
+        },
+        terminate() {},
+      };
+      return w;
+    };
+
+    const pool = new OracleWorkerPool({ size: 1, factory });
+    const p1 = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4);
+    const ac = new AbortController();
+    const p2 = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4, ac.signal);
+    ac.abort();
+
+    await expect(p2).rejects.toThrow(/Cancelled/);
+    resolvers[0]();
+    await expect(p1).resolves.toBeDefined();
+    pool.dispose();
+  });
+});
+
+describe('EDITOR_PRESETS and SpacetimeEditor', () => {
+  it('serialises every preset cleanly with schema_version 1', () => {
+    for (const preset of EDITOR_PRESETS) {
+      const parsed = JSON.parse(serializeEditorScene(preset.scene));
+      expect(parsed.schema_version).toBe(1);
+      expect(Array.isArray(parsed.entities)).toBe(true);
+    }
+  });
+
+  it('renders scene tree, entity library, all view tabs, and time scrubber', () => {
+    render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+    expect(screen.getByRole('tab', { name: 'Camera' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Oracle' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Diff' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Curvature' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Tree cells' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Geodesics' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Clocks' })).toBeTruthy();
+
+    // Add a new shift lobe from the entity library and verify it joins the scene tree.
+    fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
+    expect(screen.getByText(/shift_lobe-4/i)).toBeTruthy();
+
+    // Switch to Curvature tab and verify GR field selector appears.
+    fireEvent.click(screen.getByRole('tab', { name: 'Curvature' }));
+    expect(screen.getByLabelText(/Field:/i)).toBeTruthy();
+  });
+});
