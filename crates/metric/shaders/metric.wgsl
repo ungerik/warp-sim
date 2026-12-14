@@ -35,19 +35,25 @@ fn has_bubbles() -> bool {
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_WARP_BUBBLE;
 }
 
-// Cancellation-free Kerr-Schild radius r solving
+// Cancellation- and overflow-free Kerr-Schild radius r solving
 // r^4 - (x^2 + y^2 + z^2 - a^2) r^2 - a^2 z^2 = 0.
 fn kerr_radius(x: vec4f, a: f32) -> f32 {
     let rho2 = dot(x.yzw, x.yzw);
     let a2 = a * a;
     let u = rho2 - a2;
     let z = x.w;
-    let s = sqrt(u * u + 4.0f * a2 * z * z);
+    let two_az = 2.0f * abs(a * z);
+    let scale = max(abs(u), two_az);
+    let inv_scale = 1.0f / select(1.0f, scale, scale > 0.0f);
+    let u_s = u * inv_scale;
+    let az_s = two_az * inv_scale;
+    let s = scale * sqrt(u_s * u_s + az_s * az_s);
     var r2: f32;
     if (u >= 0.0f) {
         r2 = 0.5f * (u + s);
     } else {
-        r2 = (2.0f * a2 * z * z) / (s - u);
+        let den = s - u;
+        r2 = select(0.0f, (2.0f * a2 * z * z) / den, den > 0.0f);
     }
     return sqrt(max(r2, 0.0f));
 }

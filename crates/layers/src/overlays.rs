@@ -309,7 +309,7 @@ fn sample_field_at<M: MetricProvider + MetricDerivatives + ?Sized>(
                 return None;
             }
             let alpha = a2.sqrt();
-            // α² = -1 / g^{00} => ∂_k α = -(α³ / 2) ∂_k g^{00}
+            // α² = -1 / g^{00} => ∂_k α = +(α³ / 2) ∂_k g^{00}
             // and ∂_k g^{00} = -g^{0a} g^{0b} ∂_k g_{ab}.
             let mut grad_alpha = [0.0_f64; 3];
             let mut grad_beta2 = [0.0_f64; 3];
@@ -322,7 +322,7 @@ fn sample_field_at<M: MetricProvider + MetricDerivatives + ?Sized>(
                         dg_inv00 -= ginv[0][a] * ginv[0][b] * jet.dg[k + 1][a][b];
                     }
                 }
-                let da = -0.5 * alpha * alpha * alpha * dg_inv00;
+                let da = 0.5 * alpha * alpha * alpha * dg_inv00;
                 grad_alpha[k] = da;
                 // β² = g_00 + α² => ∂_k (β²) = ∂_k g_00 + 2 α ∂_k α.
                 grad_beta2[k] = jet.dg[k + 1][0][0] + 2.0 * alpha * da;

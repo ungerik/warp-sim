@@ -892,3 +892,29 @@ fn trapped_rays_end_by_time_in_a_slow_core_and_by_blueshift_at_a_horizon() {
     assert!(-trace.elapsed < 0.1 * budget, "{}", trace.elapsed);
     assert!(fast.trapped_at_horizon(&trace.state.x, &trace.state.k, 1.0));
 }
+
+#[test]
+fn reproject_time_component_preserves_branch_inside_superluminal_flow() {
+    // Inside a 2c warp core (α = 1, |β| = 2 along -z so g_00 = +3, g_0z = +2):
+    // A backward null ray moving with the flow has k^t < 0 and k^z = +1, so
+    //   3 (k^t)² + 4 k^t + 1 = 0 => k^t = -1/3 and k^t = -1.
+    // Re-projection at a brick face must stay on whichever physical branch
+    // the incoming k^t was on, rather than jumping to the other root.
+    let fast = bubble(20.0, 1.0, 2.0, 1.0);
+    let x = [0.0, 0.0, 0.0, 0.0];
+    let near_small = [-1.0 / 3.0 - 1e-6, 0.0, 0.0, 1.0];
+    let proj_small =
+        geodesic::reproject_time_component(&fast, &x, &near_small, Kind::Null, -1.0).unwrap();
+    assert!(
+        (proj_small - (-1.0 / 3.0)).abs() < 1e-12,
+        "expected continuous -1/3 root, got {proj_small}"
+    );
+
+    let near_large = [-1.0 + 1e-6, 0.0, 0.0, 1.0];
+    let proj_large =
+        geodesic::reproject_time_component(&fast, &x, &near_large, Kind::Null, -1.0).unwrap();
+    assert!(
+        (proj_large - (-1.0)).abs() < 1e-12,
+        "expected continuous -1 root, got {proj_large}"
+    );
+}

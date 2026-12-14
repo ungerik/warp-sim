@@ -108,6 +108,13 @@ pub fn render_oracle_tile_core(
     if tile.width == 0 || tile.height == 0 {
         return Err("tile rectangle is empty or out of image bounds".to_owned());
     }
+    const MAX_TILE_PIXELS: u64 = 512 * 512;
+    if u64::from(tile.width) * u64::from(tile.height) > MAX_TILE_PIXELS {
+        return Err(format!(
+            "tile area {}×{} exceeds worker limit of {MAX_TILE_PIXELS} pixels",
+            tile.width, tile.height
+        ));
+    }
 
     let rendered = render_tile(&job, tile);
     let n = rendered.pixels.len();
@@ -192,6 +199,16 @@ pub fn render_diff_tile_core(
     if tile.width == 0 || tile.height == 0 {
         return Err("tile rectangle is empty or out of image bounds".to_owned());
     }
+    const MAX_TILE_PIXELS: u64 = 512 * 512;
+    if u64::from(tile.width) * u64::from(tile.height) > MAX_TILE_PIXELS {
+        return Err(format!(
+            "tile area {}×{} exceeds worker limit of {MAX_TILE_PIXELS} pixels",
+            tile.width, tile.height
+        ));
+    }
+    if !compare_rtol.is_finite() {
+        return Err("compare_rtol must be finite".to_owned());
+    }
 
     let ref_job = Job::new(
         inputs.metric,
@@ -218,7 +235,9 @@ pub fn render_diff_tile_core(
     let cmp_tile = render_tile(&cmp_job, tile);
 
     let pixel_rad = (scene.camera.vertical_fov_deg.to_radians()) / f64::from(scene.camera.height);
-    let critical_r = scene.black_hole().map(|bh| 3.0 * bh.mass * 1.1);
+    let critical_r = scene
+        .black_hole()
+        .map(|bh| metric::kerr_outer_photon_orbit_radius(bh.mass, bh.spin * bh.mass) * 1.1);
 
     let n = ref_tile.pixels.len();
     let mut heatmap = Vec::with_capacity(n * 4);
@@ -293,6 +312,9 @@ pub fn curvature_slice_core(
     half_extent: f64,
     size: u32,
 ) -> Result<SliceOverlay, String> {
+    if !offset.is_finite() || !half_extent.is_finite() {
+        return Err("offset and half_extent must be finite".to_owned());
+    }
     let (scene, _) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let provider = backward_provider_for_scene(&scene);
     let field = parse_overlay_field(field)?;
@@ -300,7 +322,7 @@ pub fn curvature_slice_core(
     let dim = size.clamp(8, 128);
     let grid = OverlaySliceGrid {
         plane,
-        offset,
+        offset: offset.clamp(-1e4, 1e4),
         time: scene.camera.time,
         half_extent: half_extent.clamp(0.5, 1e4),
         width: dim,
@@ -316,6 +338,9 @@ pub fn cost_diagnostics_core(
     half_extent: f64,
     grid_n: usize,
 ) -> Result<ModeAReport, String> {
+    if !half_extent.is_finite() {
+        return Err("half_extent must be finite".to_owned());
+    }
     let (scene, _) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let provider = backward_provider_for_scene(&scene);
     let n = grid_n.clamp(5, 19);
@@ -338,6 +363,9 @@ pub fn bounds_slice_core(
     half_extent: f64,
     n_per_axis: usize,
 ) -> Result<BoundsSliceOverlay, String> {
+    if !offset.is_finite() || !half_extent.is_finite() {
+        return Err("offset and half_extent must be finite".to_owned());
+    }
     let (scene, _) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let provider = backward_provider_for_scene(&scene);
     let plane = parse_slice_plane(plane)?;
@@ -348,7 +376,7 @@ pub fn bounds_slice_core(
         half,
         n_per_axis.clamp(4, 24),
         plane,
-        offset,
+        offset.clamp(-1e4, 1e4),
     ))
 }
 
@@ -361,6 +389,9 @@ pub fn geodesics_and_particles_core(
     ray_count: usize,
     z_plane: f64,
 ) -> Result<GeodesicsPayload, String> {
+    if !max_impact.is_finite() || !z_plane.is_finite() {
+        return Err("max_impact and z_plane must be finite".to_owned());
+    }
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let backward = backward_provider_for_scene(&scene);
     let forward = forward_metric_for_scene(&scene);
@@ -377,13 +408,14 @@ pub fn geodesics_and_particles_core(
         })
         .unwrap_or(1.0);
     let half = max_impact.clamp(2.0, 1e4);
+    let z_clamped = z_plane.clamp(-1e4, 1e4);
     let r_sky = scene.sky.r_sky.min(half * 4.0).max(half * 2.0);
     let null_rays = trace_null_bundle(
         &backward,
         NullBundleSpec {
             t0: scene.camera.time,
             start_y: -half * 1.5,
-            z_plane,
+            z_plane: z_clamped,
             max_impact: half,
             count: ray_count.clamp(3, 33),
             r_sky,
@@ -598,5 +630,23 @@ mod tests {
         assert_eq!(geo.null_rays.len(), 9);
         assert_eq!(geo.particle_sets.len(), 1);
         assert_eq!(geo.particle_sets[0].particles.len(), 9);
+    }
+
+    #[test]
+    fn worker_api_rejects_non_finite_parameters_and_masks_full_kerr_photon_orbit() {
+        assert!(curvature_slice_core(KERR_SCENE, "kretschmann", "xy", f64::NAN, 10.0, 16).is_err());
+        assert!(
+            curvature_slice_core(KERR_SCENE, "kretschmann", "xy", 0.0, f64::INFINITY, 16).is_err()
+        );
+        assert!(cost_diagnostics_core(KERR_SCENE, f64::NAN, 7).is_err());
+        assert!(bounds_slice_core(KERR_SCENE, "xy", 0.0, f64::NAN, 8).is_err());
+        assert!(geodesics_and_particles_core(KERR_SCENE, f64::NAN, 7, 0.0).is_err());
+        assert!(render_diff_tile_core(KERR_SCENE, 0, 0, 8, 8, f64::NAN).is_err());
+
+        // Full-width Kerr Diff tile covers both prograde and retrograde photon
+        // orbits; masking uses kerr_outer_photon_orbit_radius (~3.91M for a=0.9M).
+        let full_diff = render_diff_tile_core(KERR_SCENE, 0, 0, 32, 18, 1e-6).unwrap();
+        assert_eq!(full_diff.diagnostics.failure_pixels, 0);
+        assert!(full_diff.diagnostics.max_displacement_px < 0.5);
     }
 }

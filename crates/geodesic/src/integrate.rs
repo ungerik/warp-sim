@@ -159,17 +159,15 @@ pub fn constraint_drift<M: MetricProvider + ?Sized>(
     (inner(&g, &state.k, &state.k) - kind.norm()).abs() / scale
 }
 
-/// Solves the constraint g(k,k) = norm for k^t given the spatial components
-/// of `k`, choosing the root whose sign matches `time_sign`. Returns `None`
-/// when no such root exists. Used to complete initial data and, from
-/// milestone 2, to re-project the momentum at brick faces.
-pub fn complete_time_component<M: MetricProvider + ?Sized>(
+/// Solves the constraint `g(k,k) = norm` for `k^t` given the spatial components
+/// of `k`, returning all finite roots whose sign matches `time_sign`.
+fn time_component_roots<M: MetricProvider + ?Sized>(
     metric: &M,
     x: &Vec4,
     k: &Vec4,
     kind: Kind,
     time_sign: f64,
-) -> Option<f64> {
+) -> ([f64; 2], usize) {
     let g = metric.metric(x);
     // g_tt (k^t)² + 2 g_ti k^i k^t + g_ij k^i k^j − norm = 0
     let a = g[0][0];
@@ -181,23 +179,75 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
             c += g[i][j] * k[i] * k[j];
         }
     }
+    let mut out = [0.0_f64; 2];
+    let mut len = 0;
     if a == 0.0 {
         // g_tt = 0 (on a Kerr-Schild horizon): linear in k^t, no root when
         // the linear coefficient vanishes too (a ray tangent to the horizon).
         let t = -c / b;
-        return (t.is_finite() && t * time_sign > 0.0).then_some(t);
+        if t.is_finite() && t * time_sign > 0.0 {
+            out[0] = t;
+            len = 1;
+        }
+        return (out, len);
     }
     let disc = b * b - 4.0 * a * c;
     if disc < 0.0 {
-        return None;
+        return (out, 0);
     }
     // Numerically stable roots.
     let q = -0.5 * (b + b.signum() * disc.sqrt());
-    let roots = [q / a, if q != 0.0 { c / q } else { 0.0 }];
-    roots
-        .into_iter()
-        .filter(|t| t * time_sign > 0.0)
-        .max_by(|p, q| p.abs().total_cmp(&q.abs()))
+    for t in [q / a, if q != 0.0 { c / q } else { 0.0 }] {
+        if t.is_finite() && t * time_sign > 0.0 {
+            out[len] = t;
+            len += 1;
+        }
+    }
+    (out, len)
+}
+
+/// Solves the constraint g(k,k) = norm for k^t given the spatial components
+/// of `k`, choosing the root whose sign matches `time_sign`. Returns `None`
+/// when no such root exists. Used to complete initial data.
+pub fn complete_time_component<M: MetricProvider + ?Sized>(
+    metric: &M,
+    x: &Vec4,
+    k: &Vec4,
+    kind: Kind,
+    time_sign: f64,
+) -> Option<f64> {
+    let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
+    // When two same-sign roots exist (inside an ergosphere or superluminal
+    // shift lobe where g_tt > 0), the smaller-|k^t| root connects continuously
+    // across g_tt = 0 (where the other root diverges as -b/a).
+    roots[..len]
+        .iter()
+        .copied()
+        .min_by(|p, q| p.abs().total_cmp(&q.abs()))
+}
+
+/// Re-projects `k^t` onto the constraint cone `g(k,k) = norm` at a sampled
+/// brick face, preserving branch continuity by choosing the matching-sign
+/// root closest to the incoming `k[0]`.
+pub fn reproject_time_component<M: MetricProvider + ?Sized>(
+    metric: &M,
+    x: &Vec4,
+    k: &Vec4,
+    kind: Kind,
+    time_sign: f64,
+) -> Option<f64> {
+    let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
+    if k[0].is_finite() && k[0] * time_sign > 0.0 {
+        roots[..len]
+            .iter()
+            .copied()
+            .min_by(|p, q| (p - k[0]).abs().total_cmp(&(q - k[0]).abs()))
+    } else {
+        roots[..len]
+            .iter()
+            .copied()
+            .min_by(|p, q| p.abs().total_cmp(&q.abs()))
+    }
 }
 
 /// The Killing energy k_t = g_tμ k^μ of a state, which a ray conserves in
@@ -472,7 +522,7 @@ where
                 let face_drift = constraint_drift(metric, &state, kind);
                 trace.max_face_null_drift = trace.max_face_null_drift.max(face_drift);
                 if let Some(kt) =
-                    complete_time_component(metric, &state.x, &state.k, kind, direction)
+                    reproject_time_component(metric, &state.x, &state.k, kind, direction)
                 {
                     state.k[0] = kt;
                     y[4] = kt;

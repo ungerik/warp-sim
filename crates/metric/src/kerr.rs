@@ -98,17 +98,22 @@ pub fn kerr_outer_photon_orbit_radius(mass: f64, spin: f64) -> f64 {
     2.0 * mass * (1.0 + (2.0 / 3.0 * chi.acos()).cos())
 }
 
-/// Cancellation-free Kerr-Schild radius `r` at 4-position `x` for spin `a`.
+/// Cancellation- and overflow-free Kerr-Schild radius `r` at 4-position `x` for spin `a`.
 pub fn kerr_radius(x: &Vec4, spin: f64) -> f64 {
     let rho2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
     let a2 = spin * spin;
     let u = rho2 - a2;
     let z = x[3];
-    let disc = (u * u + 4.0 * a2 * z * z).sqrt();
+    let disc = u.hypot(2.0 * spin * z);
     let r2 = if u >= 0.0 {
         0.5 * (u + disc)
     } else {
-        (2.0 * a2 * z * z) / (disc - u)
+        let den = disc - u;
+        if den > 0.0 {
+            (2.0 * a2 * z * z) / den
+        } else {
+            0.0
+        }
     };
     r2.max(0.0).sqrt()
 }
@@ -164,5 +169,39 @@ impl MetricDerivatives for Kerr {
         let (g, g_inv, dg, d2g) =
             generated::metric_jet2(x, self.mass, self.spin, self.orientation.sign());
         MetricJet2 { g, g_inv, dg, d2g }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kerr_radius_and_metric_stay_finite_at_large_and_tiny_radii() {
+        let bh = Kerr::new(1.0, 0.9, KerrSchildOrientation::Outgoing);
+        let far = [0.0, 1.0e12, 2.0e11, 3.0e11];
+        let r_far = bh.radius(&far);
+        let rho_far = (far[1] * far[1] + far[2] * far[2] + far[3] * far[3]).sqrt();
+        assert!(r_far.is_finite() && (r_far - rho_far).abs() / rho_far < 1e-12);
+        let g_far = bh.metric(&far);
+        assert!(g_far.iter().flatten().all(|v| v.is_finite()));
+
+        // Verify f32 scaled discriminant formula used in compiled WGSL stays
+        // finite at r = 1e12 (where unscaled u^2 ~ 1e48 overflows f32).
+        let x32 = [0.0_f32, 1.0e12_f32, 2.0e11_f32, 3.0e11_f32];
+        let a32 = 0.9_f32;
+        let rho2 = x32[1] * x32[1] + x32[2] * x32[2] + x32[3] * x32[3];
+        let u = rho2 - a32 * a32;
+        let two_az = 2.0_f32 * (a32 * x32[3]).abs();
+        let scale = u.abs().max(two_az);
+        let inv_scale = 1.0_f32 / if scale > 0.0 { scale } else { 1.0 };
+        let s = scale * ((u * inv_scale).powi(2) + (two_az * inv_scale).powi(2)).sqrt();
+        let r32 = (0.5_f32 * (u + s)).sqrt();
+        assert!(r32.is_finite() && ((r32 as f64) - rho_far).abs() / rho_far < 1e-6);
+
+        // Ring singularity boundary (m == 0) must not produce NaN.
+        let ring = [0.0, 0.9, 0.0, 0.0];
+        let r_ring = bh.radius(&ring);
+        assert!(r_ring.is_finite() && r_ring == 0.0);
     }
 }

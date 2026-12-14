@@ -452,7 +452,11 @@ fn backward_null_state<M: MetricProvider + ?Sized>(
 fn static_energy<M: MetricProvider + ?Sized>(metric: &M, st: &RayState) -> Option<f64> {
     let u = metric.stationarity_frame(&st.x)?;
     let g = metric.metric(&st.x);
-    Some(-inner(&g, &st.k, &u))
+    let norm2 = -inner(&g, &u, &u);
+    if !(norm2 > 0.0 && norm2.is_finite()) {
+        return None;
+    }
+    Some(-inner(&g, &st.k, &u) / norm2.sqrt())
 }
 
 fn decimate_samples(samples: Vec<TrajectorySample>, max_samples: usize) -> Vec<TrajectorySample> {

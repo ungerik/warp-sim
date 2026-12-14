@@ -97,13 +97,19 @@ export type WorkerResponse =
 
 let wasmReady: Promise<unknown> | null = null;
 function ensureWasm(): Promise<unknown> {
-  const ready = wasmReady ?? (wasmReady = init());
-  return ready;
+  if (!wasmReady) {
+    wasmReady = init().catch((err) => {
+      wasmReady = null;
+      throw err;
+    });
+  }
+  return wasmReady;
 }
 
 const workerSelf = globalThis as unknown as {
   onmessage: ((ev: MessageEvent<WorkerRequest>) => void) | null;
   postMessage: (msg: WorkerResponse, transfer?: Transferable[]) => void;
+  close?: () => void;
 };
 
 workerSelf.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
@@ -196,6 +202,16 @@ workerSelf.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       }
     }
   } catch (err) {
+    // A WebAssembly.RuntimeError (trap/OOM) can leave WASM linear memory in an
+    // inconsistent state; notify the pool via an unhandled error so the slot is
+    // terminated and respawned cleanly.
+    if (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) {
+      wasmReady = null;
+      queueMicrotask(() => {
+        throw err;
+      });
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     workerSelf.postMessage({ id: req.id, ok: false, error: message });
   }

@@ -121,13 +121,21 @@ export function SliceCanvas({ data, loading, error, displaySize = 320 }: SliceCa
       {data && (
         <div className="diag-stats">
           <span>
-            Plane: <code>{data.plane}</code> = {data.offset.toFixed(1)}, ±{data.half_extent.toFixed(1)}
+            Plane: <code>{data.plane}</code> ={' '}
+            {Number.isFinite(data.offset) ? data.offset.toFixed(1) : '—'}, ±
+            {Number.isFinite(data.half_extent) ? data.half_extent.toFixed(1) : '—'}
           </span>
           <span>
-            Range: [{data.min.toExponential(2)}, {data.max.toExponential(2)}] {data.units}
+            Range: [{Number.isFinite(data.min) ? data.min.toExponential(2) : '—'},{' '}
+            {Number.isFinite(data.max) ? data.max.toExponential(2) : '—'}] {data.units}
           </span>
           <span>
-            p95 |v|: {data.abs_p95.toExponential(2)} · Neg area: {(data.negative_fraction * 100).toFixed(1)}%
+            p95 |v|: {Number.isFinite(data.abs_p95) ? data.abs_p95.toExponential(2) : '—'} · Neg
+            area:{' '}
+            {Number.isFinite(data.negative_fraction)
+              ? (data.negative_fraction * 100).toFixed(1)
+              : '0.0'}
+            %
           </span>
         </div>
       )}

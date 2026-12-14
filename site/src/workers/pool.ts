@@ -48,6 +48,8 @@ interface PendingTask {
   req: WorkerRequest;
   retriesLeft: number;
   signal?: AbortSignal;
+  onAbort?: () => void;
+  settled: boolean;
   resolve: (res: WorkerResponse) => void;
   reject: (err: Error) => void;
 }
@@ -112,18 +114,40 @@ export class OracleWorkerPool {
     }
   }
 
+  private cleanupAbort(task: PendingTask): void {
+    if (task.signal && task.onAbort) {
+      task.signal.removeEventListener('abort', task.onAbort);
+      task.onAbort = undefined;
+    }
+  }
+
+  private settleResolve(task: PendingTask, res: WorkerResponse): void {
+    if (task.settled) return;
+    task.settled = true;
+    this.cleanupAbort(task);
+    task.resolve(res);
+  }
+
+  private settleReject(task: PendingTask, err: Error): void {
+    if (task.settled) return;
+    task.settled = true;
+    this.cleanupAbort(task);
+    task.reject(err);
+  }
+
   private spawnSlot(): WorkerSlot {
     const worker = this.factory();
     const slot: WorkerSlot = { worker, active: null };
     worker.onmessage = (ev) => {
       const task = slot.active;
+      if (!task || (ev.data && typeof ev.data.id === 'number' && ev.data.id !== task.req.id)) {
+        return;
+      }
       slot.active = null;
-      if (task) {
-        if (task.signal?.aborted) {
-          task.reject(new DOMException('Cancelled', 'AbortError'));
-        } else {
-          task.resolve(ev.data);
-        }
+      if (task.signal?.aborted) {
+        this.settleReject(task, new DOMException('Cancelled', 'AbortError'));
+      } else {
+        this.settleResolve(task, ev.data);
       }
       this.pump();
     };
@@ -142,15 +166,15 @@ export class OracleWorkerPool {
         }
       }
       if (failed) {
-        if (failed.signal?.aborted) {
-          failed.reject(new DOMException('Cancelled', 'AbortError'));
+        if (failed.settled || failed.signal?.aborted) {
+          this.settleReject(failed, new DOMException('Cancelled', 'AbortError'));
         } else if (failed.retriesLeft > 0 && !this.disposed) {
           failed.retriesLeft -= 1;
           this.reassignedCount += 1;
           this.queue.unshift(failed);
         } else {
           const msg = (ev as { message?: string })?.message || 'worker crashed';
-          failed.reject(new Error(`Oracle worker failed: ${msg}`));
+          this.settleReject(failed, new Error(`Oracle worker failed: ${msg}`));
         }
       }
       this.pump();
@@ -164,12 +188,21 @@ export class OracleWorkerPool {
       if (slot.active !== null) continue;
       while (this.queue.length > 0) {
         const next = this.queue.shift()!;
-        if (next.signal?.aborted) {
-          next.reject(new DOMException('Cancelled', 'AbortError'));
+        if (next.settled || next.signal?.aborted) {
+          this.settleReject(next, new DOMException('Cancelled', 'AbortError'));
           continue;
         }
         slot.active = next;
-        slot.worker.postMessage(next.req);
+        try {
+          slot.worker.postMessage(next.req);
+        } catch (err) {
+          slot.active = null;
+          this.settleReject(
+            next,
+            err instanceof Error ? err : new Error(`Worker postMessage failed: ${String(err)}`),
+          );
+          continue;
+        }
         break;
       }
     }
@@ -192,21 +225,20 @@ export class OracleWorkerPool {
         req,
         retriesLeft: this.maxRetries,
         signal,
+        settled: false,
         resolve,
         reject,
       };
       if (signal) {
-        signal.addEventListener(
-          'abort',
-          () => {
-            const idx = this.queue.indexOf(task);
-            if (idx >= 0) {
-              this.queue.splice(idx, 1);
-              reject(new DOMException('Cancelled', 'AbortError'));
-            }
-          },
-          { once: true },
-        );
+        const onAbort = () => {
+          const idx = this.queue.indexOf(task);
+          if (idx >= 0) {
+            this.queue.splice(idx, 1);
+          }
+          this.settleReject(task, new DOMException('Cancelled', 'AbortError'));
+        };
+        task.onAbort = onAbort;
+        signal.addEventListener('abort', onAbort, { once: true });
       }
       this.queue.push(task);
       this.pump();
@@ -366,13 +398,13 @@ export class OracleWorkerPool {
         // Ignore.
       }
       if (slot.active) {
-        slot.active.reject(new Error('OracleWorkerPool disposed'));
+        this.settleReject(slot.active, new Error('OracleWorkerPool disposed'));
         slot.active = null;
       }
     }
     this.slots.length = 0;
     while (this.queue.length > 0) {
-      this.queue.shift()!.reject(new Error('OracleWorkerPool disposed'));
+      this.settleReject(this.queue.shift()!, new Error('OracleWorkerPool disposed'));
     }
   }
 }

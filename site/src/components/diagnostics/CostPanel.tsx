@@ -9,8 +9,8 @@ export interface CostPanelProps {
   error?: string | null;
 }
 
-function fmtSci(v: number, digits = 2): string {
-  if (!Number.isFinite(v)) return '—';
+function fmtSci(v: number | null | undefined, digits = 2): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   if (v === 0) return '0';
   if (Math.abs(v) >= 0.01 && Math.abs(v) < 1e4) return v.toFixed(digits);
   return v.toExponential(digits);
@@ -78,7 +78,7 @@ export function CostPanel({ report, loading, error }: CostPanelProps) {
             </dd>
             <dt>Horizon / flow ratio</dt>
             <dd>
-              max |β|/α = <code>{report.horizon.max_shift_over_lapse.toFixed(3)}</code>
+              max |β|/α = <code>{fmtSci(report.horizon.max_shift_over_lapse, 3)}</code>
               {report.horizon.horizon_present && report.horizon.hawking_temperature_k !== null
                 ? ` · T_H ≈ ${fmtSci(report.horizon.hawking_temperature_k)} K`
                 : report.horizon.horizon_present

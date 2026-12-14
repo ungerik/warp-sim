@@ -520,7 +520,7 @@ function EnginePage() {
         </li>
         <li>
           Shoshany, B. &amp; Snodgrass, M. (2023). <em>Warp drives and closed timelike curves</em>. Phys. Rev. D 108, 064019.{' '}
-          <a href="https://arxiv.org/abs/2306.04022">arXiv:2306.04022</a>
+          <a href="https://arxiv.org/abs/2309.10072">arXiv:2309.10072</a>
         </li>
       </ol>
     </main>

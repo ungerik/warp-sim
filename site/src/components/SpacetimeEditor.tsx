@@ -109,28 +109,40 @@ function LiveCameraPanel({
   sceneJson,
   width,
   height,
+  paused = false,
 }: {
   sceneJson: string;
   width: number;
   height: number;
+  paused?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const handleRef = useRef<LiveHandle | null>(null);
+  const startingRef = useRef<boolean>(false);
+  const latestSceneRef = useRef<string>(sceneJson);
+  const mountedRef = useRef<boolean>(true);
+  latestSceneRef.current = sceneJson;
+
   const [gpuAvailable] = useState(() => wasmEngine.available());
   const [status, setStatus] = useState<string>(
     gpuAvailable ? 'Starting WebGPU renderer…' : 'WebGPU unavailable — showing f64 WASM oracle',
   );
   const [fallbackOracle, setFallbackOracle] = useState(!gpuAvailable);
 
-  // Start / update WebGPU live handle when WebGPU is present.
+  // Start / update WebGPU live handle when WebGPU is present, serializing
+  // `wasmEngine.start` so StrictMode double-effects and rapid slider edits
+  // never race two WebGPU contexts on the same <canvas>.
   useEffect(() => {
-    if (!gpuAvailable || fallbackOracle) return;
+    mountedRef.current = true;
+    if (!gpuAvailable || fallbackOracle || paused) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     let raf = 0;
+    let cancelled = false;
     const abort = new AbortController();
 
     const tick = (now: number) => {
+      if (cancelled) return;
       const h = handleRef.current;
       if (h) {
         try {
@@ -143,6 +155,8 @@ function LiveCameraPanel({
                 : `f32 WebGPU tracing · ${Math.round(prog * 100)}%`,
           );
         } catch (err) {
+          handleRef.current?.free();
+          handleRef.current = null;
           setStatus(
             `WebGPU error (${err instanceof Error ? err.message : String(err)}); falling back to f64 WASM oracle`,
           );
@@ -153,26 +167,37 @@ function LiveCameraPanel({
       raf = requestAnimationFrame(tick);
     };
 
-    if (!handleRef.current) {
+    if (!handleRef.current && !startingRef.current) {
+      startingRef.current = true;
+      const initialScene = sceneJson;
       wasmEngine
-        .start(canvas, sceneJson, abort.signal, { interactive: true })
+        .start(canvas, initialScene, abort.signal, { interactive: true })
         .then((handle) => {
-          if (abort.signal.aborted) {
+          startingRef.current = false;
+          if (!mountedRef.current || cancelled || abort.signal.aborted) {
             handle.free();
             return;
           }
           handleRef.current = handle;
+          if (latestSceneRef.current !== initialScene) {
+            try {
+              handle.update(latestSceneRef.current);
+            } catch (err) {
+              setStatus(`Scene rejected: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          }
           setStatus(`f32 WebGPU live (${handle.adapter})`);
           raf = requestAnimationFrame(tick);
         })
         .catch((err) => {
-          if (abort.signal.aborted) return;
+          startingRef.current = false;
+          if (!mountedRef.current || cancelled || abort.signal.aborted) return;
           setStatus(
             `WebGPU fallback (${err instanceof Error ? err.message : String(err)})`,
           );
           setFallbackOracle(true);
         });
-    } else {
+    } else if (handleRef.current) {
       try {
         handleRef.current.update(sceneJson);
       } catch (err) {
@@ -182,13 +207,19 @@ function LiveCameraPanel({
     }
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
-      abort.abort();
+      if (!handleRef.current) {
+        abort.abort();
+      }
     };
-  }, [gpuAvailable, fallbackOracle, sceneJson]);
+  }, [gpuAvailable, fallbackOracle, paused, sceneJson]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      startingRef.current = false;
       handleRef.current?.free();
       handleRef.current = null;
     };
@@ -239,8 +270,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [playing, setPlaying] = useState<boolean>(false);
 
   const [wasmReady, setWasmReady] = useState<boolean>(false);
-  const [revisionId, setRevisionId] = useState<string>('');
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const lastValidRevisionRef = useRef<string>('');
+  const nextEntityCounterRef = useRef<number>(1);
 
   const [curvData, setCurvData] = useState<SliceOverlay | null>(null);
   const [clockData, setClockData] = useState<SliceOverlay | null>(null);
@@ -258,15 +289,20 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
 
   const sceneJson = useMemo(() => serializeEditorScene(scene), [scene]);
 
-  // Compute canonical Rust/WASM revision ID and validate on every edit.
-  useEffect(() => {
-    if (!wasmReady) return;
+  // Compute canonical Rust/WASM revision ID and validate synchronously on every edit.
+  const { revisionId, validationError } = useMemo(() => {
+    if (!wasmReady) {
+      return { revisionId: lastValidRevisionRef.current, validationError: null as string | null };
+    }
     try {
       const id = scene_revision_id(sceneJson);
-      setRevisionId(id);
-      setValidationError(null);
+      lastValidRevisionRef.current = id;
+      return { revisionId: id, validationError: null as string | null };
     } catch (err) {
-      setValidationError(err instanceof Error ? err.message : String(err));
+      return {
+        revisionId: lastValidRevisionRef.current,
+        validationError: err instanceof Error ? err.message : String(err),
+      };
     }
   }, [wasmReady, sceneJson]);
 
@@ -393,7 +429,13 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   };
 
   const addEntity = (kind: EditorEntity['kind']) => {
-    const id = `${kind}-${scene.entities.length + 1}`;
+    const existingIds = new Set(scene.entities.map((e) => e.id));
+    let n = Math.max(nextEntityCounterRef.current, scene.entities.length + 1);
+    while (existingIds.has(`${kind}-${n}`)) {
+      n += 1;
+    }
+    nextEntityCounterRef.current = n + 1;
+    const id = `${kind}-${n}`;
     let next: EditorEntity;
     if (kind === 'black_hole') {
       next = { kind: 'black_hole', id, mass: 1.0, spin: 0.5, position: [0, 0, 0] };
@@ -430,33 +472,40 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         duration: 50,
       };
     }
+    // Adding a black hole clears flat-slice lobes and vice versa so the scene
+    // stays valid on the selected spacetime family.
+    const filtered =
+      kind === 'black_hole'
+        ? scene.entities.filter((e) => e.kind === 'test_particle_set')
+        : kind === 'shift_lobe' || kind === 'lapse_lobe'
+          ? scene.entities.filter((e) => e.kind !== 'black_hole')
+          : scene.entities;
+    const entities = [...filtered, next];
     setScene((prev) => {
-      // Adding a black hole clears flat-slice lobes and vice versa so the scene
-      // stays valid on the selected spacetime family.
-      const filtered =
+      const prevFiltered =
         kind === 'black_hole'
           ? prev.entities.filter((e) => e.kind === 'test_particle_set')
           : kind === 'shift_lobe' || kind === 'lapse_lobe'
             ? prev.entities.filter((e) => e.kind !== 'black_hole')
             : prev.entities;
-      const entities = [...filtered, next];
-      setSelectedIdx(entities.length - 1);
-      return { ...prev, entities };
+      return { ...prev, entities: [...prevFiltered, next] };
     });
+    setSelectedIdx(entities.length - 1);
   };
 
   const removeEntity = (index: number) => {
-    setScene((prev) => {
-      const entities = prev.entities.filter((_, i) => i !== index);
-      setSelectedIdx(Math.max(0, Math.min(selectedIdx, entities.length - 1)));
-      return { ...prev, entities };
-    });
+    const nextLen = Math.max(0, scene.entities.length - 1);
+    setScene((prev) => ({
+      ...prev,
+      entities: prev.entities.filter((_, i) => i !== index),
+    }));
+    setSelectedIdx((prevIdx) => Math.max(0, Math.min(prevIdx, nextLen - 1)));
   };
 
   const selected = scene.entities[selectedIdx] ?? null;
 
   const renderView = (view: EditorTab) => {
-    if (validationError) {
+    if (validationError && view !== 'camera') {
       return (
         <div className="diag-error">
           <strong>Scene validation error (Rust/WASM):</strong>
@@ -467,11 +516,22 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
     switch (view) {
       case 'camera':
         return (
-          <LiveCameraPanel
-            sceneJson={sceneJson}
-            width={scene.camera.width}
-            height={scene.camera.height}
-          />
+          <>
+            {validationError && (
+              <div className="diag-error" style={{ marginBottom: '0.5rem' }}>
+                <strong>Scene validation error (Rust/WASM):</strong>
+                <pre style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>
+                  {validationError}
+                </pre>
+              </div>
+            )}
+            <LiveCameraPanel
+              sceneJson={sceneJson}
+              width={scene.camera.width}
+              height={scene.camera.height}
+              paused={Boolean(validationError)}
+            />
+          </>
         );
       case 'oracle':
         return (

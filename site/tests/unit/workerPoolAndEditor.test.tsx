@@ -96,6 +96,46 @@ describe('OracleWorkerPool', () => {
     await expect(p1).resolves.toBeDefined();
     pool.dispose();
   });
+
+  it('rejects when worker crash retries are exhausted', async () => {
+    const factory = (): WorkerLike => {
+      const w: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        postMessage() {
+          queueMicrotask(() => {
+            w.onerror?.({ message: 'persistent trap' });
+          });
+        },
+        terminate() {},
+      };
+      return w;
+    };
+
+    const pool = new OracleWorkerPool({ size: 1, maxRetries: 1, factory });
+    await expect(pool.computeBoundsSlice('{}', 'xy', 0, 10, 4)).rejects.toThrow(/persistent trap/);
+    expect(pool.reassignedCount).toBe(1);
+    pool.dispose();
+  });
+
+  it('settles aborted in-flight tasks immediately and rejects pending tasks on dispose()', async () => {
+    const factory = (): WorkerLike => ({
+      onmessage: null,
+      onerror: null,
+      postMessage() {},
+      terminate() {},
+    });
+
+    const pool = new OracleWorkerPool({ size: 1, factory });
+    const ac = new AbortController();
+    const inFlight = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4, ac.signal);
+    ac.abort();
+    await expect(inFlight).rejects.toThrow(/Cancelled/);
+
+    const queued = pool.computeBoundsSlice('{}', 'xy', 0, 10, 4);
+    pool.dispose();
+    await expect(queued).rejects.toThrow(/disposed/);
+  });
 });
 
 describe('EDITOR_PRESETS and SpacetimeEditor', () => {
@@ -120,6 +160,12 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     // Add a new shift lobe from the entity library and verify it joins the scene tree.
     fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
     expect(screen.getByText(/shift_lobe-4/i)).toBeTruthy();
+
+    // Deleting an entity and adding another must never produce a colliding ID.
+    const removeButtons = screen.getAllByRole('button', { name: /Remove /i });
+    fireEvent.click(removeButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
+    expect(screen.getByText(/shift_lobe-5/i)).toBeTruthy();
 
     // Switch to Curvature tab and verify GR field selector appears.
     fireEvent.click(screen.getByRole('tab', { name: 'Curvature' }));

@@ -116,27 +116,42 @@ fn compile_kerr_inner(
     let a2z2_raw = g.mul(a2, z2);
     let a2z2 = g.let_explicit("a2z2", a2z2_raw);
 
-    // Cancellation-free closed-form evaluation of r:
-    //   s_disc = sqrt(u^2 + 4 a^2 z^2)
+    // Cancellation- and overflow-free closed-form evaluation of r:
+    //   s_disc = hypot(u, 2 a z) = m * sqrt((u/m)^2 + (2 a z / m)^2)
+    //     with m = max(|u|, 2 |a z|) so u^2 never overflows f32 at large r_sky
+    //     or underflows for tiny M.
     //   u >= 0 => r^2 = 0.5 * (u + s_disc)
     //   u <  0 => r^2 = (2 a^2 z^2) / (s_disc - u)
-    let u2 = g.sqr(u);
-    let four = g.constant(4.0);
-    let four_a2z2 = g.mul(four, a2z2);
-    let disc = g.add(u2, four_a2z2);
-    let s_disc_raw = g.sqrt(disc);
+    let zero = g.zero();
+    let one = g.one();
+    let two = g.constant(2.0);
+    let abs_u = g.abs(u);
+    let az = g.mul(a, z);
+    let abs_az = g.abs(az);
+    let two_abs_az = g.mul(two, abs_az);
+    let scale_raw = g.max(abs_u, two_abs_az);
+    let scale = g.let_explicit("s_scale", scale_raw);
+    let scale_safe = g.select(CmpOp::Gt, scale, zero, scale, one);
+    let inv_scale_raw = g.div(one, scale_safe);
+    let inv_scale = g.let_explicit("inv_s_scale", inv_scale_raw);
+    let u_scaled = g.mul(u, inv_scale);
+    let az_scaled = g.mul(two_abs_az, inv_scale);
+    let u_s2 = g.sqr(u_scaled);
+    let az_s2 = g.sqr(az_scaled);
+    let disc_scaled = g.add(u_s2, az_s2);
+    let sqrt_scaled = g.sqrt(disc_scaled);
+    let s_disc_raw = g.mul(scale, sqrt_scaled);
     let s_disc = g.let_explicit("s_disc", s_disc_raw);
 
     let half = g.constant(0.5);
     let u_plus_s = g.add(u, s_disc);
     let r2_pos = g.mul(half, u_plus_s);
 
-    let two = g.constant(2.0);
     let num_neg = g.mul(two, a2z2);
     let den_neg = g.sub(s_disc, u);
-    let r2_neg = g.div(num_neg, den_neg);
+    let den_neg_safe = g.select(CmpOp::Gt, den_neg, zero, den_neg, one);
+    let r2_neg = g.div(num_neg, den_neg_safe);
 
-    let zero = g.zero();
     let r2_val = g.select(CmpOp::Ge, u, zero, r2_pos, r2_neg);
     let r_val = g.sqrt(r2_val);
 
@@ -145,7 +160,6 @@ fn compile_kerr_inner(
     //   F(r) = r^2 - (x^2 + y^2 + z^2 - a^2) - a^2 (z / r)^2 = 0
     // (equivalent to r^4 - (ρ^2 - a^2) r^2 - a^2 z^2 = 0 for r > 0, with
     // |z / r| = |cos θ| <= 1 everywhere).
-    let one = g.one();
     let r = g.let_implicit("r", r_val, |g, r| {
         let r2 = g.sqr(r);
         let inv_r = g.div(one, r);
