@@ -170,9 +170,11 @@ the site, once CI passes:
 1. **Build.** [`site/scripts/release.mjs`](site/scripts/release.mjs) turns the
    commit into one gzipped tar. Its `public/` holds every page (`index.html`,
    `s4.html`), the WASM renderer, the scenes and the images. The same commit
-   gives the same bytes wherever it is built: the tar's entries are sorted and
-   carry the commit's time, and the WASM build maps the machine's source
-   paths to fixed ones.
+   built with the same toolchain gives the same bytes wherever the checkout
+   is: the tar's entries are sorted and carry the commit's time, and the WASM
+   build maps the machine's source paths to fixed ones. (The gzip stream comes
+   from Node's zlib, so another Node build may compress the same tar
+   differently.)
 2. **Test.** CI unpacks the tar and serves `public/` with Caddy as a plain
    file server, as the host does.
    [`site/scripts/check-release.mjs`](site/scripts/check-release.mjs) checks
@@ -192,13 +194,14 @@ To build and check a release locally (Docker for Caddy):
 cd site
 npm run release -- --out /tmp/warp-sim-site.tar.gz   # default: site/release/warp-sim-site-<commit>.tar.gz
 rm -rf /tmp/r && mkdir /tmp/r && tar -xzf /tmp/warp-sim-site.tar.gz -C /tmp/r
-docker run --rm -d -p 8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
+docker run --rm -d -p 127.0.0.1:8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
   caddy file-server --root /srv --listen :8080
 npm run check-release -- /tmp/r/public http://localhost:8080/   # WARP_GPU_TESTS=1 adds the WebGPU specs
 ```
 
 **GitHub setup.** The deploy job uses the environment `production` (limit
-it to `main`), with three secrets: `SSH_HOST` (the server's address),
+it to `main`), with three environment secrets (not repository secrets, so
+only a job deploying `main` can read them): `SSH_HOST` (the server's address),
 `SSH_PRIVATE_KEY` (the key of the `deploy-warp-sim` user, OpenSSH, no
 passphrase) and `SSH_KNOWN_HOSTS` (the server's `known_hosts` lines, from
 `ssh-keygen -F <server>` on a machine that already trusts it). CI never

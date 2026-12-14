@@ -110,6 +110,13 @@ describe('tarGz', () => {
     expect(() => tarGz(src, 'public', 0)).toThrow(/path too long for ustar/);
   });
 
+  // Value: protects=a directory name ustar cannot hold stops the release instead of writing an entry with an empty name; fails_when=splitPath splits at a directory's trailing slash; why_new=the file-name case above never reaches the trailing slash; seam=none; no_claim=none
+  it('refuses a directory name ustar cannot hold', () => {
+    const src = tempDir();
+    mkdirSync(join(src, 'd'.repeat(100)));
+    expect(() => tarGz(src, 'public', 0)).toThrow(/path too long for ustar/);
+  });
+
   // Value: protects=the archive's entries always sit under one relative root (public/ on the server); fails_when=the root check accepts an absolute, trailing-slash or empty root; why_new=the other tests pass 'public' only; seam=none; no_claim=none
   it.each(['', '/public', 'public/', 'a//b'])('refuses the root %j', (root) => {
     expect(() => tarGz(tempDir(), root, 0)).toThrow(/bad root/);

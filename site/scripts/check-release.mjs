@@ -8,7 +8,7 @@
 // The checks themselves are checkServed in scripts/release-checks.mjs.
 //
 //   tar -xzf release.tar.gz -C /tmp/r
-//   docker run --rm -d -p 8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
+//   docker run --rm -d -p 127.0.0.1:8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
 //     caddy file-server --root /srv --listen :8080
 //   node scripts/check-release.mjs /tmp/r/public http://localhost:8080/
 //

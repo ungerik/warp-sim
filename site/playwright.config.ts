@@ -19,6 +19,7 @@ const port =
   Number(process.env.WARP_SITE_PORT) ||
   4173 + ([...process.cwd()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 500);
 const external = process.env.WARP_SITE_URL;
+if (external) console.log(`Testing ${external} (WARP_SITE_URL), not this checkout's build`);
 
 export default defineConfig({
   testDir: 'tests/e2e',

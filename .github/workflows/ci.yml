@@ -211,8 +211,10 @@ jobs:
     environment:
       name: production
       url: https://warp-sim.unger.software
-    # Pushes in quick succession queue rather than cancel: an upload cut off
-    # halfway leaves the previous release serving, but nothing to show for it.
+    # One deploy at a time, never cancelled midway: an upload cut off halfway
+    # leaves the previous release serving, but nothing to show for it. GitHub
+    # keeps one deploy waiting behind the running one and cancels an older
+    # waiting one when a newer one queues.
     concurrency:
       group: deploy-site
       cancel-in-progress: false
@@ -246,8 +248,17 @@ jobs:
       - name: Upload the release
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Checked again right before the upload: "Re-run failed jobs" on a
+          # failed deploy reuses deploy-head's old answer, and main may have
+          # moved since.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head now, not $GITHUB_SHA: its own run deploys it"
+            exit 0
+          fi
           if [ -z "$SSH_HOST" ]; then
             echo "::error::the environment production needs the secret SSH_HOST (README.md, \"Deploying the site\")"
             exit 1
