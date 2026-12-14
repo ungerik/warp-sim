@@ -116,6 +116,12 @@ pub struct Trace {
     /// Smallest Euclidean coordinate radius along the ray, with periapses
     /// between steps located by cubic Hermite interpolation.
     pub min_radius: f64,
+    /// Number of sampled-brick face crossings taken by the ray (`0` for
+    /// analytic providers without brick faces).
+    pub face_crossings: u32,
+    /// Largest relative constraint drift measured across brick face crossings
+    /// (before face null re-projection).
+    pub max_face_null_drift: f64,
 }
 
 /// dY/dt for Y = (x^μ, k^μ): dx^μ/dt = k^μ/k^t and dk^μ/dt = a^μ/k^t, the
@@ -295,6 +301,8 @@ where
         rhs_evaluations: 0,
         max_null_drift: 0.0,
         min_radius: start.radius(),
+        face_crossings: 0,
+        max_face_null_drift: 0.0,
     };
 
     let direction = start.k[0].signum();
@@ -348,7 +356,24 @@ where
             trace.class = TerminationClass::MaxSteps;
             break;
         }
-        let mut h_try = h.abs().min(h_cap(&y, &f)) * direction;
+        let pos0 = position(&absolute(&y));
+        let brick0 = metric.brick_id(&pos0);
+        let mut h_cap_step = h_cap(&y, &f);
+        if brick0.is_some() {
+            let motion = [f[1] * direction, f[2] * direction, f[3] * direction];
+            let face_floor = 1e-9 * unit;
+            if let Some(t_face) = metric.next_face_time(&pos0, &motion)
+                && t_face.is_finite()
+                && t_face > face_floor
+            {
+                // Clip the step to the brick face plus a tiny nudge so interior
+                // DOPRI5 stages stay inside `brick0` while the endpoint crosses
+                // cleanly into the neighbouring brick without stalling on the face.
+                let face_step = t_face + (1e-11 * t_face).max(1e-12 * unit);
+                h_cap_step = h_cap_step.min(face_step);
+            }
+        }
+        let mut h_try = h.abs().min(h_cap_step) * direction;
         // (t_end, tau_end) when this step is clipped to end on t_end.
         let mut landing = None;
         if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)
@@ -431,6 +456,31 @@ where
             // located inside it keeps the crossing's own time.
             state.x[0] = t_end;
         }
+
+        // Sampled-backend brick face crossing: measure pre-projection drift,
+        // re-project k^t onto the constraint cone on the far side, and
+        // re-evaluate f (never carrying stale FSAL across brick boundaries).
+        if let Some(b0) = brick0
+            && let Some(b1) = metric.brick_id(&state.x)
+            && b1 != b0
+        {
+            trace.face_crossings += 1;
+            if state.x.iter().chain(state.k.iter()).all(|v| v.is_finite())
+                && metric.valid(&state.x)
+                && metric.in_domain(&state.x)
+            {
+                let face_drift = constraint_drift(metric, &state, kind);
+                trace.max_face_null_drift = trace.max_face_null_drift.max(face_drift);
+                if let Some(kt) =
+                    complete_time_component(metric, &state.x, &state.k, kind, direction)
+                {
+                    state.k[0] = kt;
+                    y[4] = kt;
+                    f = rhs_fn(&y);
+                }
+            }
+        }
+
         trace.state = state;
         trace.elapsed = y[0];
         observer(&state);

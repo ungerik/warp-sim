@@ -14,15 +14,23 @@
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod bounds;
 pub mod flat_slice;
 mod kerr;
 mod minkowski;
+pub mod sampled;
 mod schwarzschild;
 pub mod wgsl;
 
+pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
 pub use kerr::{Kerr, kerr_outer_photon_orbit_radius, kerr_radius};
 pub use minkowski::Minkowski;
+pub use sampled::{
+    AdmLayout, BRICK_CELLS, BRICK_CTRL, BRICK_EMPTY, BRICK_INVALID, ExteriorPolicy,
+    GpuMemoryLayout, SampledConfig, SampledMetric, WEBGPU_STORAGE_BINDING_LIMIT_BYTES,
+    morton_decode3, morton_encode3,
+};
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
 
@@ -156,6 +164,18 @@ pub trait MetricProvider {
     /// a millionfold swamps near a horizon.
     fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4, _energy: f64) -> bool {
         false
+    }
+
+    /// Active brick identifier containing `x` for sampled backends (`None` for
+    /// analytic backends, which have no brick faces to clip or re-project at).
+    fn brick_id(&self, _x: &Vec4) -> Option<u32> {
+        None
+    }
+
+    /// Coordinate-time distance `|Δt|` from `x` along `motion = dx⃗/d|t|` to
+    /// the next brick face for sampled backends (`None` for analytic backends).
+    fn next_face_time(&self, _x: &Vec4, _motion: &[f64; 3]) -> Option<f64> {
+        None
     }
 }
 
