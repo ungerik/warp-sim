@@ -56,12 +56,15 @@ if (dirty && !opts['allow-dirty']) {
 // Flags from the environment replace the build's own (cargo ignores
 // [target] rustflags when RUSTFLAGS is set), and with them its path remapping.
 for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS']) {
-  if (process.env[name]) fail(`unset ${name}: the release build sets its own flags`);
+  if (process.env[name] !== undefined) fail(`unset ${name}: the release build sets its own flags`);
 }
 // The commit's time, not the build's: the same commit packs the same bytes.
 // It also changes with every release, so Caddy's ETag (modification time
 // and size) changes for every file a release replaces.
-const mtime = Number(read('git', ['log', '-1', '--format=%ct', 'HEAD']));
+// --no-show-signature: with log.showSignature set, git prints the signature
+// check of a signed commit before the time.
+const mtime = Number(read('git', ['log', '-1', '--no-show-signature', '--format=%ct', 'HEAD']));
+if (!Number.isSafeInteger(mtime) || mtime < 0) fail(`git gave no commit time for HEAD (${mtime})`);
 
 run('npm', ['ci', '--no-audit', '--no-fund']);
 run('node', ['scripts/wasm.mjs']);

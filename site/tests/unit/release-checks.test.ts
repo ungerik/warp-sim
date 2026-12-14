@@ -56,6 +56,12 @@ describe('checkBuild', () => {
     expect(built).toContain('assets/warp_sim-1.wasm');
   });
 
+  // Value: protects=a home directory of / (as in some containers) does not turn every `//` in a module into a local path; fails_when=the root directory is searched for as `//`; why_new=the other tests pass temporary directories; seam=none; no_claim=none
+  it('ignores the root directory as a local directory', () => {
+    const dist = build({ 'assets/index-1.js': 'fetch("https://example.org/a")' });
+    expect(checkBuild(dist, ['index.html', 's4.html'], ['/']).problems).toEqual([]);
+  });
+
   // Value: protects=every guard stops a release that would break on the host or depend on the build machine; fails_when=any one check is dropped or its condition inverted; why_new=CI only ever sees a passing build; seam=none; no_claim=none
   it('reports a missing page, a dangling asset, a second module and a local path', () => {
     const machine = tempDir();
@@ -118,12 +124,13 @@ describe('checkServed', () => {
 
 describe('release.mjs', () => {
   // Value: protects=a build with RUSTFLAGS in the environment (which replaces the path remapping) never starts; fails_when=the guard is removed or moved after npm ci; why_new=CI never sets RUSTFLAGS; seam=none; no_claim=the remapping itself (checkBuild's local-path check)
-  it('refuses RUSTFLAGS before it installs or builds anything', () => {
+  // An empty RUSTFLAGS still replaces the target's rustflags in cargo.
+  it.each(['-Cdebuginfo=0', ''])('refuses RUSTFLAGS=%j before it installs or builds anything', (value) => {
     const out = join(tempDir(), 'release.tar.gz');
     const r = spawnSync('node', ['scripts/release.mjs', '--allow-dirty', '--out', out], {
       cwd: site,
       encoding: 'utf8',
-      env: { ...process.env, RUSTFLAGS: '-Cdebuginfo=0' },
+      env: { ...process.env, RUSTFLAGS: value },
     });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('unset RUSTFLAGS');

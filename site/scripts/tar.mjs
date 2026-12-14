@@ -17,6 +17,7 @@ const RECORD = 20 * BLOCK;
 
 /** Writes `value` as a NUL-terminated octal number filling `width` bytes. */
 function octal(header, offset, width, value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`tar: ${value} is not a whole number >= 0`);
   const digits = value.toString(8).padStart(width - 1, '0');
   if (digits.length > width - 1) throw new Error(`tar: ${value} does not fit ${width} bytes`);
   header.write(`${digits}\0`, offset, 'ascii');
@@ -83,7 +84,10 @@ function walk(dir, root) {
  * or trailing slash), each dated `mtime` (seconds since 1970).
  */
 export function tarGz(dir, root, mtime) {
-  if (!/^[^/]+(\/[^/]+)*$/.test(root)) throw new Error(`tar: bad root ${JSON.stringify(root)}`);
+  const segments = root.split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..' || /[\0-\x1f]/.test(s))) {
+    throw new Error(`tar: bad root ${JSON.stringify(root)}`);
+  }
   const parts = [];
   for (const entry of walk(dir, root)) {
     const data = entry.dir ? Buffer.alloc(0) : readFileSync(entry.file);

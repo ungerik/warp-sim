@@ -52,7 +52,10 @@ export function checkBuild(dist, pages, localDirs) {
   // No file names a directory of the machine that built it (the WASM
   // module's panic locations would, without scripts/wasm.mjs's path
   // remapping): it would make the bytes depend on where the checkout is.
-  const local = [...new Set(localDirs.filter(Boolean))].map((dir) => Buffer.from(`${resolve(dir)}/`));
+  // A home directory of / (some containers) would match every `//`.
+  const local = [...new Set(localDirs.filter(Boolean).map((dir) => resolve(dir)))]
+    .filter((dir) => dir !== '/')
+    .map((dir) => Buffer.from(`${dir}/`));
   for (const file of built) {
     const bytes = readFileSync(join(dist, file));
     const hit = local.find((dir) => bytes.includes(dir));

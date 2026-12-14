@@ -118,7 +118,14 @@ describe('tarGz', () => {
   });
 
   // Value: protects=the archive's entries always sit under one relative root (public/ on the server); fails_when=the root check accepts an absolute, trailing-slash or empty root; why_new=the other tests pass 'public' only; seam=none; no_claim=none
-  it.each(['', '/public', 'public/', 'a//b'])('refuses the root %j', (root) => {
+  it.each(['', '/public', 'public/', 'a//b', '.', '..', 'a/../b', 'a\0b'])('refuses the root %j', (root) => {
     expect(() => tarGz(tempDir(), root, 0)).toThrow(/bad root/);
+  });
+
+  // Value: protects=a time that is not a whole number of seconds (git printing a signature check before %ct gives NaN) stops the release instead of writing `00000000NaN` into every header; fails_when=octal() writes whatever toString(8) returns; why_new=the other tests pass 0 or a real time; seam=none; no_claim=release.mjs reading the time (it passes --no-show-signature)
+  it.each([Number.NaN, -1, 1.5])('refuses the modification time %d', (mtime) => {
+    const src = tempDir();
+    writeFileSync(join(src, 'a.txt'), 'a');
+    expect(() => tarGz(src, 'public', mtime)).toThrow(/not a whole number/);
   });
 });

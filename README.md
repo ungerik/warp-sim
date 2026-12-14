@@ -245,14 +245,15 @@ the release on `main` but uploads nothing.
 
   ```caddyfile
   encode zstd gzip
-  @hashed path /assets/* /demo/s4/assets/*
+  @hashed path /assets/* /demo/s4/assets/*.png
   header @hashed Cache-Control "public, max-age=31536000, immutable"
-  @unhashed not path /assets/* /demo/s4/assets/*
+  @unhashed not path /assets/* /demo/s4/assets/*.png
   header @unhashed Cache-Control "no-cache"
   ```
 
-  Vite names `/assets/*` by content hash, and the terrain files in
-  `/demo/s4/assets/` are named by the BLAKE3 hash of their bytes. Pages,
+  Vite names `/assets/*` by content hash, and the terrain images in
+  `/demo/s4/assets/` are named by the BLAKE3 hash of their bytes (the
+  provenance file beside them is not, so it is revalidated). Pages,
   scenes and images keep their names from release to release, so the browser
   revalidates them (Caddy's ETag changes with each release, because every
   file carries the commit's time). Compression shrinks the WASM module from
