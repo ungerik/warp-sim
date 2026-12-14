@@ -82,15 +82,15 @@ pub(crate) use canonical::format_f64;
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     BlackHole, BubbleShape, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape,
-    OracleSettings, SCHEMA_VERSION, Scene, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP,
-    TerrainGrid, WarpBubble,
+    LapseLobe, OracleSettings, ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky,
+    SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, WarpBubble,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
 pub use validate::{
     ARIZONA_GRIDS, CLOCK_RATE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED, MAX_BUBBLES,
-    MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES,
-    MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
+    MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_PARTICLE_COUNT, MAX_SKY_RADIUS,
+    MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MIN_LENGTH, NULL_TOLERANCE_FACTOR,
 };
 
 /// Parses and validates a scene, filling in defaults.

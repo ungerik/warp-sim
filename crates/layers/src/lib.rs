@@ -12,11 +12,22 @@
 //! Non-GR visual layers arrive in milestone 4 and are never on by default.
 
 pub mod curvature;
+pub mod overlays;
+pub mod particles;
 pub mod plausibility;
 
 pub use curvature::{
     AdmDecomposition, CurvaturePoint, EnergyConditions, Mat3, OrthonormalTetrad, Tensor4,
     TidalTensor, Vec3, adm_decomposition, build_orthonormal_tetrad, sym3_eigenvalues,
+};
+pub use overlays::{
+    BoundsCellInfo, BoundsCellStatus, BoundsSliceOverlay, GrOverlayField, OverlaySliceGrid,
+    OverlayTier, SliceOverlay, SlicePlane, compute_bounds_slice, compute_slice_overlay,
+};
+pub use particles::{
+    NullBundleSpec, NullGeodesicTrace, ParticleSetTrace, ParticleTrace, TrajectorySample,
+    forward_metric_for_scene, timelike_state, trace_null_bundle, trace_particle_set,
+    trace_timelike_particle,
 };
 pub use plausibility::{
     AdmIdentityCheck, ChronologyCheck, ExoticBudget, HorizonReadout, ModeAReport, PhysicalScale,

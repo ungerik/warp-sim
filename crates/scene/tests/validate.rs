@@ -1011,3 +1011,92 @@ fn the_camera_needs_a_static_observer_and_the_sky_encloses_the_bubbles() {
         "must exceed every warp bubble's reach",
     );
 }
+
+#[test]
+fn shift_and_lapse_lobes_compose_and_enforce_lapse_positivity() {
+    let composed = with(|v| {
+        v["entities"] = json!([
+            {
+                "kind": "shift_lobe",
+                "id": "shift",
+                "centre": [0.0, 0.0, 0.0],
+                "radius": 6.0,
+                "wall": 2.0,
+                "strength": 0.5,
+                "aim": [0.0, 0.0, 1.0]
+            },
+            {
+                "kind": "lapse_lobe",
+                "id": "lapse",
+                "centre": [0.0, 0.0, 0.0],
+                "radius": 6.0,
+                "wall": 2.0,
+                "clock_rate": 0.6
+            }
+        ]);
+    });
+    let parsed = scene::parse(&composed).expect("valid shift + lapse lobe scene");
+    assert_eq!(parsed.shift_lobes().count(), 1);
+    assert_eq!(parsed.lapse_lobes().count(), 1);
+    let slice = parsed.flat_slice().expect("composed flat slice");
+    // At the core, α = 0.6 and β = (0, 0, 0.5) => g_00 = -0.36 + 0.25 = -0.11.
+    let g = metric::MetricProvider::metric(&slice, &[0.0, 0.0, 0.0, 0.0]);
+    assert!((g[0][0] - (-0.11)).abs() < 1e-3);
+    assert!((g[0][3] - (-0.5)).abs() < 1e-3);
+
+    // Two overlapping lapse lobes whose deficits sum to >= 1 fail validation.
+    let bad_lapse = with(|v| {
+        v["entities"] = json!([
+            {
+                "kind": "lapse_lobe",
+                "id": "l1",
+                "centre": [0.0, 0.0, 0.0],
+                "radius": 6.0,
+                "wall": 2.0,
+                "clock_rate": 0.4
+            },
+            {
+                "kind": "lapse_lobe",
+                "id": "l2",
+                "centre": [0.0, 0.0, 0.0],
+                "radius": 6.0,
+                "wall": 2.0,
+                "clock_rate": 0.4
+            }
+        ]);
+    });
+    assert_has_issue(&bad_lapse, "entities[0] (l1)", "lapse");
+}
+
+#[test]
+fn test_particle_set_parses_and_validates_bounds() {
+    let valid = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "test_particle_set",
+            "id": "rake",
+            "medium": "air",
+            "origin": [0.0, -15.0, 0.0],
+            "span": [8.0, 0.0, 0.0],
+            "velocity": [0.0, 0.2, 0.0],
+            "count": 9,
+            "duration": 40.0
+        }));
+    });
+    let parsed = scene::parse(&valid).expect("valid test_particle_set");
+    assert_eq!(parsed.test_particle_sets().count(), 1);
+
+    let invalid = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "test_particle_set",
+            "id": "bad",
+            "origin": [0.0, -15.0, 0.0],
+            "span": [-1.0, 0.0, 0.0],
+            "velocity": [0.0, 0.2, 0.0],
+            "count": 0,
+            "duration": -5.0
+        }));
+    });
+    assert_has_issue(&invalid, "entities[1] (bad).span", "must be in [0,");
+    assert_has_issue(&invalid, "entities[1] (bad).count", "must be in 1..=");
+    assert_has_issue(&invalid, "entities[1] (bad).duration", "must be finite");
+}

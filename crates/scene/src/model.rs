@@ -71,13 +71,50 @@ impl Scene {
         })
     }
 
-    /// The spacetime of the scene's warp bubbles, if it has any. Validation
-    /// has built it once already, so it cannot fail here.
+    /// The scene's shift-vector lobes, in file order.
+    pub fn shift_lobes(&self) -> impl Iterator<Item = &ShiftLobe> {
+        self.entities.iter().filter_map(|entity| match entity {
+            Entity::ShiftLobe(lobe) => Some(lobe),
+            _ => None,
+        })
+    }
+
+    /// The scene's lapse lobes, in file order.
+    pub fn lapse_lobes(&self) -> impl Iterator<Item = &LapseLobe> {
+        self.entities.iter().filter_map(|entity| match entity {
+            Entity::LapseLobe(lobe) => Some(lobe),
+            _ => None,
+        })
+    }
+
+    /// The scene's timelike test-particle sets, in file order.
+    pub fn test_particle_sets(&self) -> impl Iterator<Item = &TestParticleSet> {
+        self.entities.iter().filter_map(|entity| match entity {
+            Entity::TestParticleSet(set) => Some(set),
+            _ => None,
+        })
+    }
+
+    /// Every flat-slice ADM contributor (warp bubbles, shift-vector lobes and
+    /// lapse lobes) converted to its `metric::WarpBubble` slot in file order.
+    pub fn flat_slice_lobes(&self) -> Vec<metric::WarpBubble> {
+        self.entities
+            .iter()
+            .filter_map(|entity| match entity {
+                Entity::WarpBubble(b) => Some(b.metric()),
+                Entity::ShiftLobe(s) => Some(s.metric()),
+                Entity::LapseLobe(l) => Some(l.metric()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The spacetime of the scene's warp bubbles and sculpted lobes, if it has
+    /// any. Validation has built it once already, so it cannot fail here.
     pub fn flat_slice(&self) -> Option<metric::FlatSlice> {
-        let bubbles: Vec<metric::WarpBubble> =
-            self.warp_bubbles().map(WarpBubble::metric).collect();
+        let bubbles = self.flat_slice_lobes();
         (!bubbles.is_empty())
-            .then(|| metric::FlatSlice::new(&bubbles).expect("the validator built these bubbles"))
+            .then(|| metric::FlatSlice::new(&bubbles).expect("the validator built these lobes"))
     }
 }
 
@@ -98,11 +135,29 @@ pub enum Entity {
     /// `"kind": "warp_bubble"`: a warp bubble on flat spacetime (Showcase
     /// Demo 6, `docs/designs/s4-demo.md`, The bubble).
     WarpBubble(WarpBubble),
+    /// `"kind": "shift_lobe"`: a sculpted shift-vector lobe on flat spacetime
+    /// with unit lapse (`α₀ = 1`, no time-rate control; milestone 2).
+    ShiftLobe(ShiftLobe),
+    /// `"kind": "lapse_lobe"`: a sculpted lapse lobe on flat spacetime with
+    /// zero shift (`β = 0`, valid while the summed lapse stays positive;
+    /// milestone 2).
+    LapseLobe(LapseLobe),
+    /// `"kind": "test_particle_set"`: a rake of timelike test particles
+    /// integrated forward in coordinate time (milestone 2).
+    TestParticleSet(TestParticleSet),
 }
 
 impl Entity {
     /// Every `kind` value this build knows, in documentation order.
-    pub const KINDS: &[&str] = &["black_hole", "hull", "environment", "warp_bubble"];
+    pub const KINDS: &[&str] = &[
+        "black_hole",
+        "hull",
+        "environment",
+        "warp_bubble",
+        "shift_lobe",
+        "lapse_lobe",
+        "test_particle_set",
+    ];
 
     /// The optional, scene-unique `id`.
     pub fn id(&self) -> Option<&str> {
@@ -111,6 +166,9 @@ impl Entity {
             Self::Hull(hull) => hull.id.as_deref(),
             Self::Environment(environment) => environment.id.as_deref(),
             Self::WarpBubble(bubble) => bubble.id.as_deref(),
+            Self::ShiftLobe(lobe) => lobe.id.as_deref(),
+            Self::LapseLobe(lobe) => lobe.id.as_deref(),
+            Self::TestParticleSet(set) => set.id.as_deref(),
         }
     }
 }
@@ -184,6 +242,139 @@ impl WarpBubble {
             },
         }
     }
+}
+
+/// A sculpted shift-vector lobe on flat spacetime (`docs/designs/warp-sim.md`,
+/// Editor and explanation views): pure shift vector `β = strength · f(r) · â`
+/// with unit lapse (`α₀ = 1`, no time-rate control). Composes additively with
+/// other shift lobes and lapse lobes via ADM composition.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftLobe {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Lobe centre in scene units.
+    pub centre: [f64; 3],
+    /// Radius R of the lobe's core.
+    pub radius: f64,
+    /// Wall thickness 1/σ.
+    pub wall: f64,
+    /// Peak shift magnitude in units of c, `>= 0`.
+    pub strength: f64,
+    /// Aim vector `â`; need not be normalised, must not be zero.
+    pub aim: [f64; 3],
+    /// Lobe shape: `sphere` (default, omitted from canonical JSON) or `heart`.
+    #[serde(default, skip_serializing_if = "BubbleShape::is_sphere")]
+    pub shape: BubbleShape,
+}
+
+impl ShiftLobe {
+    /// Converts this shift lobe to its flat-slice ADM slot (`lapse = 1.0`).
+    pub fn metric(&self) -> metric::WarpBubble {
+        metric::WarpBubble {
+            centre: self.centre,
+            radius: self.radius,
+            sigma: 1.0 / self.wall,
+            speed: self.strength,
+            direction: self.aim,
+            lapse: 1.0,
+            shape: match self.shape {
+                BubbleShape::Sphere => metric::BubbleShape::Sphere,
+                BubbleShape::Heart => metric::BubbleShape::Heart,
+            },
+        }
+    }
+}
+
+/// A sculpted lapse lobe on flat spacetime (`docs/designs/warp-sim.md`, Editor
+/// and explanation views): pure local time-rate modification `α = 1 - (1 -
+/// clock_rate) f(r)` with zero shift (`β = 0`). Valid while the summed lapse
+/// across overlapping lobes stays strictly positive.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LapseLobe {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Lobe centre in scene units.
+    pub centre: [f64; 3],
+    /// Radius R of the lobe's core.
+    pub radius: f64,
+    /// Wall thickness 1/σ.
+    pub wall: f64,
+    /// Local clock rate `α₀ > 0` in the core relative to infinity.
+    pub clock_rate: f64,
+    /// Lobe shape: `sphere` (default, omitted from canonical JSON) or `heart`.
+    #[serde(default, skip_serializing_if = "BubbleShape::is_sphere")]
+    pub shape: BubbleShape,
+}
+
+impl LapseLobe {
+    /// Converts this lapse lobe to its flat-slice ADM slot (`speed = 0.0`).
+    pub fn metric(&self) -> metric::WarpBubble {
+        metric::WarpBubble {
+            centre: self.centre,
+            radius: self.radius,
+            sigma: 1.0 / self.wall,
+            speed: 0.0,
+            direction: [0.0, 0.0, 1.0],
+            lapse: self.clock_rate,
+            shape: match self.shape {
+                BubbleShape::Sphere => metric::BubbleShape::Sphere,
+                BubbleShape::Heart => metric::BubbleShape::Heart,
+            },
+        }
+    }
+}
+
+/// Descriptive medium label for a timelike test-particle rake.
+///
+/// All test particles follow free-fall timelike geodesics (`g_{μν} u^μ u^ν =
+/// -1`) with no hydrodynamic pressure forces; the medium label documents the
+/// physical scenario being probed (air parcels, water parcels, or collisionless
+/// dust; `docs/designs/warp-sim.md`, Open Questions).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleMedium {
+    /// Collisionless test dust (default, omitted from canonical JSON).
+    #[default]
+    Dust,
+    /// Air parcel streamlines (free-fall geodesic approximation).
+    Air,
+    /// Water parcel streamlines (free-fall geodesic approximation).
+    Water,
+}
+
+impl ParticleMedium {
+    /// Whether this is the default medium (`dust`).
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    pub fn is_dust(&self) -> bool {
+        *self == Self::Dust
+    }
+}
+
+/// A rake of timelike test particles integrated forward in coordinate time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestParticleSet {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Descriptive medium label (`dust`, `air`, `water`).
+    #[serde(default, skip_serializing_if = "ParticleMedium::is_dust")]
+    pub medium: ParticleMedium,
+    /// Centre of the initial particle rake.
+    pub origin: [f64; 3],
+    /// Half-extents of the rake along each coordinate axis (`>= 0`).
+    pub span: [f64; 3],
+    /// Initial coordinate 3-velocity `v^i = dx^i/dt` (must be strictly
+    /// subluminal under the scene metric at each launch event).
+    pub velocity: [f64; 3],
+    /// Number of test particles in the rake (`1..=64`).
+    pub count: u32,
+    /// Forward coordinate-time duration `Δt > 0` to integrate each particle.
+    pub duration: f64,
 }
 
 /// A black hole at the spatial origin: Schwarzschild (`spin == 0`) or Kerr
