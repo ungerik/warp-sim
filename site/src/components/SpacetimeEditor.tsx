@@ -109,11 +109,17 @@ function LiveCameraPanel({
   sceneJson,
   width,
   height,
+  oracleSceneJson,
+  oracleWidth,
+  oracleHeight,
   paused = false,
 }: {
   sceneJson: string;
   width: number;
   height: number;
+  oracleSceneJson: string;
+  oracleWidth: number;
+  oracleHeight: number;
   paused?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -150,7 +156,7 @@ function LiveCameraPanel({
         }
         handleRef.current = handle;
         appliedSceneRef.current = initialScene;
-        setStatus(`f32 WebGPU live (${handle.adapter})`);
+        setStatus(`f32 WebGPU live · ${handle.adapter.trim()}`);
         setLiveReady(true);
       })
       .catch((err) => {
@@ -191,11 +197,12 @@ function LiveCameraPanel({
       if (h) {
         try {
           const prog = h.frame(now);
+          const adapter = h.adapter.trim();
           setStatus(
             h.done
-              ? `f32 WebGPU live (${h.adapter}) · 100%`
+              ? `f32 WebGPU live · ${adapter} · 100%`
               : h.previewing
-                ? `f32 WebGPU preview (${h.adapter})`
+                ? `f32 WebGPU preview · ${adapter}`
                 : `f32 WebGPU tracing · ${Math.round(prog * 100)}%`,
           );
         } catch (err) {
@@ -224,7 +231,12 @@ function LiveCameraPanel({
     return (
       <div className="ed-live-canvas-box">
         {!paused && (
-          <OracleCanvas sceneJson={sceneJson} width={width} height={height} mode="oracle" />
+          <OracleCanvas
+            sceneJson={oracleSceneJson}
+            width={oracleWidth}
+            height={oracleHeight}
+            mode="oracle"
+          />
         )}
         <p className="ed-status-note">{status}</p>
       </div>
@@ -285,6 +297,26 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   }, []);
 
   const sceneJson = useMemo(() => serializeEditorScene(scene), [scene]);
+
+  // Live WebGPU camera renders at 4× the CPU oracle resolution (e.g. 960×576)
+  // so the interactive viewport stays razor sharp while WASM worker oracle/diff
+  // tiles remain fast.
+  const liveCameraWidth = Math.min(1280, Math.max(scene.camera.width * 4, 960));
+  const liveCameraHeight = Math.round(
+    (liveCameraWidth * scene.camera.height) / Math.max(1, scene.camera.width),
+  );
+  const liveCameraSceneJson = useMemo(
+    () =>
+      serializeEditorScene({
+        ...scene,
+        camera: {
+          ...scene.camera,
+          width: liveCameraWidth,
+          height: liveCameraHeight,
+        },
+      }),
+    [scene, liveCameraWidth, liveCameraHeight],
+  );
 
   // Compute canonical Rust/WASM revision ID and validate synchronously on every edit.
   const { revisionId, validationError } = useMemo(() => {
@@ -523,9 +555,12 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               </div>
             )}
             <LiveCameraPanel
-              sceneJson={sceneJson}
-              width={scene.camera.width}
-              height={scene.camera.height}
+              sceneJson={liveCameraSceneJson}
+              width={liveCameraWidth}
+              height={liveCameraHeight}
+              oracleSceneJson={sceneJson}
+              oracleWidth={scene.camera.width}
+              oracleHeight={scene.camera.height}
               paused={Boolean(validationError)}
             />
           </>
@@ -880,6 +915,24 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               setScene((prev) => ({ ...prev, camera: { ...prev.camera, vertical_fov_deg } }))
             }
           />
+          <label className="ed-slider">
+            <span className="ed-slider-row">
+              <span>Sky background</span>
+            </span>
+            <select
+              aria-label="Sky background"
+              value={scene.sky.pattern}
+              onChange={(e) =>
+                setScene((prev) => ({
+                  ...prev,
+                  sky: { ...prev.sky, pattern: e.target.value as 'numbered_grid' | 'stars' },
+                }))
+              }
+            >
+              <option value="numbered_grid">Numbered grid (diagnostic)</option>
+              <option value="stars">Starry sky + Milky Way</option>
+            </select>
+          </label>
         </aside>
 
         {/* Centre: View tabs & single / 2-up viewport */}
