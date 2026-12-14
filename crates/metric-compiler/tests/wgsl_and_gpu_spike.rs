@@ -256,7 +256,6 @@ fn validate_wgsl(label: &str, source: &str) -> (Module, f64) {
     (module, t0.elapsed().as_secs_f64() * 1e3)
 }
 
-#[allow(dead_code)]
 #[derive(Debug)]
 struct FnIrMetrics {
     expressions: usize,
@@ -425,6 +424,7 @@ fn wgsl_instruction_count_and_naga_compile_report() {
         "compiled Schwarzschild geodesic_accel blew up: {} Naga expressions",
         comp_schw_acc.expressions
     );
+    assert!(comp_kerr_acc.stmts > 0 && comp_kerr_acc.locals < 200);
 }
 
 // ---------------------------------------------------------------------------

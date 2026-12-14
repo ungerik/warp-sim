@@ -68,7 +68,7 @@ export interface EditorScene {
 }
 
 export interface EditorPreset {
-  key: string;
+  id: string;
   label: string;
   badge: 'validated' | 'preview';
   summary: string;
@@ -86,7 +86,7 @@ const DEFAULT_ORACLE = {
 
 export const EDITOR_PRESETS: EditorPreset[] = [
   {
-    key: 'kerr',
+    id: 'kerr',
     label: 'Spinning Black Hole (Kerr a/M = 0.9)',
     badge: 'validated',
     summary:
@@ -123,7 +123,7 @@ export const EDITOR_PRESETS: EditorPreset[] = [
     },
   },
   {
-    key: 'schwarzschild',
+    id: 'schwarzschild',
     label: 'Schwarzschild Black Hole (a = 0)',
     badge: 'validated',
     summary: 'Non-rotating compiled Kerr-Schild black hole with circular-orbit test particles.',
@@ -159,7 +159,7 @@ export const EDITOR_PRESETS: EditorPreset[] = [
     },
   },
   {
-    key: 'shift-lobe',
+    id: 'shift-lobe',
     label: 'First Shift-Vector Lobe (Direct)',
     badge: 'preview',
     summary: 'Pure shift-vector lobe (unit lapse, β = 0.5c along +z) with air test-particle rake.',
@@ -204,7 +204,7 @@ export const EDITOR_PRESETS: EditorPreset[] = [
     },
   },
   {
-    key: 'composed-lobes',
+    id: 'composed-lobes',
     label: 'Composed Shift + Lapse Lobes',
     badge: 'preview',
     summary:
@@ -259,7 +259,7 @@ export const EDITOR_PRESETS: EditorPreset[] = [
     },
   },
   {
-    key: 'minkowski',
+    id: 'minkowski',
     label: 'Flat Minkowski Spacetime',
     badge: 'validated',
     summary: 'Zero curvature reference: zero WEC violations, 100% flat-cell skip, exact clocks.',

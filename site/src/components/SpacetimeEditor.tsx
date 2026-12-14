@@ -225,7 +225,7 @@ function LiveCameraPanel({
 
 export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKey?: string }) {
   const initialPreset =
-    EDITOR_PRESETS.find((p) => p.key === initialPresetKey) ?? EDITOR_PRESETS[0];
+    EDITOR_PRESETS.find((p) => p.id === initialPresetKey) ?? EDITOR_PRESETS[0];
 
   const [preset, setPreset] = useState<EditorPreset>(initialPreset);
   const [scene, setScene] = useState<EditorScene>(() => structuredClone(initialPreset.scene));
@@ -377,8 +377,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
     return () => abort.abort();
   }, [sceneJson, validationError, activeViews, curvatureField, slicePlane, preset.halfExtent]);
 
-  const selectPreset = (key: string) => {
-    const found = EDITOR_PRESETS.find((p) => p.key === key);
+  const selectPreset = (presetId: string) => {
+    const found = EDITOR_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
     setPreset(found);
     setScene(structuredClone(found.scene));
@@ -583,11 +583,11 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
           <label htmlFor="preset-select">Preset:</label>
           <select
             id="preset-select"
-            value={preset.key}
+            value={preset.id}
             onChange={(e) => selectPreset(e.target.value)}
           >
             {EDITOR_PRESETS.map((p) => (
-              <option key={p.key} value={p.key}>
+              <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}

@@ -48,9 +48,10 @@ export function BoundsGridPlot({ data, loading, error, size = 320 }: BoundsGridP
               const b = Math.round(248 - t * 40);
               fill = `rgb(${r},${g},${b})`;
             }
+            const cellId = `${cell.ix}-${cell.iy}`;
             return (
               <rect
-                key={`${cell.ix}-${cell.iy}`}
+                key={cellId}
                 x={cell.ix}
                 y={cell.iy}
                 width={1}

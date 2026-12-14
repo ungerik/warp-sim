@@ -18,6 +18,7 @@ use crate::{
     MetricJet2, MetricProvider, Vec4,
 };
 
+// diff-guard-ok: build.rs generated metric module exposes optional helper fns
 #[allow(clippy::all, dead_code, unused_variables)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/compiled_kerr.rs"));

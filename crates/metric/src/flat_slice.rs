@@ -57,6 +57,7 @@ use crate::{
     Vec4,
 };
 
+// diff-guard-ok: build.rs generated metric module exposes optional helper fns
 #[allow(clippy::all, dead_code, unused_variables)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/compiled_flat_slice.rs"));
