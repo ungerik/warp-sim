@@ -102,7 +102,11 @@ if (wasm.length !== 1) fail(`expected one .wasm module in the build, found ${was
 // panic locations would, without scripts/wasm.mjs's path remapping): it
 // would make the bytes depend on where the checkout is.
 const local = [
-  ...new Set([repo, homedir(), process.env.CARGO_HOME, process.env.RUSTUP_HOME].filter(Boolean)),
+  ...new Set(
+    [repo, homedir(), process.env.CARGO_HOME, process.env.RUSTUP_HOME, process.env.CARGO_TARGET_DIR].filter(
+      Boolean,
+    ),
+  ),
 ].map((dir) => Buffer.from(`${resolve(dir)}/`));
 for (const file of built) {
   const bytes = readFileSync(join(dist, file));
