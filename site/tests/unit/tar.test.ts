@@ -102,4 +102,16 @@ describe('tarGz', () => {
     symlinkSync('/etc/passwd', join(src, 'assets', 'passwd'));
     expect(() => tarGz(src, 'public', 0)).toThrow(/not a file or directory/);
   });
+
+  // Value: protects=a path ustar cannot hold stops the release instead of unpacking under a cut or wrong name; fails_when=splitPath truncates the name or prefix instead of throwing; why_new=the unpack test covers only paths that fit; seam=none; no_claim=none
+  it('refuses a file name ustar cannot hold', () => {
+    const src = tempDir();
+    writeFileSync(join(src, 'x'.repeat(101)), '');
+    expect(() => tarGz(src, 'public', 0)).toThrow(/path too long for ustar/);
+  });
+
+  // Value: protects=the archive's entries always sit under one relative root (public/ on the server); fails_when=the root check accepts an absolute, trailing-slash or empty root; why_new=the other tests pass 'public' only; seam=none; no_claim=none
+  it.each(['', '/public', 'public/', 'a//b'])('refuses the root %j', (root) => {
+    expect(() => tarGz(tempDir(), root, 0)).toThrow(/bad root/);
+  });
 });

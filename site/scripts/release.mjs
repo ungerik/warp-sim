@@ -3,10 +3,10 @@
 // https://warp-sim.unger.software (README.md, "Deploying the site"). It
 // installs the site's packages from the lockfile, builds the WASM bindings
 // (scripts/wasm.mjs, release profile) and every page (vite build), checks
-// the build, and packs it with scripts/tar.mjs, every entry dated the
-// commit's time. The same commit built with the same toolchain (Rust from
-// rust-toolchain.toml, wasm-bindgen-cli 0.2.129, Node 24) gives the same
-// bytes, wherever the checkout is.
+// the build (scripts/release-checks.mjs), and packs it with scripts/tar.mjs,
+// every entry dated the commit's time. The same commit built with the same
+// toolchain (Rust from rust-toolchain.toml, wasm-bindgen-cli 0.2.129,
+// Node 24) gives the same bytes, wherever the checkout is.
 //
 //   node scripts/release.mjs                  site/release/warp-sim-site-<commit>.tar.gz
 //   node scripts/release.mjs --out FILE       the tar at FILE
@@ -18,12 +18,13 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
+import { checkBuild } from './release-checks.mjs';
 import { tarGz } from './tar.mjs';
 
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -66,53 +67,16 @@ run('npm', ['ci', '--no-audit', '--no-fund']);
 run('node', ['scripts/wasm.mjs']);
 run('npx', ['--no-install', 'vite', 'build']);
 
-/** Every file below `dir`, as paths relative to it with forward slashes. */
-function files(dir) {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => relative(dir, join(e.parentPath, e.name)).split('\\').join('/'))
-    .sort();
-}
-const built = files(dist);
-const builtSet = new Set(built);
-
-// Every page the site has (an .html file in site/) is in the build.
+// Every page the site has is an .html file in site/.
 const pages = readdirSync(site).filter((f) => f.endsWith('.html'));
-for (const page of pages) {
-  if (!builtSet.has(page)) fail(`the build has no ${page}`);
-}
-
-// Every file a built page names (script, module preload, stylesheet) is in
-// the build, relative to the page: the release works at the root of a host
-// and in any directory below one.
-for (const page of built.filter((f) => f.endsWith('.html'))) {
-  const html = readFileSync(join(dist, page), 'utf8');
-  for (const [, url] of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
-    if (/^[a-z][a-z0-9+.-]*:|^#|^\/\//i.test(url)) continue; // another site, or the page itself
-    const path = url.split(/[?#]/)[0];
-    const file = path.startsWith('/') ? path.slice(1) : posix.join(posix.dirname(page), path);
-    if (!builtSet.has(file)) fail(`${page} names ${url}, which the build does not have`);
-  }
-}
-
-const wasm = built.filter((f) => f.endsWith('.wasm'));
-if (wasm.length !== 1) fail(`expected one .wasm module in the build, found ${wasm.length}: ${wasm.join(' ')}`);
-
-// No file names a directory of the machine that built it (the WASM module's
-// panic locations would, without scripts/wasm.mjs's path remapping): it
-// would make the bytes depend on where the checkout is.
-const local = [
-  ...new Set(
-    [repo, homedir(), process.env.CARGO_HOME, process.env.RUSTUP_HOME, process.env.CARGO_TARGET_DIR].filter(
-      Boolean,
-    ),
-  ),
-].map((dir) => Buffer.from(`${resolve(dir)}/`));
-for (const file of built) {
-  const bytes = readFileSync(join(dist, file));
-  const hit = local.find((dir) => bytes.includes(dir));
-  if (hit) fail(`${file} contains the local path ${hit}`);
-}
+const { built, problems } = checkBuild(dist, pages, [
+  repo,
+  homedir(),
+  process.env.CARGO_HOME,
+  process.env.RUSTUP_HOME,
+  process.env.CARGO_TARGET_DIR,
+]);
+if (problems.length > 0) fail(`the build fails its checks:\n  ${problems.join('\n  ')}`);
 
 const tar = tarGz(dist, 'public', mtime);
 const name = `warp-sim-site-${commit}${dirty ? '-dirty' : ''}.tar.gz`;

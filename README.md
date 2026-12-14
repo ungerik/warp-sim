@@ -190,8 +190,8 @@ To build and check a release locally (Docker for Caddy):
 
 ```sh
 cd site
-npm run release                       # site/release/warp-sim-site-<commit>.tar.gz
-mkdir -p /tmp/r && tar -xzf release/warp-sim-site-*.tar.gz -C /tmp/r
+npm run release -- --out /tmp/warp-sim-site.tar.gz   # default: site/release/warp-sim-site-<commit>.tar.gz
+rm -rf /tmp/r && mkdir /tmp/r && tar -xzf /tmp/warp-sim-site.tar.gz -C /tmp/r
 docker run --rm -d -p 8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
   caddy file-server --root /srv --listen :8080
 npm run check-release -- /tmp/r/public http://localhost:8080/   # WARP_GPU_TESTS=1 adds the WebGPU specs
@@ -218,6 +218,13 @@ the release on `main` but uploads nothing.
   - A missing file stays a 404. Add no `try_files … /index.html` fallback:
     the pages are separate files, and the renderer would take an HTML page
     for a missing scene or terrain file.
+  - The hashed files of the release being replaced stay servable for one
+    more release. A page loads the WASM renderer and the terrain only when
+    its canvas starts, so a tab opened before a deploy asks for the old
+    release's `/assets/warp_sim-<hash>.wasm` afterwards; if that answers
+    404, the live canvas fails until the visitor reloads. The server's
+    release command copies the replaced release's files under `/assets/`
+    and `/demo/s4/assets/` that the new release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The renderer uses no threads, no workers
   and no `SharedArrayBuffer`. If the host sets a Content-Security-Policy, its

@@ -175,10 +175,37 @@ jobs:
   # answering in its place gets no upload. The repository variable
   # DEPLOY_SITE=true switches the job on: until the server has the
   # deploy-warp-sim user, main's CI stays green without it.
-  deploy-site:
-    name: Deploy the site to warp-sim.unger.software
+  #
+  # A slower run of an older commit, or a re-run of one, would put the site
+  # back on it: only the head of main is deployed, by its own run. The check
+  # is a job of its own, without the production environment, so a skipped
+  # deploy records no deployment of the older commit in the environment's
+  # history.
+  deploy-head:
+    name: Check the commit is still the head of main
     needs: [rust, site, referee, site-release]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_SITE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      stale: ${{ steps.head.outputs.stale }}
+    steps:
+      - name: Compare with main's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head now, not $GITHUB_SHA: its own run deploys it"
+            echo "stale=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  deploy-site:
+    name: Deploy the site to warp-sim.unger.software
+    needs: [deploy-head]
+    if: needs.deploy-head.outputs.stale != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -190,26 +217,11 @@ jobs:
       group: deploy-site
       cancel-in-progress: false
     steps:
-      # A slower run of an older commit, or a re-run of one, would put the
-      # site back on it: only the head of main is deployed, by its own run.
-      - name: Check this is still the head of main
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "main is at $head now, not $GITHUB_SHA: its own run deploys it"
-            echo "stale=true" >>"$GITHUB_OUTPUT"
-          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.head.outputs.stale != 'true'
         with:
           name: site-release
           path: ${{ runner.temp }}
       - name: Install the deploy key and the server's host key
-        if: steps.head.outputs.stale != 'true'
         env:
           PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
@@ -232,7 +244,6 @@ jobs:
           CONFIG
           chmod 600 ~/.ssh/config
       - name: Upload the release
-        if: steps.head.outputs.stale != 'true'
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
         run: |
