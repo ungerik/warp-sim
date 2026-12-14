@@ -78,9 +78,9 @@ export const TYPES = {
  * root: every file answers 200 with its own bytes and the media type the
  * browser needs (application/wasm for the module:
  * WebAssembly.instantiateStreaming refuses any other), `/` is index.html,
- * and a missing file is a 404, not a page (the renderer would otherwise take
- * index.html for a scene or a terrain asset). Returns the files checked and
- * one sentence per problem found.
+ * and a missing file is a 404, not a page (a page in place of a scene the
+ * renderer can only refuse as the wrong kind of file, not report as
+ * missing). Returns the files checked and one sentence per problem found.
  */
 export async function checkServed(dir, base) {
   const files = listFiles(dir);

@@ -165,7 +165,8 @@ warp-sim render scene.json -o out.png   # render the oracle still, plus the GPU 
 
 The site is published at <https://warp-sim.unger.software> as static files:
 no process of this project runs on the server. Every push to `main` deploys
-the site, once CI passes:
+the site once CI passes, unless a newer push has reached `main` by then (its
+own run deploys that one):
 
 1. **Build.** [`site/scripts/release.mjs`](site/scripts/release.mjs) turns the
    commit into one gzipped tar. Its `public/` holds every page (`index.html`,
@@ -188,16 +189,22 @@ the site, once CI passes:
    unpacks it next to the earlier releases and switches the site to it.
    `ssh deploy-warp-sim@<server> rollback` switches back.
 
-To build and check a release locally (Docker for Caddy):
+To build and check a release locally (Docker for Caddy, and Playwright's
+Chromium from `npx playwright install chromium` for the browser tests):
 
 ```sh
 cd site
 npm run release -- --out /tmp/warp-sim-site.tar.gz   # default: site/release/warp-sim-site-<commit>.tar.gz
 rm -rf /tmp/r && mkdir /tmp/r && tar -xzf /tmp/warp-sim-site.tar.gz -C /tmp/r
-docker run --rm -d -p 127.0.0.1:8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
+docker run --rm -d --name warp-sim-caddy -p 127.0.0.1:8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
   caddy file-server --root /srv --listen :8080
 npm run check-release -- /tmp/r/public http://localhost:8080/   # WARP_GPU_TESTS=1 adds the WebGPU specs
+docker stop warp-sim-caddy
 ```
+
+The release refuses a checkout with uncommitted changes: its name is the
+commit's. `npm run release -- --allow-dirty` builds one anyway, named
+`<commit>-dirty`, for a local try; never deploy it.
 
 **GitHub setup.** The deploy job uses the environment `production` (limit
 it to `main`), with three environment secrets (not repository secrets, so
@@ -219,12 +226,13 @@ the release on `main` but uploads nothing.
   - Caddy's default media types apply, most importantly `application/wasm`
     for `.wasm`. CI checks every file against Caddy 2.11.
   - A missing file stays a 404. Add no `try_files … /index.html` fallback:
-    the pages are separate files, and the renderer would take an HTML page
-    for a missing scene or terrain file.
+    the pages are separate files, and a scene or terrain file the release
+    lacks should be reported missing, not answered with a page (the renderer
+    could only refuse that page as the wrong kind of file).
   - The hashed files of the release being replaced stay servable for one
     more release. A page loads the WASM renderer and the terrain only when
     its canvas starts, so a tab opened before a deploy asks for the old
-    release's `/assets/warp_sim-<hash>.wasm` afterwards; if that answers
+    release's `/assets/warp_sim_bg-<hash>.wasm` afterwards; if that answers
     404, the live canvas fails until the visitor reloads. The server's
     release command copies the replaced release's files under `/assets/`
     and `/demo/s4/assets/` that the new release lacks into it.
