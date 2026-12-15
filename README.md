@@ -236,8 +236,9 @@ the release on `main` but uploads nothing.
     its canvas starts, so a tab opened before a deploy asks for the old
     release's `/assets/warp_sim_bg-<hash>.wasm` afterwards; if that answers
     404, the live canvas fails until the visitor reloads. The server's
-    release command copies the replaced release's files under `/assets/`
-    and `/demo/s4/assets/` that the new release lacks into it.
+    release command copies the replaced release's hashed files (under
+    `/assets/`, and the `.png` files in `/demo/s4/assets/`) that the new
+    release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The renderer uses no threads, no workers
   and no `SharedArrayBuffer`. If the host sets a Content-Security-Policy, its
