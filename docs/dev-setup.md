@@ -44,6 +44,7 @@ pinned:
 
 - this file (`docs/dev-setup.md`)
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+- [`site/scripts/release.mjs`](../site/scripts/release.mjs) (its header comment)
 - [`.cargo/config.toml`](../.cargo/config.toml)
 - [`AGENTS.md`](../AGENTS.md)
 - [`.gstack/pregate.json`](../.gstack/pregate.json)
@@ -161,6 +162,13 @@ npx playwright test         # browser tests without a GPU
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
   poster, and the missing-terrain fallback.
 - `npm run wasm -- --dev` builds faster without optimisations.
+- `npm run release` packs the deployable site from a clean checkout, and
+  `npm run check-release` tests it served by Caddy (Docker); CI runs both in
+  the `site-release` job. See
+  [Deploying the site](../README.md#deploying-the-site) in `README.md`.
+- `WARP_SITE_URL=<url> npx playwright test` runs the browser tests against a
+  server that is already running instead of `vite preview`;
+  `npm run check-release` sets it.
 
 See [Run the demos](../README.md#run-the-demos) in `README.md` for supported
 browsers and demo controls.

@@ -8,9 +8,11 @@
 // runs against stale ones, and the site's tools come from site/node_modules
 // only (`npm ci` first), never a download. Anything else is refused. It is
 // the pregate's runner (.gstack/pregate.json) and ends with one combined
-// summary:
+// summary, in node --test's form (the pregate counts the pass and fail
+// lines, so all three are needed):
 //
 //   # tests <ran>
+//   # pass <passed>
 //   # fail <failed>
 //
 //   node site/scripts/test-files.mjs site/tests/unit/slot.test.ts crates/render/tests/shader.rs

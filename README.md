@@ -163,6 +163,105 @@ warp-sim validate scene.json            # check a scene and print its revision i
 warp-sim render scene.json -o out.png   # render the oracle still, plus the GPU column when a GPU is present
 ```
 
+## Deploying the site
+
+The site is published at <https://warp-sim.unger.software> as static files:
+no process of this project runs on the server. Every push to `main` deploys
+the site once CI passes, unless a newer push has reached `main` by then (its
+own run deploys that one):
+
+1. **Build.** [`site/scripts/release.mjs`](site/scripts/release.mjs) turns the
+   commit into one gzipped tar. Its `public/` holds every page (each
+   `site/*.html`), the WASM renderer, the scenes and the images. The same commit
+   built with the same toolchain gives the same bytes wherever the checkout
+   is: the tar's entries are sorted and carry the commit's time, and the WASM
+   build maps the machine's source paths to fixed ones. (The gzip stream comes
+   from Node's zlib, so another Node build may compress the same tar
+   differently.)
+2. **Test.** CI unpacks the tar and serves `public/` with Caddy as a plain
+   file server, as the host does.
+   [`site/scripts/check-release.mjs`](site/scripts/check-release.mjs) checks
+   that every file is served with its own bytes and media type, that a
+   missing file is a 404, and runs the browser tests against that server.
+3. **Upload.** The `deploy-site` job in
+   [`.github/workflows/ci.yml`](.github/workflows/ci.yml) sends the tar to the
+   server, under the hosting contract of Erik's server ("Hosting other
+   projects" in the `ungerik/website` README):
+   `ssh deploy-warp-sim@<server> release <commit> < release.tar.gz`. The server
+   unpacks it next to the earlier releases and switches the site to it.
+   `ssh deploy-warp-sim@<server> rollback` switches back.
+
+To build and check a release locally (Docker for Caddy, and Playwright's
+Chromium from `npx playwright install chromium` for the browser tests):
+
+```sh
+cd site
+npm run release -- --out /tmp/warp-sim-site.tar.gz   # default: site/release/warp-sim-site-<commit>.tar.gz
+rm -rf /tmp/r && mkdir /tmp/r && tar -xzf /tmp/warp-sim-site.tar.gz -C /tmp/r
+docker run --rm -d --name warp-sim-caddy -p 127.0.0.1:8080:8080 -v /tmp/r/public:/srv:ro caddy:2.11 \
+  caddy file-server --root /srv --listen :8080
+npm run check-release -- /tmp/r/public http://localhost:8080/   # WARP_GPU_TESTS=1 adds the WebGPU specs
+docker stop warp-sim-caddy
+```
+
+The release refuses a checkout with uncommitted changes: its name is the
+commit's. `npm run release -- --allow-dirty` builds one anyway, named
+`<commit>-dirty`, for a local try; never deploy it.
+
+**GitHub setup.** The deploy job uses the environment `production` (limit
+it to `main`), with three environment secrets (not repository secrets, so
+only a job deploying `main` can read them): `SSH_HOST` (the server's address),
+`SSH_PRIVATE_KEY` (the key of the `deploy-warp-sim` user, OpenSSH, no
+passphrase) and `SSH_KNOWN_HOSTS` (the server's `known_hosts` lines, from
+`ssh-keygen -F <server>` on a machine that already trusts it). CI never
+fetches the host key itself, and host key checking stays on. The job runs
+only once the repository variable `DEPLOY_SITE` is `true`
+(`gh variable set DEPLOY_SITE --body true`): until then CI builds and tests
+the release on `main` but uploads nothing.
+
+**What the host must provide** (its manifest, kind `static`):
+
+- **Required:**
+  - `file_server` serves the release's `public/` at the root of
+    `warp-sim.unger.software`, with `index.html` as the index.
+  - The site is served over HTTPS: browsers offer WebGPU on secure pages only.
+  - Caddy's default media types apply, most importantly `application/wasm`
+    for `.wasm`. CI checks every file against Caddy 2.11.
+  - A missing file stays a 404. Add no `try_files … /index.html` fallback:
+    the pages are separate files, and a scene or terrain file the release
+    lacks should be reported missing, not answered with a page (the renderer
+    could only refuse that page as the wrong kind of file).
+  - The hashed files of the release being replaced stay servable for one
+    more release. A page loads the WASM renderer and the terrain only when
+    its canvas starts, so a tab opened before a deploy asks for the old
+    release's `/assets/warp_sim_bg-<hash>.wasm` afterwards; if that answers
+    404, the live canvas fails until the visitor reloads. The server's
+    release command copies the replaced release's hashed files (under
+    `/assets/`, and the `.png` files in `/demo/s4/assets/`) that the new
+    release lacks into it.
+- **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
+  `Cross-Origin-Embedder-Policy`). The renderer uses no threads, no workers
+  and no `SharedArrayBuffer`. If the host sets a Content-Security-Policy, its
+  `script-src` must allow `'wasm-unsafe-eval'`.
+- **Recommended:** compression, and long caching for the files whose names
+  are hashes of their content. This block was tested with Caddy 2.11:
+
+  ```caddyfile
+  encode zstd gzip
+  @hashed path /assets/* /demo/s4/assets/*.png
+  header @hashed Cache-Control "public, max-age=31536000, immutable"
+  @unhashed not path /assets/* /demo/s4/assets/*.png
+  header @unhashed Cache-Control "no-cache"
+  ```
+
+  Vite names `/assets/*` by content hash, and the terrain images in
+  `/demo/s4/assets/` are named by the BLAKE3 hash of their bytes (the
+  provenance file beside them is not, so it is revalidated). Pages,
+  scenes and images keep their names from release to release, so the browser
+  revalidates them (Caddy's ETag changes with each release, because every
+  file carries the commit's time). Compression shrinks the WASM module from
+  1.0 MB to about 0.4 MB.
+
 ## Layout
 
 | Crate | Role |

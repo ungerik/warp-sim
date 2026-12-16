@@ -105,3 +105,163 @@ jobs:
         run: python referee/catalogue/check_catalogue.py
       - name: Metric fixtures are current
         run: python referee/sympy_referee.py --check
+
+  # The site's release (README.md, "Deploying the site"): the gzipped tar
+  # whose public/ the server's Caddy serves at https://warp-sim.unger.software,
+  # built by site/scripts/release.mjs, then served by the same Caddy release
+  # line as the server's, as a plain file server, and tested there: every
+  # file's bytes and media type, a 404 for a missing file, and the browser
+  # tests without a GPU. On main the deploy job uploads this tar.
+  site-release:
+    name: Site release (build, serve with Caddy, browser tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      # Every action is pinned to a commit SHA (tag in the comment), and no
+      # build cache is read: this job builds what the deploy job uploads.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+        working-directory: .
+      - name: Install wasm-bindgen-cli (must match the wasm-bindgen crate)
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Build the release
+        run: node scripts/release.mjs --out "$RUNNER_TEMP/site-release.tar.gz"
+      # caddy:2.11 by digest; the server installs Caddy's stable release.
+      - name: Serve it with Caddy as a plain file server
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "$RUNNER_TEMP/site-release.tar.gz" -C "$RUNNER_TEMP/release"
+          docker run --rm -d --name caddy -p 127.0.0.1:8080:8080 \
+            -v "$RUNNER_TEMP/release/public:/srv:ro" \
+            caddy:2.11@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 \
+            caddy file-server --root /srv --listen :8080
+          for _ in $(seq 30); do curl -sf -o /dev/null http://127.0.0.1:8080/ && exit 0; sleep 1; done
+          docker logs caddy
+          exit 1
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Check the served release (files, media types, 404, Playwright without a GPU)
+        run: node scripts/check-release.mjs "$RUNNER_TEMP/release/public" http://127.0.0.1:8080/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-release
+          path: ${{ runner.temp }}/site-release.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Uploads the site's release to the server, after every other job passed,
+  # for pushes to main only. The server's forced command for the key unpacks
+  # it to /opt/hosted/warp-sim/releases/<commit>/ and points current at it
+  # (the hosting contract: "Hosting other projects" in ungerik/website's
+  # README.md). Rollback: `ssh deploy-warp-sim@<server> rollback`.
+  #
+  # Setup: the environment production, deployable from main only, with the
+  # secrets SSH_HOST (the server's address), SSH_PRIVATE_KEY (the
+  # deploy-warp-sim user's key, OpenSSH, no passphrase) and SSH_KNOWN_HOSTS
+  # (the server's known_hosts lines, `ssh-keygen -F <server>` on a machine
+  # that trusts it). The host key is never fetched at run time, so a server
+  # answering in its place gets no upload. The repository variable
+  # DEPLOY_SITE=true switches the job on: until the server has the
+  # deploy-warp-sim user, main's CI stays green without it.
+  #
+  # A slower run of an older commit, or a re-run of one, would put the site
+  # back on it: only the head of main is deployed, by its own run. The check
+  # is a job of its own, without the production environment, so a skipped
+  # deploy records no deployment of the older commit in the environment's
+  # history.
+  deploy-head:
+    name: Check the commit is still the head of main
+    needs: [rust, site, referee, site-release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_SITE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      stale: ${{ steps.head.outputs.stale }}
+    steps:
+      - name: Compare with main's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head now, not $GITHUB_SHA: its own run deploys it"
+            echo "stale=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  deploy-site:
+    name: Deploy the site to warp-sim.unger.software
+    needs: [deploy-head]
+    if: needs.deploy-head.outputs.stale != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://warp-sim.unger.software
+    # One deploy at a time, never cancelled midway: an upload cut off halfway
+    # leaves the previous release serving, but nothing to show for it. GitHub
+    # keeps one deploy waiting behind the running one and cancels an older
+    # waiting one when a newer one queues.
+    concurrency:
+      group: deploy-site
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-release
+          path: ${{ runner.temp }}
+      - name: Install the deploy key and the server's host key
+        env:
+          PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PRIVATE_KEY" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::the environment production needs the secrets SSH_PRIVATE_KEY and SSH_KNOWN_HOSTS (README.md, \"Deploying the site\")"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$PRIVATE_KEY" >~/.ssh/id_deploy)
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+          cat >~/.ssh/config <<'CONFIG'
+          Host *
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            BatchMode yes
+            ServerAliveInterval 30
+          CONFIG
+          chmod 600 ~/.ssh/config
+      - name: Upload the release
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Checked again right before the upload: "Re-run failed jobs" on a
+          # failed deploy reuses deploy-head's old answer, and main may have
+          # moved since.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head now, not $GITHUB_SHA: its own run deploys it"
+            exit 0
+          fi
+          if [ -z "$SSH_HOST" ]; then
+            echo "::error::the environment production needs the secret SSH_HOST (README.md, \"Deploying the site\")"
+            exit 1
+          fi
+          # shellcheck disable=SC2029 # the commit expands here, on purpose
+          ssh "deploy-warp-sim@$SSH_HOST" release "$GITHUB_SHA" <"$RUNNER_TEMP/site-release.tar.gz"
