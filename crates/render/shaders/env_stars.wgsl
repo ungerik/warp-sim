@@ -26,11 +26,12 @@
 //       c: vec3f) -> vec3f               major) whose ray ended in class
 //                                        `code` with colour c: c itself, or
 //                                        the mean of the samples so far
-//   fn env_glow(x0, k0, x1, k1) -> vec2f light glowing air (or a glowing
-//                                        sheet) gives the step from event
-//                                        x0 to x1 (momenta k0, k1), and the
-//                                        same times its shift (summed per
-//                                        ray)
+//   fn env_glow(x0, k0, x1, k1, sums)   the ray's glow sums (Ray.glow,
+//       -> vec2f                         Ray.glow_shift) after the step from
+//                                        event x0 to x1 (momenta k0, k1):
+//                                        the light glowing air (or a glowing
+//                                        sheet) adds there, dimmed by what
+//                                        lies in front of it
 //   fn env_add_glow(code, c, glow)       colour c with a ray's summed glow
 //       -> vec3f
 //   fn env_shade_begin(i, hit, p, d)     true when the surface's shading
@@ -88,15 +89,25 @@ fn env_max_step(x: vec3f, v: vec3f) -> f32 {
 //         its mean where a pixel covers more than a streak's width)
 //     ──► shift g = (k·u)_camera / (k·u)_gas, u the gas's circular orbit
 //         turning with the hole: g = 1 in the film look (DISK_FILM)
-//     ──► glow (S·B(g), S), B(g) = how much brighter the gas's blackbody
-//         looks at g·T than at T
+//     ──► light S·B(g)·τ, B(g) = how much brighter the gas's blackbody
+//         looks at g·T than at T, τ = exp(−κ·D) what the crossings in
+//         front of this one let through (D their summed emission, the
+//         sheet's optical depth so far, κ = DISK_OPACITY)
+//
+// Rays run backwards from the camera, so a ray meets the crossings nearest
+// the camera first: the far side of the disk, or an image that circled the
+// hole, seen through the near side is dimmed by it. Each ray keeps three
+// sums: the light (Ray.glow), and in Ray.glow_shift as two bfloat16 halves the
+// emission the camera sees, S·τ summed, and the optical depth D, S summed
+// without τ (disk_sums_unpack). Two would not do: the colour needs the
+// light per emission seen, the dimming of what lies behind needs D.
 //
 // At the end (env_add_glow) the summed light is coloured as a blackbody at
-// the shifted temperature g·T whose B(g) is the crossings' mean, tone
-// mapped, and laid over what the ray ended on, which the sheet dims by its
-// optical depth, the emission summed without its shift (the disk is
-// marginally optically thick, James et al. 2015 section 4.1.1): gas
-// redshifted dark still hides what lies behind it. The gas glows at one temperature everywhere, as the
+// the shifted temperature g·T whose B(g) is the crossings' mean, weighted
+// by the emission seen, tone mapped, and laid over what the ray ended on,
+// which the sheet dims by exp(−κ·D) (the disk is marginally optically
+// thick, James et al. 2015 section 4.1.1): gas redshifted dark still hides
+// what lies behind it. The gas glows at one temperature everywhere, as the
 // film's disk did; colour and brightness change only by the shift.
 //
 // Why g needs no frequency at the camera: a camera ray starts as
@@ -130,6 +141,27 @@ const DISK_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 // the metric module, so any metric provider can carry a disk.
 fn disk_hole() -> vec2f {
     return render.disk_hole.xy;
+}
+
+// The emission seen and the optical depth a ray has collected, packed in
+// Ray.glow_shift as two bfloat16 halves, each the upper 16 bits of its f32
+// rounded to nearest (the depth in the upper half, so the packed f32 reads
+// as about the depth itself; 0.0, a new ray's, is (0, 0)). Integer
+// operations only, unlike pack2x16float, which wgpu does not offer on
+// every adapter; bfloat16 keeps f32's range and 2⁻⁸ of relative precision,
+// plenty for light tone mapped to 8 bits.
+fn disk_sums_unpack(bits: f32) -> vec2f {
+    let u = bitcast<u32>(bits);
+    return vec2f(bitcast<f32>(u << 16u), bitcast<f32>(u & 0xffff0000u));
+}
+
+fn disk_bfloat16(v: f32) -> u32 {
+    let u = bitcast<u32>(v);
+    return (u + 0x7fffu + ((u >> 16u) & 1u)) >> 16u;
+}
+
+fn disk_sums_pack(seen_depth: vec2f) -> f32 {
+    return bitcast<f32>(disk_bfloat16(seen_depth.x) | (disk_bfloat16(seen_depth.y) << 16u));
 }
 
 // How much brighter, in the middle of the visible band, a blackbody of the
@@ -201,20 +233,20 @@ fn disk_emission(p: vec3f, r: f32, m: f32, blur: f32) -> f32 {
     return inner * outer * profile * density;
 }
 
-fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
+fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
     if (render.disk_look == DISK_NONE) {
-        return vec2f(0.0);
+        return sums;
     }
     // Half-open sides, so a step ending exactly on the plane counts once.
     if ((x0.w >= 0.0) == (x1.w >= 0.0)) {
-        return vec2f(0.0);
+        return sums;
     }
     // A camera exactly in the plane (the "Edge on" preset puts it at z = 0)
     // is not seen crossing it: without this, every ray leaving it downward
     // would count the disk at the camera's own place, and the lower half of
     // the picture would glow evenly. A ray's first step starts at the camera.
     if (x0.w == 0.0 && all(x0.yzw == render.origin.yzw)) {
-        return vec2f(0.0);
+        return sums;
     }
     let s = x0.w / (x0.w - x1.w);
     let x = mix(x0, x1, s);
@@ -223,7 +255,7 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
     // On the plane z = 0 a Kerr-Schild point lies at x² + y² = r² + a².
     let r = sqrt(max(dot(p.xy, p.xy) - hole.y * hole.y, 0.0));
     if (r < render.disk.x || r > render.disk.y) {
-        return vec2f(0.0);
+        return sums;
     }
     // A pixel's footprint on the plane, in M: its angle at the camera's
     // distance, stretched by how obliquely the step meets the plane.
@@ -232,16 +264,17 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
     let pixel = 2.0 * render.tan_half_fov / f32(render.height);
     let blur = length(p - render.origin.yzw) * pixel / max(slope, 1e-3) / hole.x;
     let emission = disk_emission(p, r, hole.x, blur);
-    var g = 1.0;
+    // Light per unit of emission: none where no orbit is received, but the
+    // gas still hides what lies behind it.
+    var brightness = 1.0;
     if (render.disk_look == DISK_SHIFTED) {
-        g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
-        // No light where no orbit is received, but the gas still hides
-        // what lies behind it.
-        if (!(g > 0.0)) {
-            return vec2f(0.0, emission);
-        }
+        let g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
+        brightness = select(0.0, disk_brightness(g), g > 0.0);
     }
-    return vec2f(emission * disk_brightness(g), emission);
+    let before = disk_sums_unpack(sums.y);
+    let through = exp(-DISK_OPACITY * before.y);
+    let seen = emission * through;
+    return vec2f(sums.x + seen * brightness, disk_sums_pack(before + vec2f(seen, emission)));
 }
 
 fn disk_srgb_decode(c: vec3f) -> vec3f {
@@ -252,18 +285,23 @@ fn disk_srgb_decode(c: vec3f) -> vec3f {
 
 // The disk's summed light over what the ray ended on (see above).
 fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
-    if (render.disk_look == DISK_NONE || !(glow.y > 0.0) || class_failed(code)) {
+    if (render.disk_look == DISK_NONE || class_failed(code)) {
         return c;
     }
-    let behind = disk_srgb_decode(c) * exp(-DISK_OPACITY * glow.y);
-    if (!(glow.x > 0.0)) {
+    let sums = disk_sums_unpack(glow.y);
+    if (!(sums.y > 0.0)) {
+        return c;
+    }
+    let behind = disk_srgb_decode(c) * exp(-DISK_OPACITY * sums.y);
+    if (!(glow.x > 0.0) || !(sums.x > 0.0)) {
         return srgb_encode(behind);
     }
     // The film look's gas is unshifted; the physical look's is coloured at
-    // the shift whose brightness is the crossings' mean, exact for one.
+    // the shift whose brightness is the crossings' mean, weighted by the
+    // emission the camera sees, exact for one.
     var g = 1.0;
     if (render.disk_look == DISK_SHIFTED) {
-        g = disk_shift_of_brightness(glow.x / glow.y);
+        g = disk_shift_of_brightness(glow.x / sums.x);
     }
     let colour = blackbody(clamp(render.disk.z * g, 1700.0, 25000.0));
     // Graded like the film's frames, which run from cream white through

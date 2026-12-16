@@ -58,8 +58,10 @@ pub struct GpuRay {
     /// Light from the environment's glow on the ray's way (WGSL `env_glow`):
     /// Lazar's corona, ∫ g⁴ ε ds, or the accretion disk's shifted light.
     pub glow: f32,
-    /// The corona's light weighted by its shift g, ∫ g⁵ ε ds, or the disk's
-    /// emission without its shift, its optical depth.
+    /// The corona's light weighted by its shift g, ∫ g⁵ ε ds, or, for the
+    /// disk, two bfloat16 halves in the f32's bits (WGSL `disk_sums_pack`):
+    /// the emission the camera sees through the crossings in front, and in
+    /// the upper half the emission without its shift, the optical depth.
     pub glow_shift: f32,
 }
 
@@ -68,6 +70,15 @@ impl GpuRay {
     /// code the shader never writes.
     pub fn class(&self) -> Option<TerminationClass> {
         TerminationClass::from_code(self.status & STATUS_CLASS_MASK)
+    }
+
+    /// The accretion disk's sums in [`GpuRay::glow_shift`]: the emission the
+    /// camera sees through the crossings in front of each, and the optical
+    /// depth, the emission summed (WGSL `disk_sums_unpack`, the low half
+    /// first). Meaningless for a ray of a scene without a disk.
+    pub fn disk_sums(&self) -> [f32; 2] {
+        let bits = self.glow_shift.to_bits();
+        [bits << 16, bits & 0xffff_0000].map(f32::from_bits)
     }
 
     /// Unit Euclidean direction of the spatial momentum: the exit direction
@@ -226,6 +237,20 @@ pub struct ProbeOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Value: protects=tests read the disk's sums from ray state the way the shader wrote them; fails_when=disk_sums swaps the halves or decodes them as anything but the upper bits of an f32, so a test checks the depth where the seen emission is; why_new=glow_shift packs two bfloat16 for the disk since the crossings dim each other; seam=GpuRay::disk_sums; no_claim=that the shader packs them (crates/render/tests/gpu.rs)
+    #[test]
+    fn disk_sums_read_the_low_half_first() {
+        // WGSL disk_sums_pack(vec2f(0.5, 2.0)): 0.5 is 0x3f00_0000, 2.0 is
+        // 0x4000_0000; the packed f32 reads as about the depth.
+        let ray = GpuRay {
+            glow_shift: f32::from_bits(0x4000_3f00),
+            ..GpuRay::default()
+        };
+        assert_eq!(ray.disk_sums(), [0.5, 2.0]);
+        assert!((ray.glow_shift - 2.0).abs() < 2.0 / 256.0);
+        assert_eq!(GpuRay::default().disk_sums(), [0.0, 0.0]);
+    }
 
     #[test]
     fn sizes_are_multiples_of_sixteen() {

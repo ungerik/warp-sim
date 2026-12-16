@@ -190,7 +190,8 @@ struct Ray {
     energy: f32,
     // The two sums the environment's env_glow collects on the ray's way:
     // the desert's corona light and the same weighted by its shift,
-    // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light and its unshifted emission.
+    // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light, and the emission the camera
+    // sees and the optical depth as two bfloat16 halves (env_stars.wgsl).
     glow: f32,
     glow_shift: f32,
 }
@@ -1334,9 +1335,9 @@ fn advance(
                             h_taken *= surface.s;
                             sky = false;
                         }
-                        let glow = env_glow(y.x, y.k, y1.x, y1.k);
-                        ray.glow += glow.x;
-                        ray.glow_shift += glow.y;
+                        let glow = env_glow(y.x, y.k, y1.x, y1.k, vec2f(ray.glow, ray.glow_shift));
+                        ray.glow = glow.x;
+                        ray.glow_shift = glow.y;
                         ray.steps += 1u;
                         let seg = y1.x.yzw - y.x.yzw;
                         let seg2 = dot(seg, seg);
@@ -1391,9 +1392,9 @@ fn advance(
                     }
                     // Light from glowing air (or a glowing sheet, the stars'
                     // accretion disk) along the step's chord.
-                    let glow = env_glow(y.x, y.k, y1.x, y1.k);
-                    ray.glow += glow.x;
-                    ray.glow_shift += glow.y;
+                    let glow = env_glow(y.x, y.k, y1.x, y1.k, vec2f(ray.glow, ray.glow_shift));
+                    ray.glow = glow.x;
+                    ray.glow_shift = glow.y;
                     if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
                         ray.trapped += abs(h_taken);
                     }

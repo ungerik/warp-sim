@@ -2067,7 +2067,11 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
         let job = with_disk(film_look);
         let (frame, rays) = render(r, &job, SessionOptions::default());
         // The disk's optical depth, its emission without the shift.
-        depths.push(rays.iter().map(|ray| ray.glow_shift).collect::<Vec<_>>());
+        depths.push(
+            rays.iter()
+                .map(|ray| ray.disk_sums()[1])
+                .collect::<Vec<_>>(),
+        );
         // The same rays, bit for bit, apart from the light they collected.
         for (i, (a, b)) in rays.iter().zip(&none_rays).enumerate() {
             assert_eq!(
@@ -2124,6 +2128,74 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
         eprintln!("disk at spin {reversed}: left/right brightness {ratio:.2}");
         assert!(ratio < 0.5, "spin {reversed}: left/right {ratio}");
     }
+}
+
+// Value: protects=the disk hides what lies behind it, also its own far side and the images that circle the hole: a crossing's light is dimmed by the crossings in front of it; fails_when=env_glow adds each crossing's light undimmed (the light equals the depth in the film look), dims the first crossing by itself, or the sums lose a crossing; why_new=the code review's note that later crossings were not dimmed; seam=GpuRay::glow and disk_sums; no_claim=the right opacity (DISK_OPACITY is a look, James et al. 2015 call the disk marginally optically thick)
+/// Rays leave the camera towards the past, so the first crossing a ray meets
+/// is the one nearest the camera. In the film look every crossing gives its
+/// emission S as light, dimmed by exp(−κ·D) of the depth D in front of it:
+/// a ray that crosses once collects S, all of it; a ray that passes the near
+/// side and then, bent under the hole, the far side's underside collects
+/// less than the depth it summed. The light equals the emission seen, the
+/// sum the colour is weighed by.
+#[test]
+fn later_disk_crossings_are_dimmed_by_the_disk_in_front() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let (dist, elevation) = (30.0, 6.0_f64.to_radians());
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -dist * elevation.cos(), dist * elevation.sin()],
+            forward: [0.0, dist * elevation.cos(), -dist * elevation.sin()],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 50.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let job = GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 15.0,
+            temperature: 4500.0,
+            film_look: true,
+        }),
+        ..gpu_job(&oracle)
+    };
+    let (_, rays) = render(r, &job, SessionOptions::default());
+    let (mut once, mut behind, mut dimmed) = (0, 0, 0);
+    for (i, ray) in rays.iter().enumerate() {
+        let [seen, depth] = ray.disk_sums();
+        let light = ray.glow;
+        // The seen emission is summed in bfloat16, 2⁻⁸ relative precision,
+        // rounded at every crossing.
+        let close = |a: f32, b: f32| (a - b).abs() <= 2e-2 * a.abs().max(b.abs()) + 1e-4;
+        assert!(close(light, seen), "pixel {i}: light {light}, seen {seen}");
+        assert!(
+            seen <= depth + 2e-2 * depth + 1e-4,
+            "pixel {i}: seen {seen} > depth {depth}"
+        );
+        if depth > 0.0 {
+            if close(seen, depth) {
+                once += 1;
+            } else {
+                behind += 1;
+                if light < 0.9 * depth {
+                    dimmed += 1;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "disk crossings: {once} rays see all they cross, {behind} see some of it through the disk, {dimmed} lose over 10 %"
+    );
+    assert!(once > 1000, "{once}");
+    assert!(dimmed > 20, "{dimmed} of {behind}");
 }
 
 /// The site's "Edge on" preset puts the camera exactly in the disk's plane,
