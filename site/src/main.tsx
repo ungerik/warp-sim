@@ -1,93 +1,175 @@
-// The site's front page: the showcase's Demo 1, a black hole the
-// reader flies around (task T14), then the figures of task T8, each the
-// oracle's still until it scrolls into view and the GPU renders it live.
-// Explainer page 1 (task T10) and the demo gallery (task T19) grow from here.
+// The site's landing page: a quick overview of warp-sim and its three
+// interactive WebGPU demos (Warp bubble voyage, Fly around a black hole,
+// and the S4 hover test), followed by pointers to the technical explainer,
+// the spacetime editor, and validation evidence.
+//
+// Also keeps the `?scene=sizes/...json` single-figure qualification route
+// used by the browser test suite.
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
+import { SiteNav } from './components/SiteNav';
 import './page.css';
+import './landing.css';
 
-function Page() {
+interface DemoCardSpec {
+  id: string;
+  href: string;
+  eyebrow: string;
+  title: string;
+  description: string;
+  cta: string;
+  image: string;
+  alt: string;
+  tags: readonly string[];
+  featured?: boolean;
+}
+
+const DEMOS: readonly DemoCardSpec[] = [
+  {
+    id: 'voyage',
+    href: 'voyage.html',
+    eyebrow: 'Featured demo · Alcubierre warp bubble',
+    title: 'Inside a warp bubble: near light speed and beyond',
+    description:
+      'Look out from a spaceship cockpit accelerating from rest past the speed of light toward a spiral galaxy through a 3D starfield. Watch full Planck-spectrum blueshift lift cold infrared stars and the Cosmic Microwave Background into view ahead, look back to see a black superluminal horizon tear open at 1\u2009c, and compare directly against a Special-Relativity rocket.',
+    cta: 'Launch warp voyage →',
+    image: 'demo/voyage.png',
+    alt: 'View from inside a spaceship warp bubble traveling faster than light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way.',
+    tags: ['0 → 100 c', 'HDR Planck Doppler', 'Superluminal horizon', 'vs. SR rocket'],
+    featured: true,
+  },
+  {
+    id: 'black-hole',
+    href: 'black-hole.html',
+    eyebrow: 'Schwarzschild metric · Oracle-verified',
+    title: 'Fly around a black hole',
+    description:
+      'Orbit a Schwarzschild black hole down to 2.001\u2009M near the event horizon, inspect the Einstein ring and photon sphere, toggle flat space for comparison, or switch to the numbered 10° grid sky verified pixel by pixel against our f64 CPU oracle.',
+    cta: 'Explore the black hole →',
+    image: 'demo/black-hole.png',
+    alt: 'A black disc, the shadow of a Schwarzschild black hole, inside a ring of stars and a band of the Milky Way bent around it.',
+    tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof'],
+  },
+  {
+    id: 's4',
+    href: 's4.html',
+    eyebrow: 'Papoose Lake, Nevada · Bob Lazar’s account',
+    title: 'The S4 hover test',
+    description:
+      'Walk and orbit around the 16\u2009m “Sport Model” disc hovering over real USGS terrain in front of the S4 hangar doors inside a tunable Alcubierre warp bubble. Adjust bubble radius, flow, and clock rate, drag the sun into night, and test Lazar’s Omicron, Delta, and Heart amplifier presets.',
+    cta: 'Open the S4 hover test →',
+    image: 'demo/s4/papoose.png',
+    alt: 'A metal disc hovering above a desert floor with Joshua trees and S4 hangar doors cut into a hill, magnified inside a warp-bubble lens.',
+    tags: ['USGS 3DEP terrain', 'Lensed shadows', 'Lazar presets'],
+  },
+];
+
+function DemoCard({ demo }: { demo: DemoCardSpec }) {
   return (
-    <main>
-      <p className="product">
-        warp-sim <span aria-hidden="true">·</span> <a href="voyage.html">Warp bubble voyage</a>{' '}
-        <span aria-hidden="true">·</span> <a href="s4.html">S4 hover test</a>{' '}
-        <span aria-hidden="true">·</span> <a href="engine.html">How the engine works</a>{' '}
-        <span aria-hidden="true">·</span> <a href="editor.html">Editor</a>
-      </p>
-      <h1>Fly around a black hole</h1>
-      <p>
-        Every pixel below is a light ray traced backwards from the camera through the curved
-        spacetime of a black hole of mass M, until it reaches the sky or falls in. Your own
-        graphics card traces them as you move: a preview while the view changes, as sharp as it
-        can trace in time, the full picture once it rests.
-      </p>
-      <OrbitView
-        scene="demo/black-hole.json"
-        poster="demo/black-hole.png"
-        width={1280}
-        height={720}
-        alt="A black disc, the shadow of the black hole, inside a ring of stars and a band of the Milky Way bent around it."
-        caption={
-          <>
-            A Schwarzschild black hole in front of a star field. The stars and the Milky Way are
-            made up (a procedural sky, the same in every direction you look, not the real one);
-            the bending of their light is computed. The still shown until your GPU takes over is
-            the same view rendered by <code>warp-sim render</code>.
-          </>
-        }
-      />
-      <p>
-        Wherever you move it, the camera then hovers at that distance from the hole, which near
-        the horizon takes a rocket: light from the whole sky crowds into a shrinking disc
-        overhead. The closest view
-        allowed, 2.001 M, is where the GPU's single precision still traces every ray to the sky
-        or into the hole; the farthest, 5000 M, is half the radius of the sphere the sky is
-        painted on.
-      </p>
-      <p>
-        Next door: <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed
-        and beyond toward a spiral galaxy, and coming to a stop), and{' '}
-        <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake as Bob
-        Lazar describes it, inside a warp bubble you can tune live.
-      </p>
-      <h2>How we know the picture is right</h2>
-      <p>
-        The same black hole with the sky replaced by a numbered grid of 10° cells, so every
-        distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
-        computed on a CPU in double precision; if your browser offers WebGPU, your own graphics
-        card then traces the same scene in single precision and paints it over the still as its
-        rays finish. How the two are compared, and how close they come, is on the{' '}
-        <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">
-          validation page
-        </a>
-        .
-      </p>
-      <Renderer
-        scene="scenes/black-hole.json"
-        poster="images/black-hole-oracle.png"
-        width={320}
-        height={180}
-        alt="A black disc, the shadow of the black hole, surrounded by the sky's grid cells pulled into rings around it."
-        caption="A Schwarzschild black hole seen from 30 M with a 60° field of view: the shadow, the Einstein ring and, just outside the shadow, the thin photon rings."
-      />
-      <p>
-        Only one figure on a page renders live at a time: the others show their still until you
-        scroll to them and the one rendering live is mostly off the screen.
-      </p>
-      <h2>On the photon sphere</h2>
-      <Renderer
-        scene="scenes/photon-sphere.json"
-        poster="images/photon-sphere-oracle.png"
-        width={320}
-        height={180}
-        alt="The left half of the image is black, the right half holds the whole sky, smeared into stripes near the dividing line."
-        caption="The camera on the photon sphere, r = 3M, looking along the orbit light could circle: the shadow fills half the sky."
-      />
+    <article className={demo.featured ? 'demo-card demo-card-featured' : 'demo-card'}>
+      <div className="demo-media">
+        <img src={demo.image} alt={demo.alt} width={1280} height={720} />
+      </div>
+      <div className="demo-body">
+        <p className="demo-eyebrow">{demo.eyebrow}</p>
+        <h3 className="demo-title">
+          <a className="demo-link" href={demo.href}>
+            {demo.title}
+          </a>
+        </h3>
+        <p className="demo-desc">{demo.description}</p>
+        <ul className="demo-tags" aria-label="Highlights">
+          {demo.tags.map((tag) => (
+            <li key={tag}>{tag}</li>
+          ))}
+        </ul>
+        <span className="demo-cta" aria-hidden="true">
+          {demo.cta}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+function LandingPage() {
+  const [featured, ...others] = DEMOS;
+  return (
+    <main className="landing">
+      <SiteNav current="home" />
+      <header className="landing-hero">
+        <h1 className="landing-title">A visual exploration of spacetime manipulation</h1>
+        <p className="landing-lead">
+          <code>warp-sim</code> is a General Relativity ray tracer and spacetime laboratory that
+          runs live on your GPU in the browser. Every pixel is a light ray traced backwards through
+          curved spacetime&mdash;warp bubbles, black holes, and custom metrics&mdash;paired with an
+          offline double-precision (<code>f64</code>) CPU reference oracle and symbolic SymPy
+          checks so you can see both what bent space looks like and how we know the picture is
+          right.
+        </p>
+        <p className="landing-note">
+          Interactive demos run in real time on browsers with WebGPU (Chrome, Edge, or Safari and
+          Firefox with WebGPU enabled) and show project-rendered stills everywhere else.
+        </p>
+      </header>
+
+      <section className="landing-section" aria-labelledby="demos-heading">
+        <h2 id="demos-heading" className="landing-section-heading">
+          Interactive demos
+        </h2>
+        <DemoCard demo={featured} />
+        <div className="demo-grid">
+          {others.map((demo) => (
+            <DemoCard key={demo.id} demo={demo} />
+          ))}
+        </div>
+      </section>
+
+      <section className="landing-section" aria-labelledby="workbench-heading">
+        <h2 id="workbench-heading" className="landing-section-heading">
+          Under the hood
+        </h2>
+        <div className="project-grid">
+          <article className="project-card">
+            <h3>How the engine works</h3>
+            <p>
+              An interactive technical walkthrough of the symbolic metric compiler, the rotating
+              Kerr gate, Tier-2 curvature and energy-condition diagnostics, and the cubic B-spline
+              sampled backend.
+            </p>
+            <div className="project-card-links">
+              <a href="engine.html">Read the explainer →</a>
+            </div>
+          </article>
+          <article className="project-card">
+            <h3>Spacetime editor</h3>
+            <p>
+              Compose Kerr black holes, Alcubierre bubbles, and shift/lapse lobes live, then inspect
+              curvature slices, weak energy condition margins, null and timelike geodesics, and
+              tile-by-tile <code>f64</code> oracle diffs.
+            </p>
+            <div className="project-card-links">
+              <a href="editor.html">Open the editor →</a>
+            </div>
+          </article>
+          <article className="project-card">
+            <h3>Validation &amp; source</h3>
+            <p>
+              Every analytic metric is checked to 120 digits against SymPy, and the GPU renderer is
+              checked pixel by pixel against our <code>f64</code> oracle and Gyoto. Written in Rust
+              and WGSL, with a native CLI.
+            </p>
+            <div className="project-card-links">
+              <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">
+                Validation report →
+              </a>
+              <a href="https://github.com/ungerik/warp-sim">GitHub →</a>
+            </div>
+          </article>
+        </div>
+      </section>
     </main>
   );
 }
@@ -114,6 +196,6 @@ const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 createRoot(root).render(
   <StrictMode>
-    {scene && SCENE_PATH.test(scene) ? <Single scene={`scenes/${scene}`} /> : <Page />}
+    {scene && SCENE_PATH.test(scene) ? <Single scene={`scenes/${scene}`} /> : <LandingPage />}
   </StrictMode>,
 );

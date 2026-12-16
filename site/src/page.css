@@ -43,22 +43,40 @@ main > p {
   max-width: 65ch;
 }
 
-/* The product's name above the page title. */
+/* The product's name and site navigation above the page title.
+   Outer negative vertical margin compensates for the 44 px link padding on
+   single-line desktop layouts while flex-wrap prevents wrapped mobile rows
+   from overlapping each other's touch targets. */
 .product {
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.45rem;
+  margin: -0.7rem 0;
   color: #555;
-  font: 600 0.85rem/1.2 system-ui, sans-serif;
+  font: 600 0.85rem/1.4 system-ui, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-/* Its links in its own grey, with a 44 px touch target that moves nothing. */
+.product-current,
 .product a {
-  display: inline-block;
-  margin: -0.7rem 0;
+  display: inline-flex;
+  align-items: center;
   padding: 0.7rem 0;
+}
+
+.product-current {
+  color: #1a1a1a;
+}
+
+.product a {
   color: inherit;
   text-underline-offset: 0.2em;
+}
+
+.product a:hover {
+  color: #1a1a1a;
 }
 
 h1 {

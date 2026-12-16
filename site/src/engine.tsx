@@ -12,6 +12,7 @@ import { CostPanel } from './components/diagnostics/CostPanel';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
+import { SiteNav } from './components/SiteNav';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -205,11 +206,7 @@ function EnginePage() {
 
   return (
     <main className="engine-page">
-      <p className="product">
-        warp-sim <span aria-hidden="true">·</span> <a href="index.html">Black Hole</a>{' '}
-        <span aria-hidden="true">·</span> <a href="s4.html">S4 Hover</a>{' '}
-        <span aria-hidden="true">·</span> <a href="editor.html">Editor</a>
-      </p>
+      <SiteNav current="engine" />
 
       <h1>How the engine works</h1>
       <p>

@@ -112,8 +112,9 @@ npm run wasm     # build the browser renderer; re-run after changing Rust code
 npm run dev      # serve the site at http://localhost:5173/
 ```
 
-Open `http://localhost:5173/` for Demo 1 (the black hole),
+Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
+`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").

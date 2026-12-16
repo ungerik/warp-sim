@@ -9,16 +9,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { OrbitView } from './components/OrbitView';
+import { SiteNav } from './components/SiteNav';
 import { voyage } from './components/voyage';
 import './page.css';
 
 function Page() {
   return (
     <main>
-      <p className="product">
-        <a href="./">warp-sim</a> <span aria-hidden="true">·</span>{' '}
-        <a href="s4.html">The S4 hover test</a>
-      </p>
+      <SiteNav current="voyage" />
       <h1>Inside a warp bubble: near light speed and beyond</h1>
       <p>
         Look out from the cockpit of a spaceship crossing interstellar space toward a spiral

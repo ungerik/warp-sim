@@ -68,6 +68,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        blackHole: fileURLToPath(new URL('./black-hole.html', import.meta.url)),
         s4: fileURLToPath(new URL('./s4.html', import.meta.url)),
         voyage: fileURLToPath(new URL('./voyage.html', import.meta.url)),
         editor: fileURLToPath(new URL('./editor.html', import.meta.url)),

@@ -27,6 +27,7 @@ import './diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
+import { SITE_NAV_ITEMS } from './SiteNav';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -758,14 +759,23 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   return (
     <div className="ed-shell">
       <header className="ed-topbar">
-        <div className="ed-brand">
-          <strong>warp-sim</strong>
-          <span>·</span>
-          <a href="index.html">Black Hole</a>
-          <a href="s4.html">S4 Hover</a>
-          <a href="engine.html">How the Engine Works</a>
-          <span>Editor</span>
-        </div>
+        <nav className="ed-brand" aria-label="Site">
+          <a href="./" className="ed-brand-home">
+            <strong>warp-sim</strong>
+          </a>
+          <span aria-hidden="true">·</span>
+          {SITE_NAV_ITEMS.map((item) =>
+            item.id === 'editor' ? (
+              <span key={item.id} aria-current="page">
+                {item.label}
+              </span>
+            ) : (
+              <a key={item.id} href={item.href}>
+                {item.label}
+              </a>
+            ),
+          )}
+        </nav>
         <div className="ed-preset-bar">
           <label htmlFor="preset-select">Preset:</label>
           <select

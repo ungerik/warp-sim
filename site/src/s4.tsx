@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 
 import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
+import { SiteNav } from './components/SiteNav';
 import { fetchAssets } from './live/assets';
 import './page.css';
 
@@ -24,10 +25,7 @@ async function prepareStart(sceneUrl: string, sceneJson: string, again: boolean)
 function Page() {
   return (
     <main>
-      <p className="product">
-        <a href="./">warp-sim</a> <span aria-hidden="true">·</span>{' '}
-        <a href="voyage.html">Warp bubble voyage</a>
-      </p>
+      <SiteNav current="s4" />
       <h1>The S4 hover test</h1>
       <p>
         A desert floor in front of the hangar doors cut into a hill at Papoose Lake, Nevada, as Bob

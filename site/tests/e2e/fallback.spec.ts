@@ -48,7 +48,7 @@ test('the poster is there before anything else', async ({ page }) => {
     // Hide WebGPU so nothing replaces the poster.
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const poster = demo(page).locator('img.warp-poster');
   await expect(poster).toBeVisible();
   await expect(poster).toHaveAttribute('src', 'demo/black-hole.png');
@@ -68,7 +68,7 @@ test('without WebGPU the poster stays, labelled, and no canvas is shown', async 
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   for (const figure of await figures(page).all()) {
     await expect(figure).toHaveAttribute('data-state', 'unsupported');
     await expect(figure.getByRole('status')).toContainText('WebGPU is not available');
@@ -80,7 +80,7 @@ test('without WebGPU the poster stays, labelled, and no canvas is shown', async 
 
 test('WebGPU without an adapter: failure label, Retry, and lazy activation', async ({ page }) => {
   await adapterlessWebGpu(page);
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const [first, second] = await figures(page).all();
   await expect(first).toHaveAttribute('data-state', 'failed');
   await expect(first.getByRole('alert')).toContainText('GPU unavailable (no GPU adapter)');
@@ -116,7 +116,7 @@ test('an invalid scene file keeps the poster, with the reason, before any GPU re
       await route.fulfill({ response, json: scene });
     });
   }
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   // Demo 1 (an interactive start), then the oracle figure below it.
   for (const [figure, path] of [
     [demo(page), 'demo/black-hole.json'],
@@ -137,7 +137,7 @@ test('Retry loads the renderer again after a failed load', async ({ page }) => {
   await adapterlessWebGpu(page);
   let wasmRequests = 0;
   await page.route('**/*.wasm', (route) => (wasmRequests++ === 0 ? route.abort() : route.continue()));
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const first = figures(page).first();
   await expect(first).toHaveAttribute('data-state', 'failed');
   await expect(first.getByRole('alert')).toContainText('The live renderer could not be loaded');
@@ -197,7 +197,11 @@ test('the single-figure route refuses paths outside scenes/', async ({ page }) =
   await adapterlessWebGpu(page);
   for (const scene of ['../index.json', 'a/../../b.json', 'https://example.com/x.json', 'X.JSON']) {
     await page.goto(`/?scene=${encodeURIComponent(scene)}`);
-    await expect(figures(page), scene).toHaveCount(3);
+    await expect(figures(page), scene).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'A visual exploration of spacetime manipulation' }),
+      scene,
+    ).toBeVisible();
   }
 });
 
@@ -291,7 +295,7 @@ test("Demo 1's width follows the window, without WebGPU too", async ({ page }) =
   ] as const) {
     const size = `${width}×${height}`;
     await page.setViewportSize({ width, height });
-    await page.goto('/');
+    await page.goto('/black-hole.html');
     const layout = await page.evaluate(() => {
       const main = document.querySelector('main')!;
       const style = getComputedStyle(main);
@@ -341,7 +345,7 @@ test("Demo 1: the field of view's label stays on one line, without WebGPU too", 
     for (const width of widths) {
       const size = `${width} px at ${font} px text`;
       await page.setViewportSize({ width, height: 900 });
-      await page.goto('/');
+      await page.goto('/black-hole.html');
       // The picture in view (at a large text size the title and the
       // introduction fill the first screen), settled (the failure label
       // shown), and measured at once: the page above moves while it loads.
@@ -430,4 +434,152 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
   } finally {
     await noAdapterPage.close();
   }
+});
+
+// Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
+test('landing page presents the project and the three demos in order with loaded stills', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'A visual exploration of spacetime manipulation' }),
+  ).toBeVisible();
+
+  const cards = page.locator('article.demo-card');
+  await expect(cards).toHaveCount(3);
+  const expected = [
+    { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
+    { href: 'black-hole.html', img: 'demo/black-hole.png', title: /Fly around a black hole/ },
+    { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
+  ];
+  for (let i = 0; i < expected.length; i += 1) {
+    const card = cards.nth(i);
+    await expect(card.locator('a.demo-link')).toHaveAttribute('href', expected[i].href);
+    await expect(card.locator('h3')).toHaveText(expected[i].title);
+    const img = card.locator('img');
+    await expect(img).toBeVisible();
+    await expect(img).toHaveAttribute('src', expected[i].img);
+    expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1280);
+  }
+
+  // On desktop the featured card sits side by side with zero overlap between
+  // its 16:9 image frame and its text column.
+  const featuredMedia = (await cards.first().locator('.demo-media').boundingBox())!;
+  const featuredBody = (await cards.first().locator('.demo-body').boundingBox())!;
+  expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
+
+  // Under the hood cards link to the engine explainer, editor, validation report, and GitHub.
+  const projectCards = page.locator('article.project-card');
+  await expect(projectCards).toHaveCount(3);
+  await expect(page.getByRole('link', { name: /Read the explainer/ })).toHaveAttribute('href', 'engine.html');
+  await expect(page.getByRole('link', { name: /Open the editor/ })).toHaveAttribute('href', 'editor.html');
+  await expect(page.getByRole('link', { name: /Validation report/ })).toHaveAttribute(
+    'href',
+    'https://github.com/ungerik/warp-sim/blob/main/docs/validation.md',
+  );
+  await expect(page.getByRole('link', { name: /GitHub/ })).toHaveAttribute(
+    'href',
+    'https://github.com/ungerik/warp-sim',
+  );
+
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scroll, `${width}px: no sideways scroll`).toBeLessThanOrEqual(width);
+  }
+
+  // On mobile (390px) the featured card stacks its image above its body without overlap.
+  await page.setViewportSize({ width: 390, height: 900 });
+  const mobileMedia = (await cards.first().locator('.demo-media').boundingBox())!;
+  const mobileBody = (await cards.first().locator('.demo-body').boundingBox())!;
+  expect(mobileMedia.y + mobileMedia.height).toBeLessThanOrEqual(mobileBody.y + 1);
+
+  // Clicking the non-heading CTA area follows the stretched .demo-link::after overlay.
+  const featuredCta = cards.first().locator('.demo-cta');
+  await featuredCta.scrollIntoViewIfNeeded();
+  const ctaBox = (await featuredCta.boundingBox())!;
+  await page.mouse.click(ctaBox.x + ctaBox.width / 2, ctaBox.y + ctaBox.height / 2);
+  await expect(page).toHaveURL(/\/voyage\.html$/);
+  await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
+});
+
+// Value: protects=every page Site nav (SiteNav and editor dark topbar) marks current page, exposes exact hrefs, navigates, and wraps cleanly at 390px; fails_when=any page omits a section link, points Black hole to index.html or wrong href, breaks navigation, or overflows .ed-brand at 390px; why_new=extended existing nav test to assert exact href targets on all 6 pages, real click navigation, and 390px wrap on editor nav; seam=none; no_claim=editor body horizontal overflow outside .ed-brand
+test('every page header includes Warp voyage and links to all site sections', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  const pages = [
+    { url: '/', current: 'warp-sim' },
+    { url: '/voyage.html', current: 'Warp voyage' },
+    { url: '/black-hole.html', current: 'Black hole' },
+    { url: '/s4.html', current: 'S4 hover' },
+    { url: '/engine.html', current: 'Engine' },
+    { url: '/editor.html', current: 'Editor' },
+  ];
+  const navTargets = [
+    { label: 'warp-sim', href: './' },
+    { label: 'Warp voyage', href: 'voyage.html' },
+    { label: 'Black hole', href: 'black-hole.html' },
+    { label: 'S4 hover', href: 's4.html' },
+    { label: 'Engine', href: 'engine.html' },
+    { label: 'Editor', href: 'editor.html' },
+  ];
+  for (const entry of pages) {
+    await page.goto(entry.url);
+    const nav = page.getByRole('navigation', { name: 'Site' });
+    await expect(nav, entry.url).toBeVisible();
+    await expect(nav.locator('[aria-current="page"]'), entry.url).toHaveText(entry.current);
+    for (const target of navTargets) {
+      if (target.label === entry.current) continue;
+      const link = nav.getByRole('link', { name: target.label, exact: true });
+      await expect(link, `${entry.url} -> ${target.label}`).toBeVisible();
+      await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
+    }
+  }
+
+  // Editor dark topbar nav wraps cleanly inside the 390px viewport and navigates to black-hole.html.
+  await page.setViewportSize({ width: 390, height: 900 });
+  const edNavBounds = await page
+    .getByRole('navigation', { name: 'Site' })
+    .evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: rect.right };
+    });
+  expect(edNavBounds.scrollWidth, 'editor.html 390px: nav wraps without own overflow').toBeLessThanOrEqual(
+    edNavBounds.clientWidth,
+  );
+  expect(edNavBounds.right, 'editor.html 390px: nav stays inside viewport').toBeLessThanOrEqual(390.5);
+  await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Black hole', exact: true }).click();
+  await expect(page).toHaveURL(/\/black-hole\.html$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Fly around a black hole' })).toBeVisible();
+
+  // SiteNav (.product) at 390px wraps onto multiple rows without vertical hit-box overlap,
+  // and clicking the lower half of a row-1 link still navigates to its own target.
+  await page.goto('/');
+  const siteNavBoxes = await page
+    .locator('nav.product a')
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      }),
+    );
+  for (let i = 0; i < siteNavBoxes.length; i += 1) {
+    for (let j = i + 1; j < siteNavBoxes.length; j += 1) {
+      const a = siteNavBoxes[i];
+      const b = siteNavBoxes[j];
+      const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
+      const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+      expect(horizOverlap && vertOverlap, `SiteNav 390px: "${a.label}" overlaps "${b.label}"`).toBe(false);
+    }
+  }
+  const voyageNavLink = page.locator('nav.product').getByRole('link', { name: 'Warp voyage', exact: true });
+  const voyageBox = (await voyageNavLink.boundingBox())!;
+  await page.mouse.click(voyageBox.x + voyageBox.width / 2, voyageBox.y + voyageBox.height * 0.75);
+  await expect(page).toHaveURL(/\/voyage\.html$/);
+  await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
 });
