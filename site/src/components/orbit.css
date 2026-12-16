@@ -493,10 +493,11 @@
 }
 
 /* Hidden while the poster shows, its place kept, and as wide for every id
-   (fixed-width digits), so nothing below moves. */
+   (fixed-width digits), so nothing below moves. In a narrow figure at a
+   large text size the id goes under the word, which every id does alike,
+   instead of pushing the page sideways. */
 .warp-revision {
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  white-space: nowrap;
 }
 
 .warp-revision[data-shown='false'] {
