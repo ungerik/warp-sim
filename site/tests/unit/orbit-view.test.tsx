@@ -29,7 +29,7 @@ import { RendererLoadError, SceneError, type StartOptions } from '../../src/live
 import { BUBBLE_PRESETS, LAZAR_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
-import { minWallFor, VOYAGE_TRAVEL, voyageDistanceAt } from '../../src/live/voyage';
+import { minWallFor, VISIBLE_NM, VOYAGE_TRAVEL, voyageDistanceAt } from '../../src/live/voyage';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
 
@@ -1847,6 +1847,47 @@ describe('OrbitView with the voyage model', () => {
     expect(bubbleOf().wall).toBeCloseTo(0.6, 6);
   });
 
+  // Value: protects=the cockpit HUD follows the live view the renderer draws (speed readout and pulse across 1 c and past 20 c, the spectrum window's source band from the forward shift, none with the Doppler shift off, the rocket's sub-light readout) and marks its frame so the FPS readout moves clear of it; fails_when=the overlay is drawn from the placeholder or a stale view, the voyage model feeds the HUD the wrong speed or shift (Doppler ignored, rocket read as warp), or the frame loses data-hud; why_new=the HUD tests render it over the poster only (the placeholder's 2 c) or bare, never after the view changes; seam=none; no_claim=the FPS box's on-screen position or the pulse animation (CSS, jsdom lays nothing out)
+  it('voyage cockpit: the HUD follows the flight, the Doppler switch and the rocket', async () => {
+    const { frame } = await mountVoyage();
+    expect(frame.hasAttribute('data-hud')).toBe(true);
+    const hud = () => ({
+      speed: frame.querySelector('.warp-hud-value')!.textContent,
+      speedOver: frame.querySelector('.warp-hud-speed')!.getAttribute('data-over'),
+      band: frame.querySelector('.warp-hud-window-value')!.textContent,
+      bandOver: frame.querySelector('.warp-hud-window')!.getAttribute('data-over'),
+    });
+    const timeSlider = screen.getByLabelText('Flight time') as HTMLInputElement;
+
+    // Departure: at rest, the window on the visible band itself.
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '0' } }));
+    expect(hud()).toEqual({ speed: '0.0', speedOver: 'false', band: '405–789', bandOver: 'false' });
+    // Cruise at 20 c: g = 21 straight ahead, both scales full, neither pulsing.
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '17' } }));
+    expect(hud()).toEqual({ speed: '20.0', speedOver: 'false', band: '19.3–37.6', bandOver: 'false' });
+    // Doppler off: the speed stays, the window returns to the visible band.
+    const doppler = screen.getByLabelText(/Doppler shift/);
+    await act(async () => fireEvent.click(doppler));
+    expect(hud()).toMatchObject({ speed: '20.0', band: '405–789' });
+    await act(async () => fireEvent.click(doppler));
+
+    // A 100 c cruise: the readouts keep the truth, both scales pulse.
+    const peakInput = screen.getByLabelText('Warp voyage cruise speed in c') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(peakInput);
+      fireEvent.change(peakInput, { target: { value: '100' } });
+      fireEvent.blur(peakInput);
+    });
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '17' } }));
+    expect(hud()).toEqual({ speed: '100.0', speedOver: 'true', band: '4.01–7.81', bandOver: 'true' });
+
+    // The rocket's 0.96 c cruise reads 0.9, not light speed; its forward
+    // shift is the relativistic sqrt((1 + β) / (1 − β)) = 7, not 1 + v.
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^Relativistic rocket/ })));
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '17' } }));
+    expect(hud()).toEqual({ speed: '0.9', speedOver: 'false', band: '57.9–113', bandOver: 'false' });
+  });
+
   // Value: protects=OrbitView.tick rolls back view and sent scene when controller.update refuses a tick scene, and the voyage then shows Play; fails_when=a refused playback tick advances Flight time, desyncs displayed telemetry from the rendered revision, or leaves the button on Pause over a stopped loop; why_new=Pass 1-2 voyage cockpit tests only tested accepted ticks and never exercised update refusal rollback in OrbitView.tick; seam=none; no_claim=real WebGPU shader error reporting
   it('rolls back voyage view state when a playback tick is refused by the renderer', async () => {
     const voyageText = readFileSync(join(site, 'public/demo/voyage.json'), 'utf8');
@@ -1983,6 +2024,30 @@ describe('the voyage cockpit HUD', () => {
     expect(hud.querySelector('.warp-hud-speed')!.getAttribute('data-over')).toBe('true');
     const full = render(<CockpitHud speed={20} shift={21} />).container.querySelector('.warp-hud-fill')!;
     expect(hud.querySelector('.warp-hud-fill')!.getAttribute('height')).toBe(full.getAttribute('height'));
+    // Five characters (100.0) are squeezed to the plate's width; four keep
+    // their natural width, so the glyphs of 20.0 c are not stretched.
+    const valueAt = (speed: number) =>
+      render(<CockpitHud speed={speed} shift={1} />).container.querySelector('.warp-hud-value')!;
+    expect(valueAt(100).getAttribute('textLength')).toBe('44');
+    expect(valueAt(100).getAttribute('lengthAdjust')).toBe('spacingAndGlyphs');
+    for (const speed of [20, 42, 0.5]) expect(valueAt(speed).hasAttribute('textLength')).toBe(false);
+  });
+
+  // Value: protects=every paint the HUD names (the speed bar's amber-to-red fill, the visible band's rainbow, the infrared's dark red, the window's colour strip) resolves to a gradient drawn in the same panel; fails_when=a gradient id or its url() reference drifts (a suffix renamed on one side, or the gradient moved to the other panel's svg), so the column paints nothing; why_new=only the speed fill's gradient was checked; seam=none; no_claim=the colours a browser paints
+  it('names only gradients it draws, in each panel', () => {
+    const { container } = render(<CockpitHud speed={5} shift={6} />);
+    for (const panel of container.querySelectorAll('svg.warp-hud')) {
+      const refs = [...panel.querySelectorAll('[fill^="url("]')].map(
+        (el) => el.getAttribute('fill')!.match(/^url\(#(.+)\)$/)![1],
+      );
+      expect(refs.length).toBeGreaterThan(0);
+      for (const ref of refs) expect(panel.querySelector(`linearGradient[id="${ref}"]`), ref).not.toBeNull();
+    }
+    // The spectrum panel paints three areas from two gradients: the visible band and the
+    // window's strip in the rainbow, the infrared in its own.
+    const right = container.querySelector('svg.warp-hud-right')!;
+    expect(new Set([...right.querySelectorAll('[fill^="url("]')].map((el) => el.getAttribute('fill'))).size).toBe(2);
+    expect(right.querySelectorAll('[fill^="url("]')).toHaveLength(3);
   });
 
   it('colours the visible band violet to red', () => {
@@ -1991,6 +2056,22 @@ describe('the voyage cockpit HUD', () => {
     expect(wavelengthColor(400)).toMatch(/^rgb\(\d+ 0 1\d\d\)$/);
     expect(wavelengthColor(530)).toMatch(/^rgb\(\d+ 255 0\)$/);
     expect(wavelengthColor(650)).toBe('rgb(255 0 0)');
+  });
+
+  // Value: protects=the rainbow column changes colour smoothly from violet to red, through blue, cyan, green, yellow and orange, dimming only toward the eye's limits; fails_when=an edge constant, a channel or the fade's width in one piece of the fit is mistyped, so the gradient shows a hard band or skips a hue; why_new=four sample colours, one per piece at most, missed the cyan, orange and dim-red pieces and every joint; seam=none; no_claim=agreement with the renderer's CIE 1931 colours
+  it('joins the pieces of its colour fit without a jump', () => {
+    const rgb = (nm: number) => wavelengthColor(nm).match(/\d+/g)!.map(Number);
+    for (const joint of [420, 440, 490, 510, 580, 645, 700]) {
+      const [below, above] = [rgb(joint - 1e-6), rgb(joint)];
+      below.forEach((c, i) => expect(Math.abs(c - above[i]), `${joint} nm`).toBeLessThanOrEqual(1));
+    }
+    // One sample in each piece: blue, cyan, green-yellow, orange, and the dimmed red end.
+    expect(wavelengthColor(465)).toMatch(/^rgb\(0 \d+ 255\)$/);
+    expect(wavelengthColor(500)).toMatch(/^rgb\(0 255 \d+\)$/);
+    expect(wavelengthColor(600)).toMatch(/^rgb\(255 \d+ 0\)$/);
+    const [red] = rgb(VISIBLE_NM[1]);
+    expect(red).toBeGreaterThan(100);
+    expect(red).toBeLessThan(255);
   });
 
   it("is drawn in the voyage frame over the poster, at the poster's 2 c", () => {
