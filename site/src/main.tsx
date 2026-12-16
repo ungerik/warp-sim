@@ -6,7 +6,7 @@
 // Also keeps the `?scene=sizes/...json` single-figure qualification route
 // used by the browser test suite.
 
-import { StrictMode } from 'react';
+import { type ReactNode, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { Renderer } from './components/Renderer';
@@ -19,7 +19,7 @@ interface DemoCardSpec {
   href: string;
   eyebrow: string;
   title: string;
-  description: string;
+  description: ReactNode;
   cta: string;
   image: string;
   alt: string;
@@ -58,8 +58,19 @@ const DEMOS: readonly DemoCardSpec[] = [
     href: 's4.html',
     eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',
     title: 'The S4 hover test',
-    description:
-      'Walk and orbit around the 16\u2009m “Sport Model” disc hovering over real USGS terrain in front of the S4 hangar doors inside a tunable Alcubierre warp bubble. Adjust bubble radius, flow, and clock rate, drag the sun into night, and test Lazar’s Omicron, Delta, and Heart amplifier presets.',
+    description: (
+      <>
+        Walk and orbit around the 16&thinsp;m &ldquo;Sport Model&rdquo; disc hovering over real USGS
+        terrain in front of the S4 hangar doors inside a tunable Alcubierre warp bubble, after Bob
+        Lazar&rsquo;s account and the 2026 documentary{' '}
+        <a href="https://projectgravitaur.com/">
+          <i>S4: The Bob Lazar Story</i>
+        </a>{' '}
+        (<a href="https://www.imdb.com/title/tt37605896/">IMDb</a>). Adjust bubble radius, flow, and
+        clock rate, drag the sun into night, and test Lazar&rsquo;s Omicron, Delta, and Heart
+        amplifier presets.
+      </>
+    ),
     cta: 'Open the S4 hover test →',
     image: 'demo/s4/papoose.png',
     alt: 'A metal disc hovering above a desert floor with Joshua trees and S4 hangar doors cut into a hill, magnified inside a warp-bubble lens.',

@@ -262,6 +262,14 @@ test('Demo 6: the poster is there before anything else', async ({ page }) => {
   await expect(desert(page).locator('.warp-source')).toHaveText('f32 GPU still');
   await expect(desert(page)).toHaveAttribute('data-state', 'unsupported');
   await expect(desert(page).getByRole('status')).toContainText('you can fly around the craft');
+  await expect(page.getByRole('link', { name: 'S4: The Bob Lazar Story' }).first()).toHaveAttribute(
+    'href',
+    'https://projectgravitaur.com/',
+  );
+  await expect(page.getByRole('link', { name: 'IMDb' }).first()).toHaveAttribute(
+    'href',
+    'https://www.imdb.com/title/tt37605896/',
+  );
 });
 
 // Value: protects=a terrain asset the server does not have, or answers with its web page (vite's fallback for a missing file is index.html), keeps Demo 6's poster with "terrain missing" and requests no GPU adapter (decision R3: "a missing asset keeps the figure's poster with a 'terrain missing' label"); fails_when=fetchAssets drops the status or content-type check (the renderer would then get HTML as a PNG), or the figure asks for an adapter before its assets arrive; why_new=the asset path is new (T20); seam=page.route answers the assets; no_claim=a stale asset (a hash mismatch, the renderer's scene error, crates/render)
@@ -471,6 +479,17 @@ test('landing page presents the project and the three demos in order with loaded
   const featuredMedia = (await cards.first().locator('.demo-media').boundingBox())!;
   const featuredBody = (await cards.first().locator('.demo-body').boundingBox())!;
   expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
+
+  // The S4 card links directly to the documentary website and IMDb listing above the stretched card link.
+  const s4Card = cards.nth(2);
+  await expect(s4Card.getByRole('link', { name: 'S4: The Bob Lazar Story' })).toHaveAttribute(
+    'href',
+    'https://projectgravitaur.com/',
+  );
+  await expect(s4Card.getByRole('link', { name: 'IMDb' })).toHaveAttribute(
+    'href',
+    'https://www.imdb.com/title/tt37605896/',
+  );
 
   // Under the hood cards link to the engine explainer, editor, validation report, and GitHub.
   const projectCards = page.locator('article.project-card');

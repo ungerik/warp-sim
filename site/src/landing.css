@@ -181,6 +181,23 @@ main.landing {
   color: #333;
 }
 
+.demo-desc a {
+  position: relative;
+  z-index: 1;
+  color: #0f172a;
+  text-underline-offset: 0.2em;
+}
+
+.demo-desc a:hover {
+  color: #1d4ed8;
+}
+
+.demo-desc a:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .demo-tags {
   display: flex;
   flex-wrap: wrap;
