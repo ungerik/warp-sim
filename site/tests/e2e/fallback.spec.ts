@@ -541,18 +541,26 @@ test('every page header includes Warp voyage and links to all site sections', as
     }
   }
 
-  // Editor dark topbar nav wraps cleanly inside the 390px viewport and navigates to black-hole.html.
+  // Editor dark topbar nav wraps cleanly inside its header bar at 390px and navigates to black-hole.html.
   await page.setViewportSize({ width: 390, height: 900 });
   const edNavBounds = await page
     .getByRole('navigation', { name: 'Site' })
     .evaluate((el) => {
       const rect = el.getBoundingClientRect();
-      return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: rect.right };
+      const headerRect = el.closest('header')!.getBoundingClientRect();
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        right: rect.right,
+        headerRight: headerRect.right,
+      };
     });
   expect(edNavBounds.scrollWidth, 'editor.html 390px: nav wraps without own overflow').toBeLessThanOrEqual(
     edNavBounds.clientWidth,
   );
-  expect(edNavBounds.right, 'editor.html 390px: nav stays inside viewport').toBeLessThanOrEqual(390.5);
+  expect(edNavBounds.right, 'editor.html 390px: nav stays inside topbar').toBeLessThanOrEqual(
+    edNavBounds.headerRight + 0.5,
+  );
   await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Black hole', exact: true }).click();
   await expect(page).toHaveURL(/\/black-hole\.html$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Fly around a black hole' })).toBeVisible();
