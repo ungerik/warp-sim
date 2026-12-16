@@ -360,7 +360,7 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
 });
 
 /** Demo 6's figure on s4.html. */
-/** The Interstellar view, the front page's second steerable figure. */
+/** The Interstellar view, the black-hole page's second steerable figure. */
 const interstellar = (page: Page) => page.locator('figure.warp-orbit').nth(1);
 
 async function interstellarSettled(page: Page): Promise<string> {
@@ -371,7 +371,7 @@ async function interstellarSettled(page: Page): Promise<string> {
 
 // Value: protects=the Interstellar view renders its disk live, its look switch sits first under the picture, and the look and the spin are revisions of their own that change the picture; fails_when=the leadControls slot stops rendering or steering, film_look or the spin drops out of the scene, or the disk stops reaching the shader; why_new=no browser test drove the figure (T15's "the disk scene runs live"); seam=none; no_claim=what the disk looks like (crates/render/tests/gpu.rs checks its shift)
 test('Interstellar view: the look switch and the spin are revisions that change the disk', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const figure = interstellar(page);
   // One live canvas at a time: the figure in view takes the slot.
   await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
