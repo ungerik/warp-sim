@@ -50,6 +50,22 @@ grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
   galaxy. Switch to **Relativistic rocket (Special Relativity)** to fly the
   same approach without a bubble and compare Lorentz aberration and Doppler
   beaming side by side.
+- **Cockpit HUD:** At the picture's left edge, the speed in c over a bar from
+  0 to 20 c with the light barrier (1 c) marked across it. At its right edge,
+  the spectrum of the sources straight ahead on a logarithmic frequency scale
+  (visible band at the bottom, near and mid infrared above), with a window
+  labelled in THz over the source frequencies you currently see as visible
+  light. Light from ahead arrives blueshifted by the forward Doppler factor g
+  (1 + v in the bubble, √((1 + v)/(1 − v)) in the rocket), so what you see at
+  frequency ν left its source at ν / g: as the ship speeds up, the window
+  climbs out of the visible band into the infrared, and at 20 c the galaxy you
+  see was emitting at 19.3–37.6 THz (8–16 µm). With **Doppler shift &
+  beaming** off, g = 1 and the window stays on the visible band. Past 20 c
+  (the warp voyage's cruise speed goes up to 100 c) the bar and the window pin
+  at the top and pulse (unless the system asks for reduced motion). The HUD
+  takes no pointer, so drags over it steer the view; screen readers skip it,
+  and the telemetry below the picture gives the speed and forward shift as
+  text.
 - **Controls:** Drag to look 360° around the cockpit (or jump to **Forward**,
   **Side window**, **Horizon rim**, and **Rear view**), press **Play / Pause**
   (`Space`) or **Restart from 0 c**, scrub the flight timeline, switch to
@@ -170,7 +186,8 @@ picture reports which is shown, along with the scene's revision id.
   steer (30, 60, or 120; Demo 1 starts at 60, Demo 6 at 30). The page
   automatically enlarges the preview while your GPU keeps up and shrinks it when
   previews have to wait.
-- **Show FPS** toggles a corner readout showing:
+- **Show FPS** toggles a readout in the picture's top right corner (top
+  centre in Demo 4, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).
   2. The screen's refresh rate (e.g. 120 Hz on a ProMotion display while the page
      keeps up, regardless of **Min FPS**) and the longest frame time.
