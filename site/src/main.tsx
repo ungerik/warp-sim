@@ -44,14 +44,14 @@ const DEMOS: readonly DemoCardSpec[] = [
   {
     id: 'black-hole',
     href: 'black-hole.html',
-    eyebrow: 'Schwarzschild metric · Oracle-verified',
+    eyebrow: 'Schwarzschild and Kerr metrics · Oracle-verified · Interstellar view',
     title: 'Fly around a black hole',
     description:
-      'Orbit a Schwarzschild black hole down to 2.001\u2009M near the event horizon, inspect the Einstein ring and photon sphere, toggle flat space for comparison, or switch to the numbered 10° grid sky verified pixel by pixel against our f64 CPU oracle.',
+      'Orbit a Schwarzschild black hole down to 2.001\u2009M near the event horizon, inspect the Einstein ring and photon sphere, toggle flat space for comparison, or switch to the numbered 10° grid sky verified pixel by pixel against our f64 CPU oracle. Below it, the Interstellar view: a spinning black hole with a glowing disk, as the film showed it and as physics says.',
     cta: 'Explore the black hole →',
-    image: 'demo/black-hole.png',
-    alt: 'A black disc, the shadow of a Schwarzschild black hole, inside a ring of stars and a band of the Milky Way bent around it.',
-    tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof'],
+    image: 'demo/interstellar.png',
+    alt: "A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades; the far side of the disk is bent up over the top of the shadow and down under its bottom.",
+    tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof', 'Interstellar disk'],
   },
   {
     id: 's4',
