@@ -242,8 +242,9 @@ describe('OrbitView', () => {
     expect(screen.getByRole('button', { name: 'Photon sphere' })).toBeTruthy();
     expect(screen.getByText('r = … M')).toBeTruthy();
     // A poster is not dragged: the hint keeps its place, hidden, until the
-    // view is live.
+    // view is live, and no hand sweeps over it.
     expect(screen.getByText('Drag the picture to fly around').dataset.shown).toBe('false');
+    expect(document.querySelector('.warp-drag-cue')).toBeNull();
     expect(screen.getByText(/^Drag to orbit, Shift-drag to look around/)).toBeTruthy();
   });
 
@@ -468,6 +469,24 @@ describe('OrbitView', () => {
     expect(screen.getByText('Drag the picture to fly around')).toBe(hint);
     expect(hint.dataset.shown).toBe('false');
     expect(figure.dataset.state).toBe('live');
+  });
+
+  // Value: protects=visitors see at a glance that the live picture can be grabbed: a hand sweeps over it once the view goes live, never over the poster, and goes when its fade ends or the reader steers, without blocking the drag that starts on it; fails_when=the cue shows over a poster, stays after its animation or a steer, or ends when the hand's own sweep (which bubbles) ends; why_new=visitors did not find the drag controls (2026-12-16); seam=fireEvent.animationEnd standing in for the CSS animation; no_claim=the animation's look or timing in a browser
+  it('sweeps a hand over the live picture once, until it fades or the reader steers', async () => {
+    const cue = (frame: HTMLElement) => frame.querySelector<HTMLElement>('.warp-drag-cue');
+    const first = await mount();
+    const shown = cue(first.frame)!;
+    expect(shown.getAttribute('aria-hidden')).toBe('true');
+    await act(async () => fireEvent.animationEnd(shown.querySelector('.warp-drag-cue-hand')!));
+    expect(cue(first.frame)).toBe(shown);
+    await act(async () => fireEvent.animationEnd(shown));
+    expect(cue(first.frame)).toBeNull();
+    cleanup();
+
+    const second = await mount();
+    expect(cue(second.frame)).not.toBeNull();
+    await act(async () => fireEvent.keyDown(second.frame, { key: 'ArrowLeft' }));
+    expect(cue(second.frame)).toBeNull();
   });
 
   // Value: protects=the browser's shortcuts keep their keys over the focused picture: Cmd+[, Alt with an arrow or Home (Back, Forward and the home page, with AltGr too) and Ctrl or Cmd with + and − (page zoom) neither steer the view nor have their default prevented, while the plain keys, and [ and ] typed with AltGr or Option, still steer; fails_when=onKeyDown stops checking ctrlKey, metaKey or Alt with an arrow or Home, lets AltGr take an arrow, or refuses every Alt or AltGr key again (the field of view keys dead on a German Mac); why_new=Claude adversarial review, T14 fourth pass, red team, eighth pass, and testing review and Codex, ninth pass; seam=fireEvent's return value (false when preventDefault was called); no_claim=what each browser binds, or reports as AltGraph

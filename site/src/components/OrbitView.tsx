@@ -193,6 +193,49 @@ export function openingNote(start?: View): string {
 export const KEY_LEGEND =
   'Drag to orbit, Shift-drag to look around, scroll or pinch to move closer. Keys, once you click the picture: arrows orbit (Shift: look around), + and − move closer and farther, [ and ] change the field of view, Home resets.';
 
+/**
+ * A hand sweeping left and right over the middle of the picture when it first
+ * goes live, until the reader steers: the picture can be grabbed and dragged.
+ * It plays once (orbit.css), then calls `onDone`; it takes no pointer, so a
+ * drag that starts on it steers. Decorative: the frame's accessible name and
+ * the hint below the picture say the same in words.
+ */
+export function DragCue({ onDone }: { onDone: () => void }) {
+  const cue = useRef<HTMLDivElement>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  // A listener of its own: where a browser lacks AnimationEvent, React's
+  // onAnimationEnd listens for the prefixed event instead.
+  useEffect(() => {
+    const element = cue.current;
+    if (!element) return;
+    // The hand's own sweep ends first and bubbles here: only the cue's fade ends it.
+    const onEnd = (e: Event) => e.target === element && done.current();
+    element.addEventListener('animationend', onEnd);
+    return () => element.removeEventListener('animationend', onEnd);
+  }, []);
+  return (
+    <div ref={cue} className="warp-drag-cue" aria-hidden="true">
+      <span className="warp-drag-cue-badge">
+        <svg className="warp-drag-cue-arrow" viewBox="0 0 8 16">
+          <path d="M6 3 1.5 8 6 13" />
+        </svg>
+        <span className="warp-drag-cue-track">
+          <svg className="warp-drag-cue-hand" viewBox="0 0 24 24">
+            <path d="M9 16V4.5a1.5 1.5 0 0 1 3 0V11" />
+            <path d="M12 10.5v-1a1.5 1.5 0 0 1 3 0V11" />
+            <path d="M15 11v-.5a1.5 1.5 0 0 1 3 0V12" />
+            <path d="M18 12v-.5a1.5 1.5 0 0 1 3 0V15c0 4-2.5 6.5-6.5 6.5H13c-2 0-3.3-.8-4.5-2l-3.3-3.4a1.4 1.4 0 0 1 2-2L9 16" />
+          </svg>
+        </span>
+        <svg className="warp-drag-cue-arrow" viewBox="0 0 8 16">
+          <path d="M2 3 6.5 8 2 13" />
+        </svg>
+      </span>
+    </div>
+  );
+}
+
 /** What the controls show before the scene file is loaded: their place, disabled. */
 const PLACEHOLDER: View = {
   distance: 20,
@@ -311,6 +354,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [showFps, setShowFps] = useState(false);
   /** The reader has steered once: the hint below the picture goes. */
   const [steered, setSteered] = useState(false);
+  /** The drag cue over the live picture has played once. */
+  const [cueDone, setCueDone] = useState(false);
   /**
    * The reader moved while the figure was not live (the picture scrolled
    * away): the next start renders the move, and the note says so until then.
@@ -680,6 +725,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         onKeyDown={onKeyDown}
       >
         {model.overlay?.(shownView)}
+        {active && !steered && !cueDone && <DragCue onDone={() => setCueDone(true)} />}
         {showFps && active && (
           <div
             className="warp-fps"
