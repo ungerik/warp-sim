@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 
 import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
+import { SiteNav } from './components/SiteNav';
 import { fetchAssets } from './live/assets';
 import './page.css';
 
@@ -24,19 +25,20 @@ async function prepareStart(sceneUrl: string, sceneJson: string, again: boolean)
 function Page() {
   return (
     <main>
-      <p className="product">
-        <a href="./">warp-sim</a> <span aria-hidden="true">·</span>{' '}
-        <a href="voyage.html">Warp bubble voyage</a>
-      </p>
+      <SiteNav current="s4" />
       <h1>The S4 hover test</h1>
       <p>
         A desert floor in front of the hangar doors cut into a hill at Papoose Lake, Nevada, as Bob
-        Lazar describes the site he calls S4, and the disc he calls the Sport Model, 16 m across,
-        hovering a few metres above the ground in a warp bubble. No public source confirms the site
-        or the craft: this is his account, rendered. Every pixel is a light ray traced backwards
-        from the camera through the bubble's curved spacetime until it reaches the sky, the ground,
-        a plant or the hull. Fly around the craft, walk up to it and stand under it, drag the sun
-        through the day, and tune the bubble.
+        Lazar describes the site he calls S4 &mdash; featured in the 2026 documentary{' '}
+        <a href="https://projectgravitaur.com/">
+          <i>S4: The Bob Lazar Story</i>
+        </a>{' '}
+        (<a href="https://www.imdb.com/title/tt37605896/">IMDb</a>) &mdash; and the disc he calls
+        the Sport Model, 16 m across, hovering a few metres above the ground in a warp bubble. No
+        public source confirms the site or the craft: this is his account, rendered. Every pixel is
+        a light ray traced backwards from the camera through the bubble's curved spacetime until it
+        reaches the sky, the ground, a plant or the hull. Fly around the craft, walk up to it and
+        stand under it, drag the sun through the day, and tune the bubble.
       </p>
       <OrbitView
         scene="demo/s4/papoose.json"
@@ -56,8 +58,11 @@ function Page() {
             Program, public domain); the lakebed's and the hill's colours follow Sentinel-2
             imagery of the site (contains modified Copernicus Sentinel data 2026); the plants and
             the doors are made up after Lazar's account and the 2026 documentary{' '}
-            <i>S4: The Bob Lazar Story</i>. The still shown until your GPU takes over is the same
-            view rendered by <code>warp-sim render</code>.
+            <a href="https://projectgravitaur.com/">
+              <i>S4: The Bob Lazar Story</i>
+            </a>{' '}
+            (<a href="https://www.imdb.com/title/tt37605896/">IMDb</a>). The still shown until your
+            GPU takes over is the same view rendered by <code>warp-sim render</code>.
           </>
         }
       />

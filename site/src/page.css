@@ -3,66 +3,67 @@
   font: 1.0625rem/1.6 Georgia, 'Times New Roman', serif;
   color: #1a1a1a;
   background: #fff;
-  /* The page's column, the gutters beside it, Demo 1 on wide screens, and
-     the title and introduction above it. */
-  --column: 44rem;
+  scrollbar-gutter: stable;
+  /* One unified content column and side gutters across every page so the
+     header, title, prose, rendered figures, demo cards, and editor share
+     the same left and right edges over the full scrollable area. */
+  --column: 57rem;
   --gutter: 1rem;
-  --wide: 64rem;
-  --above: 22rem;
+}
+
+body {
+  margin: 0;
 }
 
 main {
   max-width: var(--column);
   margin: 0 auto;
-  padding: 2rem var(--gutter) 4rem;
+  padding: 1.35rem var(--gutter) 4rem;
 }
 
-/* Demo 1 (OrbitView) is wider than the column on wide screens, at most
-   --wide, and centred on it: the picture is the page's evidence. Its 16:9
-   picture stays short enough that the row under it, with the drag hint, is
-   on the first screen below the title and the introduction (--above),
-   but never narrower than the column; on narrow screens it keeps the
-   gutters. The small viewport height, so a phone's toolbars never count;
-   every browser the site is built for has it. */
 main > figure.warp-orbit {
-  --demo: min(
-    100vw - 2 * var(--gutter),
-    max(var(--column), min(var(--wide), (100svh - var(--above)) * 16 / 9))
-  );
-  width: var(--demo);
-  margin-left: calc(50% - var(--demo) / 2);
+  width: 100%;
+  margin-top: 1rem;
 }
 
-/* The text under the wider picture keeps the column's measure. */
-main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label, .warp-preset-note, .warp-site-note) {
-  max-width: var(--column);
-}
-
-/* A comfortable measure for the prose; the figures keep the full column. */
-main > p {
-  max-width: 65ch;
-}
-
-/* The product's name above the page title. */
+/* The product's name and site navigation above the page title.
+   Outer negative vertical margin compensates for the 44 px link padding on
+   single-line desktop layouts while flex-wrap prevents wrapped mobile rows
+   from overlapping each other's touch targets. */
 .product {
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.45rem;
+  margin: -0.7rem 0;
   color: #555;
-  font: 600 0.85rem/1.2 system-ui, sans-serif;
+  font: 600 0.85rem/1.4 system-ui, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
-/* Its links in its own grey, with a 44 px touch target that moves nothing. */
+.product-current,
 .product a {
-  display: inline-block;
-  margin: -0.7rem 0;
+  display: inline-flex;
+  align-items: center;
   padding: 0.7rem 0;
+}
+
+.product-current {
+  color: #1a1a1a;
+}
+
+.product a {
   color: inherit;
   text-underline-offset: 0.2em;
 }
 
+.product a:hover {
+  color: #1a1a1a;
+}
+
 h1 {
-  margin-top: 0.3rem;
+  margin: 0.3rem 0 0.6rem;
   font: 600 1.9rem/1.25 system-ui, sans-serif;
 }
 

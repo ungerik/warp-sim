@@ -17,7 +17,7 @@ GPU renderer once it scrolls into view (one figure renders live at a time).
 
 ### Demo 1: Fly around a black hole
 
-A Schwarzschild black hole in front of a procedural star field and Milky Way
+A Schwarzschild black hole ([`site/black-hole.html`](site/black-hole.html)) in front of a procedural star field and Milky Way
 (`"pattern": "stars"`, painted by the GPU column only). You can orbit the hole,
 move towards the horizon (never across it), jump to preset views, toggle flat
 space for comparison, or switch to the numbered 10° grid sky used in the
@@ -112,8 +112,9 @@ npm run wasm     # build the browser renderer; re-run after changing Rust code
 npm run dev      # serve the site at http://localhost:5173/
 ```
 
-Open `http://localhost:5173/` for Demo 1 (the black hole),
+Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
+`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -280,9 +281,11 @@ the release on `main` but uploads nothing.
     `/assets/`, and the `.png` files in `/demo/s4/assets/`) that the new
     release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
-  `Cross-Origin-Embedder-Policy`). The renderer uses no threads, no workers
-  and no `SharedArrayBuffer`. If the host sets a Content-Security-Policy, its
-  `script-src` must allow `'wasm-unsafe-eval'`.
+  `Cross-Origin-Embedder-Policy`). The site uses no `SharedArrayBuffer`. The
+  live demo canvases run on the main thread, while `engine.html` and
+  `editor.html` spawn same-origin module Web Workers for the `f64` oracle and
+  curvature diagnostics; if the host sets a Content-Security-Policy, allow
+  `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self'`.
 - **Recommended:** compression, and long caching for the files whose names
   are hashes of their content. This block was tested with Caddy 2.11:
 

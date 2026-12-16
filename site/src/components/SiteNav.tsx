@@ -1,0 +1,49 @@
+import { Fragment } from 'react';
+
+export type SitePageId = 'home' | 'voyage' | 'black-hole' | 's4' | 'engine' | 'editor';
+
+export interface SiteNavItem {
+  id: Exclude<SitePageId, 'home'>;
+  href: string;
+  label: string;
+}
+
+/**
+ * Shared top-level navigation across every page of the site, ordered with
+ * the three interactive demos first (Voyage, Black hole, S4 hover) followed
+ * by the technical explainer and the spacetime editor.
+ */
+export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
+  { id: 'voyage', href: 'voyage.html', label: 'Warp voyage' },
+  { id: 'black-hole', href: 'black-hole.html', label: 'Black hole' },
+  { id: 's4', href: 's4.html', label: 'S4 hover' },
+  { id: 'engine', href: 'engine.html', label: 'Engine' },
+  { id: 'editor', href: 'editor.html', label: 'Editor' },
+];
+
+export function SiteNav({ current }: { current: SitePageId }) {
+  return (
+    <nav className="product" aria-label="Site">
+      {current === 'home' ? (
+        <span className="product-current" aria-current="page">
+          warp-sim
+        </span>
+      ) : (
+        <a href="./">warp-sim</a>
+      )}
+      {SITE_NAV_ITEMS.map((item) => (
+        <Fragment key={item.id}>
+          {' '}
+          <span aria-hidden="true">·</span>{' '}
+          {current === item.id ? (
+            <span className="product-current" aria-current="page">
+              {item.label}
+            </span>
+          ) : (
+            <a href={item.href}>{item.label}</a>
+          )}
+        </Fragment>
+      ))}
+    </nav>
+  );
+}

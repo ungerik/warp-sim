@@ -605,7 +605,7 @@ frame takes about 60 ms while the page keeps painting at 60 Hz, no frame
 longer than 17 ms (the site's WebGPU tests, measured on 2026-10-21), so the
 canvas on a laptop GPU takes longer than these estimates of its tracing.
 
-Demo 1, the black hole the reader flies around on the site's front page,
+Demo 1, the black hole the reader flies around ([`site/black-hole.html`](../site/black-hole.html)),
 shows the star sky, which costs more than the numbered grid above: the
 demo's camera at 1920×1080 takes 53 ms against 39 ms for the grid, and at
 3840×2160 174 ms against 125 ms (the CLI's GPU column, fastest of three,

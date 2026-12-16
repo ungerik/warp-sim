@@ -70,7 +70,7 @@ async function differingShare(page: Page, figure: Locator): Promise<number> {
 }
 
 test('the black hole renders live, pixel for pixel the oracle still', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const first = stills(page).first();
   await first.scrollIntoViewIfNeeded();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
@@ -100,7 +100,7 @@ test('one live canvas at a time', async ({ page }) => {
       return destroy.call(this);
     };
   });
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const [first, second] = await figures(page).all();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   const destroyed = () => page.evaluate(() => (window as unknown as { destroyed: number }).destroyed);
@@ -116,7 +116,7 @@ test('one live canvas at a time', async ({ page }) => {
 });
 
 test('a lost device falls back to the poster, and Retry renders again', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const first = figures(page).first();
   await expect(first).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await first.evaluate((element) =>
@@ -193,7 +193,7 @@ async function shot(page: Page): Promise<Buffer> {
 test('Demo 1: a camera change is a new revision, and the same camera gives the same frame', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const figure = demo(page);
   const start = await settled(page);
   expect(start).toMatch(/^[0-9a-f]{64}$/);
@@ -251,7 +251,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
     };
     requestAnimationFrame(tick);
   });
-  await page.goto('/');
+  await page.goto('/black-hole.html');
   const figure = demo(page);
   const start = await settled(page);
   // The FPS readout is HTML over the canvas: on while dragging, no revision.
@@ -317,7 +317,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(longest).toBeLessThan(50);
 });
 
-// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, is on the first screen while the picture stays wider than the text column (decision D25); fails_when=the figure's width stops following the window's height (64rem pushed the hint below the fold), or the breakout leaves the page's stylesheet and the figure keeps the column; why_new=Codex design review, T14 fourth pass; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
+// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, stays on the first screen while the picture shares the page's unified content width; fails_when=the column grows too tall for 1470×830 or the picture drifts away from the page's content width; why_new=updated from earlier breakout assertion after unifying one content width over the scrollable area; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
 test('Demo 1: the drag hint is on the first screen of a laptop window', async ({ page }) => {
   for (const [width, height] of [
     [1440, 900],
@@ -325,7 +325,7 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
   ]) {
     const size = `${width}×${height}`;
     await page.setViewportSize({ width, height });
-    await page.goto('/');
+    await page.goto('/black-hole.html');
     const figure = demo(page);
     await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
     const row = (await figure.locator('.warp-fps-bar').boundingBox())!;
@@ -336,7 +336,7 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
       return main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     });
     const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
-    expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
+    expect(Math.abs(picture.width - column), `${size}: matches the page column`).toBeLessThanOrEqual(1);
   }
 });
 

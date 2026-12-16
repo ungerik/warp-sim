@@ -4,7 +4,7 @@
 // quasi-static cubic B-spline sampled backend + direct-vs-sampled benchmark,
 // counterexamples avoided, and linked scientific references.
 
-import { StrictMode, useEffect, useMemo, useState } from 'react';
+import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { BoundsGridPlot } from './components/diagnostics/BoundsGridPlot';
@@ -12,6 +12,7 @@ import { CostPanel } from './components/diagnostics/CostPanel';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
+import { SiteNav } from './components/SiteNav';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -20,9 +21,9 @@ import type {
   SliceOverlay,
 } from './components/diagnostics/types';
 import { EDITOR_PRESETS, serializeEditorScene } from './editorPresets';
-import './engine.css';
+import { loadWasm } from './live/engine';
 import './page.css';
-import initWasm, { scene_revision_id } from './wasm/warp_sim';
+import './engine.css';
 import { getSharedOraclePool } from './workers/pool';
 
 // Measured 4-resolution convergence data from `crates/diff/tests/sampled_proof.rs`
@@ -118,7 +119,10 @@ function SampledConvergenceChart() {
 }
 
 function EnginePage() {
-  const [wasmReady, setWasmReady] = useState(false);
+  const [wasmMod, setWasmMod] = useState<typeof import('./wasm/warp_sim.js') | null>(null);
+  const kerrMountedRef = useRef(false);
+  const lobeMountedRef = useRef(false);
+  const lobeSliceMountedRef = useRef(false);
 
   // Interactive Figure 1: Kerr spin slider -> live geodesic bundle
   const [kerrSpin, setKerrSpin] = useState(0.9);
@@ -135,13 +139,22 @@ function EnginePage() {
   const [lobeRev, setLobeRev] = useState('');
 
   useEffect(() => {
-    initWasm()
-      .then(() => setWasmReady(true))
-      .catch(() => setWasmReady(false));
+    let cancelled = false;
+    loadWasm()
+      .then((mod) => {
+        if (!cancelled) setWasmMod(mod);
+      })
+      .catch(() => {
+        if (!cancelled) setWasmMod(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const kerrJson = useMemo(() => {
-    const base = structuredClone(EDITOR_PRESETS[0].scene);
+    const preset = EDITOR_PRESETS.find((p) => p.id === 'kerr') ?? EDITOR_PRESETS[0];
+    const base = structuredClone(preset.scene);
     if (base.entities[0].kind === 'black_hole') {
       base.entities[0].spin = kerrSpin;
     }
@@ -149,7 +162,8 @@ function EnginePage() {
   }, [kerrSpin]);
 
   const lobeJson = useMemo(() => {
-    const base = structuredClone(EDITOR_PRESETS[3].scene);
+    const preset = EDITOR_PRESETS.find((p) => p.id === 'composed-lobes') ?? EDITOR_PRESETS[0];
+    const base = structuredClone(preset.scene);
     for (const e of base.entities) {
       if (e.kind === 'shift_lobe') e.strength = lobeStrength;
       if (e.kind === 'lapse_lobe') e.clock_rate = lobeClock;
@@ -158,58 +172,93 @@ function EnginePage() {
   }, [lobeStrength, lobeClock]);
 
   useEffect(() => {
-    if (!wasmReady) return;
+    if (!wasmMod) return;
     try {
-      setKerrRev(scene_revision_id(kerrJson));
+      setKerrRev(wasmMod.scene_revision_id(kerrJson));
     } catch {
       setKerrRev('');
     }
     try {
-      setLobeRev(scene_revision_id(lobeJson));
+      setLobeRev(wasmMod.scene_revision_id(lobeJson));
     } catch {
       setLobeRev('');
     }
-  }, [wasmReady, kerrJson, lobeJson]);
+  }, [wasmMod, kerrJson, lobeJson]);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
     const abort = new AbortController();
-    const pool = getSharedOraclePool();
-    pool
-      .computeGeodesics(kerrJson, 10, 15, 0, abort.signal)
-      .then((g) => {
-        if (!abort.signal.aborted) setKerrGeo(g);
-      })
-      .catch(() => {});
-    return () => abort.abort();
+    const delayMs = kerrMountedRef.current ? 150 : 0;
+    kerrMountedRef.current = true;
+    const run = () => {
+      if (abort.signal.aborted) return;
+      getSharedOraclePool()
+        .computeGeodesics(kerrJson, 10, 15, 0, abort.signal)
+        .then((g) => {
+          if (!abort.signal.aborted) setKerrGeo(g);
+        })
+        .catch(() => {});
+    };
+    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
+    if (delayMs === 0) run();
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      abort.abort();
+    };
   }, [kerrJson]);
 
   useEffect(() => {
     if (typeof Worker === 'undefined') return;
     const abort = new AbortController();
-    const pool = getSharedOraclePool();
-    Promise.all([
-      pool.computeCurvatureSlice(lobeJson, lobeField, 'xy', 0, 14, 48, abort.signal),
-      pool.computeCostDiagnostics(lobeJson, 14, 9, abort.signal),
-      pool.computeBoundsSlice(lobeJson, 'xy', 0, 24, 12, abort.signal),
-    ])
-      .then(([slice, cost, bounds]) => {
-        if (abort.signal.aborted) return;
-        setLobeSlice(slice);
-        setLobeCost(cost);
-        setLobeBounds(bounds);
-      })
-      .catch(() => {});
-    return () => abort.abort();
+    const delayMs = lobeMountedRef.current ? 150 : 0;
+    lobeMountedRef.current = true;
+    const run = () => {
+      if (abort.signal.aborted) return;
+      const pool = getSharedOraclePool();
+      Promise.all([
+        pool.computeCostDiagnostics(lobeJson, 14, 9, abort.signal),
+        pool.computeBoundsSlice(lobeJson, 'xy', 0, 24, 12, abort.signal),
+      ])
+        .then(([cost, bounds]) => {
+          if (abort.signal.aborted) return;
+          setLobeCost(cost);
+          setLobeBounds(bounds);
+        })
+        .catch(() => {});
+    };
+    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
+    if (delayMs === 0) run();
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      abort.abort();
+    };
+  }, [lobeJson]);
+
+  useEffect(() => {
+    if (typeof Worker === 'undefined') return;
+    const abort = new AbortController();
+    const delayMs = lobeSliceMountedRef.current ? 150 : 0;
+    lobeSliceMountedRef.current = true;
+    const run = () => {
+      if (abort.signal.aborted) return;
+      getSharedOraclePool()
+        .computeCurvatureSlice(lobeJson, lobeField, 'xy', 0, 14, 48, abort.signal)
+        .then((slice) => {
+          if (!abort.signal.aborted) setLobeSlice(slice);
+        })
+        .catch(() => {});
+    };
+    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
+    if (delayMs === 0) run();
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      abort.abort();
+    };
   }, [lobeJson, lobeField]);
 
   return (
     <main className="engine-page">
-      <p className="product">
-        warp-sim <span aria-hidden="true">·</span> <a href="index.html">Black Hole</a>{' '}
-        <span aria-hidden="true">·</span> <a href="s4.html">S4 Hover</a>{' '}
-        <span aria-hidden="true">·</span> <a href="editor.html">Editor</a>
-      </p>
+      <SiteNav current="engine" />
 
       <h1>How the engine works</h1>
       <p>
@@ -377,57 +426,59 @@ function EnginePage() {
         converges cleanly at <code>3.95</code>th order as brick resolution doubles:
       </p>
 
-      <table className="engine-table">
-        <thead>
-          <tr>
-            <th>Spacetime</th>
-            <th>Bricks (h)</th>
-            <th>Active / Invalid</th>
-            <th>GPU Storage</th>
-            <th>Metric L∞ err</th>
-            <th>Deflection err</th>
-            <th>Direct vs Sampled</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Schwarzschild</td>
-            <td>8³ (1.50 M)</td>
-            <td>504 / 8</td>
-            <td>6.62 MiB</td>
-            <td>2.23×10⁻⁵</td>
-            <td>1.60×10⁻⁴ rad</td>
-            <td>38 vs 1288 µs/ray (34×)</td>
-          </tr>
-          <tr>
-            <td>Schwarzschild</td>
-            <td>16³ (0.75 M)</td>
-            <td>4088 / 8</td>
-            <td>53.66 MiB</td>
-            <td>1.52×10⁻⁶</td>
-            <td>1.03×10⁻⁵ rad</td>
-            <td>38 vs 1908 µs/ray (50×)</td>
-          </tr>
-          <tr>
-            <td>Kerr (a = 0.9)</td>
-            <td>8³ (1.50 M)</td>
-            <td>504 / 8</td>
-            <td>6.62 MiB</td>
-            <td>2.10×10⁻⁵</td>
-            <td>2.71×10⁻⁴ rad</td>
-            <td>46 vs 1463 µs/ray (32×)</td>
-          </tr>
-          <tr>
-            <td>Kerr (a = 0.9)</td>
-            <td>16³ (0.75 M)</td>
-            <td>4088 / 8</td>
-            <td>53.66 MiB</td>
-            <td>1.44×10⁻⁶</td>
-            <td>1.76×10⁻⁵ rad</td>
-            <td>46 vs 1957 µs/ray (43×)</td>
-          </tr>
-        </tbody>
-      </table>
+      <div className="engine-table-wrap">
+        <table className="engine-table">
+          <thead>
+            <tr>
+              <th>Spacetime</th>
+              <th>Bricks (h)</th>
+              <th>Active / Invalid</th>
+              <th>GPU Storage</th>
+              <th>Metric L∞ err</th>
+              <th>Deflection err</th>
+              <th>Direct vs Sampled</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Schwarzschild</td>
+              <td>8³ (1.50 M)</td>
+              <td>504 / 8</td>
+              <td>6.62 MiB</td>
+              <td>2.23×10⁻⁵</td>
+              <td>1.60×10⁻⁴ rad</td>
+              <td>38 vs 1288 µs/ray (34×)</td>
+            </tr>
+            <tr>
+              <td>Schwarzschild</td>
+              <td>16³ (0.75 M)</td>
+              <td>4088 / 8</td>
+              <td>53.66 MiB</td>
+              <td>1.52×10⁻⁶</td>
+              <td>1.03×10⁻⁵ rad</td>
+              <td>38 vs 1908 µs/ray (50×)</td>
+            </tr>
+            <tr>
+              <td>Kerr (a = 0.9)</td>
+              <td>8³ (1.50 M)</td>
+              <td>504 / 8</td>
+              <td>6.62 MiB</td>
+              <td>2.10×10⁻⁵</td>
+              <td>2.71×10⁻⁴ rad</td>
+              <td>46 vs 1463 µs/ray (32×)</td>
+            </tr>
+            <tr>
+              <td>Kerr (a = 0.9)</td>
+              <td>16³ (0.75 M)</td>
+              <td>4088 / 8</td>
+              <td>53.66 MiB</td>
+              <td>1.44×10⁻⁶</td>
+              <td>1.76×10⁻⁵ rad</td>
+              <td>46 vs 1957 µs/ray (43×)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <h2>5. Counterexamples the design avoided</h2>
       <p>
