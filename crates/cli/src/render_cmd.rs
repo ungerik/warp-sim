@@ -1167,6 +1167,18 @@ mod tests {
         let log = run(&args(dir.path(), film), &env());
         assert!(log.contains(note), "{log}");
         assert!(log.contains("painted by the GPU column only"), "{log}");
+        // Value: protects=the note naming the physical look (the default) as shifted; fails_when=the look branch is inverted or the physical disk is called the film look; why_new=only the film look's note was checked; seam=render_cmd::run; no_claim=the shifts' pixels
+        let shifted = TempDir::new("cmd-disk-shifted");
+        let physical = tiny_scene(shifted.path(), |v| {
+            v["entities"][0]["disk"] =
+                serde_json::json!({"outer_radius": 12.0, "temperature": 4500.0});
+        });
+        let log = run(&args(shifted.path(), physical), &env());
+        assert!(
+            log.contains("accretion disk: shifted by the Doppler effect and gravity"),
+            "{log}"
+        );
+        assert!(!log.contains("film look"), "{log}");
         let grid = TempDir::new("cmd-no-disk");
         let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
         assert!(!log.contains("accretion disk"), "{log}");

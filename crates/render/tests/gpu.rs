@@ -1995,3 +1995,97 @@ fn the_stars_stay_put_at_every_pixel_size() {
     // About 0.94; with stars placed by the pixel size it was 0.55.
     assert!(c > 0.85, "correlation {c}");
 }
+
+// Value: protects=the accretion disk (env_stars.wgsl env_glow/env_add_glow): painted on top of unchanged rays, its approaching side brightened only in the physical look; fails_when=the disk is not painted, bends or ends rays, or the shift g is inverted, dropped or applied in the film look; why_new=no test rendered a disk; seam=none; no_claim=the disk's colours or brightness against a referee (the oracle has no disk)
+/// A Kerr hole (a = 0.6 M) with the film's disk, seen from 30 M a few
+/// degrees above it. The disk is light the rays collect on their way, so
+/// every ray ends exactly where it does without one; the disk only changes
+/// pixels. The gas orbits with the hole, counter-clockwise seen from +z:
+/// from a camera on −y, the left (−x) side moves towards it, so with the
+/// Doppler and gravitational shifts the left side outshines the right many
+/// times over (James et al. 2015, arXiv:1502.03808, section 4.1.2; about 24
+/// times in summed sRGB here), and the film look, which leaves the shifts
+/// out, keeps the two sides about even (0.97).
+#[test]
+fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_look() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let (dist, elevation) = (30.0, 6.0_f64.to_radians());
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -dist * elevation.cos(), dist * elevation.sin()],
+            forward: [0.0, dist * elevation.cos(), -dist * elevation.sin()],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 50.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let plain = gpu_job(&oracle);
+    let with_disk = |film_look| GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 15.0,
+            temperature: 4500.0,
+            film_look,
+        }),
+        ..plain.clone()
+    };
+    let (none, none_rays) = render(r, &plain, SessionOptions::default());
+    // Per side of the image, the brightness the disk adds: the sum over
+    // its pixels of the increase in the sRGB channels.
+    let added = |frame: &Frame| {
+        let mut sides = [0.0_f64; 2];
+        let mut painted = 0;
+        for (i, (a, b)) in frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(none.rgba.as_chunks::<4>().0)
+            .enumerate()
+        {
+            let gain: f64 = (0..3).map(|c| f64::from(a[c]) - f64::from(b[c])).sum();
+            if gain.abs() > 3.0 {
+                painted += 1;
+            }
+            let x = i % width as usize;
+            if x != width as usize / 2 {
+                sides[usize::from(x > width as usize / 2)] += gain.max(0.0);
+            }
+        }
+        (painted, sides)
+    };
+    let mut ratios = Vec::new();
+    for film_look in [true, false] {
+        let job = with_disk(film_look);
+        let (frame, rays) = render(r, &job, SessionOptions::default());
+        // The same rays, bit for bit, apart from the light they collected.
+        for (i, (a, b)) in rays.iter().zip(&none_rays).enumerate() {
+            assert_eq!(
+                (a.x, a.k, a.status, a.steps, a.rhs),
+                (b.x, b.k, b.status, b.steps, b.rhs),
+                "film_look {film_look}, pixel {i}"
+            );
+        }
+        let (painted, [left, right]) = added(&frame);
+        let fraction = painted as f64 / (width * height) as f64;
+        let ratio = left / right.max(1.0);
+        eprintln!(
+            "disk film_look {film_look}: {:.1}% of pixels painted, left/right brightness {ratio:.2}",
+            100.0 * fraction
+        );
+        assert!(fraction > 0.05, "film_look {film_look}: {fraction}");
+        ratios.push(ratio);
+    }
+    let [film, physical] = ratios[..] else {
+        unreachable!()
+    };
+    assert!((0.67..1.5).contains(&film), "film look left/right {film}");
+    assert!(physical > 2.0, "physical look left/right {physical}");
+}

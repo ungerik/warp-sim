@@ -412,6 +412,52 @@ mod tests {
         );
     }
 
+    // Value: protects=a scene's disk reaching the GPU job with its look, its outer edge, and the ISCO of the hole's own mass and spin as the inner edge when left out; fails_when=disk_inputs drops the disk or film_look, or passes the dimensionless spin as a (wrong edge for M != 1); why_new=disk_inputs is new and untested; seam=none; no_claim=the disk's pixels
+    /// A scene's accretion disk reaches the GPU job, its inner edge resolved
+    /// to the prograde ISCO of a hole of mass 2 (so a spin passed in the
+    /// wrong units shows); the oracle's job traces the same rays without it.
+    #[test]
+    fn a_scene_disk_reaches_the_gpu_job_with_its_inner_edge() {
+        let scene = |disk: serde_json::Value| {
+            let mut value: serde_json::Value =
+                serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+            value["entities"][0]["mass"] = 2.0.into();
+            value["entities"][0]["spin"] = 0.6.into();
+            value["entities"][0]["disk"] = disk;
+            scene::parse(&value.to_string()).unwrap()
+        };
+        let job_inputs = inputs(&scene(serde_json::json!({
+            "outer_radius": 40.0, "temperature": 4500.0, "film_look": true
+        })));
+        let disk = job_inputs.disk.expect("the scene's disk");
+        // The ISCO scales with the mass: 3.829 M at a = 0.6 M.
+        assert!(
+            (disk.inner_radius - 2.0 * 3.829_069).abs() < 1e-5,
+            "{disk:?}"
+        );
+        assert_eq!(
+            (disk.outer_radius, disk.temperature, disk.film_look),
+            (40.0, 4500.0, true)
+        );
+        let revision = RevisionId([5; 32]);
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        assert_eq!(gpu.disk, Some(disk));
+        let job = oracle_job(&job_inputs, revision).unwrap();
+        assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
+
+        // A given inner edge wins, and the physical look is the default.
+        let given = inputs(&scene(serde_json::json!({
+            "inner_radius": 9.0, "outer_radius": 40.0, "temperature": 4500.0
+        })))
+        .disk
+        .expect("the scene's disk");
+        assert_eq!((given.inner_radius, given.film_look), (9.0, false));
+        // No disk, none in the job.
+        let plain = scene::parse(&fixture("schwarzschild-default.json")).unwrap();
+        assert_eq!(inputs(&plain).disk, None);
+    }
+
     /// The GPU job carries the oracle's tetrad and the scene's sky, and
     /// the camera ray it implies is the oracle's ray (to f64 rounding).
     #[test]

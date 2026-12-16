@@ -573,7 +573,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 21] = [
+        let cases: [(&str, Edit); 27] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -679,6 +679,58 @@ pub(crate) mod tests {
                     samples: 0,
                 });
             }),
+            // Value: protects=GpuJob::validate refuses an accretion disk the shader cannot paint (no hole, beside a voyage, radii or temperature without a positive f32, an inverted or infinite outer edge); fails_when=a disk check is dropped or reordered, so the GPU divides by a zero temperature or paints a disk around flat space; why_new=the disk branch is new and no test reached it; seam=none; no_claim=the scene validator's disk ranges (scene/tests/validate.rs)
+            ("disk", |j| {
+                j.metric = Analytic::Minkowski;
+                j.disk = Some(DISK);
+            }),
+            // A voyage may fly past a Kerr hole, but the disk is the stars
+            // environment's alone.
+            ("disk", |j| {
+                j.metric = Analytic::Kerr {
+                    mass: 1.0,
+                    spin: 0.6,
+                };
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: 0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+                j.disk = Some(DISK);
+            }),
+            ("disk.inner_radius", |j| {
+                j.disk = Some(Disk {
+                    inner_radius: 0.0,
+                    ..DISK
+                })
+            }),
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: f64::NAN,
+                    ..DISK
+                })
+            }),
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: DISK.inner_radius,
+                    ..DISK
+                })
+            }),
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: 1e39,
+                    ..DISK
+                })
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),
@@ -691,6 +743,42 @@ pub(crate) mod tests {
             let err = j.validate().unwrap_err();
             assert_eq!(err.field, field, "{err}");
         }
+    }
+
+    /// The film's disk around the test job's hole: from the ISCO of a
+    /// Schwarzschild hole out to 20 M, at 4500 K, in the physical look.
+    const DISK: Disk = Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        temperature: 4500.0,
+        film_look: false,
+    };
+
+    // Value: protects=RenderParams.disk_look and .disk, which tell env_stars.wgsl whether, where and how to paint the disk; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
+    #[test]
+    fn a_disk_packs_its_look_radii_and_temperature() {
+        // Without a disk the shader's DISK_NONE and zeros.
+        let p = job().render_params();
+        assert_eq!((p.disk_look, p.disk), (0, [0.0; 4]));
+        for (film_look, code) in [(false, 1), (true, 2)] {
+            let mut j = job();
+            j.disk = Some(Disk { film_look, ..DISK });
+            j.validate().unwrap();
+            let p = j.render_params();
+            assert_eq!(p.disk_look, code, "film_look {film_look}");
+            assert_eq!(p.disk, [6.0, 20.0, 4500.0, 0.0]);
+        }
+        // A spinning hole takes a disk as well as a Schwarzschild one.
+        let mut j = job();
+        j.metric = Analytic::Kerr {
+            mass: 1.0,
+            spin: 0.6,
+        };
+        j.disk = Some(Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(1.0, 0.6),
+            ..DISK
+        });
+        j.validate().unwrap();
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.
