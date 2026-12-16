@@ -1185,6 +1185,7 @@ mod tests {
             sky: Sky::Stars,
             desert: None,
             voyage: None,
+            disk: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],

@@ -18,7 +18,7 @@
 //                                        stray from a curved step's path
 //   fn env_pixel(px, py: u32) -> vec2f   where in the pixel the ray goes
 //   fn env_resolve(p, code, c) -> vec3f  the mean of the pixel's samples
-//   fn env_glow(x0, x1) -> vec2f         Lazar's corona along a chord
+//   fn env_glow(x0, k0, x1, k1) -> vec2f Lazar's corona along a chord
 //   fn env_add_glow(code, c, glow)       a ray's colour with its corona
 //   fn env_shade_begin(i, hit, p, d)     a shading a bubble bends, resumable
 //   fn env_shade_continue(i, budget)     its next dispatch's worth
@@ -911,7 +911,11 @@ fn shift_from(p: vec3f) -> f32 {
 // g taken where the chord passes nearest the layer's middle; the
 // integrator sums it per ray (Ray.glow), the second over the first being
 // the light's mean shift.
-fn env_glow(x0: vec3f, x1: vec3f) -> vec2f {
+fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
+    return corona_glow(x0.yzw, x1.yzw);
+}
+
+fn corona_glow(x0: vec3f, x1: vec3f) -> vec2f {
     if (!corona_on()) {
         return vec2f(0.0);
     }

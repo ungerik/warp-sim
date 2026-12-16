@@ -475,6 +475,53 @@ pub struct BlackHole {
     pub spin: f64,
     /// Spatial position; must be the origin.
     pub position: [f64; 3],
+    /// A thin accretion disk in the hole's equatorial plane (Showcase
+    /// Demo 2). Left out of the canonical form when absent, so the revision
+    /// ids of the scenes before it are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<AccretionDisk>,
+}
+
+impl BlackHole {
+    /// The disk's inner edge in scene units: its own `inner_radius`, or the
+    /// prograde innermost stable circular orbit of this hole (6M without
+    /// spin). `None` without a disk.
+    pub fn disk_inner_radius(&self) -> Option<f64> {
+        let disk = self.disk.as_ref()?;
+        Some(
+            disk.inner_radius.unwrap_or_else(|| {
+                metric::kerr_prograde_isco_radius(self.mass, self.spin * self.mass)
+            }),
+        )
+    }
+}
+
+/// A geometrically thin, opaque-ish accretion disk in the black hole's
+/// equatorial plane (`z = 0`), its gas on circular orbits turning with the
+/// hole. Radii are Boyer-Lindquist radii in the scene's unit of length.
+///
+/// It glows as a blackbody of `temperature` in its own rest frame; the GPU
+/// column sees it at the shifted temperature g·T, g the Doppler and
+/// gravitational shift of the light between the orbiting gas and the
+/// camera. Painted by the GPU column only: the oracle traces the same rays
+/// without it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccretionDisk {
+    /// The inner edge; the prograde innermost stable circular orbit when
+    /// absent ([`BlackHole::disk_inner_radius`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inner_radius: Option<f64>,
+    /// The outer edge.
+    pub outer_radius: f64,
+    /// The gas's temperature in its rest frame, in kelvin (4500 K for the
+    /// disk of the film Interstellar, James et al. 2015, arXiv:1502.03808).
+    pub temperature: f64,
+    /// The film look: the disk without its Doppler and gravitational shifts
+    /// of colour and brightness, as the film Interstellar showed it (James
+    /// et al. 2015, section 4.2). A labelled non-GR layer, off by default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub film_look: bool,
 }
 
 /// A craft's hull: a solid of revolution about its local z axis, a surface

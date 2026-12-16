@@ -79,7 +79,7 @@ impl GpuRay {
 }
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
-/// WGSL `RenderParams` (160 bytes).
+/// WGSL `RenderParams` (176 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RenderParams {
@@ -105,11 +105,16 @@ pub struct RenderParams {
     /// bit 4 extended-range HDR output, bit 5 bloom & diffraction spikes,
     /// bit 6 auto-exposure, bit 7 optical vignette (`VOYAGE_*` in env_voyage.wgsl).
     pub voyage_flags: u32,
-    pub _pad1: u32,
+    /// The black hole's accretion disk: [`crate::Disk::look_code`], 0 for
+    /// none (`DISK_*` in env_stars.wgsl).
+    pub disk_look: u32,
     /// Ship position in external interstellar coordinates (x, y, z, speed_c).
     pub voyage_pos: [f32; 4],
     /// Approaching spiral galaxy centre and disk radius (gx, gy, gz, radius).
     pub voyage_gal: [f32; 4],
+    /// The accretion disk's inner and outer radius (scene units) and its
+    /// temperature (kelvin); unused without a disk.
+    pub disk: [f32; 4],
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
@@ -220,7 +225,7 @@ mod tests {
     #[test]
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 112);
-        assert_eq!(size_of::<RenderParams>(), 160);
+        assert_eq!(size_of::<RenderParams>(), 176);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);

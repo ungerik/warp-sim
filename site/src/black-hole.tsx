@@ -5,6 +5,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
 import { SiteNav } from './components/SiteNav';
@@ -51,6 +52,7 @@ function Page() {
         <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake as Bob
         Lazar describes it, inside a warp bubble you can tune live.
       </p>
+      <InterstellarSection />
       <h2>How we know the picture is right</h2>
       <p>
         The same black hole with the sky replaced by a numbered grid of 10° cells, so every

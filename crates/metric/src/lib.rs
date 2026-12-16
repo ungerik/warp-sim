@@ -24,7 +24,7 @@ pub mod wgsl;
 
 pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
-pub use kerr::{Kerr, kerr_outer_photon_orbit_radius, kerr_radius};
+pub use kerr::{Kerr, kerr_outer_photon_orbit_radius, kerr_prograde_isco_radius, kerr_radius};
 pub use minkowski::Minkowski;
 pub use sampled::{
     AdmLayout, BRICK_CELLS, BRICK_CTRL, BRICK_EMPTY, BRICK_INVALID, ExteriorPolicy,

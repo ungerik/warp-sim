@@ -72,6 +72,7 @@ fn gpu_job(job: &Job) -> GpuJob {
         sky: render::Sky::NumberedGrid,
         desert: None,
         voyage: None,
+        disk: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),

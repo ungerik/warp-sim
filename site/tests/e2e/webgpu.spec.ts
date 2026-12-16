@@ -16,7 +16,8 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first figure. */
-const demo = (page: Page) => page.locator('figure.warp-orbit');
+// Demo 1, the page's first steerable figure (the Interstellar view follows it).
+const demo = (page: Page) => page.locator('figure.warp-orbit').first();
 /** The figures of oracle stills, below Demo 1. */
 const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
@@ -155,6 +156,12 @@ for (const size of ['1920x1080', '3840x2160']) {
     const figure = figures(page).first();
     await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
     type Recorded = { frames: number[]; states: { [state: string]: number } };
+    // The first frame after done closes the span measured; read the record
+    // once it has painted, not the instant the state changes.
+    await page.waitForFunction(() => {
+      const { frames, states } = (window as unknown as { record: Recorded }).record;
+      return states.done !== undefined && frames.some((t) => t > states.done);
+    });
     const { frames, states }: Recorded = await page.evaluate(
       () => (window as unknown as { record: Recorded }).record,
     );

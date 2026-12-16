@@ -98,6 +98,18 @@ pub fn kerr_outer_photon_orbit_radius(mass: f64, spin: f64) -> f64 {
     2.0 * mass * (1.0 + (2.0 / 3.0 * chi.acos()).cos())
 }
 
+/// Prograde innermost stable circular orbit (ISCO) radius of a Kerr hole of
+/// `mass` and spin `a` (length units, `|a| < M`), the inner edge of a thin
+/// accretion disk orbiting with the hole: Bardeen, Press & Teukolsky (1972,
+/// doi:10.1086/151796), eq. 2.21 with the upper sign. `6M` at `a = 0`,
+/// approaching `M` as `|a| -> M`.
+pub fn kerr_prograde_isco_radius(mass: f64, spin: f64) -> f64 {
+    let chi = (spin.abs() / mass).clamp(0.0, 1.0);
+    let z1 = 1.0 + (1.0 - chi * chi).cbrt() * ((1.0 + chi).cbrt() + (1.0 - chi).cbrt());
+    let z2 = (3.0 * chi * chi + z1 * z1).sqrt();
+    mass * (3.0 + z2 - ((3.0 - z1) * (3.0 + z1 + 2.0 * z2)).sqrt())
+}
+
 /// Cancellation- and overflow-free Kerr-Schild radius `r` at 4-position `x` for spin `a`.
 pub fn kerr_radius(x: &Vec4, spin: f64) -> f64 {
     let rho2 = x[1] * x[1] + x[2] * x[2] + x[3] * x[3];
@@ -175,6 +187,25 @@ impl MetricDerivatives for Kerr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Value: protects=the default inner edge of the accretion disk; fails_when=the BPT
+    // formula's sign or cube roots are wrong; why_new=new helper; seam=pure function;
+    // no_claim=retrograde orbits.
+    #[test]
+    fn prograde_isco_matches_bardeen_press_teukolsky() {
+        // 6M without spin; 2.32M at a = 0.9M and 3.83M at the film's a = 0.6M
+        // (BPT 1972 Table 1 rounding); it scales with the mass.
+        assert!((kerr_prograde_isco_radius(1.0, 0.0) - 6.0).abs() < 1e-12);
+        assert!((kerr_prograde_isco_radius(1.0, 0.9) - 2.320_883).abs() < 1e-5);
+        assert!((kerr_prograde_isco_radius(1.0, 0.6) - 3.829_069).abs() < 1e-5);
+        assert!((kerr_prograde_isco_radius(2.0, 1.2) - 2.0 * 3.829_069).abs() < 1e-5);
+        // The sign of the spin only says which way the hole turns.
+        assert_eq!(
+            kerr_prograde_isco_radius(1.0, -0.6),
+            kerr_prograde_isco_radius(1.0, 0.6)
+        );
+        assert!((kerr_prograde_isco_radius(1.0, 0.999_999) - 1.0).abs() < 0.05);
+    }
 
     #[test]
     fn kerr_radius_and_metric_stay_finite_at_large_and_tiny_radii() {

@@ -771,6 +771,12 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           </span>
         </fieldset>
       )}
+      {controls && model.leadControls && (
+        <fieldset className="warp-lead-controls" disabled={!usable}>
+          <legend className="warp-visually-hidden">{model.leadLegend}</legend>
+          {model.leadControls({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
+        </fieldset>
+      )}
       {/* The caption under the picture, before the controls: a figcaption
           must be the figure's first or last child, so it names the figure
           by aria-labelledby. */}

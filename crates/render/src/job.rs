@@ -128,6 +128,29 @@ pub struct Voyage {
     pub samples: u32,
 }
 
+/// A thin accretion disk in a black hole's equatorial plane (Showcase
+/// Demo 2), painted by the stars environment as a glowing sheet
+/// (`shaders/env_stars.wgsl`, "The accretion disk"): radii are
+/// Boyer-Lindquist radii in the scene's unit of length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disk {
+    pub inner_radius: f64,
+    pub outer_radius: f64,
+    /// The gas's rest-frame temperature, in kelvin.
+    pub temperature: f64,
+    /// The film look (Interstellar): no Doppler and gravitational shifts, a
+    /// labelled non-GR layer.
+    pub film_look: bool,
+}
+
+impl Disk {
+    /// `RenderParams.disk_look`: WGSL `DISK_SHIFTED` (1) or `DISK_FILM` (2);
+    /// 0, `DISK_NONE`, is a job without a disk.
+    pub fn look_code(&self) -> u32 {
+        if self.film_look { 2 } else { 1 }
+    }
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -143,6 +166,8 @@ pub struct GpuJob {
     /// Interstellar voyage surroundings (3D starfield, approaching spiral
     /// galaxy, relativistic Doppler shift), if the scene has one.
     pub voyage: Option<Voyage>,
+    /// The black hole's accretion disk, if it has one.
+    pub disk: Option<Disk>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -345,6 +370,28 @@ impl GpuJob {
                 return invalid("voyage.samples", "must be at least 1");
             }
         }
+        if let Some(disk) = &self.disk {
+            if !matches!(
+                self.metric,
+                Analytic::Schwarzschild { .. } | Analytic::Kerr { .. }
+            ) {
+                return invalid("disk", "an accretion disk needs a black hole");
+            }
+            if self.desert.is_some() || self.voyage.is_some() {
+                return invalid(
+                    "disk",
+                    "an accretion disk renders in the stars environment only",
+                );
+            }
+            positive_f32("disk.inner_radius", disk.inner_radius)?;
+            positive_f32("disk.temperature", disk.temperature)?;
+            if !(disk.outer_radius > disk.inner_radius && (disk.outer_radius as f32).is_finite()) {
+                return invalid(
+                    "disk.outer_radius",
+                    "must be finite and beyond the inner edge",
+                );
+            }
+        }
         Ok(())
     }
 
@@ -383,7 +430,7 @@ impl GpuJob {
                     | (u32::from(v.auto_exposure) << 6)
                     | (u32::from(v.vignette) << 7)
             }),
-            _pad1: 0,
+            disk_look: self.disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {
                 [
                     v.ship_position[0] as f32,
@@ -398,6 +445,14 @@ impl GpuJob {
                     v.galaxy_position[1] as f32,
                     v.galaxy_position[2] as f32,
                     v.galaxy_radius as f32,
+                ]
+            }),
+            disk: self.disk.map_or([0.0; 4], |d| {
+                [
+                    d.inner_radius as f32,
+                    d.outer_radius as f32,
+                    d.temperature as f32,
+                    0.0,
                 ]
             }),
         }
@@ -447,6 +502,7 @@ pub(crate) mod tests {
             sky: Sky::NumberedGrid,
             desert: None,
             voyage: None,
+            disk: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),

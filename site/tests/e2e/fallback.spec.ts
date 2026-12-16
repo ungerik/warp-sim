@@ -17,7 +17,8 @@ import { expect, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first figure. */
-const demo = (page: Page) => page.locator('figure.warp-orbit');
+// Demo 1, the page's first steerable figure (the Interstellar view follows it).
+const demo = (page: Page) => page.locator('figure.warp-orbit').first();
 /** The figures of oracle stills, below Demo 1. */
 const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 

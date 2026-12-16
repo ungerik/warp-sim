@@ -12,6 +12,8 @@
 //   controls, diagnostics              the model's own controls, below
 //   sceneControls, sceneLegend         the scene's dials, a group of their own
 //   overlay                            a HUD drawn over the picture
+//   leadControls, leadLegend           the dial the figure is about, right
+//                                      under the picture's FPS row
 
 import type { ReactNode } from 'react';
 
@@ -132,4 +134,11 @@ export interface CameraModel<V extends { fovDeg: number }> {
    */
   sceneControls?(props: ControlProps<V>): ReactNode;
   sceneLegend?: string;
+  /**
+   * The dial the figure is about (the Interstellar figure's film look or
+   * physics), in a group named `leadLegend` right under the FPS row, before
+   * the caption, so it is the first control a reader meets.
+   */
+  leadControls?(props: ControlProps<V>): ReactNode;
+  leadLegend?: string;
 }

@@ -13,7 +13,7 @@ use render::environment::{
     AssetBytes, Desert, DoorRow, GridSpec, HullPose, Site, Terrain, TerrainError, arizona,
     papoose_terrain, sun_direction,
 };
-use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
+use render::{CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
 use scene::{Doors, RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
@@ -34,6 +34,9 @@ pub struct JobInputs {
     /// Interstellar voyage surroundings (3D foreground stars, approaching
     /// spiral galaxy, Doppler shift), painted by the GPU column.
     pub voyage: Option<Voyage>,
+    /// The black hole's accretion disk (Showcase Demo 2), painted by the
+    /// GPU column only: the oracle traces the same rays without it.
+    pub disk: Option<Disk>,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -149,7 +152,21 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         sky,
         desert: desert_inputs(scene),
         voyage,
+        disk: disk_inputs(scene),
     }
+}
+
+/// The black hole's accretion disk, its inner edge resolved (the prograde
+/// ISCO when the scene leaves it out).
+fn disk_inputs(scene: &Scene) -> Option<Disk> {
+    let bh = scene.black_hole()?;
+    let disk = bh.disk.as_ref()?;
+    Some(Disk {
+        inner_radius: bh.disk_inner_radius()?,
+        outer_radius: disk.outer_radius,
+        temperature: disk.temperature,
+        film_look: disk.film_look,
+    })
 }
 
 /// The environment entity and the hull (validation allows a hull only
@@ -265,6 +282,7 @@ pub fn gpu_job(
         sky: inputs.sky,
         desert,
         voyage: inputs.voyage,
+        disk: inputs.disk,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -291,6 +309,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         sky: Sky::NumberedGrid,
         desert: None,
         voyage: None,
+        disk: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),

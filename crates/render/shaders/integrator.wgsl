@@ -221,11 +221,16 @@ struct RenderParams {
     // bit 4 extended-range HDR output, bit 5 bloom + diffraction spikes,
     // bit 6 auto-exposure, bit 7 optical vignette (env_voyage.wgsl's VOYAGE_*).
     voyage_flags: u32,
-    _pad1: u32,
+    // The black hole's accretion disk: DISK_NONE, DISK_SHIFTED or DISK_FILM
+    // (env_stars.wgsl), render::Disk::look_code.
+    disk_look: u32,
     // Ship position in external interstellar coordinates (x, y, z, speed_c).
     voyage_pos: vec4f,
     // Approaching spiral galaxy centre and disk radius (gx, gy, gz, radius).
     voyage_gal: vec4f,
+    // The accretion disk's inner and outer radius (scene units) and its
+    // rest-frame temperature (kelvin).
+    disk: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written
@@ -1326,7 +1331,7 @@ fn advance(
                             h_taken *= surface.s;
                             sky = false;
                         }
-                        let glow = env_glow(y.x.yzw, y1.x.yzw);
+                        let glow = env_glow(y.x, y.k, y1.x, y.k);
                         ray.glow += glow.x;
                         ray.glow_shift += glow.y;
                         ray.steps += 1u;
@@ -1381,8 +1386,9 @@ fn advance(
                         h_taken = surface.s * h_taken;
                         sky = false;
                     }
-                    // Light from glowing air along the step's chord.
-                    let glow = env_glow(y.x.yzw, y1.x.yzw);
+                    // Light from glowing air (or a glowing sheet, the stars'
+                    // accretion disk) along the step's chord.
+                    let glow = env_glow(y.x, y.k, y1.x, y1.k);
                     ray.glow += glow.x;
                     ray.glow_shift += glow.y;
                     if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
