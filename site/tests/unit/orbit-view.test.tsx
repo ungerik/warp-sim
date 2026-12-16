@@ -1978,13 +1978,23 @@ describe('the voyage cockpit HUD', () => {
     ]);
     const frame = hud.querySelector('.warp-hud-speed .warp-hud-frame')!;
     const fill = hud.querySelector('.warp-hud-speed .warp-hud-fill')!;
-    const inner = numberOf(frame, 'height') - 2 * (numberOf(fill, 'x') - numberOf(frame, 'x'));
-    expect(numberOf(fill, 'height')).toBeCloseTo(inner / 4, 10);
+    // 5 c of 20: the fill's top stands a quarter up the frame, on the 5 c tick.
+    const frameBottom = numberOf(frame, 'y') + numberOf(frame, 'height');
+    expect(numberOf(fill, 'y')).toBeCloseTo(frameBottom - numberOf(frame, 'height') / 4, 10);
     // The fill ends at the frame's bottom, inset as on its sides.
     expect(numberOf(fill, 'y') + numberOf(fill, 'height')).toBeCloseTo(
       numberOf(frame, 'y') + numberOf(frame, 'height') - (numberOf(fill, 'x') - numberOf(frame, 'x')),
       10,
     );
+    // The fill meets the light barrier at 1 c and stays below it short of c:
+    // a rocket at 0.99 c must not look as if it broke the barrier.
+    const at = (speed: number) => {
+      const svg = render(<CockpitHud speed={speed} shift={1} />).container.querySelector('svg.warp-hud-left')!;
+      const barrier = Number(svg.querySelector('.warp-hud-barrier')!.getAttribute('d')!.match(/^M[\d.]+ ([\d.]+)H/)![1]);
+      return { top: numberOf(svg.querySelector('.warp-hud-fill')!, 'y'), barrier };
+    };
+    expect(at(1).top).toBeCloseTo(at(1).barrier, 10);
+    expect(at(0.99).top).toBeGreaterThan(at(0.99).barrier);
     // The gradient the fill names exists, with an id CSS url() accepts.
     const gradient = fill.getAttribute('fill')!.match(/^url\(#(.+)\)$/)![1];
     expect(gradient).toMatch(/^[a-zA-Z0-9_-]+$/);

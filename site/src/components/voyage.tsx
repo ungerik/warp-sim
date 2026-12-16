@@ -215,7 +215,10 @@ export function CockpitHud({ speed, shift }: { speed: number; shift: number }) {
   const gauge = speedGauge(speed);
   const band = spectrumWindow(shift);
   const barMid = (BAR_LEFT + BAR_RIGHT) / 2;
-  const fillHeight = gauge.level * (SCALE_HEIGHT - 2 * BAR_INSET);
+  // The fill's top reads on the ticks' scale, so it meets the light barrier
+  // at 1 c and no earlier; the inset keeps it off the frame's other edges.
+  const fillTop = Math.max(scaleY(gauge.level), SCALE_TOP + BAR_INSET);
+  const fillHeight = Math.max(SCALE_BOTTOM - BAR_INSET - fillTop, 0);
   const visibleTop = scaleY(spectrumPosition(VISIBLE_THZ[0]));
   const nearIrTop = scaleY(spectrumPosition(NEAR_IR_END_THZ));
   const windowTop = scaleY(band.to);
@@ -251,7 +254,7 @@ export function CockpitHud({ speed, shift }: { speed: number; shift: number }) {
 
         {/* Speed readout: a dark glass plate, corner brackets, a label, the speed and its unit. */}
         <ReadoutPlate edges={SPEED_PLATE} x={barMid} />
-        <text className="warp-hud-label" x={SPEED_PLATE[0] + 5} y="12">
+        <text className="warp-hud-label" x={(SPEED_PLATE[0] + SPEED_PLATE[1]) / 2} y="12" textAnchor="middle">
           VELOCITY
         </text>
         {/* 100.0 c and the like, five characters, squeezed to the plate's width. */}
@@ -296,7 +299,7 @@ export function CockpitHud({ speed, shift }: { speed: number; shift: number }) {
           <rect
             className="warp-hud-fill"
             x={BAR_LEFT + BAR_INSET}
-            y={SCALE_BOTTOM - BAR_INSET - fillHeight}
+            y={fillTop}
             width={BAR_RIGHT - BAR_LEFT - 2 * BAR_INSET}
             height={fillHeight}
             fill={`url(#${id}-speed)`}
@@ -323,10 +326,20 @@ export function CockpitHud({ speed, shift }: { speed: number; shift: number }) {
         </defs>
         {/* Spectrum readout: the source band seen as light now, in THz. */}
         <ReadoutPlate edges={SPECTRUM_PLATE} x={(SPECTRUM_LEFT + SPECTRUM_RIGHT) / 2} />
-        <text className="warp-hud-label" x={SPECTRUM_PLATE[0] + 5} y="12">
+        <text
+          className="warp-hud-label"
+          x={(SPECTRUM_PLATE[0] + SPECTRUM_PLATE[1]) / 2}
+          y="12"
+          textAnchor="middle"
+        >
           SRC AHEAD THz
         </text>
-        <text className="warp-hud-window-value" x={SPECTRUM_PLATE[1] - 6} y="36" textAnchor="end">
+        <text
+          className="warp-hud-window-value"
+          x={(SPECTRUM_PLATE[0] + SPECTRUM_PLATE[1]) / 2}
+          y="36"
+          textAnchor="middle"
+        >
           {band.labels.join('–')}
         </text>
 
