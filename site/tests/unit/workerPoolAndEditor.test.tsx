@@ -5,9 +5,14 @@ afterEach(cleanup);
 
 import { SpacetimeEditor } from '../../src/components/SpacetimeEditor';
 import { EDITOR_PRESETS, serializeEditorScene } from '../../src/editorPresets';
-import { type LiveHandle, wasmEngine } from '../../src/live/engine';
+import { type LiveHandle, loadWasm, wasmEngine } from '../../src/live/engine';
 import type { WorkerRequest, WorkerResponse } from '../../src/workers/oracle.worker';
-import { OracleWorkerPool, splitTiles, type WorkerLike } from '../../src/workers/pool';
+import {
+  getSharedOraclePool,
+  OracleWorkerPool,
+  splitTiles,
+  type WorkerLike,
+} from '../../src/workers/pool';
 
 describe('splitTiles', () => {
   it('covers the full image without overlap or gaps', () => {
@@ -306,5 +311,56 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     availSpy.mockRestore();
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
+  });
+
+  // Value: protects=single shared WASM init promise across LiveCameraPanel and SpacetimeEditor; fails_when=concurrent loadWasm() and wasmEngine.prepare() calls return distinct promises and race __wbg_init(); why_new=adversarial review finding on concurrent WASM initialization; seam=none; no_claim=real browser WebAssembly instantiation
+  it('shares one deduplicated WASM init promise between loadWasm() and wasmEngine.prepare()', () => {
+    const p1 = loadWasm();
+    const p2 = wasmEngine.prepare?.();
+    expect(p2).toBe(p1);
+    void p1.catch(() => {});
+  });
+
+  // Value: protects=SpacetimeEditor debouncing slider edits and pausing diagnostics during playback ticks; fails_when=playback ticks or rapid edits immediately dispatch and abort worker diagnostics every tick; why_new=adversarial review finding on worker termination/respawn storm; seam=none; no_claim=worker pool implementation details beyond computeCostDiagnostics call count
+  it('debounces rapid edits and pauses worker diagnostic dispatches during playback', () => {
+    vi.useFakeTimers();
+    const originalWorker = globalThis.Worker;
+    const fakePool = getSharedOraclePool();
+    const costSpy = vi
+      .spyOn(fakePool, 'computeCostDiagnostics')
+      .mockImplementation(() => new Promise(() => {}));
+    (globalThis as unknown as { Worker: unknown }).Worker = class FakeWorker {};
+    try {
+      render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+      // Initial mount dispatches immediately once.
+      expect(costSpy).toHaveBeenCalledTimes(1);
+
+      // Rapid entity additions within the 150 ms debounce window coalesce into one dispatch.
+      fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
+      fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
+      expect(costSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(costSpy).toHaveBeenCalledTimes(2);
+
+      // Pressing Play advances camera.time every 180 ms without firing new diagnostic batches.
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(costSpy).toHaveBeenCalledTimes(2);
+
+      // Pausing triggers a single debounced sync for the settled timestamp.
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      act(() => {
+        vi.advanceTimersByTime(160);
+      });
+      expect(costSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      costSpy.mockRestore();
+      (globalThis as unknown as { Worker: unknown }).Worker = originalWorker;
+      vi.useRealTimers();
+    }
   });
 });

@@ -17,6 +17,7 @@ main.landing {
   letter-spacing: -0.025em;
   color: #111;
   max-width: 24ch;
+  overflow-wrap: break-word;
 }
 
 .landing-lead {

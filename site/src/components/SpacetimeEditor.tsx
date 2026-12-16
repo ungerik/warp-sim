@@ -18,8 +18,7 @@ import {
   type EditorScene,
   serializeEditorScene,
 } from '../editorPresets';
-import { type LiveHandle, wasmEngine } from '../live/engine';
-import initWasm, { scene_revision_id } from '../wasm/warp_sim';
+import { type LiveHandle, loadWasm, wasmEngine } from '../live/engine';
 import { getSharedOraclePool } from '../workers/pool';
 import { BoundsGridPlot } from './diagnostics/BoundsGridPlot';
 import { CostPanel } from './diagnostics/CostPanel';
@@ -298,9 +297,10 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [slicePlane, setSlicePlane] = useState<SlicePlane>('xy');
   const [playing, setPlaying] = useState<boolean>(false);
 
-  const [wasmReady, setWasmReady] = useState<boolean>(false);
+  const [wasmMod, setWasmMod] = useState<typeof import('../wasm/warp_sim.js') | null>(null);
   const lastValidRevisionRef = useRef<string>('');
   const nextEntityCounterRef = useRef<number>(1);
+  const diagMountedRef = useRef<boolean>(false);
 
   const [curvData, setCurvData] = useState<SliceOverlay | null>(null);
   const [clockData, setClockData] = useState<SliceOverlay | null>(null);
@@ -311,9 +311,17 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [diagError, setDiagError] = useState<string | null>(null);
 
   useEffect(() => {
-    initWasm()
-      .then(() => setWasmReady(true))
-      .catch(() => setWasmReady(false));
+    let cancelled = false;
+    loadWasm()
+      .then((mod) => {
+        if (!cancelled) setWasmMod(mod);
+      })
+      .catch(() => {
+        if (!cancelled) setWasmMod(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const sceneJson = useMemo(() => serializeEditorScene(scene), [scene]);
@@ -361,11 +369,11 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
 
   // Compute canonical Rust/WASM revision ID and validate synchronously on every edit.
   const { revisionId, validationError } = useMemo(() => {
-    if (!wasmReady) {
+    if (!wasmMod) {
       return { revisionId: lastValidRevisionRef.current, validationError: null as string | null };
     }
     try {
-      const id = scene_revision_id(sceneJson);
+      const id = wasmMod.scene_revision_id(sceneJson);
       lastValidRevisionRef.current = id;
       return { revisionId: id, validationError: null as string | null };
     } catch (err) {
@@ -374,7 +382,27 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         validationError: err instanceof Error ? err.message : String(err),
       };
     }
-  }, [wasmReady, sceneJson]);
+  }, [wasmMod, sceneJson]);
+
+  // Diagnostics (curvature, cost, bounds, geodesics) depend on the spacetime
+  // entities, sky radius, and coordinate time — not camera pose, FOV,
+  // resolution, or sky pattern. Freezing camera/sky fields avoids aborting and
+  // respawning WASM workers when the user only steers the camera.
+  const diagSceneJson = useMemo(
+    () =>
+      serializeEditorScene({
+        ...scene,
+        camera: {
+          ...preset.scene.camera,
+          time: scene.camera.time,
+        },
+        sky: {
+          ...preset.scene.sky,
+          r_sky: scene.sky.r_sky,
+        },
+      }),
+    [scene.entities, scene.camera.time, scene.sky.r_sky, preset.scene.camera, preset.scene.sky],
+  );
 
   // Time scrubber playback (quasi-static per-frame stepping).
   useEffect(() => {
@@ -398,95 +426,108 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   );
 
   useEffect(() => {
-    if (validationError || typeof Worker === 'undefined') return;
+    // Pause worker diagnostic recomputation during 180 ms playback ticks so
+    // playback never triggers a worker termination/WASM-respawn storm; when
+    // playback stops, this effect runs once for the final timestamp.
+    if (validationError || playing || typeof Worker === 'undefined') return;
     const abort = new AbortController();
-    const pool = getSharedOraclePool();
-    setDiagLoading(true);
-    setDiagError(null);
+    const delayMs = diagMountedRef.current ? 150 : 0;
+    diagMountedRef.current = true;
 
-    const tasks: Promise<void>[] = [];
+    const dispatch = () => {
+      if (abort.signal.aborted) return;
+      const pool = getSharedOraclePool();
+      setDiagLoading(true);
+      setDiagError(null);
 
-    // Always keep the right-hand Mode A cost panel fresh.
-    tasks.push(
-      pool
-        .computeCostDiagnostics(sceneJson, preset.halfExtent, 9, abort.signal)
-        .then((rep) => {
-          if (!abort.signal.aborted) setCostData(rep);
-        }),
-    );
+      const tasks: Promise<void>[] = [];
 
-    if (activeViews.includes('curvature')) {
+      // Always keep the right-hand Mode A cost panel fresh.
       tasks.push(
         pool
-          .computeCurvatureSlice(
-            sceneJson,
-            curvatureField,
-            slicePlane,
-            0,
-            preset.halfExtent,
-            56,
-            abort.signal,
-          )
-          .then((s) => {
-            if (!abort.signal.aborted) setCurvData(s);
+          .computeCostDiagnostics(diagSceneJson, preset.halfExtent, 9, abort.signal)
+          .then((rep) => {
+            if (!abort.signal.aborted) setCostData(rep);
           }),
       );
-    }
 
-    if (activeViews.includes('clocks')) {
-      tasks.push(
-        pool
-          .computeCurvatureSlice(
-            sceneJson,
-            'clock_rate',
-            slicePlane,
-            0,
-            preset.halfExtent,
-            56,
-            abort.signal,
-          )
-          .then((s) => {
-            if (!abort.signal.aborted) setClockData(s);
-          }),
-      );
-    }
+      if (activeViews.includes('curvature')) {
+        tasks.push(
+          pool
+            .computeCurvatureSlice(
+              diagSceneJson,
+              curvatureField,
+              slicePlane,
+              0,
+              preset.halfExtent,
+              56,
+              abort.signal,
+            )
+            .then((s) => {
+              if (!abort.signal.aborted) setCurvData(s);
+            }),
+        );
+      }
 
-    if (activeViews.includes('tree_cells')) {
-      tasks.push(
-        pool
-          .computeBoundsSlice(sceneJson, slicePlane, 0, preset.halfExtent * 1.5, 12, abort.signal)
-          .then((b) => {
-            if (!abort.signal.aborted) setBoundsData(b);
-          }),
-      );
-    }
+      if (activeViews.includes('clocks')) {
+        tasks.push(
+          pool
+            .computeCurvatureSlice(
+              diagSceneJson,
+              'clock_rate',
+              slicePlane,
+              0,
+              preset.halfExtent,
+              56,
+              abort.signal,
+            )
+            .then((s) => {
+              if (!abort.signal.aborted) setClockData(s);
+            }),
+        );
+      }
 
-    if (activeViews.includes('geodesics') || activeViews.includes('clocks')) {
-      tasks.push(
-        pool
-          .computeGeodesics(sceneJson, preset.halfExtent, 13, 0, abort.signal)
-          .then((g) => {
-            if (!abort.signal.aborted) setGeoData(g);
-          }),
-      );
-    }
+      if (activeViews.includes('tree_cells')) {
+        tasks.push(
+          pool
+            .computeBoundsSlice(diagSceneJson, slicePlane, 0, preset.halfExtent * 1.5, 12, abort.signal)
+            .then((b) => {
+              if (!abort.signal.aborted) setBoundsData(b);
+            }),
+        );
+      }
 
-    Promise.all(tasks)
-      .catch((err) => {
-        if (abort.signal.aborted) return;
-        setDiagError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!abort.signal.aborted) setDiagLoading(false);
-      });
+      if (activeViews.includes('geodesics') || activeViews.includes('clocks')) {
+        tasks.push(
+          pool
+            .computeGeodesics(diagSceneJson, preset.halfExtent, 13, 0, abort.signal)
+            .then((g) => {
+              if (!abort.signal.aborted) setGeoData(g);
+            }),
+        );
+      }
+
+      Promise.all(tasks)
+        .catch((err) => {
+          if (abort.signal.aborted) return;
+          setDiagError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) setDiagLoading(false);
+        });
+    };
+
+    const timer = delayMs > 0 ? window.setTimeout(dispatch, delayMs) : null;
+    if (delayMs === 0) dispatch();
 
     return () => {
+      if (timer !== null) window.clearTimeout(timer);
       abort.abort();
       // The aborted requests skip their own reset above, and the next run
       // may return early (an invalid scene) without starting new ones.
       setDiagLoading(false);
     };
-  }, [sceneJson, validationError, activeViews, curvatureField, slicePlane, preset.halfExtent]);
+  }, [diagSceneJson, validationError, playing, activeViews, curvatureField, slicePlane, preset.halfExtent]);
 
   const selectPreset = (presetId: string) => {
     const found = EDITOR_PRESETS.find((p) => p.id === presetId);

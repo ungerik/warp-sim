@@ -248,9 +248,11 @@ let loaded: typeof import('../wasm/warp_sim.js') | undefined;
 
 /**
  * The WASM module, loaded and instantiated once; a failed load rejects with
- * a `RendererLoadError` and is tried again next time.
+ * a `RendererLoadError` and is tried again next time. Shared across the live
+ * WebGPU engine, SpacetimeEditor, and engine explainer so concurrent callers
+ * never race on `wasm-bindgen`'s `__wbg_init()`.
  */
-function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
+export function loadWasm(): Promise<typeof import('../wasm/warp_sim.js')> {
   if (!wasm) {
     wasm = import('../wasm/warp_sim.js')
       .then(async (module) => {

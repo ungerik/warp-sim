@@ -31,10 +31,10 @@ const DEMOS: readonly DemoCardSpec[] = [
   {
     id: 'voyage',
     href: 'voyage.html',
-    eyebrow: 'Featured demo · Alcubierre warp bubble',
+    eyebrow: 'Featured demo · Preview · Alcubierre warp bubble',
     title: 'Inside a warp bubble: near light speed and beyond',
     description:
-      'Look out from a spaceship cockpit accelerating from rest past the speed of light toward a spiral galaxy through a 3D starfield. Watch full Planck-spectrum blueshift lift cold infrared stars and the Cosmic Microwave Background into view ahead, look back to see a black superluminal horizon tear open at 1\u2009c, and compare directly against a Special-Relativity rocket.',
+      'Look out from a spaceship cockpit accelerating from rest past the speed of light toward a spiral galaxy through a 3D starfield. Watch full Planck-spectrum blueshift lift cold infrared stars and distant galaxies into view ahead, look back to see a black superluminal horizon tear open at 1\u2009c, and compare directly against a Special-Relativity rocket.',
     cta: 'Launch warp voyage →',
     image: 'demo/voyage.png',
     alt: 'View from inside a spaceship warp bubble traveling faster than light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way.',
@@ -56,7 +56,7 @@ const DEMOS: readonly DemoCardSpec[] = [
   {
     id: 's4',
     href: 's4.html',
-    eyebrow: 'Papoose Lake, Nevada · Bob Lazar’s account',
+    eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',
     title: 'The S4 hover test',
     description:
       'Walk and orbit around the 16\u2009m “Sport Model” disc hovering over real USGS terrain in front of the S4 hangar doors inside a tunable Alcubierre warp bubble. Adjust bubble radius, flow, and clock rate, drag the sun into night, and test Lazar’s Omicron, Delta, and Heart amplifier presets.',
@@ -71,7 +71,13 @@ function DemoCard({ demo }: { demo: DemoCardSpec }) {
   return (
     <article className={demo.featured ? 'demo-card demo-card-featured' : 'demo-card'}>
       <div className="demo-media">
-        <img src={demo.image} alt={demo.alt} width={1280} height={720} />
+        <img
+          src={demo.image}
+          alt={demo.alt}
+          width={1280}
+          height={720}
+          loading={demo.featured ? undefined : 'lazy'}
+        />
       </div>
       <div className="demo-body">
         <p className="demo-eyebrow">{demo.eyebrow}</p>
@@ -146,9 +152,9 @@ function LandingPage() {
           <article className="project-card">
             <h3>Spacetime editor</h3>
             <p>
-              Compose Kerr black holes, Alcubierre bubbles, and shift/lapse lobes live, then inspect
-              curvature slices, weak energy condition margins, null and timelike geodesics, and
-              tile-by-tile <code>f64</code> oracle diffs.
+              Explore Kerr black holes or compose shift and lapse lobes live, then inspect curvature
+              slices, weak energy condition margins, null and timelike geodesics, and tile-by-tile{' '}
+              <code>f64</code> oracle diffs.
             </p>
             <div className="project-card-links">
               <a href="editor.html">Open the editor →</a>
@@ -157,9 +163,10 @@ function LandingPage() {
           <article className="project-card">
             <h3>Validation &amp; source</h3>
             <p>
-              Every analytic metric is checked to 120 digits against SymPy, and the GPU renderer is
-              checked pixel by pixel against our <code>f64</code> oracle and Gyoto. Written in Rust
-              and WGSL, with a native CLI.
+              Analytic metrics are checked against SymPy (40–120 digit symbolic evaluation,{' '}
+              <code>1e-10</code> tolerance), the GPU renderer is checked pixel by pixel against our{' '}
+              <code>f64</code> CPU oracle, and Gyoto cross-checks 58 probe rays against the oracle.
+              Written in Rust and WGSL, with a native CLI.
             </p>
             <div className="project-card-links">
               <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">

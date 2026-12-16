@@ -63,7 +63,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), secondPublicDir(fileURLToPath(new URL('./public', import.meta.url)))],
   publicDir: '../docs/validation',
-  // The front page, Showcase Demo 6 (S4) and the warp-bubble voyage page.
+  // Landing page, demos (black-hole, voyage, s4), engine explainer, and editor.
   build: {
     rollupOptions: {
       input: {

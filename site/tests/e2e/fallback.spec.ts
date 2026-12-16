@@ -463,7 +463,7 @@ test('landing page presents the project and the three demos in order with loaded
     const img = card.locator('img');
     await expect(img).toBeVisible();
     await expect(img).toHaveAttribute('src', expected[i].img);
-    expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1280);
+    await expect(img).toHaveJSProperty('naturalWidth', 1280);
   }
 
   // On desktop the featured card sits side by side with zero overlap between
@@ -568,14 +568,16 @@ test('every page header includes Warp voyage and links to all site sections', as
   // SiteNav (.product) at 390px wraps onto multiple rows without vertical hit-box overlap,
   // and clicking the lower half of a row-1 link still navigates to its own target.
   await page.goto('/');
-  const siteNavBoxes = await page
-    .locator('nav.product a')
-    .evaluateAll((els) =>
-      els.map((el) => {
-        const r = el.getBoundingClientRect();
-        return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-      }),
-    );
+  const siteNavLinks = page.locator('nav.product a');
+  await expect(siteNavLinks).toHaveCount(5);
+  const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    }),
+  );
+  const distinctRows = new Set(siteNavBoxes.map((b) => Math.round(b.top)));
+  expect(distinctRows.size, 'SiteNav 390px: wraps across multiple rows').toBeGreaterThan(1);
   for (let i = 0; i < siteNavBoxes.length; i += 1) {
     for (let j = i + 1; j < siteNavBoxes.length; j += 1) {
       const a = siteNavBoxes[i];
