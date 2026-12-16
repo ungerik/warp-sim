@@ -409,13 +409,16 @@
    the picture can be grabbed. It takes no pointer, so a drag that starts on
    it steers the view. */
 .warp-drag-cue {
+  /* The cue waits this long after the picture goes live, so the first
+     picture is on the canvas, and seen, before the hand comes over it. */
+  --warp-drag-cue-delay: 1s;
   position: absolute;
   inset: 0;
   z-index: 1;
   display: grid;
   place-items: center;
   pointer-events: none;
-  animation: warp-drag-cue-fade 2.4s ease-in-out forwards;
+  animation: warp-drag-cue-fade 2.4s ease-in-out var(--warp-drag-cue-delay) both;
 }
 
 .warp-drag-cue-badge {
@@ -452,7 +455,7 @@
 .warp-drag-cue-hand {
   width: 2.5rem;
   height: 2.5rem;
-  animation: warp-drag-cue-sweep 1s ease-in-out 0.25s 2;
+  animation: warp-drag-cue-sweep 1s ease-in-out calc(var(--warp-drag-cue-delay) + 0.25s) 2;
 }
 
 @keyframes warp-drag-cue-fade {

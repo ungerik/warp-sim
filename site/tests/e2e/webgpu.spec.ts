@@ -195,7 +195,7 @@ async function settled(page: Page): Promise<string> {
 
 /**
  * The drag cue has played (OrbitView's DragCue): the hand that sweeps over a
- * picture for about two seconds once it first goes live is in no screenshot
+ * picture for about two seconds, a second after it first goes live, is in no screenshot
  * of the canvas. A screenshot taken while it still fades shows it, and
  * headless Chrome can stall on one.
  */
