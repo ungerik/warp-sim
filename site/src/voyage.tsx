@@ -26,8 +26,9 @@ function Page() {
         surrounding 3D starfield and galaxy, shifting each star&rsquo;s colour and brightness by
         its exact relativistic frequency ratio. Watch the ship accelerate from rest across light
         speed (1&thinsp;c) to 20&thinsp;c, cruise past streaming stars, and decelerate smoothly to
-        a stop right before the galaxy &mdash; or drag to look 360° around the ship, including
-        straight behind you where a black superluminal horizon opens once you pass 1&thinsp;c.
+        a stop right before the galaxy. <strong>Drag the picture</strong> to turn your head and
+        look 360° around the ship, including straight behind you where a black superluminal
+        horizon opens once you pass 1&thinsp;c.
       </p>
       <OrbitView
         scene="demo/voyage.json"

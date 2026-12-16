@@ -185,8 +185,19 @@ async function settled(page: Page): Promise<string> {
   return (await figure.getAttribute('data-revision')) ?? '';
 }
 
+/**
+ * The drag cue has played (OrbitView's DragCue): the hand that sweeps over a
+ * picture for about two seconds once it first goes live is in no screenshot
+ * of the canvas. A screenshot taken while it still fades shows it, and
+ * headless Chrome can stall on one.
+ */
+async function cuePlayed(figure: Locator): Promise<void> {
+  await expect(figure.locator('.warp-drag-cue')).toHaveCount(0, { timeout: 10_000 });
+}
+
 /** What Demo 1's canvas shows, as the reader sees it. */
 async function shot(page: Page): Promise<Buffer> {
+  await cuePlayed(demo(page));
   return demo(page).locator('canvas').screenshot();
 }
 
@@ -358,6 +369,7 @@ test('Demo 6: the desert renders live; a dial is a new revision, and the same vi
   const start = await desertSettled(page);
   expect(start).toMatch(/^[0-9a-f]{64}$/);
   await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
+  await cuePlayed(figure);
   const first = await figure.locator('canvas').screenshot();
 
   const seen = new Set([start]);
@@ -451,6 +463,7 @@ test('Demo 6: the page stays responsive while the reader looks along the ground'
 /** The share of the canvas's pixels, as shown on screen, that are black. */
 async function blackShare(page: Page, figure: Locator): Promise<number> {
   // The voyage's HUD lies over the canvas: its dark glass is not the horizon.
+  await cuePlayed(figure);
   const shot = (await figure.locator('canvas').screenshot({ style: '.warp-hud { visibility: hidden }' })).toString(
     'base64',
   );

@@ -78,3 +78,13 @@ figcaption,
   font-size: 0.9rem;
   color: #555;
 }
+
+/* A caveat the reader should not miss, set off from the prose around it
+   (s4.tsx: the demo is a preliminary experiment). */
+.page-note {
+  margin: 1rem 0;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid #b08800;
+  background: #fff8e1;
+  font-size: 0.95rem;
+}

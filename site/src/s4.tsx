@@ -37,8 +37,16 @@ function Page() {
         the Sport Model, 16 m across, hovering a few metres above the ground in a warp bubble. No
         public source confirms the site or the craft: this is his account, rendered. Every pixel is
         a light ray traced backwards from the camera through the bubble's curved spacetime until it
-        reaches the sky, the ground, a plant or the hull. Fly around the craft, walk up to it and
-        stand under it, drag the sun through the day, and tune the bubble.
+        reaches the sky, the ground, a plant or the hull. <strong>Drag the picture</strong> to fly
+        around the craft and scroll or pinch to come closer; switch off <em>Orbit the craft</em> to
+        walk up to it and stand under it, where dragging looks around and scrolling walks. Below the
+        picture, move the sun through the day and tune the bubble.
+      </p>
+      <p className="page-note">
+        <strong>A preliminary experiment.</strong> The warp bubble around the craft and its
+        parameters (radius, flow, clock rate and the amplifier presets) are first guesses, not yet
+        tuned to reproduce what Lazar describes seeing. Expect them to change as we work toward a
+        faithful picture of his account.
       </p>
       <OrbitView
         scene="demo/s4/papoose.json"

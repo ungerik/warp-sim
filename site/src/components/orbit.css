@@ -372,6 +372,90 @@
   pointer-events: none;
 }
 
+/* When the picture first goes live, until the reader steers: a hand sweeps
+   left and right over its middle for about two seconds and fades, showing
+   the picture can be grabbed. It takes no pointer, so a drag that starts on
+   it steers the view. */
+.warp-drag-cue {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: warp-drag-cue-fade 2.4s ease-in-out forwards;
+}
+
+.warp-drag-cue-badge {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(0 0 0 / 0.55);
+}
+
+.warp-drag-cue svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.warp-drag-cue-arrow {
+  width: 0.75rem;
+  height: 1.5rem;
+  opacity: 0.8;
+}
+
+/* Room for the hand to sweep between the arrows. */
+.warp-drag-cue-track {
+  display: flex;
+  justify-content: center;
+  width: 5rem;
+}
+
+.warp-drag-cue-hand {
+  width: 2.5rem;
+  height: 2.5rem;
+  animation: warp-drag-cue-sweep 1s ease-in-out 0.25s 2;
+}
+
+@keyframes warp-drag-cue-fade {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes warp-drag-cue-sweep {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-1.25rem);
+  }
+  75% {
+    transform: translateX(1.25rem);
+  }
+}
+
+/* Without motion the hand and its arrows still say it, and still fade. */
+@media (prefers-reduced-motion: reduce) {
+  .warp-drag-cue-hand {
+    animation: none;
+  }
+}
+
 /* Until the reader first steers: at the row's far end, under the picture.
    It keeps its place once hidden, so nothing below moves. */
 .warp-hint {
