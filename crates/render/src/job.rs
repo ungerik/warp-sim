@@ -128,6 +128,35 @@ pub struct Voyage {
     pub samples: u32,
 }
 
+/// The accretion disk's temperature range in kelvin, the scene's
+/// `DISK_TEMPERATURE_RANGE`, which the shader's f32 blackbody handles: far
+/// below it (about 300 K) its Planck factor exp(hc / λkT) overflows, far
+/// above it the factors round to 1 and their differences to 0.
+pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
+
+/// A thin accretion disk in a black hole's equatorial plane (Showcase
+/// Demo 2), painted by the stars environment as a glowing sheet
+/// (`shaders/env_stars.wgsl`, "The accretion disk"): radii are
+/// Boyer-Lindquist radii in the scene's unit of length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disk {
+    pub inner_radius: f64,
+    pub outer_radius: f64,
+    /// The gas's rest-frame temperature, in kelvin.
+    pub temperature: f64,
+    /// The film look (Interstellar): no Doppler and gravitational shifts, a
+    /// labelled non-GR layer.
+    pub film_look: bool,
+}
+
+impl Disk {
+    /// `RenderParams.disk_look`: WGSL `DISK_SHIFTED` (1) or `DISK_FILM` (2);
+    /// 0, `DISK_NONE`, is a job without a disk.
+    pub fn look_code(&self) -> u32 {
+        if self.film_look { 2 } else { 1 }
+    }
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -143,6 +172,8 @@ pub struct GpuJob {
     /// Interstellar voyage surroundings (3D starfield, approaching spiral
     /// galaxy, relativistic Doppler shift), if the scene has one.
     pub voyage: Option<Voyage>,
+    /// The black hole's accretion disk, if it has one.
+    pub disk: Option<Disk>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -345,6 +376,51 @@ impl GpuJob {
                 return invalid("voyage.samples", "must be at least 1");
             }
         }
+        if let Some(disk) = &self.disk {
+            if !matches!(
+                self.metric,
+                Analytic::Schwarzschild { .. } | Analytic::Kerr { .. }
+            ) {
+                return invalid("disk", "an accretion disk needs a black hole");
+            }
+            if self.desert.is_some() || self.voyage.is_some() {
+                return invalid(
+                    "disk",
+                    "an accretion disk renders in the stars environment only",
+                );
+            }
+            // The scene validator's bounds again (scene::DISK_TEMPERATURE_RANGE
+            // and the disk's radii), for jobs built without a scene: outside
+            // them the shader's blackbody overflows f32 or paints where no
+            // gas can orbit.
+            let (mass, spin) = match self.metric {
+                Analytic::Schwarzschild { mass } => (mass, 0.0),
+                Analytic::Kerr { mass, spin } => (mass, spin),
+                _ => unreachable!("checked above"),
+            };
+            let (lo, hi) = DISK_TEMPERATURE_RANGE;
+            if !(disk.temperature >= lo && disk.temperature <= hi) {
+                return invalid("disk.temperature", "must be within 1000 to 10000 K");
+            }
+            positive_f32("disk.inner_radius", disk.inner_radius)?;
+            if !(disk.inner_radius > metric::kerr_prograde_photon_orbit_radius(mass, spin)) {
+                return invalid(
+                    "disk.inner_radius",
+                    "must be outside the prograde photon orbit",
+                );
+            }
+            // Compared in f32 as well: the shader fades the disk out between
+            // the two radii, which must stay distinct once packed.
+            if !(disk.outer_radius > disk.inner_radius
+                && (disk.outer_radius as f32) > (disk.inner_radius as f32)
+                && disk.outer_radius.hypot(spin) < self.r_sky)
+            {
+                return invalid(
+                    "disk.outer_radius",
+                    "must be beyond the inner edge (in f32 too) and inside the sky sphere",
+                );
+            }
+        }
         Ok(())
     }
 
@@ -383,7 +459,7 @@ impl GpuJob {
                     | (u32::from(v.auto_exposure) << 6)
                     | (u32::from(v.vignette) << 7)
             }),
-            _pad1: 0,
+            disk_look: self.disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {
                 [
                     v.ship_position[0] as f32,
@@ -400,6 +476,19 @@ impl GpuJob {
                     v.galaxy_radius as f32,
                 ]
             }),
+            disk: self.disk.map_or([0.0; 4], |d| {
+                [
+                    d.inner_radius as f32,
+                    d.outer_radius as f32,
+                    d.temperature as f32,
+                    0.0,
+                ]
+            }),
+            disk_hole: match (self.disk, &self.metric) {
+                (Some(_), Analytic::Schwarzschild { mass }) => [*mass as f32, 0.0, 0.0, 0.0],
+                (Some(_), Analytic::Kerr { mass, spin }) => [*mass as f32, *spin as f32, 0.0, 0.0],
+                _ => [0.0; 4],
+            },
         }
     }
 
@@ -447,6 +536,7 @@ pub(crate) mod tests {
             sky: Sky::NumberedGrid,
             desert: None,
             voyage: None,
+            disk: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -517,7 +607,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 21] = [
+        let cases: [(&str, Edit); 32] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -623,6 +713,97 @@ pub(crate) mod tests {
                     samples: 0,
                 });
             }),
+            // Value: protects=GpuJob::validate refuses an accretion disk the shader cannot paint (no hole, beside a voyage, radii or temperature without a positive f32, an inverted or infinite outer edge); fails_when=a disk check is dropped or reordered, so the GPU divides by a zero temperature or paints a disk around flat space; why_new=the disk branch is new and no test reached it; seam=none; no_claim=the scene validator's disk ranges (scene/tests/validate.rs)
+            ("disk", |j| {
+                j.metric = Analytic::Minkowski;
+                j.disk = Some(DISK);
+            }),
+            // A voyage may fly past a Kerr hole, but the disk is the stars
+            // environment's alone.
+            ("disk", |j| {
+                j.metric = Analytic::Kerr {
+                    mass: 1.0,
+                    spin: 0.6,
+                };
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: 0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+                j.disk = Some(DISK);
+            }),
+            ("disk.inner_radius", |j| {
+                j.disk = Some(Disk {
+                    inner_radius: 0.0,
+                    ..DISK
+                })
+            }),
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: f64::NAN,
+                    ..DISK
+                })
+            }),
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: DISK.inner_radius,
+                    ..DISK
+                })
+            }),
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: 1e39,
+                    ..DISK
+                })
+            }),
+            // Value: protects=GpuJob::validate holds jobs built without a scene to the scene's disk bounds (temperature range, inner edge outside the photon orbit, radii distinct in f32, outer edge inside the sky at √(r² + a²)); fails_when=a bound is dropped: the shader's Planck factor overflows into NaN pixels, paints gas where no orbit exists, fades over a zero-width interval, or the disk lies beyond the sky and silently vanishes; why_new=the adversarial review found these jobs accepted; seam=none; no_claim=the scene validator's messages (scene/tests/validate.rs)
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: 500.0,
+                    ..DISK
+                })
+            }),
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: 2e4,
+                    ..DISK
+                })
+            }),
+            // Inside the photon orbit, 3 M without spin.
+            ("disk.inner_radius", |j| {
+                j.disk = Some(Disk {
+                    inner_radius: 2.9,
+                    ..DISK
+                })
+            }),
+            // Distinct in f64, one value in f32.
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: DISK.inner_radius * (1.0 + 1e-9),
+                    ..DISK
+                })
+            }),
+            // Inside the sky in r, beyond it at √(r² + a²).
+            ("disk.outer_radius", |j| {
+                j.metric = Analytic::Kerr {
+                    mass: 1.0,
+                    spin: 0.9,
+                };
+                j.disk = Some(Disk {
+                    inner_radius: metric::kerr_prograde_isco_radius(1.0, 0.9),
+                    outer_radius: j.r_sky - 1e-5,
+                    ..DISK
+                })
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),
@@ -635,6 +816,44 @@ pub(crate) mod tests {
             let err = j.validate().unwrap_err();
             assert_eq!(err.field, field, "{err}");
         }
+    }
+
+    /// The film's disk around the test job's hole: from the ISCO of a
+    /// Schwarzschild hole out to 20 M, at 4500 K, in the physical look.
+    const DISK: Disk = Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        temperature: 4500.0,
+        film_look: false,
+    };
+
+    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell env_stars.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
+    #[test]
+    fn a_disk_packs_its_look_radii_and_temperature() {
+        // Without a disk the shader's DISK_NONE and zeros.
+        let p = job().render_params();
+        assert_eq!((p.disk_look, p.disk, p.disk_hole), (0, [0.0; 4], [0.0; 4]));
+        for (film_look, code) in [(false, 1), (true, 2)] {
+            let mut j = job();
+            j.disk = Some(Disk { film_look, ..DISK });
+            j.validate().unwrap();
+            let p = j.render_params();
+            assert_eq!(p.disk_look, code, "film_look {film_look}");
+            assert_eq!(p.disk, [6.0, 20.0, 4500.0, 0.0]);
+            assert_eq!(p.disk_hole, [1.0, 0.0, 0.0, 0.0]);
+        }
+        // A spinning hole takes a disk as well as a Schwarzschild one.
+        let mut j = job();
+        j.metric = Analytic::Kerr {
+            mass: 1.0,
+            spin: 0.6,
+        };
+        j.disk = Some(Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(1.0, 0.6),
+            ..DISK
+        });
+        j.validate().unwrap();
+        assert_eq!(j.render_params().disk_hole, [1.0, 0.6, 0.0, 0.0]);
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

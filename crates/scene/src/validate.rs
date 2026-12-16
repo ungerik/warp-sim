@@ -134,6 +134,69 @@ fn black_hole_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
                 ),
             ));
         }
+        let r_sky = draft.sky.as_ref().map_or(f64::INFINITY, |sky| sky.r_sky);
+        disk_parameters(&path, bh, r_sky, issues);
+    }
+}
+
+/// The disk temperatures the GPU column colours, in kelvin: its blackbody
+/// colours span 1667 K to 25000 K, and a shifted disk is seen at up to a
+/// few times its own temperature.
+pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
+
+/// A black hole's accretion disk: an inner edge outside the horizon, an
+/// outer edge beyond it and inside the sky, a temperature the GPU colours.
+fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issue>) {
+    let Some(disk) = &bh.disk else { return };
+    // Only meaningful for a valid hole; its own issues are reported above.
+    if !(bh.mass.is_finite() && bh.mass > 0.0 && bh.spin.is_finite() && bh.spin.abs() < 1.0) {
+        return;
+    }
+    // Inside the prograde photon orbit no gas can circle with the hole (it
+    // lies outside the horizon), so the disk's shifted look would cut there.
+    let photon = metric::kerr_prograde_photon_orbit_radius(bh.mass, bh.spin * bh.mass);
+    let inner = bh.disk_inner_radius().unwrap_or(f64::NAN);
+    if let Some(given) = disk.inner_radius
+        && !(given.is_finite() && given > photon)
+    {
+        issues.push(Issue::new(
+            format!("{path}.disk.inner_radius"),
+            format!(
+                "must be finite and outside the prograde photon orbit r = {}, inside which no circular orbit exists, got {}",
+                format_f64(photon),
+                format_f64(given)
+            ),
+        ));
+    }
+    // On the plane a Boyer-Lindquist radius r lies √(r² + a²) from the
+    // centre, which the sky sphere must enclose; the radii must also stay
+    // distinct in the GPU's f32, where the disk fades out between them.
+    if !(disk.outer_radius.is_finite()
+        && disk.outer_radius > inner
+        && (disk.outer_radius as f32) > (inner as f32)
+        && disk.outer_radius.hypot(bh.spin * bh.mass) < r_sky)
+    {
+        issues.push(Issue::new(
+            format!("{path}.disk.outer_radius"),
+            format!(
+                "must be finite, beyond the inner edge {} (also in f32) and, at √(r² + a²) from the centre, inside the sky sphere r_sky = {}, got {}",
+                format_f64(inner),
+                format_f64(r_sky),
+                format_f64(disk.outer_radius)
+            ),
+        ));
+    }
+    let (lo, hi) = DISK_TEMPERATURE_RANGE;
+    if !(lo..=hi).contains(&disk.temperature) {
+        issues.push(Issue::new(
+            format!("{path}.disk.temperature"),
+            format!(
+                "must be in [{}, {}] kelvin, got {}",
+                format_f64(lo),
+                format_f64(hi),
+                format_f64(disk.temperature)
+            ),
+        ));
     }
 }
 

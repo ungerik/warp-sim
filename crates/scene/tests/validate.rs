@@ -85,6 +85,89 @@ fn lengths_must_not_underflow() {
     );
 }
 
+// Value: protects=the accretion disk's bounds (Showcase Demo 2); fails_when=a disk
+// inside the horizon, inverted radii, a disk beyond the sky or a temperature the GPU
+// cannot colour slips through, or the ISCO default is not applied; why_new=the disk
+// field is new; seam=scene::parse; no_claim=the disk's image.
+#[test]
+fn accretion_disk_must_lie_between_the_horizon_and_the_sky() {
+    let disk = |edit: fn(&mut serde_json::Value)| {
+        with(|v| {
+            v["entities"][0]["spin"] = json!(0.6);
+            v["entities"][0]["disk"] = json!({"outer_radius": 20.0, "temperature": 4500.0});
+            edit(&mut v["entities"][0]["disk"]);
+        })
+    };
+    // The default inner edge is the prograde ISCO, 3.83 M at a = 0.6 M.
+    let parsed = scene::parse(&disk(|_| {})).expect("a valid disk");
+    let inner = parsed.black_hole().and_then(|bh| bh.disk_inner_radius());
+    assert!((inner.unwrap() - 3.829_069).abs() < 1e-5, "{inner:?}");
+    assert!(scene::parse(&disk(|d| d["film_look"] = json!(true))).is_ok());
+    // At a = 0.6 M the horizon is at 1.8 M and the prograde photon orbit at
+    // 2.19 M: an inner edge between them has no circular orbit to put gas
+    // on (code review: the shifted look drew nothing there, the film look
+    // did), so it is refused like one inside the horizon.
+    assert_only_issue(
+        &disk(|d| d["inner_radius"] = json!(1.5)),
+        "entities[0] (bh).disk.inner_radius",
+        "outside the prograde photon orbit",
+    );
+    assert_only_issue(
+        &disk(|d| d["inner_radius"] = json!(2.1)),
+        "entities[0] (bh).disk.inner_radius",
+        "outside the prograde photon orbit",
+    );
+    assert!(scene::parse(&disk(|d| d["inner_radius"] = json!(2.3))).is_ok());
+    assert_only_issue(
+        &disk(|d| d["outer_radius"] = json!(3.0)),
+        "entities[0] (bh).disk.outer_radius",
+        "beyond the inner edge",
+    );
+    assert_only_issue(
+        &disk(|d| d["outer_radius"] = json!(2e4)),
+        "entities[0] (bh).disk.outer_radius",
+        "inside the sky sphere",
+    );
+    // Inside the sky in r but not at √(r² + a²), where the edge lies on the
+    // plane (adversarial review: the disk vanished without an error).
+    assert_only_issue(
+        &disk(|d| d["outer_radius"] = json!(1e4 - 1e-5)),
+        "entities[0] (bh).disk.outer_radius",
+        "inside the sky sphere",
+    );
+    // Distinct in f64, one value in the GPU's f32.
+    assert_only_issue(
+        &disk(|d| {
+            d["inner_radius"] = json!(6.0);
+            d["outer_radius"] = json!(6.0 * (1.0 + 1e-9));
+        }),
+        "entities[0] (bh).disk.outer_radius",
+        "also in f32",
+    );
+    assert_only_issue(
+        &disk(|d| d["temperature"] = json!(500.0)),
+        "entities[0] (bh).disk.temperature",
+        "kelvin",
+    );
+}
+
+// Value: protects=the revision ids of every scene saved before the disk existed;
+// fails_when=an absent disk or a film_look of false is written to the canonical form;
+// why_new=new optional fields; seam=scene::canonical_json; no_claim=-.
+#[test]
+fn a_disk_left_out_or_off_keeps_the_canonical_form() {
+    let canonical = scene::canonical_json(&with(|_| {})).expect("valid");
+    assert!(!canonical.contains("disk"), "{canonical}");
+    let canonical = scene::canonical_json(&with(|v| {
+        v["entities"][0]["disk"] =
+            json!({"outer_radius": 20.0, "temperature": 4500.0, "film_look": false});
+    }))
+    .expect("valid");
+    assert!(canonical.contains("\"disk\""), "{canonical}");
+    assert!(!canonical.contains("film_look"), "{canonical}");
+    assert!(!canonical.contains("inner_radius"), "{canonical}");
+}
+
 #[test]
 fn black_hole_spin_must_be_sub_extremal() {
     for spin in [1.0, -1.0, 1.5, -2.0] {

@@ -194,8 +194,9 @@ export const KEY_LEGEND =
   'Drag to orbit, Shift-drag to look around, scroll or pinch to move closer. Keys, once you click the picture: arrows orbit (Shift: look around), + and − move closer and farther, [ and ] change the field of view, Home resets.';
 
 /**
- * A hand sweeping left and right over the middle of the picture when it first
- * goes live, until the reader steers: the picture can be grabbed and dragged.
+ * A hand sweeping left and right over the middle of the picture a second
+ * after it first goes live (the first picture shown first), until the reader
+ * steers: the picture can be grabbed and dragged.
  * It plays once (orbit.css), then calls `onDone`; it takes no pointer, so a
  * drag that starts on it steers. Decorative: the frame's accessible name and
  * the hint below the picture say the same in words.
@@ -769,6 +770,12 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           <span className="warp-hint" aria-hidden="true" data-shown={active && !steered}>
             {model.hint}
           </span>
+        </fieldset>
+      )}
+      {controls && model.leadControls && (
+        <fieldset className="warp-lead-controls" disabled={!usable}>
+          <legend className="warp-visually-hidden">{model.leadLegend}</legend>
+          {model.leadControls({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
         </fieldset>
       )}
       {/* The caption under the picture, before the controls: a figcaption

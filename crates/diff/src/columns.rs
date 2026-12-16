@@ -13,7 +13,7 @@ use render::environment::{
     AssetBytes, Desert, DoorRow, GridSpec, HullPose, Site, Terrain, TerrainError, arizona,
     papoose_terrain, sun_direction,
 };
-use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
+use render::{CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
 use scene::{Doors, RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
@@ -34,6 +34,9 @@ pub struct JobInputs {
     /// Interstellar voyage surroundings (3D foreground stars, approaching
     /// spiral galaxy, Doppler shift), painted by the GPU column.
     pub voyage: Option<Voyage>,
+    /// The black hole's accretion disk (Showcase Demo 2), painted by the
+    /// GPU column only: the oracle traces the same rays without it.
+    pub disk: Option<Disk>,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -149,7 +152,21 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         sky,
         desert: desert_inputs(scene),
         voyage,
+        disk: disk_inputs(scene),
     }
+}
+
+/// The black hole's accretion disk, its inner edge resolved (the prograde
+/// ISCO when the scene leaves it out).
+fn disk_inputs(scene: &Scene) -> Option<Disk> {
+    let bh = scene.black_hole()?;
+    let disk = bh.disk.as_ref()?;
+    Some(Disk {
+        inner_radius: bh.disk_inner_radius()?,
+        outer_radius: disk.outer_radius,
+        temperature: disk.temperature,
+        film_look: disk.film_look,
+    })
 }
 
 /// The environment entity and the hull (validation allows a hull only
@@ -265,6 +282,7 @@ pub fn gpu_job(
         sky: inputs.sky,
         desert,
         voyage: inputs.voyage,
+        disk: inputs.disk,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -291,6 +309,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         sky: Sky::NumberedGrid,
         desert: None,
         voyage: None,
+        disk: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -391,6 +410,61 @@ mod tests {
             gpu_job_for(&job, GpuSettings::default()).sky,
             Sky::NumberedGrid
         );
+    }
+
+    // Value: protects=one disk temperature range for the scene validator and GpuJob::validate; fails_when=one side moves its bound and a scene the validator accepts fails as a GPU job (or the reverse); why_new=the range is now checked twice, in crates that do not depend on each other; seam=none; no_claim=the bounds' values
+    #[test]
+    fn scene_and_gpu_job_share_the_disk_temperature_range() {
+        assert_eq!(
+            scene::DISK_TEMPERATURE_RANGE,
+            render::DISK_TEMPERATURE_RANGE
+        );
+    }
+
+    // Value: protects=a scene's disk reaching the GPU job with its look, its outer edge, and the ISCO of the hole's own mass and spin as the inner edge when left out; fails_when=disk_inputs drops the disk or film_look, or passes the dimensionless spin as a (wrong edge for M != 1); why_new=disk_inputs is new and untested; seam=none; no_claim=the disk's pixels
+    /// A scene's accretion disk reaches the GPU job, its inner edge resolved
+    /// to the prograde ISCO of a hole of mass 2 (so a spin passed in the
+    /// wrong units shows); the oracle's job traces the same rays without it.
+    #[test]
+    fn a_scene_disk_reaches_the_gpu_job_with_its_inner_edge() {
+        let scene = |disk: serde_json::Value| {
+            let mut value: serde_json::Value =
+                serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+            value["entities"][0]["mass"] = 2.0.into();
+            value["entities"][0]["spin"] = 0.6.into();
+            value["entities"][0]["disk"] = disk;
+            scene::parse(&value.to_string()).unwrap()
+        };
+        let job_inputs = inputs(&scene(serde_json::json!({
+            "outer_radius": 40.0, "temperature": 4500.0, "film_look": true
+        })));
+        let disk = job_inputs.disk.expect("the scene's disk");
+        // The ISCO scales with the mass: 3.829 M at a = 0.6 M.
+        assert!(
+            (disk.inner_radius - 2.0 * 3.829_069).abs() < 1e-5,
+            "{disk:?}"
+        );
+        assert_eq!(
+            (disk.outer_radius, disk.temperature, disk.film_look),
+            (40.0, 4500.0, true)
+        );
+        let revision = RevisionId([5; 32]);
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        assert_eq!(gpu.disk, Some(disk));
+        let job = oracle_job(&job_inputs, revision).unwrap();
+        assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
+
+        // A given inner edge wins, and the physical look is the default.
+        let given = inputs(&scene(serde_json::json!({
+            "inner_radius": 9.0, "outer_radius": 40.0, "temperature": 4500.0
+        })))
+        .disk
+        .expect("the scene's disk");
+        assert_eq!((given.inner_radius, given.film_look), (9.0, false));
+        // No disk, none in the job.
+        let plain = scene::parse(&fixture("schwarzschild-default.json")).unwrap();
+        assert_eq!(inputs(&plain).disk, None);
     }
 
     /// The GPU job carries the oracle's tetrad and the scene's sky, and

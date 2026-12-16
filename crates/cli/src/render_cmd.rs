@@ -327,6 +327,16 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
         );
     }
+    if let Some(disk) = &inputs.disk {
+        let look = if disk.film_look {
+            "the film look, without its Doppler and gravitational shifts (a non-GR layer)"
+        } else {
+            "shifted by the Doppler effect and gravity"
+        };
+        reporter.line(format_args!(
+            "accretion disk: {look}, painted by the GPU column only; the oracle traces the same rays without it"
+        ));
+    }
     let gpu = adapter::detect(args.oracle_only, env.no_adapter, env.software_gpu, open_gpu);
     reporter.line(gpu.message());
 
@@ -1138,6 +1148,40 @@ mod tests {
             log.contains("scene x\\nwarp-sim: wrote fake.png.json"),
             "{log}"
         );
+    }
+
+    /// A disk scene says that only the GPU column paints the disk, and in
+    /// which look; a scene without one says nothing about a disk.
+    // Value: protects=the honesty note that the disk is the GPU column's alone and
+    // which look it has; fails_when=a disk scene renders without the note or the film
+    // look is not named as such; why_new=the disk is new; seam=render_cmd::run;
+    // no_claim=the disk's pixels.
+    #[test]
+    fn an_accretion_disk_is_noted_as_the_gpu_columns() {
+        let note = "accretion disk: the film look";
+        let dir = TempDir::new("cmd-disk");
+        let film = tiny_scene(dir.path(), |v| {
+            v["entities"][0]["disk"] =
+                serde_json::json!({"outer_radius": 12.0, "temperature": 4500.0, "film_look": true});
+        });
+        let log = run(&args(dir.path(), film), &env());
+        assert!(log.contains(note), "{log}");
+        assert!(log.contains("painted by the GPU column only"), "{log}");
+        // Value: protects=the note naming the physical look (the default) as shifted; fails_when=the look branch is inverted or the physical disk is called the film look; why_new=only the film look's note was checked; seam=render_cmd::run; no_claim=the shifts' pixels
+        let shifted = TempDir::new("cmd-disk-shifted");
+        let physical = tiny_scene(shifted.path(), |v| {
+            v["entities"][0]["disk"] =
+                serde_json::json!({"outer_radius": 12.0, "temperature": 4500.0});
+        });
+        let log = run(&args(shifted.path(), physical), &env());
+        assert!(
+            log.contains("accretion disk: shifted by the Doppler effect and gravity"),
+            "{log}"
+        );
+        assert!(!log.contains("film look"), "{log}");
+        let grid = TempDir::new("cmd-no-disk");
+        let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
+        assert!(!log.contains("accretion disk"), "{log}");
     }
 
     /// A star-sky scene says that only the GPU column paints the stars; a

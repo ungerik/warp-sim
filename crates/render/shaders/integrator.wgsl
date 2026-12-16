@@ -188,8 +188,10 @@ struct Ray {
     // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
     // conserves in a static metric (the TRAPPED rule, part two).
     energy: f32,
-    // Light the environment's glowing air gave the ray on its way
-    // (env_glow), and the same weighted by its shift: (∫ g⁴ ε ds, ∫ g⁵ ε ds).
+    // The two sums the environment's env_glow collects on the ray's way:
+    // the desert's corona light and the same weighted by its shift,
+    // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light, and the emission the camera
+    // sees and the optical depth as two bfloat16 halves (env_stars.wgsl).
     glow: f32,
     glow_shift: f32,
 }
@@ -221,11 +223,18 @@ struct RenderParams {
     // bit 4 extended-range HDR output, bit 5 bloom + diffraction spikes,
     // bit 6 auto-exposure, bit 7 optical vignette (env_voyage.wgsl's VOYAGE_*).
     voyage_flags: u32,
-    _pad1: u32,
+    // The black hole's accretion disk: DISK_NONE, DISK_SHIFTED or DISK_FILM
+    // (env_stars.wgsl), render::Disk::look_code.
+    disk_look: u32,
     // Ship position in external interstellar coordinates (x, y, z, speed_c).
     voyage_pos: vec4f,
     // Approaching spiral galaxy centre and disk radius (gx, gy, gz, radius).
     voyage_gal: vec4f,
+    // The accretion disk's inner and outer radius (scene units) and its
+    // rest-frame temperature (kelvin).
+    disk: vec4f,
+    // The hole the disk orbits: mass M and spin a (length units), 0, 0.
+    disk_hole: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written
@@ -1326,9 +1335,9 @@ fn advance(
                             h_taken *= surface.s;
                             sky = false;
                         }
-                        let glow = env_glow(y.x.yzw, y1.x.yzw);
-                        ray.glow += glow.x;
-                        ray.glow_shift += glow.y;
+                        let glow = env_glow(y.x, y.k, y1.x, y1.k, vec2f(ray.glow, ray.glow_shift));
+                        ray.glow = glow.x;
+                        ray.glow_shift = glow.y;
                         ray.steps += 1u;
                         let seg = y1.x.yzw - y.x.yzw;
                         let seg2 = dot(seg, seg);
@@ -1381,10 +1390,11 @@ fn advance(
                         h_taken = surface.s * h_taken;
                         sky = false;
                     }
-                    // Light from glowing air along the step's chord.
-                    let glow = env_glow(y.x.yzw, y1.x.yzw);
-                    ray.glow += glow.x;
-                    ray.glow_shift += glow.y;
+                    // Light from glowing air (or a glowing sheet, the stars'
+                    // accretion disk) along the step's chord.
+                    let glow = env_glow(y.x, y.k, y1.x, y1.k, vec2f(ray.glow, ray.glow_shift));
+                    ray.glow = glow.x;
+                    ray.glow_shift = glow.y;
                     if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {
                         ray.trapped += abs(h_taken);
                     }

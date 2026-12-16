@@ -72,6 +72,7 @@ fn gpu_job(job: &Job) -> GpuJob {
         sky: render::Sky::NumberedGrid,
         desert: None,
         voyage: None,
+        disk: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -1993,4 +1994,267 @@ fn the_stars_stay_put_at_every_pixel_size() {
     eprintln!("star sky at 480x270 against 960x540 averaged down: correlation {c:.3}");
     // About 0.94; with stars placed by the pixel size it was 0.55.
     assert!(c > 0.85, "correlation {c}");
+}
+
+// Value: protects=the accretion disk (env_stars.wgsl env_glow/env_add_glow): painted on top of unchanged rays, its approaching side brightened only in the physical look; fails_when=the disk is not painted, bends or ends rays, or the shift g is inverted, dropped or applied in the film look; why_new=no test rendered a disk; seam=none; no_claim=the disk's colours or brightness against a referee (the oracle has no disk)
+/// A Kerr hole (a = 0.6 M) with the film's disk, seen from 30 M a few
+/// degrees above it. The disk is light the rays collect on their way, so
+/// every ray ends exactly where it does without one; the disk only changes
+/// pixels. The gas orbits with the hole, counter-clockwise seen from +z:
+/// from a camera on −y, the left (−x) side moves towards it, so with the
+/// Doppler and gravitational shifts the left side outshines the right many
+/// times over (James et al. 2015, arXiv:1502.03808, section 4.1.2; about 15
+/// times in summed sRGB here, where the bright side burns to white), and the
+/// film look, which leaves the shifts out, keeps the two sides even (1.00).
+#[test]
+fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_look() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let (dist, elevation) = (30.0, 6.0_f64.to_radians());
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -dist * elevation.cos(), dist * elevation.sin()],
+            forward: [0.0, dist * elevation.cos(), -dist * elevation.sin()],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 50.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let plain = gpu_job(&oracle);
+    let with_disk = |film_look| GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 15.0,
+            temperature: 4500.0,
+            film_look,
+        }),
+        ..plain.clone()
+    };
+    let (none, none_rays) = render(r, &plain, SessionOptions::default());
+    // Per side of the image, the brightness the disk adds: the sum over
+    // its pixels of the increase in the sRGB channels.
+    let added = |frame: &Frame, none: &Frame| {
+        let mut sides = [0.0_f64; 2];
+        let mut painted = 0;
+        for (i, (a, b)) in frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(none.rgba.as_chunks::<4>().0)
+            .enumerate()
+        {
+            let gain: f64 = (0..3).map(|c| f64::from(a[c]) - f64::from(b[c])).sum();
+            if gain.abs() > 3.0 {
+                painted += 1;
+            }
+            let x = i % width as usize;
+            if x != width as usize / 2 {
+                sides[usize::from(x > width as usize / 2)] += gain.max(0.0);
+            }
+        }
+        (painted, sides)
+    };
+    let mut ratios = Vec::new();
+    let mut depths = Vec::new();
+    for film_look in [true, false] {
+        let job = with_disk(film_look);
+        let (frame, rays) = render(r, &job, SessionOptions::default());
+        // The disk's optical depth, its emission without the shift.
+        depths.push(
+            rays.iter()
+                .map(|ray| ray.disk_sums()[1])
+                .collect::<Vec<_>>(),
+        );
+        // The same rays, bit for bit, apart from the light they collected.
+        for (i, (a, b)) in rays.iter().zip(&none_rays).enumerate() {
+            assert_eq!(
+                (a.x, a.k, a.status, a.steps, a.rhs),
+                (b.x, b.k, b.status, b.steps, b.rhs),
+                "film_look {film_look}, pixel {i}"
+            );
+        }
+        let (painted, [left, right]) = added(&frame, &none);
+        let fraction = painted as f64 / (width * height) as f64;
+        let ratio = left / right.max(1.0);
+        eprintln!(
+            "disk film_look {film_look}: {:.1}% of pixels painted, left/right brightness {ratio:.2}",
+            100.0 * fraction
+        );
+        assert!(fraction > 0.05, "film_look {film_look}: {fraction}");
+        ratios.push(ratio);
+    }
+    let [film, physical] = ratios[..] else {
+        unreachable!()
+    };
+    assert!((0.67..1.5).contains(&film), "film look left/right {film}");
+    assert!(physical > 2.0, "physical look left/right {physical}");
+    // The shifts change the disk's light, never how much it hides: gas
+    // redshifted dark is as opaque as in the film look (adversarial review:
+    // the depth was rebuilt from the shifted light, so it went see-through).
+    assert!(depths[0].iter().any(|&d| d > 0.0));
+    assert_eq!(
+        depths[0], depths[1],
+        "optical depth per ray, film vs physical"
+    );
+    // A hole spinning the other way turns its gas the other way: the right
+    // side approaches and outshines the left, also for a spin so small that
+    // g_tφ rounds away in f32 (adversarial review: the sense came from it).
+    for reversed in [-spin, -1e-9] {
+        let mirrored = GpuJob {
+            metric: Analytic::Kerr {
+                mass,
+                spin: reversed,
+            },
+            ..with_disk(false)
+        };
+        let (frame, _) = render(r, &mirrored, SessionOptions::default());
+        let (none, _) = render(
+            r,
+            &GpuJob {
+                disk: None,
+                ..mirrored.clone()
+            },
+            SessionOptions::default(),
+        );
+        let (_, [left, right]) = added(&frame, &none);
+        let ratio = left / right.max(1.0);
+        eprintln!("disk at spin {reversed}: left/right brightness {ratio:.2}");
+        assert!(ratio < 0.5, "spin {reversed}: left/right {ratio}");
+    }
+}
+
+// Value: protects=the disk hides what lies behind it, also its own far side and the images that circle the hole: a crossing's light is dimmed by the crossings in front of it; fails_when=env_glow adds each crossing's light undimmed (the light equals the depth in the film look), dims the first crossing by itself, or the sums lose a crossing; why_new=the code review's note that later crossings were not dimmed; seam=GpuRay::glow and disk_sums; no_claim=the right opacity (DISK_OPACITY is a look, James et al. 2015 call the disk marginally optically thick)
+/// Rays leave the camera towards the past, so the first crossing a ray meets
+/// is the one nearest the camera. In the film look every crossing gives its
+/// emission S as light, dimmed by exp(−κ·D) of the depth D in front of it:
+/// a ray that crosses once collects S, all of it; a ray that passes the near
+/// side and then, bent under the hole, the far side's underside collects
+/// less than the depth it summed. The light equals the emission seen, the
+/// sum the colour is weighed by.
+#[test]
+fn later_disk_crossings_are_dimmed_by_the_disk_in_front() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let (dist, elevation) = (30.0, 6.0_f64.to_radians());
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -dist * elevation.cos(), dist * elevation.sin()],
+            forward: [0.0, dist * elevation.cos(), -dist * elevation.sin()],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 50.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let job = GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 15.0,
+            temperature: 4500.0,
+            film_look: true,
+        }),
+        ..gpu_job(&oracle)
+    };
+    let (_, rays) = render(r, &job, SessionOptions::default());
+    let (mut once, mut behind, mut dimmed) = (0, 0, 0);
+    for (i, ray) in rays.iter().enumerate() {
+        let [seen, depth] = ray.disk_sums();
+        let light = ray.glow;
+        // The seen emission is summed in bfloat16, 2⁻⁸ relative precision,
+        // rounded at every crossing.
+        let close = |a: f32, b: f32| (a - b).abs() <= 2e-2 * a.abs().max(b.abs()) + 1e-4;
+        assert!(close(light, seen), "pixel {i}: light {light}, seen {seen}");
+        assert!(
+            seen <= depth + 2e-2 * depth + 1e-4,
+            "pixel {i}: seen {seen} > depth {depth}"
+        );
+        if depth > 0.0 {
+            if close(seen, depth) {
+                once += 1;
+            } else {
+                behind += 1;
+                if light < 0.9 * depth {
+                    dimmed += 1;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "disk crossings: {once} rays see all they cross, {behind} see some of it through the disk, {dimmed} lose over 10 %"
+    );
+    assert!(once > 1000, "{once}");
+    assert!(dimmed > 20, "{dimmed} of {behind}");
+}
+
+/// The site's "Edge on" preset puts the camera exactly in the disk's plane,
+/// inside the disk. Every ray then starts on the plane, and a ray leaving it
+/// downward must not count that start as a crossing: that would paint the
+/// disk's glow at the camera's own place over the whole lower half of the
+/// picture. The hole and the disk are mirror symmetric across the plane, so
+/// the upper and lower halves of the picture must gain the same light.
+#[test]
+fn a_camera_in_the_disk_plane_sees_both_halves_alike() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -20.0, 0.0],
+            forward: [0.0, 20.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 90.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let plain = gpu_job(&oracle);
+    let job = GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 30.0,
+            temperature: 4500.0,
+            film_look: false,
+        }),
+        ..plain.clone()
+    };
+    let (none, _) = render(r, &plain, SessionOptions::default());
+    let (frame, _) = render(r, &job, SessionOptions::default());
+    // Per half of the image, the summed increase in the sRGB channels; the
+    // middle row lies on the plane and belongs to neither half.
+    let mut halves = [0.0_f64; 2];
+    for (i, (a, b)) in frame
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(none.rgba.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let y = i / width as usize;
+        if y != height as usize / 2 {
+            let gain: f64 = (0..3).map(|c| f64::from(a[c]) - f64::from(b[c])).sum();
+            halves[usize::from(y > height as usize / 2)] += gain.max(0.0);
+        }
+    }
+    let [upper, lower] = halves;
+    eprintln!("in-plane camera: disk light upper {upper:.0}, lower {lower:.0}");
+    assert!(upper > 1000.0, "the disk shows: {upper}");
+    let ratio = lower / upper;
+    assert!((0.9..1.1).contains(&ratio), "lower/upper {ratio}");
 }

@@ -5,6 +5,7 @@
 // drill falls back to the labelled poster and Retry renders it again; and
 // Demo 1 (task T14): a camera change is a new revision, the same camera
 // gives the same frame, and the page keeps painting while the reader drags;
+// the Interstellar view's look switch and spin are revisions of its disk;
 // and Demo 6 (task T20) renders live on its terrain, its dials are
 // revisions, and the same view gives the same frame; its warp bubble
 // (task T21) renders a flow past the horizon black without stalling the
@@ -16,7 +17,8 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first figure. */
-const demo = (page: Page) => page.locator('figure.warp-orbit');
+// Demo 1, the page's first steerable figure (the Interstellar view follows it).
+const demo = (page: Page) => page.locator('figure.warp-orbit').first();
 /** The figures of oracle stills, below Demo 1. */
 const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
@@ -155,6 +157,12 @@ for (const size of ['1920x1080', '3840x2160']) {
     const figure = figures(page).first();
     await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
     type Recorded = { frames: number[]; states: { [state: string]: number } };
+    // The first frame after done closes the span measured; read the record
+    // once it has painted, not the instant the state changes.
+    await page.waitForFunction(() => {
+      const { frames, states } = (window as unknown as { record: Recorded }).record;
+      return states.done !== undefined && frames.some((t) => t > states.done);
+    });
     const { frames, states }: Recorded = await page.evaluate(
       () => (window as unknown as { record: Recorded }).record,
     );
@@ -187,7 +195,7 @@ async function settled(page: Page): Promise<string> {
 
 /**
  * The drag cue has played (OrbitView's DragCue): the hand that sweeps over a
- * picture for about two seconds once it first goes live is in no screenshot
+ * picture for about two seconds, a second after it first goes live, is in no screenshot
  * of the canvas. A screenshot taken while it still fades shows it, and
  * headless Chrome can stall on one.
  */
@@ -352,6 +360,58 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
 });
 
 /** Demo 6's figure on s4.html. */
+/** The Interstellar view, the black-hole page's second steerable figure. */
+const interstellar = (page: Page) => page.locator('figure.warp-orbit').nth(1);
+
+async function interstellarSettled(page: Page): Promise<string> {
+  const figure = interstellar(page);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  return (await figure.getAttribute('data-revision')) ?? '';
+}
+
+// Value: protects=the Interstellar view renders its disk live, its look switch sits first under the picture, and the look and the spin are revisions of their own that change the picture; fails_when=the leadControls slot stops rendering or steering, film_look or the spin drops out of the scene, or the disk stops reaching the shader; why_new=no browser test drove the figure (T15's "the disk scene runs live"); seam=none; no_claim=what the disk looks like (crates/render/tests/gpu.rs checks its shift)
+test('Interstellar view: the look switch and the spin are revisions that change the disk', async ({ page }) => {
+  await page.goto('/black-hole.html');
+  const figure = interstellar(page);
+  // One live canvas at a time: the figure in view takes the slot.
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  const start = await interstellarSettled(page);
+  expect(start).toMatch(/^[0-9a-f]{64}$/);
+  await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
+  const first = await figure.locator('canvas').screenshot();
+
+  // The switch opens on the film's look, right under the frame-rate row and
+  // above the caption: the first control a reader meets.
+  const film = figure.getByRole('radio', { name: 'As in the film (no shifts)' });
+  const physics = figure.getByRole('radio', { name: /As physics says/ });
+  await expect(film).toBeChecked();
+  const switchTop = (await figure.locator('.warp-lead-controls').boundingBox())!.y;
+  expect(switchTop).toBeGreaterThan((await figure.locator('.warp-fps-bar').boundingBox())!.y);
+  expect(switchTop).toBeLessThan((await figure.locator('.warp-caption').boundingBox())!.y);
+
+  // Physics: a new revision and a new picture (the approaching side brightens).
+  await physics.check();
+  const shifted = await interstellarSettled(page);
+  expect(shifted).not.toBe(start);
+  const shiftedShot = await figure.locator('canvas').screenshot();
+  expect(shiftedShot).not.toEqual(first);
+
+  // The spin moves the shadow and the disk's inner edge: another revision.
+  // Reaching the slider can scroll the picture away; look at it again.
+  await figure.getByLabel('Spin a/M').fill('0.9');
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  const spun = await interstellarSettled(page);
+  expect([start, shifted]).not.toContain(spun);
+  expect(await figure.locator('canvas').screenshot()).not.toEqual(shiftedShot);
+
+  // Back to the film's spin and look: the first revision, byte for byte.
+  await figure.getByLabel('Spin a/M').fill('0.6');
+  await film.check();
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  expect(await interstellarSettled(page)).toBe(start);
+  expect(await figure.locator('canvas').screenshot()).toEqual(first);
+});
+
 const desert = (page: Page) => page.locator('figure.warp-orbit');
 
 async function desertSettled(page: Page): Promise<string> {

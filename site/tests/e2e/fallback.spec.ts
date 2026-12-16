@@ -17,7 +17,8 @@ import { expect, type Page, test } from '@playwright/test';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first figure. */
-const demo = (page: Page) => page.locator('figure.warp-orbit');
+// Demo 1, the page's first steerable figure (the Interstellar view follows it).
+const demo = (page: Page) => page.locator('figure.warp-orbit').first();
 /** The figures of oracle stills, below Demo 1. */
 const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
 
@@ -465,7 +466,7 @@ test('landing page presents the project and the three demos in order with loaded
   await expect(cards).toHaveCount(3);
   const expected = [
     { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
-    { href: 'black-hole.html', img: 'demo/black-hole.png', title: /Fly around a black hole/ },
+    { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
     { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
   ];
   for (let i = 0; i < expected.length; i += 1) {

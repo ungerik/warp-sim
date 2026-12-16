@@ -55,10 +55,12 @@ export interface View {
   gridSky: boolean;
 }
 
-/** How near and how far the camera may go, in M (the field of view's range is FOV_RANGE). */
+/** How near and how far the camera may go, in M, and its field of view (FOV_RANGE when absent). */
 export interface Limits {
   near: number;
   far: number;
+  /** The field of view's range, in degrees, when not FOV_RANGE. */
+  fov?: readonly [number, number];
 }
 
 /** Elevation and pitch stop short of the poles, where "up" is undefined. */
@@ -92,7 +94,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
 /** `view` inside `limits`, its angles wrapped or clamped. */
-export function clampView(view: View, limits: Limits): View {
+export function clampView<T extends View>(view: T, limits: Limits): T {
+  const [fovMin, fovMax] = limits.fov ?? FOV_RANGE;
   return {
     ...view,
     distance: clamp(view.distance, limits.near, limits.far),
@@ -100,12 +103,12 @@ export function clampView(view: View, limits: Limits): View {
     elevationDeg: clamp(view.elevationDeg, -MAX_ELEVATION_DEG, MAX_ELEVATION_DEG),
     yawDeg: wrap(view.yawDeg),
     pitchDeg: clamp(view.pitchDeg, -MAX_PITCH_DEG, MAX_PITCH_DEG),
-    fovDeg: clamp(view.fovDeg, FOV_RANGE[0], FOV_RANGE[1]),
+    fovDeg: clamp(view.fovDeg, fovMin, fovMax),
   };
 }
 
 /** Moves the camera around the hole by the given angles. */
-export function orbit(view: View, dAzimuthDeg: number, dElevationDeg: number, limits: Limits): View {
+export function orbit<T extends View>(view: T, dAzimuthDeg: number, dElevationDeg: number, limits: Limits): T {
   return clampView(
     {
       ...view,
@@ -117,7 +120,7 @@ export function orbit(view: View, dAzimuthDeg: number, dElevationDeg: number, li
 }
 
 /** Turns where the camera looks by the given angles. */
-export function look(view: View, dYawDeg: number, dPitchDeg: number, limits: Limits): View {
+export function look<T extends View>(view: T, dYawDeg: number, dPitchDeg: number, limits: Limits): T {
   return clampView(
     { ...view, yawDeg: view.yawDeg + dYawDeg, pitchDeg: view.pitchDeg + dPitchDeg },
     limits,
@@ -128,7 +131,7 @@ export function look(view: View, dYawDeg: number, dPitchDeg: number, limits: Lim
  * Moves the camera towards the hole (`factor` < 1) or away from it: its
  * height above the horizon is multiplied by `factor`.
  */
-export function zoom(view: View, factor: number, limits: Limits): View {
+export function zoom<T extends View>(view: T, factor: number, limits: Limits): T {
   return clampView(
     { ...view, distance: HORIZON + (view.distance - HORIZON) * factor },
     limits,
@@ -136,7 +139,7 @@ export function zoom(view: View, factor: number, limits: Limits): View {
 }
 
 /** Sets the field of view, to the nearest whole degree. */
-export function withFov(view: View, fovDeg: number, limits: Limits): View {
+export function withFov<T extends View>(view: T, fovDeg: number, limits: Limits): T {
   return clampView({ ...view, fovDeg: Math.round(fovDeg) }, limits);
 }
 
@@ -322,6 +325,6 @@ export function presetsFor(start: View): Preset[] {
 }
 
 /** `view` moved to `preset`'s camera, keeping the reader's toggles. */
-export function applyPreset(view: View, preset: Preset, limits: Limits): View {
+export function applyPreset<T extends View>(view: T, preset: Preset, limits: Limits): T {
   return clampView({ ...view, ...preset.camera }, limits);
 }

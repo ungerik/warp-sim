@@ -141,9 +141,11 @@ fn render_and_batch_params_layouts_match_rust() {
             ("null_tolerance", offset_of!(RenderParams, null_tolerance)),
             ("length_unit", offset_of!(RenderParams, length_unit)),
             ("voyage_flags", offset_of!(RenderParams, voyage_flags)),
-            ("_pad1", offset_of!(RenderParams, _pad1)),
+            ("disk_look", offset_of!(RenderParams, disk_look)),
             ("voyage_pos", offset_of!(RenderParams, voyage_pos)),
             ("voyage_gal", offset_of!(RenderParams, voyage_gal)),
+            ("disk", offset_of!(RenderParams, disk)),
+            ("disk_hole", offset_of!(RenderParams, disk_hole)),
         ],
     );
     assert_layout(
@@ -418,6 +420,21 @@ fn sky_codes_match_the_shader() {
         render::Sky::NumberedGrid.code()
     );
     assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
+}
+
+// Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and env_stars.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
+#[test]
+fn disk_codes_match_the_shader() {
+    let m = integrator();
+    let disk = |film_look| render::Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        temperature: 4500.0,
+        film_look,
+    };
+    assert_eq!(u32_constant(&m, "DISK_NONE"), 0);
+    assert_eq!(u32_constant(&m, "DISK_SHIFTED"), disk(false).look_code());
+    assert_eq!(u32_constant(&m, "DISK_FILM"), disk(true).look_code());
 }
 
 // Value: protects=the scene validator's thinnest warp-bubble wall rests on the GPU's own step floor: metric::flat_slice::GPU_STEP_FLOOR equals integrator.wgsl's STEP_FLOOR_ULPS · F32_EPSILON; fails_when=the shader's floor is raised without its mirror, so the validator lets through walls whose wall-shell steps end rays STEP_UNDERFLOW; why_new=the thinnest-wall rule is new (T21 review); seam=naga's constants; no_claim=that the floor is the right one (the GPU tests)
@@ -875,6 +892,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         sky: render::Sky::Stars,
         desert: None,
         voyage: None,
+        disk: None,
         revision: [0; 32],
     };
     let layer = Layer {

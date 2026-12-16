@@ -5,6 +5,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
 import { SiteNav } from './components/SiteNav';
@@ -51,10 +52,11 @@ function Page() {
         <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake as Bob
         Lazar describes it, inside a warp bubble you can tune live.
       </p>
+      <InterstellarSection />
       <h2>How we know the picture is right</h2>
       <p>
-        The same black hole with the sky replaced by a numbered grid of 10° cells, so every
-        distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
+        The first figure&rsquo;s black hole, without spin or disk, with the sky replaced by a
+        numbered grid of 10° cells, so every distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
         computed on a CPU in double precision; if your browser offers WebGPU, your own graphics
         card then traces the same scene in single precision and paints it over the still as its
         rays finish. How the two are compared, and how close they come, is on the{' '}
