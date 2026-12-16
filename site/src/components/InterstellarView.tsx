@@ -47,7 +47,6 @@ const SPIN_WIDEST = '0.00';
 
 function DiskSceneControls({ view, file, steer }: ControlProps<DiskView>) {
   const spinId = useId();
-  const limits = file ? diskLimits(file) : undefined;
   const isco = iscoRadius(view.spin);
   return (
     <span className="warp-fov">
@@ -61,7 +60,7 @@ function DiskSceneControls({ view, file, steer }: ControlProps<DiskView>) {
           step={0.01}
           value={view.spin}
           aria-valuetext={`a/M = ${view.spin.toFixed(2)}, the disk's inner edge at ${isco.toFixed(2)} M`}
-          onChange={(e) => limits && steer((v) => withSpin(v, Number(e.target.value), limits))}
+          onChange={(e) => file && steer((v) => withSpin(v, Number(e.target.value), file))}
         />
         <span className="warp-fov-value warp-readout" data-widest={SPIN_WIDEST} aria-hidden="true">
           <span>{view.spin.toFixed(2)}</span>
@@ -74,25 +73,15 @@ function DiskSceneControls({ view, file, steer }: ControlProps<DiskView>) {
 /** The look the figure is about: the film's, or what physics says. Under the picture, first. */
 function DiskLookControls({ view, file, steer }: ControlProps<DiskView>) {
   const lookName = useId();
-  const limits = file ? diskLimits(file) : undefined;
+  const setLook = (filmLook: boolean) => file && steer((v) => clampView({ ...v, filmLook }, diskLimits(file, v.spin)));
   return (
     <span role="radiogroup" aria-label="How the disk looks" className="warp-disk-look">
       <label className="warp-check">
-        <input
-          type="radio"
-          name={lookName}
-          checked={view.filmLook}
-          onChange={() => limits && steer((v) => clampView({ ...v, filmLook: true }, limits))}
-        />
+        <input type="radio" name={lookName} checked={view.filmLook} onChange={() => setLook(true)} />
         As in the film (no shifts)
       </label>
       <label className="warp-check">
-        <input
-          type="radio"
-          name={lookName}
-          checked={!view.filmLook}
-          onChange={() => limits && steer((v) => clampView({ ...v, filmLook: false }, limits))}
-        />
+        <input type="radio" name={lookName} checked={!view.filmLook} onChange={() => setLook(false)} />
         As physics says (Doppler and gravitational shifts)
       </label>
     </span>
@@ -117,7 +106,7 @@ export const interstellar: CameraModel<DiskView> = {
   },
   sceneFor: (base, view, width, height) => diskSceneFor(base, view, width, height),
   drag(view, dx, dy, alt, size, file) {
-    const limits = diskLimits(file);
+    const limits = diskLimits(file, view.spin);
     if (alt) {
       const perPixel = view.fovDeg / Math.max(size.height, 1);
       return look(view, -dx * perPixel, dy * perPixel, limits);
@@ -125,15 +114,15 @@ export const interstellar: CameraModel<DiskView> = {
     const perPixel = 180 / Math.max(size.width, 1);
     return orbit(view, -dx * perPixel, dy * perPixel, limits);
   },
-  zoom: (view, factor, file) => zoom(view, factor, diskLimits(file)),
+  zoom: (view, factor, file) => zoom(view, factor, diskLimits(file, view.spin)),
   arrow: (view, dx, dy, alt, file) =>
-    alt ? look(view, dx, dy, diskLimits(file)) : orbit(view, dx, dy, diskLimits(file)),
-  withFov: (view, fovDeg, file) => withFov(view, fovDeg, diskLimits(file)),
+    alt ? look(view, dx, dy, diskLimits(file, view.spin)) : orbit(view, dx, dy, diskLimits(file, view.spin)),
+  withFov: (view, fovDeg, file) => withFov(view, fovDeg, diskLimits(file, view.spin)),
   presets: (start) =>
     diskPresetsFor(start).map((p) => ({
       name: p.name,
       description: p.description,
-      apply: (view, file) => applyDiskPreset(view, p, diskLimits(file)),
+      apply: (view, file) => applyDiskPreset(view, p, diskLimits(file, view.spin)),
     })),
   openingNote: (start) =>
     start
@@ -175,12 +164,12 @@ export function InterstellarSection() {
         alt="A black shadow with a thin, glowing orange disk across its middle; the far side of the disk is bent up over the top of the shadow and down under its bottom, and a thin bright ring hugs the shadow's edge."
         caption={
           <>
-            A Kerr black hole of spin a/M = 0.6 with a thin disk from its innermost stable orbit (3.83 M at this spin)
-            out to 20 M, glowing as a 4500 K blackbody like the film&rsquo;s. The film look leaves out the shifts of
-            colour and brightness, as the film did; switch to physics to see them. Both looks are colour-graded like the
-            film&rsquo;s frames. The disk is a <strong>preview</strong>: only the GPU paints it, and the f64 oracle has
-            not checked it yet. The still shown until your GPU takes over is the same view rendered by{' '}
-            <code>warp-sim render</code>.
+            At first, the film&rsquo;s Kerr black hole of spin a/M = 0.6 with a thin disk from its innermost stable
+            orbit (3.83 M at this spin; the spin slider moves it) out to 20 M, glowing as a 4500 K blackbody like the
+            film&rsquo;s. The film look leaves out the shifts of colour and brightness, as the film did; switch to
+            physics to see them. Both looks are colour-graded like the film&rsquo;s frames. The disk is a{' '}
+            <strong>preview</strong>: only the GPU paints it, and the f64 oracle has not checked it yet. The still shown
+            until your GPU takes over is the same view rendered by <code>warp-sim render</code>.
           </>
         }
       />

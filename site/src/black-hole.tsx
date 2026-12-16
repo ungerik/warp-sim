@@ -55,8 +55,8 @@ function Page() {
       <InterstellarSection />
       <h2>How we know the picture is right</h2>
       <p>
-        The same black hole with the sky replaced by a numbered grid of 10° cells, so every
-        distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
+        The first figure&rsquo;s black hole, without spin or disk, with the sky replaced by a
+        numbered grid of 10° cells, so every distortion is readable. The picture first shown is the <strong>f64 oracle's</strong> still,
         computed on a CPU in double precision; if your browser offers WebGPU, your own graphics
         card then traces the same scene in single precision and paints it over the still as its
         rays finish. How the two are compared, and how close they come, is on the{' '}

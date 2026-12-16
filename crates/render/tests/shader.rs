@@ -145,6 +145,7 @@ fn render_and_batch_params_layouts_match_rust() {
             ("voyage_pos", offset_of!(RenderParams, voyage_pos)),
             ("voyage_gal", offset_of!(RenderParams, voyage_gal)),
             ("disk", offset_of!(RenderParams, disk)),
+            ("disk_hole", offset_of!(RenderParams, disk_hole)),
         ],
     );
     assert_layout(

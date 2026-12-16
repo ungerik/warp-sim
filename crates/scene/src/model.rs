@@ -509,7 +509,9 @@ impl BlackHole {
 #[serde(deny_unknown_fields)]
 pub struct AccretionDisk {
     /// The inner edge; the prograde innermost stable circular orbit when
-    /// absent ([`BlackHole::disk_inner_radius`]).
+    /// absent ([`BlackHole::disk_inner_radius`]). It must lie outside the
+    /// prograde photon orbit (3M without spin), inside which no circular
+    /// orbit exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inner_radius: Option<f64>,
     /// The outer edge.

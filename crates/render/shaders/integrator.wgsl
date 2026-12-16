@@ -231,6 +231,8 @@ struct RenderParams {
     // The accretion disk's inner and outer radius (scene units) and its
     // rest-frame temperature (kelvin).
     disk: vec4f,
+    // The hole the disk orbits: mass M and spin a (length units), 0, 0.
+    disk_hole: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written

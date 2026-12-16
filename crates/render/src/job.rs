@@ -455,6 +455,11 @@ impl GpuJob {
                     0.0,
                 ]
             }),
+            disk_hole: match (self.disk, &self.metric) {
+                (Some(_), Analytic::Schwarzschild { mass }) => [*mass as f32, 0.0, 0.0, 0.0],
+                (Some(_), Analytic::Kerr { mass, spin }) => [*mass as f32, *spin as f32, 0.0, 0.0],
+                _ => [0.0; 4],
+            },
         }
     }
 
@@ -754,12 +759,12 @@ pub(crate) mod tests {
         film_look: false,
     };
 
-    // Value: protects=RenderParams.disk_look and .disk, which tell env_stars.wgsl whether, where and how to paint the disk; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
+    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell env_stars.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
     #[test]
     fn a_disk_packs_its_look_radii_and_temperature() {
         // Without a disk the shader's DISK_NONE and zeros.
         let p = job().render_params();
-        assert_eq!((p.disk_look, p.disk), (0, [0.0; 4]));
+        assert_eq!((p.disk_look, p.disk, p.disk_hole), (0, [0.0; 4], [0.0; 4]));
         for (film_look, code) in [(false, 1), (true, 2)] {
             let mut j = job();
             j.disk = Some(Disk { film_look, ..DISK });
@@ -767,6 +772,7 @@ pub(crate) mod tests {
             let p = j.render_params();
             assert_eq!(p.disk_look, code, "film_look {film_look}");
             assert_eq!(p.disk, [6.0, 20.0, 4500.0, 0.0]);
+            assert_eq!(p.disk_hole, [1.0, 0.0, 0.0, 0.0]);
         }
         // A spinning hole takes a disk as well as a Schwarzschild one.
         let mut j = job();
@@ -779,6 +785,7 @@ pub(crate) mod tests {
             ..DISK
         });
         j.validate().unwrap();
+        assert_eq!(j.render_params().disk_hole, [1.0, 0.6, 0.0, 0.0]);
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

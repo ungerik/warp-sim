@@ -103,11 +103,21 @@ fn accretion_disk_must_lie_between_the_horizon_and_the_sky() {
     let inner = parsed.black_hole().and_then(|bh| bh.disk_inner_radius());
     assert!((inner.unwrap() - 3.829_069).abs() < 1e-5, "{inner:?}");
     assert!(scene::parse(&disk(|d| d["film_look"] = json!(true))).is_ok());
+    // At a = 0.6 M the horizon is at 1.8 M and the prograde photon orbit at
+    // 2.19 M: an inner edge between them has no circular orbit to put gas
+    // on (code review: the shifted look drew nothing there, the film look
+    // did), so it is refused like one inside the horizon.
     assert_only_issue(
         &disk(|d| d["inner_radius"] = json!(1.5)),
         "entities[0] (bh).disk.inner_radius",
-        "outside the horizon",
+        "outside the prograde photon orbit",
     );
+    assert_only_issue(
+        &disk(|d| d["inner_radius"] = json!(2.1)),
+        "entities[0] (bh).disk.inner_radius",
+        "outside the prograde photon orbit",
+    );
+    assert!(scene::parse(&disk(|d| d["inner_radius"] = json!(2.3))).is_ok());
     assert_only_issue(
         &disk(|d| d["outer_radius"] = json!(3.0)),
         "entities[0] (bh).disk.outer_radius",

@@ -1150,8 +1150,8 @@ mod tests {
         );
     }
 
-    /// A star-sky scene says that only the GPU column paints the stars; a
-    /// numbered-grid scene says nothing about its sky.
+    /// A disk scene says that only the GPU column paints the disk, and in
+    /// which look; a scene without one says nothing about a disk.
     // Value: protects=the honesty note that the disk is the GPU column's alone and
     // which look it has; fails_when=a disk scene renders without the note or the film
     // look is not named as such; why_new=the disk is new; seam=render_cmd::run;
@@ -1184,6 +1184,8 @@ mod tests {
         assert!(!log.contains("accretion disk"), "{log}");
     }
 
+    /// A star-sky scene says that only the GPU column paints the stars; a
+    /// numbered-grid scene says nothing about its sky.
     #[test]
     fn a_star_sky_is_noted_as_the_gpu_columns() {
         let dir = TempDir::new("cmd-stars");

@@ -79,7 +79,7 @@ impl GpuRay {
 }
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
-/// WGSL `RenderParams` (176 bytes).
+/// WGSL `RenderParams` (192 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RenderParams {
@@ -115,6 +115,10 @@ pub struct RenderParams {
     /// The accretion disk's inner and outer radius (scene units) and its
     /// temperature (kelvin); unused without a disk.
     pub disk: [f32; 4],
+    /// The hole the disk orbits: its mass M and spin a (length units), then
+    /// two zeros; all zeros without a disk. The disk's shader reads them here
+    /// rather than from the metric module, which may be any provider.
+    pub disk_hole: [f32; 4],
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
@@ -225,7 +229,7 @@ mod tests {
     #[test]
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 112);
-        assert_eq!(size_of::<RenderParams>(), 176);
+        assert_eq!(size_of::<RenderParams>(), 192);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);

@@ -98,6 +98,16 @@ pub fn kerr_outer_photon_orbit_radius(mass: f64, spin: f64) -> f64 {
     2.0 * mass * (1.0 + (2.0 / 3.0 * chi.acos()).cos())
 }
 
+/// Prograde equatorial photon-orbit radius of a Kerr hole of `mass` and spin
+/// `a` (length units), `2M [1 + cos(⅔ arccos(-|a|/M))]` (Bardeen, Press &
+/// Teukolsky 1972, doi:10.1086/151796, eq. 2.18 with the upper sign): `3M` at
+/// `a = 0`, approaching `M` as `|a| -> M`. Inside it no circular orbit
+/// turning with the hole exists, so nothing there orbits like a disk.
+pub fn kerr_prograde_photon_orbit_radius(mass: f64, spin: f64) -> f64 {
+    let chi = (spin.abs() / mass).clamp(0.0, 1.0);
+    2.0 * mass * (1.0 + (2.0 / 3.0 * (-chi).acos()).cos())
+}
+
 /// Prograde innermost stable circular orbit (ISCO) radius of a Kerr hole of
 /// `mass` and spin `a` (length units, `|a| < M`), the inner edge of a thin
 /// accretion disk orbiting with the hole: Bardeen, Press & Teukolsky (1972,
@@ -205,6 +215,23 @@ mod tests {
             kerr_prograde_isco_radius(1.0, 0.6)
         );
         assert!((kerr_prograde_isco_radius(1.0, 0.999_999) - 1.0).abs() < 0.05);
+    }
+
+    // Value: protects=the photon orbit the scene validator keeps a disk's inner edge outside: 3M without spin, inside the ISCO and outside the horizon at every spin; fails_when=the prograde and retrograde branches are swapped or the formula drifts; why_new=new helper (code review: an inner edge inside it vanished in the shifted look); seam=none; no_claim=-
+    #[test]
+    fn prograde_photon_orbit_lies_between_horizon_and_isco() {
+        assert!((kerr_prograde_photon_orbit_radius(1.0, 0.0) - 3.0).abs() < 1e-12);
+        assert!((kerr_prograde_photon_orbit_radius(2.0, 0.0) - 6.0).abs() < 1e-12);
+        assert!((kerr_prograde_photon_orbit_radius(1.0, 0.999_999) - 1.0).abs() < 0.05);
+        for chi in [0.1, 0.3, 0.6, 0.9, 0.99] {
+            let photon = kerr_prograde_photon_orbit_radius(1.0, chi);
+            let horizon = 1.0 + (1.0 - chi * chi).sqrt();
+            assert!(
+                horizon < photon && photon < kerr_prograde_isco_radius(1.0, chi),
+                "{chi}"
+            );
+            assert!(photon < kerr_outer_photon_orbit_radius(1.0, chi), "{chi}");
+        }
     }
 
     #[test]

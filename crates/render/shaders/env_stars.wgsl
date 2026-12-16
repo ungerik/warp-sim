@@ -121,13 +121,10 @@ const DISK_SATURATION: f32 = 1.8;
 // Rec. 709 luminance weights of linear sRGB.
 const DISK_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
-// The hole's mass M and spin a (length units): the metric's first entity.
+// The hole's mass M and spin a (length units), from RenderParams rather than
+// the metric module, so any metric provider can carry a disk.
 fn disk_hole() -> vec2f {
-    let e = scene.entities[0];
-    if (has_kerr()) {
-        return vec2f(e.p0.x, e.p0.y);
-    }
-    return vec2f(e.p0.x, 0.0);
+    return render.disk_hole.xy;
 }
 
 // How much brighter, in the middle of the visible band, a blackbody of the
@@ -199,6 +196,13 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
     }
     // Half-open sides, so a step ending exactly on the plane counts once.
     if ((x0.w >= 0.0) == (x1.w >= 0.0)) {
+        return vec2f(0.0);
+    }
+    // A camera exactly in the plane (the "Edge on" preset puts it at z = 0)
+    // is not seen crossing it: without this, every ray leaving it downward
+    // would count the disk at the camera's own place, and the lower half of
+    // the picture would glow evenly. A ray's first step starts at the camera.
+    if (x0.w == 0.0 && all(x0.yzw == render.origin.yzw)) {
         return vec2f(0.0);
     }
     let s = x0.w / (x0.w - x1.w);

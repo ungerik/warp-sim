@@ -152,16 +152,18 @@ fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issu
     if !(bh.mass.is_finite() && bh.mass > 0.0 && bh.spin.is_finite() && bh.spin.abs() < 1.0) {
         return;
     }
-    let horizon = bh.mass * (1.0 + (1.0 - bh.spin * bh.spin).sqrt());
+    // Inside the prograde photon orbit no gas can circle with the hole (it
+    // lies outside the horizon), so the disk's shifted look would cut there.
+    let photon = metric::kerr_prograde_photon_orbit_radius(bh.mass, bh.spin * bh.mass);
     let inner = bh.disk_inner_radius().unwrap_or(f64::NAN);
     if let Some(given) = disk.inner_radius
-        && !(given.is_finite() && given > horizon)
+        && !(given.is_finite() && given > photon)
     {
         issues.push(Issue::new(
             format!("{path}.disk.inner_radius"),
             format!(
-                "must be finite and outside the horizon r+ = {}, got {}",
-                format_f64(horizon),
+                "must be finite and outside the prograde photon orbit r = {}, inside which no circular orbit exists, got {}",
+                format_f64(photon),
                 format_f64(given)
             ),
         ));

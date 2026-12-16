@@ -21,16 +21,17 @@ import {
   FILM_ELEVATION_DEG,
   FILM_SPIN,
   iscoRadius,
+  nearestDistance,
   SPIN_RANGE,
   viewOfDiskScene,
   withSpin,
 } from '../../src/live/disk';
-import { type SceneFile, withFov } from '../../src/live/view';
+import { CAMERA_DISTANCE_RANGE, type SceneFile, withFov, zoom } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const demo: SceneFile = JSON.parse(readFileSync(join(site, 'public/demo/interstellar.json'), 'utf8'));
 const wasm = join(site, 'src', 'wasm', 'warp_sim_bg.wasm');
-const limits = diskLimits(demo);
+const limits = diskLimits(demo, FILM_SPIN);
 
 interface Hole {
   spin: number;
@@ -57,7 +58,7 @@ describe('the disk dials', () => {
   // Value: protects=each dial writes only its own field into the scene, and film_look is left out when off so the physical scene's revision id is the canonical one; fails_when=the spin or look is dropped, the camera moves with the spin, or film_look: false is written; why_new=new dials; seam=diskSceneFor; no_claim=-
   it('change only the spin and the look in the scene', () => {
     const view = viewOfDiskScene(demo);
-    const spun = withSpin(view, 0.9, limits);
+    const spun = withSpin(view, 0.9, demo);
     const physical = { ...spun, filmLook: false };
     const film = holeIn(diskSceneFor(demo, view, 640, 360));
     const shifted = holeIn(diskSceneFor(demo, physical, 640, 360));
@@ -92,12 +93,27 @@ describe('the disk dials', () => {
 
   // Value: protects=presets move the camera, not the reader's spin and look; fails_when=a preset resets the dials; why_new=new presets; seam=applyDiskPreset; no_claim=-
   it('keep the spin and look across presets', () => {
-    const view = { ...withSpin(viewOfDiskScene(demo), 0.95, limits), filmLook: false };
+    const view = { ...withSpin(viewOfDiskScene(demo), 0.95, demo), filmLook: false };
     for (const preset of diskPresetsFor(view)) {
       const moved = applyDiskPreset(view, preset, limits);
       expect([moved.spin, moved.filmLook]).toEqual([0.95, false]);
       expect(moved.distance).toBeGreaterThan(2);
     }
+  });
+});
+
+describe('the nearest camera', () => {
+  // Value: protects=the near limit grows with the spin's ergosphere and is Demo 1's without spin; a spin raised under a close camera moves it out; fails_when=the near limit ignores the spin (code review: zooming in at spin 0.6 stopped at 2.001 M, inside the ergosphere, and the figure refused the view); why_new=only the scene file's own camera was checked; seam=nearestDistance; no_claim=-
+  it('stays outside the ergosphere at every spin', () => {
+    expect(nearestDistance(0)).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 12);
+    for (const spin of [0.3, FILM_SPIN, SPIN_RANGE[1]]) {
+      // The ergosphere's widest point, its equator, in Kerr-Schild distance.
+      expect(nearestDistance(spin)).toBeGreaterThan(Math.sqrt(4 + spin * spin));
+      expect(diskLimits(demo, spin).near).toBe(nearestDistance(spin));
+    }
+    const close = zoom({ ...viewOfDiskScene(demo), spin: 0 }, 0, diskLimits(demo, 0));
+    expect(close.distance).toBeCloseTo(CAMERA_DISTANCE_RANGE[0], 6);
+    expect(withSpin(close, SPIN_RANGE[1], demo).distance).toBe(nearestDistance(SPIN_RANGE[1]));
   });
 });
 
@@ -120,10 +136,23 @@ describe('every disk view', () => {
     for (const preset of diskPresetsFor(start)) {
       for (const spin of [SPIN_RANGE[0], FILM_SPIN, SPIN_RANGE[1]]) {
         for (const filmLook of [true, false]) {
-          const view = { ...withSpin(applyDiskPreset(start, preset, limits), spin, limits), filmLook };
+          const view = { ...withSpin(applyDiskPreset(start, preset, limits), spin, demo), filmLook };
           const json = diskSceneFor(demo, view, 640, 360);
           expect(() => bindings.scene_revision_id(json), `${preset.name} ${spin} ${filmLook}`).not.toThrow();
         }
+      }
+    }
+  });
+
+  // Value: protects=the closest the reader can zoom, at any spin and height above the disk, is a camera the validator accepts (outside the Kerr ergosphere); fails_when=the near limit falls inside the ergosphere at some spin or elevation; why_new=code review found the zoom stopping inside it; seam=the built bindings' scene_revision_id; no_claim=how the GPU renders so close
+  it('zoomed all the way in is a scene the validator accepts', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    for (const spin of [SPIN_RANGE[0], 0.3, FILM_SPIN, 0.9, SPIN_RANGE[1]]) {
+      for (const elevationDeg of [0, 3.44, 45, 85]) {
+        const view = zoom({ ...viewOfDiskScene(demo), spin, elevationDeg }, 0, diskLimits(demo, spin));
+        const json = diskSceneFor(demo, view, 640, 360);
+        expect(() => bindings.scene_revision_id(json), `spin ${spin}, ${elevationDeg}°`).not.toThrow();
       }
     }
   });

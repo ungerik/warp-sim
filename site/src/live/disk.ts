@@ -17,6 +17,7 @@
 
 import {
   applyPreset,
+  CAMERA_DISTANCE_RANGE,
   clampView,
   type Limits,
   limitsForScene,
@@ -60,9 +61,26 @@ function holeOf(scene: SceneFile): HoleEntity | undefined {
   );
 }
 
-/** The disk view's limits: Demo 1's distances, a field of view down to the film's. */
-export function diskLimits(scene: SceneFile): Limits {
-  return { ...limitsForScene(scene), fov: DISK_FOV_RANGE };
+/**
+ * The nearest the camera may come to a hole of spin a/M, in M of its mass:
+ * just outside the ergosphere, where a camera can still hold still (the
+ * renderer refuses a camera inside it). The ergosphere reaches farthest out
+ * at its equator, r = 2M, which lies at Kerr-Schild distance √(4 + a²) M;
+ * this keeps Demo 1's margin over it, so it is Demo 1's near limit (2.001 M)
+ * without spin.
+ */
+export function nearestDistance(spin: number): number {
+  const a = clampSpin(spin);
+  return (CAMERA_DISTANCE_RANGE[0] / 2) * Math.sqrt(4 + a * a);
+}
+
+/**
+ * The disk view's limits for a hole of spin a/M: no nearer than its
+ * ergosphere allows, Demo 1's far limit, a field of view down to the film's.
+ */
+export function diskLimits(scene: SceneFile, spin: number): Limits {
+  const limits = limitsForScene(scene);
+  return { ...limits, near: Math.max(limits.near, nearestDistance(spin)), fov: DISK_FOV_RANGE };
 }
 
 /** A spin inside SPIN_RANGE, to two decimals (the slider's step). */
@@ -146,9 +164,13 @@ export function applyDiskPreset(view: DiskView, preset: Preset, limits: Limits):
   return applyPreset(view, preset, limits);
 }
 
-/** `view` with another spin. */
-export function withSpin(view: DiskView, spin: number, limits: Limits): DiskView {
-  return clampView({ ...view, spin: clampSpin(spin) }, limits);
+/**
+ * `view` with another spin: a camera the faster spin's wider ergosphere
+ * would swallow moves out to its new near limit.
+ */
+export function withSpin(view: DiskView, spin: number, scene: SceneFile): DiskView {
+  const s = clampSpin(spin);
+  return clampView({ ...view, spin: s }, diskLimits(scene, s));
 }
 
 /**

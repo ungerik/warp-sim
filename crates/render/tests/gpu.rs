@@ -2089,3 +2089,64 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
     assert!((0.67..1.5).contains(&film), "film look left/right {film}");
     assert!(physical > 2.0, "physical look left/right {physical}");
 }
+
+/// The site's "Edge on" preset puts the camera exactly in the disk's plane,
+/// inside the disk. Every ray then starts on the plane, and a ray leaving it
+/// downward must not count that start as a crossing: that would paint the
+/// disk's glow at the camera's own place over the whole lower half of the
+/// picture. The hole and the disk are mirror symmetric across the plane, so
+/// the upper and lower halves of the picture must gain the same light.
+#[test]
+fn a_camera_in_the_disk_plane_sees_both_halves_alike() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (240, 135);
+    let (mass, spin) = (1.0, 0.6);
+    let oracle = Job::new(
+        Analytic::Kerr { mass, spin },
+        Camera {
+            position: [0.0, 0.0, -20.0, 0.0],
+            forward: [0.0, 20.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 90.0,
+            width,
+            height,
+        },
+        Settings::default(),
+        [0x5d; 32],
+    )
+    .expect("valid Kerr job");
+    let plain = gpu_job(&oracle);
+    let job = GpuJob {
+        disk: Some(render::Disk {
+            inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+            outer_radius: 30.0,
+            temperature: 4500.0,
+            film_look: false,
+        }),
+        ..plain.clone()
+    };
+    let (none, _) = render(r, &plain, SessionOptions::default());
+    let (frame, _) = render(r, &job, SessionOptions::default());
+    // Per half of the image, the summed increase in the sRGB channels; the
+    // middle row lies on the plane and belongs to neither half.
+    let mut halves = [0.0_f64; 2];
+    for (i, (a, b)) in frame
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(none.rgba.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let y = i / width as usize;
+        if y != height as usize / 2 {
+            let gain: f64 = (0..3).map(|c| f64::from(a[c]) - f64::from(b[c])).sum();
+            halves[usize::from(y > height as usize / 2)] += gain.max(0.0);
+        }
+    }
+    let [upper, lower] = halves;
+    eprintln!("in-plane camera: disk light upper {upper:.0}, lower {lower:.0}");
+    assert!(upper > 1000.0, "the disk shows: {upper}");
+    let ratio = lower / upper;
+    assert!((0.9..1.1).contains(&ratio), "lower/upper {ratio}");
+}
