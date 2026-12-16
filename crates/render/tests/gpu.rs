@@ -2003,9 +2003,9 @@ fn the_stars_stay_put_at_every_pixel_size() {
 /// pixels. The gas orbits with the hole, counter-clockwise seen from +z:
 /// from a camera on −y, the left (−x) side moves towards it, so with the
 /// Doppler and gravitational shifts the left side outshines the right many
-/// times over (James et al. 2015, arXiv:1502.03808, section 4.1.2; about 24
-/// times in summed sRGB here), and the film look, which leaves the shifts
-/// out, keeps the two sides about even (0.97).
+/// times over (James et al. 2015, arXiv:1502.03808, section 4.1.2; about 15
+/// times in summed sRGB here, where the bright side burns to white), and the
+/// film look, which leaves the shifts out, keeps the two sides even (1.00).
 #[test]
 fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_look() {
     let Some(r) = renderer() else { return };

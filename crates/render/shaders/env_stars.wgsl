@@ -108,16 +108,20 @@ const DISK_NONE: u32 = 0u;
 const DISK_SHIFTED: u32 = 1u;
 const DISK_FILM: u32 = 2u;
 // The disk's emission S at its inner edge is about 1; this exposure takes it
-// to the shoulder of the tone curve, so the inner disk burns white and the
-// outer disk keeps its colour, as in the film's frames.
-const DISK_EXPOSURE: f32 = 1.5;
+// well onto the shoulder of the tone curve, so the inner disk burns to cream
+// white and only the outer disk keeps its colour, as in the film's frames.
+const DISK_EXPOSURE: f32 = 3.0;
 // Optical depth per unit of unshifted emission.
 const DISK_OPACITY: f32 = 2.5;
 // hc / (λ k) at λ = 550 nm, in kelvin: Planck's law at the middle of the
 // visible band, B(T) ∝ 1 / (exp(DISK_PLANCK_T / T) − 1).
 const DISK_PLANCK_T: f32 = 26160.0;
-// The colour grade: saturation relative to the blackbody's own.
-const DISK_SATURATION: f32 = 1.8;
+// The colour grade: saturation relative to the blackbody's own, from the
+// faintest gas to gas that burns at the top of the tone curve; the fall
+// starts at the displayed luminance DISK_SATURATION_FADE.
+const DISK_SATURATION_FAINT: f32 = 2.6;
+const DISK_SATURATION_BRIGHT: f32 = 0.25;
+const DISK_SATURATION_FADE: f32 = 0.2;
 // Rec. 709 luminance weights of linear sRGB.
 const DISK_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -244,16 +248,21 @@ fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
     }
     let g = glow.y / glow.x;
     let colour = blackbody(clamp(render.disk.z * g, 1700.0, 25000.0));
-    // Graded like the film's frames: a 4500 K blackbody is a pale peach on a
-    // D65 display; film stock (James et al. 2015 convolve with Kodak 5245)
-    // shows it a saturated orange. The same grade in both looks, so the
-    // switch between them shows only the shifts.
-    let hue = max(mix(vec3f(1.0), colour / max(dot(colour, DISK_LUMA), 1e-6), DISK_SATURATION), vec3f(0.0));
-    // Narkowicz's fit of the ACES filmic curve on the luminance, keeping the
-    // hue; the brightest gas burns to white, as on film.
+    // Graded like the film's frames, which run from cream white through
+    // peach to orange at one temperature: a 4500 K blackbody is a pale peach
+    // on a D65 display, film stock (James et al. 2015 convolve with Kodak
+    // 5245) saturates the faint gas to orange and washes the brightest out
+    // to white. Narkowicz's fit of the ACES filmic curve on the luminance,
+    // then a saturation that falls as the gas burns brighter; scaled, not
+    // clipped, at the top, so no channel saturates on its own and turns the
+    // orange yellow. The same grade in both looks, so the switch between
+    // them shows only the shifts.
     let x = max(glow.x * DISK_EXPOSURE, 0.0);
     let l = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-    let shown = min(mix(hue * l, vec3f(l), smoothstep(0.8, 1.0, l)), vec3f(1.0));
+    let saturation = mix(DISK_SATURATION_FAINT, DISK_SATURATION_BRIGHT, smoothstep(DISK_SATURATION_FADE, 1.0, l));
+    let hue = max(mix(vec3f(1.0), colour / max(dot(colour, DISK_LUMA), 1e-6), saturation), vec3f(0.0));
+    let lit = hue * l;
+    let shown = lit / max(max(lit.r, max(lit.g, lit.b)), 1.0);
     let depth = glow.x / max(disk_brightness(g), 1e-6);
     let behind = disk_srgb_decode(c) * exp(-DISK_OPACITY * depth);
     return srgb_encode(min(behind + shown, vec3f(1.0)));

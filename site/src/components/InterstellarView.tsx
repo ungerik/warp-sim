@@ -161,7 +161,7 @@ export function InterstellarSection() {
         width={1280}
         height={720}
         model={interstellar}
-        alt="A black shadow with a thin, glowing orange disk across its middle; the far side of the disk is bent up over the top of the shadow and down under its bottom, and a thin bright ring hugs the shadow's edge."
+        alt="A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades; the far side of the disk is bent up over the top of the shadow and down under its bottom, and a thin bright ring hugs the shadow's edge."
         caption={
           <>
             At first, the film&rsquo;s Kerr black hole of spin a/M = 0.6 with a thin disk from its innermost stable
