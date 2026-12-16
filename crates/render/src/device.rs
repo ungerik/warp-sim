@@ -10,6 +10,7 @@ use crate::environment::{
     plant_origin_covers, snap_plant_origin,
 };
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
+use crate::post::VoyagePostPipelines;
 use crate::staging::StagingRing;
 use crate::{AdapterSummary, JobError, shader};
 
@@ -115,6 +116,12 @@ pub(crate) struct Pipelines {
     /// The integrator over the stars environment and the density map its
     /// sky reads.
     pub stars: Arc<OnceLock<Stars>>,
+    /// The integrator over the stars environment with the voyage sky
+    /// (`shader::voyage_environment`), for voyage jobs only.
+    pub voyage: Arc<OnceLock<Integrator>>,
+    /// Linear-HDR post-process pipelines (`post_voyage.wgsl`), built lazily on
+    /// first voyage star-sky session so non-voyage scenes pay zero compile cost.
+    pub voyage_post: Arc<OnceLock<VoyagePostPipelines>>,
     /// The Milky Way's density map, filled by its own small module on first
     /// use: by the stars, or by a desert at night.
     pub density_map: Arc<OnceLock<wgpu::TextureView>>,
@@ -248,10 +255,11 @@ pub const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DIAGNOSTICS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
 /// Texels a side of each of the density map's six faces, WGSL
-/// `DENSITY_MAP_SIZE`: 6 MiB of `r32float` (`tests/shader.rs` checks the
-/// two agree).
+/// `DENSITY_MAP_SIZE`: 24 MiB of `rgba32float` — channel `.r` holds the
+/// Milky Way's faint-star density (bit-exact `f32`), `.gba` its linear RGB
+/// glow (`tests/shader.rs` checks the size agrees).
 pub const DENSITY_MAP_SIZE: u32 = 512;
-const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 impl Pipelines {
     fn new(device: &wgpu::Device) -> Self {
@@ -304,6 +312,8 @@ impl Pipelines {
             frame_layout,
             revision_layout,
             stars: Default::default(),
+            voyage: Default::default(),
+            voyage_post: Default::default(),
             density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
@@ -441,6 +451,35 @@ impl Renderer {
                 density_map: self.density_map().clone(),
             }
         })
+    }
+
+    /// The integrator over the stars environment with the voyage sky, built
+    /// on first use. Voyage jobs bind the same density map as the stars.
+    pub(crate) fn voyage_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        p.voyage.get_or_init(|| {
+            let label = "warp-sim integrator (voyage)";
+            let module = integrator_module(
+                &self.device,
+                label,
+                METRIC_WGSL,
+                &shader::voyage_environment(),
+            );
+            Integrator::new(
+                &self.device,
+                label,
+                &module,
+                &[&p.frame_layout, &p.revision_layout],
+            )
+        })
+    }
+
+    /// Linear-HDR post-processing pipelines for voyage star-sky scenes, built
+    /// lazily on first use.
+    pub(crate) fn voyage_post_pipelines(&self) -> &VoyagePostPipelines {
+        self.pipelines
+            .voyage_post
+            .get_or_init(|| VoyagePostPipelines::new(&self.device))
     }
 
     /// The Milky Way's density map, filled on first use by a module of its
@@ -622,9 +661,25 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<wgpu::TextureFormat, RenderError> {
+        self.configure_surface_hdr(surface, width, height, false)
+            .map(|(format, _)| format)
+    }
+
+    /// Like [`Self::configure_surface`], optionally requesting an extended-range
+    /// HDR surface (`Rgba16Float` with [`wgpu::SurfaceColorSpace::ExtendedSrgb`])
+    /// when `prefer_hdr` is true and the surface advertises it. Returns the
+    /// chosen format and whether HDR extended range is active.
+    pub fn configure_surface_hdr(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        width: u32,
+        height: u32,
+        prefer_hdr: bool,
+    ) -> Result<(wgpu::TextureFormat, bool), RenderError> {
         let caps = surface.get_capabilities(&self.handle);
         let browser = self.handle.get_info().backend == wgpu::Backend::BrowserWebGpu;
-        let (format, alpha_mode) = surface_choice(&caps.formats, &caps.alpha_modes, browser)?;
+        let (format, alpha_mode, color_space, hdr) =
+            surface_choice_hdr(&caps, browser, prefer_hdr)?;
         self.scoped(|| {
             surface.configure(
                 &self.device,
@@ -637,12 +692,10 @@ impl Renderer {
                     desired_maximum_frame_latency: 2,
                     alpha_mode,
                     view_formats: vec![],
-                    // sRGB for 8-bit formats: the canvas shows the image's
-                    // sRGB bytes as they are.
-                    color_space: wgpu::SurfaceColorSpace::Auto,
+                    color_space,
                 },
             );
-            Ok(format)
+            Ok((format, hdr))
         })
     }
 
@@ -910,6 +963,52 @@ pub fn surface_choice(
     Ok((format, alpha_mode))
 }
 
+/// Like [`surface_choice`], selecting [`wgpu::TextureFormat::Rgba16Float`] with
+/// [`wgpu::SurfaceColorSpace::ExtendedSrgb`] when `prefer_hdr` is true and the
+/// surface advertises extended-range sRGB support (WebGPU `toneMapping:
+/// { mode: "extended" }`). Values in `[0, 1]` stay identical to standard sRGB,
+/// while values `> 1` emit HDR peak brightness and `< 0` unlock wider gamut.
+pub fn surface_choice_hdr(
+    caps: &wgpu::SurfaceCapabilities,
+    browser: bool,
+    prefer_hdr: bool,
+) -> Result<
+    (
+        wgpu::TextureFormat,
+        wgpu::CompositeAlphaMode,
+        wgpu::SurfaceColorSpace,
+        bool,
+    ),
+    RenderError,
+> {
+    if prefer_hdr
+        && caps.format_capabilities.iter().any(|fc| {
+            fc.format == wgpu::TextureFormat::Rgba16Float
+                && fc
+                    .color_spaces
+                    .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB)
+        })
+    {
+        let premultiplied = wgpu::CompositeAlphaMode::PreMultiplied;
+        let alpha_mode = if browser || caps.alpha_modes.contains(&premultiplied) {
+            premultiplied
+        } else {
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
+        return Ok((
+            wgpu::TextureFormat::Rgba16Float,
+            alpha_mode,
+            wgpu::SurfaceColorSpace::ExtendedSrgb,
+            true,
+        ));
+    }
+    let (format, alpha_mode) = surface_choice(&caps.formats, &caps.alpha_modes, browser)?;
+    Ok((format, alpha_mode, wgpu::SurfaceColorSpace::Auto, false))
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
@@ -958,9 +1057,9 @@ mod tests {
             return;
         };
         let n = DENSITY_MAP_SIZE as usize;
-        let row = 4 * DENSITY_MAP_SIZE;
+        let row = 16 * DENSITY_MAP_SIZE;
         let texture = r.stars().density_map.texture();
-        let map: Vec<f32> = r
+        let map: Vec<[f32; 4]> = r
             .read_via_staging(
                 u64::from(row) * u64::from(DENSITY_MAP_SIZE) * 6,
                 |encoder, buffer| {
@@ -980,7 +1079,7 @@ mod tests {
                 |bytes| bytemuck::cast_slice(bytes).to_vec(),
             )
             .expect("read the density map back");
-        let at = |face: usize, (i, j): (usize, usize)| map[(face * n + j) * n + i];
+        let at = |face: usize, (i, j): (usize, usize)| map[(face * n + j) * n + i][0];
         let last = (n - 1) as f64;
         let texel = |(i, j): (usize, usize)| (i as f64 / last, j as f64 / last);
 
@@ -1051,10 +1150,10 @@ mod tests {
             return;
         };
         let n = DENSITY_MAP_SIZE as usize;
-        let mut map = vec![0f32; 6 * n * n];
+        let mut map = vec![[0f32; 4]; 6 * n * n];
         for j in n / 2..n {
             for i in n / 2..n {
-                map[j * n + i] = 3.0;
+                map[j * n + i][0] = 3.0;
             }
         }
         let texture = r.stars().density_map.texture();
@@ -1063,7 +1162,7 @@ mod tests {
             bytemuck::cast_slice(&map),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(4 * DENSITY_MAP_SIZE),
+                bytes_per_row: Some(16 * DENSITY_MAP_SIZE),
                 rows_per_image: Some(DENSITY_MAP_SIZE),
             },
             texture.size(),
@@ -1085,6 +1184,7 @@ mod tests {
             r_sky: 1e4,
             sky: Sky::Stars,
             desert: None,
+            voyage: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],
@@ -1356,6 +1456,114 @@ mod tests {
         );
         assert!(matches!(
             surface_choice(&[F::Bgra8UnormSrgb], &[A::Opaque], true),
+            Err(RenderError::Device(_))
+        ));
+    }
+
+    #[test]
+    fn hdr_surface_choice_selects_extended_srgb_fp16_when_available() {
+        use wgpu::{
+            CompositeAlphaMode as A, SurfaceCapabilities, SurfaceColorSpace as CS,
+            SurfaceColorSpaces as CSFlags, SurfaceFormatCapabilities as FC, TextureFormat as F,
+        };
+        let caps = SurfaceCapabilities {
+            formats: vec![F::Bgra8Unorm, F::Rgba16Float],
+            format_capabilities: vec![
+                FC {
+                    format: F::Bgra8Unorm,
+                    color_spaces: CSFlags::SRGB,
+                },
+                FC {
+                    format: F::Rgba16Float,
+                    color_spaces: CSFlags::SRGB | CSFlags::EXTENDED_SRGB,
+                },
+            ],
+            present_modes: vec![],
+            alpha_modes: vec![A::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert_eq!(
+            surface_choice_hdr(&caps, true, true).unwrap(),
+            (F::Rgba16Float, A::PreMultiplied, CS::ExtendedSrgb, true)
+        );
+        assert_eq!(
+            surface_choice_hdr(&caps, true, false).unwrap(),
+            (F::Bgra8Unorm, A::PreMultiplied, CS::Auto, false)
+        );
+    }
+
+    // Value: protects=surface_choice_hdr falls back to SDR when EXTENDED_SRGB is absent, selects native alpha modes cleanly, and errors on sRGB-only surfaces; fails_when=surface_choice_hdr picks Rgba16Float without EXTENDED_SRGB, ignores native alpha modes, or panics when no non-sRGB fallback exists; why_new=existing hdr_surface_choice test covers only browser happy path with EXTENDED_SRGB present; seam=none; no_claim=real browser WebGPU canvas toneMapping negotiation
+    #[test]
+    fn hdr_surface_choice_falls_back_to_sdr_and_respects_alpha_modes() {
+        use wgpu::{
+            CompositeAlphaMode as A, SurfaceCapabilities, SurfaceColorSpace as CS,
+            SurfaceColorSpaces as CSFlags, SurfaceFormatCapabilities as FC, TextureFormat as F,
+        };
+        // Rgba16Float present without EXTENDED_SRGB must fall back to SDR.
+        let sdr_only_fp16 = SurfaceCapabilities {
+            formats: vec![F::Bgra8Unorm, F::Rgba16Float],
+            format_capabilities: vec![FC {
+                format: F::Rgba16Float,
+                color_spaces: CSFlags::SRGB,
+            }],
+            present_modes: vec![],
+            alpha_modes: vec![A::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert_eq!(
+            surface_choice_hdr(&sdr_only_fp16, true, true).unwrap(),
+            (F::Bgra8Unorm, A::PreMultiplied, CS::Auto, false)
+        );
+
+        // Empty format_capabilities falls back to SDR surface_choice.
+        let no_caps = SurfaceCapabilities {
+            formats: vec![F::Bgra8Unorm, F::Rgba16Float],
+            format_capabilities: vec![],
+            present_modes: vec![],
+            alpha_modes: vec![A::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert_eq!(
+            surface_choice_hdr(&no_caps, false, true).unwrap(),
+            (F::Bgra8Unorm, A::Opaque, CS::Auto, false)
+        );
+
+        // Native (browser=false) HDR honors PreMultiplied, else first offered, else Auto.
+        let hdr_native = |alpha_modes: Vec<A>| SurfaceCapabilities {
+            formats: vec![F::Bgra8Unorm, F::Rgba16Float],
+            format_capabilities: vec![FC {
+                format: F::Rgba16Float,
+                color_spaces: CSFlags::EXTENDED_SRGB,
+            }],
+            present_modes: vec![],
+            alpha_modes,
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert_eq!(
+            surface_choice_hdr(&hdr_native(vec![A::Opaque, A::PreMultiplied]), false, true)
+                .unwrap(),
+            (F::Rgba16Float, A::PreMultiplied, CS::ExtendedSrgb, true)
+        );
+        assert_eq!(
+            surface_choice_hdr(&hdr_native(vec![A::PostMultiplied, A::Opaque]), false, true)
+                .unwrap(),
+            (F::Rgba16Float, A::PostMultiplied, CS::ExtendedSrgb, true)
+        );
+        assert_eq!(
+            surface_choice_hdr(&hdr_native(vec![]), false, true).unwrap(),
+            (F::Rgba16Float, A::Auto, CS::ExtendedSrgb, true)
+        );
+
+        // No HDR support and only sRGB formats propagates RenderError::Device.
+        let only_srgb = SurfaceCapabilities {
+            formats: vec![F::Bgra8UnormSrgb],
+            format_capabilities: vec![],
+            present_modes: vec![],
+            alpha_modes: vec![A::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert!(matches!(
+            surface_choice_hdr(&only_srgb, true, true),
             Err(RenderError::Device(_))
         ));
     }

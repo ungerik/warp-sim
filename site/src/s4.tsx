@@ -25,7 +25,8 @@ function Page() {
   return (
     <main>
       <p className="product">
-        <a href="./">warp-sim</a>
+        <a href="./">warp-sim</a> <span aria-hidden="true">·</span>{' '}
+        <a href="voyage.html">Warp bubble voyage</a>
       </p>
       <h1>The S4 hover test</h1>
       <p>

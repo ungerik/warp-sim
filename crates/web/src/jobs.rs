@@ -187,6 +187,9 @@ pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<
             if let Some(desert) = &mut preview.desert {
                 desert.samples = 1;
             }
+            if let Some(voyage) = &mut preview.voyage {
+                voyage.samples = 1;
+            }
             Some(preview)
         }
         None => None,

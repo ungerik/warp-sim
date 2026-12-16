@@ -12,6 +12,7 @@ use naga::{Module, TypeInner};
 use render::layout::{
     BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams, STATUS_CLASS_MASK, STATUS_REJECTED,
 };
+use render::post::{ExposureState, PostParams};
 use render::shader;
 
 fn validated(source: &str) -> Module {
@@ -32,6 +33,13 @@ fn integrator() -> Module {
     ))
 }
 
+fn voyage() -> Module {
+    validated(&shader::integrator_source(
+        METRIC_WGSL,
+        &shader::voyage_environment(),
+    ))
+}
+
 fn desert() -> Module {
     validated(&shader::integrator_source(
         METRIC_WGSL,
@@ -45,6 +53,10 @@ fn probe() -> Module {
 
 fn present() -> Module {
     validated(render::PRESENT_WGSL)
+}
+
+fn post_voyage() -> Module {
+    validated(shader::POST_VOYAGE_WGSL)
 }
 
 /// (member name, offset) of a struct and its size.
@@ -128,8 +140,10 @@ fn render_and_batch_params_layouts_match_rust() {
             ("atol", offset_of!(RenderParams, atol)),
             ("null_tolerance", offset_of!(RenderParams, null_tolerance)),
             ("length_unit", offset_of!(RenderParams, length_unit)),
+            ("voyage_flags", offset_of!(RenderParams, voyage_flags)),
             ("_pad1", offset_of!(RenderParams, _pad1)),
-            ("_pad2", offset_of!(RenderParams, _pad2)),
+            ("voyage_pos", offset_of!(RenderParams, voyage_pos)),
+            ("voyage_gal", offset_of!(RenderParams, voyage_gal)),
         ],
     );
     assert_layout(
@@ -199,6 +213,10 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     .collect();
     want.sort();
     assert_eq!(got, want);
+    // The voyage's integrator differs from the stars' only in its sky.
+    let mut voyage = entry_points(&voyage());
+    voyage.sort();
+    assert_eq!(voyage, want);
     let mut desert = entry_points(&desert());
     desert.sort();
     let mut want: Vec<_> = [
@@ -218,6 +236,50 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     assert_eq!(
         entry_points(&probe()),
         vec![(shader::PROBE_METRIC.to_string(), wg)]
+    );
+    let mut got_post = entry_points(&post_voyage());
+    got_post.sort();
+    let mut want_post = vec![
+        (shader::ACCUM_SAMPLE.to_string(), [64, 1, 1]),
+        (shader::BLOOM_DOWNSAMPLE.to_string(), [8, 8, 1]),
+        (shader::BLOOM_PREFILTER.to_string(), [8, 8, 1]),
+        (shader::BLOOM_UPSAMPLE.to_string(), [8, 8, 1]),
+        (shader::DIFFRACTION_SPIKES.to_string(), [8, 8, 1]),
+        (shader::EXPOSURE_REDUCE.to_string(), [16, 16, 1]),
+        (shader::POST_COMPOSITE.to_string(), [8, 8, 1]),
+    ];
+    want_post.sort();
+    assert_eq!(got_post, want_post);
+}
+
+#[test]
+fn post_voyage_layouts_match_rust() {
+    let m = post_voyage();
+    assert_layout(
+        &m,
+        "PostParams",
+        size_of::<PostParams>(),
+        &[
+            ("offset", offset_of!(PostParams, offset)),
+            ("count", offset_of!(PostParams, count)),
+            ("sample", offset_of!(PostParams, sample)),
+            ("flags", offset_of!(PostParams, flags)),
+            ("dt_sec", offset_of!(PostParams, dt_sec)),
+            ("bloom_weight", offset_of!(PostParams, bloom_weight)),
+            ("spike_weight", offset_of!(PostParams, spike_weight)),
+            ("vignette_str", offset_of!(PostParams, vignette_str)),
+        ],
+    );
+    assert_layout(
+        &m,
+        "ExposureState",
+        size_of::<ExposureState>(),
+        &[
+            ("current_ev", offset_of!(ExposureState, current_ev)),
+            ("target_ev", offset_of!(ExposureState, target_ev)),
+            ("avg_lum", offset_of!(ExposureState, avg_lum)),
+            ("initialized", offset_of!(ExposureState, initialized)),
+        ],
     );
 }
 
@@ -260,6 +322,12 @@ fn bindings_match_the_bind_group_layouts() {
             ("render", 1, 1),
         ])
     );
+    // The voyage binds the stars' layouts (Renderer::voyage_integrator).
+    assert_eq!(bindings(&voyage()), bindings(&integrator()));
+    // Its sky's code stays out of every other integrator.
+    for still in [shader::stars_environment(), shader::desert_environment()] {
+        assert!(!still.contains("fn voyage_sky"));
+    }
     // The density map's own module writes the map, and reads nothing else.
     let fill = validated(&shader::density_map_source());
     assert_eq!(
@@ -519,6 +587,10 @@ fn no_call_passes_aliased_pointers() {
         (
             "integrator",
             shader::integrator_source(METRIC_WGSL, &shader::stars_environment()),
+        ),
+        (
+            "integrator (voyage)",
+            shader::integrator_source(METRIC_WGSL, &shader::voyage_environment()),
         ),
         (
             "integrator (desert)",
@@ -802,6 +874,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         settings: Default::default(),
         sky: render::Sky::Stars,
         desert: None,
+        voyage: None,
         revision: [0; 32],
     };
     let layer = Layer {

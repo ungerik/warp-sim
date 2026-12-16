@@ -556,3 +556,31 @@ test("Demo 6: Lazar's configurations, the night and the corona render live", asy
   // gstack-timing-ok: the showcase's interactive-rate criterion, measured on the local GPU (decision D7 B), not a flake bound
   expect(longest).toBeLessThan(50);
 });
+
+test('Warp bubble voyage: renders live, opens the rear superluminal horizon, and compares SR', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/voyage.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+
+  // Switch to Rear view (180°) at 2 c: the black superluminal horizon fills the rear view.
+  const frame = figure.locator('.warp-orbit-frame');
+  const rev0 = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: 'Rear view (180°)' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev0, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  expect(await blackShare(page, figure)).toBeGreaterThan(0.15);
+
+  // Switch to Manual rocket (SR, 0–0.99 c): no horizon, no errors.
+  const rev1 = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: 'Manual rocket (SR, 0–0.99 c)' }).click();
+  await figure.getByRole('button', { name: 'Pause' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev1, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});

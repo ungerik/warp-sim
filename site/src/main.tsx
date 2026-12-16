@@ -14,7 +14,8 @@ function Page() {
   return (
     <main>
       <p className="product">
-        warp-sim <span aria-hidden="true">·</span> <a href="s4.html">S4 hover test</a>{' '}
+        warp-sim <span aria-hidden="true">·</span> <a href="voyage.html">Warp bubble voyage</a>{' '}
+        <span aria-hidden="true">·</span> <a href="s4.html">S4 hover test</a>{' '}
         <span aria-hidden="true">·</span> <a href="engine.html">How the engine works</a>{' '}
         <span aria-hidden="true">·</span> <a href="editor.html">Editor</a>
       </p>
@@ -49,8 +50,10 @@ function Page() {
         painted on.
       </p>
       <p>
-        Next door: <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake
-        as Bob Lazar describes it, inside a warp bubble you can tune live.
+        Next door: <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed
+        and beyond toward a spiral galaxy, and coming to a stop), and{' '}
+        <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake as Bob
+        Lazar describes it, inside a warp bubble you can tune live.
       </p>
       <h2>How we know the picture is right</h2>
       <p>

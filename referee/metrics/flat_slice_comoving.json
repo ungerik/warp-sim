@@ -1,0 +1,62 @@
+{
+  "name": "flat_slice_comoving",
+  "description": "Comoving Alcubierre warp bubbles on a flat slice in ADM form, ds^2 = -alpha^2 dt^2 + sum_i (dx^i - beta^i dt)^2 with alpha = 1 - sum_b (1 - a_b) f_b and beta = bg + sum_b v_b f_b e_b, where bg = -v_s e is the constant asymptotic shift of the external stars in the ship's comoving coordinates X = x - v_s t (arXiv:gr-qc/0009013; Clark, Hiscock & Larson, arXiv:gr-qc/9907019). Inside the bubble (f = 1) beta = 0 so the ship is at rest for any subluminal or superluminal speed v_s; outside the support sphere (f = 0) beta = bg is constant and spacetime is flat.",
+  "precision_note": "SymPy differentiates tanh as 1 - tanh^2, which cancels deep inside a thin-walled bubble, so these sets are evaluated at 120 digits",
+  "precision_digits": 120,
+  "coordinates": ["t", "x", "y", "z"],
+  "parameters": [
+    "c1x", "c1y", "c1z", "R1", "sigma1", "v1", "e1x", "e1y", "e1z", "a1",
+    "c2x", "c2y", "c2z", "R2", "sigma2", "v2", "e2x", "e2y", "e2z", "a2",
+    "bgx", "bgy", "bgz"
+  ],
+  "definitions": {
+    "r1": "sqrt((x - c1x)**2 + (y - c1y)**2 + (z - c1z)**2)",
+    "top1": "(tanh(sigma1*(r1 + R1)) - tanh(sigma1*(r1 - R1))) / (2*tanh(sigma1*R1))",
+    "f1": "(top1 - 2**-24) / (1 - 2**-24)",
+    "r2": "sqrt((x - c2x)**2 + (y - c2y)**2 + (z - c2z)**2)",
+    "top2": "(tanh(sigma2*(r2 + R2)) - tanh(sigma2*(r2 - R2))) / (2*tanh(sigma2*R2))",
+    "f2": "(top2 - 2**-24) / (1 - 2**-24)",
+    "alpha": "1 - (1 - a1)*f1 - (1 - a2)*f2",
+    "bx": "bgx + v1*f1*e1x + v2*f2*e2x",
+    "by": "bgy + v1*f1*e1y + v2*f2*e2y",
+    "bz": "bgz + v1*f1*e1z + v2*f2*e2z"
+  },
+  "metric": {
+    "tt": "-alpha**2 + bx**2 + by**2 + bz**2",
+    "tx": "-bx",
+    "ty": "-by",
+    "tz": "-bz",
+    "xx": "1",
+    "xy": "0",
+    "xz": "0",
+    "yy": "1",
+    "yz": "0",
+    "zz": "1"
+  },
+  "anchor": {
+    "kind": "adm",
+    "lapse": "alpha",
+    "shift": ["bx", "by", "bz"],
+    "source": "ADM line element of Alcubierre's warp bubble (arXiv:gr-qc/0009013) transformed to the ship's comoving coordinates X = x - v_s t: ds^2 = -dt^2 + (dX + v_s (1 - f(r)) dt)^2 + dY^2 + dZ^2, with f lowered and rescaled by 2^-24"
+  },
+  "parameter_sets": [
+    {
+      "label": "subluminal comoving Alcubierre (0.9c)",
+      "c1x": "0", "c1y": "0", "c1z": "0", "R1": "10", "sigma1": "1/2", "v1": "9/10", "e1x": "1", "e1y": "0", "e1z": "0", "a1": "1",
+      "c2x": "0", "c2y": "0", "c2z": "0", "R2": "1", "sigma2": "1", "v2": "0", "e2x": "0", "e2y": "0", "e2z": "1", "a2": "1",
+      "bgx": "-9/10", "bgy": "0", "bgz": "0"
+    },
+    {
+      "label": "superluminal comoving Alcubierre (5c)",
+      "c1x": "0", "c1y": "0", "c1z": "0", "R1": "10", "sigma1": "1", "v1": "5", "e1x": "1", "e1y": "0", "e1z": "0", "a1": "1",
+      "c2x": "0", "c2y": "0", "c2z": "0", "R2": "1", "sigma2": "1", "v2": "0", "e2x": "0", "e2y": "0", "e2z": "1", "a2": "1",
+      "bgx": "-5", "bgy": "0", "bgz": "0"
+    },
+    {
+      "label": "oblique superluminal comoving with slow clocks",
+      "c1x": "0", "c1y": "0", "c1z": "0", "R1": "8", "sigma1": "3/4", "v1": "2", "e1x": "3/5", "e1y": "4/5", "e1z": "0", "a1": "1/2",
+      "c2x": "0", "c2y": "0", "c2z": "0", "R2": "1", "sigma2": "1", "v2": "0", "e2x": "0", "e2y": "0", "e2z": "1", "a2": "1",
+      "bgx": "-6/5", "bgy": "-8/5", "bgz": "0"
+    }
+  ]
+}

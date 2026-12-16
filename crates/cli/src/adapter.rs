@@ -36,6 +36,15 @@ impl GpuColumn for Renderer {
             read_diagnostics: false,
             ..Default::default()
         };
+        // 8-bit PNG readback clamps to [0, 255]; force SDR tone mapping when a
+        // voyage scene enables extended-range HDR so highlights are not clipped.
+        if job.voyage.as_ref().is_some_and(|v| v.hdr) {
+            let mut sdr_job = job.clone();
+            if let Some(v) = &mut sdr_job.voyage {
+                v.hdr = false;
+            }
+            return Renderer::render(self, &sdr_job, options, |_| {});
+        }
         Renderer::render(self, job, options, |_| {})
     }
 }

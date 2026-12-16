@@ -308,6 +308,25 @@ Way's density map with the stars' integrator, built for it: 617 ms of a
 frame on a cold shader cache. The map has a module of its own now
 ([`density_map.wgsl`](../crates/render/shaders/density_map.wgsl)).
 
+**Code a scene never runs still costs it.** The warp voyage's sky (spectral
+tables, the spiral galaxy, the foreground stars) first went into the stars
+environment behind a `voyage_flags` branch no other scene takes. The
+black-hole benchmark still slowed down by 8 to 12% at 960×540 and above
+(1920×1080: 32.2 ms on `main`, 34.7 to 35.7 ms with the voyage sky inlined;
+3840×2160: 118 to 121 ms against 129 to 136 ms; fastest of nine runs each,
+alternating the two builds on the same machine). The likely cause is that
+the compiler reserves registers for the largest path in `finish`, which
+lowers the occupancy of every kernel that inlines it. The voyage sky now
+lives in its own piece,
+[`env_voyage.wgsl`](../crates/render/shaders/env_voyage.wgsl), which only
+voyage jobs compile (`shader::voyage_environment`,
+`Renderer::voyage_integrator`). With that split the benchmark is back
+within noise of `main` (1920×1080: 33.6 ms against 33.1 to 33.6 ms). The
+regenerated speed table first showed a jump from 32.2 to 41.6 ms, but the
+CPU oracle in the same table slowed by 5 to 9% as well. A shader change
+cannot do that, so the machine was busier during that run: compare builds
+side by side, never against an old table.
+
 ## Starting a figure, and each edit
 
 A figure's WebGPU device lives as long as the figure is live: scrolled out
@@ -530,6 +549,137 @@ times slower would hold 30 a second at roughly 380×215 to 520×295. This is an
 estimate from the benchmark ratios, not a measurement: the benchmark is not
 this shader.
 
+### Warp-bubble voyage (2026-12-14)
+
+At superluminal cruise (`20 c` in `site/voyage.html`), decomposing GPU frame
+time via `s4_profile --full --scene` showed ~72% of GPU time went into
+coordinate-time geodesic integration (`341–400` RHS evaluations and `42–52`
+steps per ray, with ~15 rejected trials per ray as `1/kᵗ` grew 21× across the
+bubble wall) and ~28% into `voyage_sky` shading (which was also inlined into
+`advance`, increasing register pressure on every integration step). Four
+targeted changes cut voyage GPU work by ~2.5×–4× while keeping all non-voyage
+scenes (black hole and S4 desert) bit-for-bit identical:
+
+1. **Hamiltonian regularised arc-length DOPRI5 for voyage warp bubbles**
+   ([`metric.wgsl`](../crates/metric/shaders/metric.wgsl),
+   [`integrator.wgsl`](../crates/render/shaders/integrator.wgsl)):
+   In a static flat slice, the covariant unit wave-normal `n = p⃗/|p⃗|` obeys
+   `dx⃗/d(−t) = u = α n − β` and `dn/d(−t) = (I − n nᵀ)(−∇α + Jᵀ n)`, with
+   Killing energy `E₀ = |p⃗|(α − β·n)` and null constraint `g(k, k) = 0` exact
+   by construction. Parameterising by regularised spatial arc length
+   `ds = √(|u|² + 0.04) d(−t)` removes the `1/kᵗ` stiffness across high-speed
+   walls while staying smooth at rear-horizon stagnation points (`u → 0`),
+   cutting `20 c` integration from `341–400` RHS (and `15` rejections) down to
+   `122–146` RHS (with `g = 21.0000` exact on the forward axis, zero null
+   re-projection, and `STATUS_HAMILTONIAN` carrying `n` bit-exact across
+   dispatch pauses). Null bubbles (`v = 0, α₀ = 1`) are skipped in
+   `metric_flat_step`, dropping `0 c` rest frames from `76.7` RHS to `0`.
+2. **Deferred voyage sky pass in `advance_shade`**
+   ([`integrator.wgsl`](../crates/render/shaders/integrator.wgsl),
+   [`env_voyage.wgsl`](../crates/render/shaders/env_voyage.wgsl)):
+   `advance` hands finished `CLASS_SKY` rays to the already-dispatched
+   `advance_shade` pass (`env_sky_deferred = true`), which reads only the
+   exit momentum and metadata and writes back only the 4-byte `status` word.
+   `advance` compiles without `voyage_sky` or its 1 KiB `BB_LUT` table, and
+   sky shading runs at 100% active warp occupancy.
+3. **Pre-baked Milky Way glow in `density_map`**
+   ([`density_map.wgsl`](../crates/render/shaders/density_map.wgsl),
+   [`sky_stars.wgsl`](../crates/render/shaders/sky_stars.wgsl),
+   [`device.rs`](../crates/render/src/device.rs)):
+   `fill_density_map` already called `galaxy(d)` on every texel of the
+   `512×512×6` cube map; upgrading the map from `r32float` to `rgba32float`
+   keeps bit-exact `f32` faint-star density in `.r` (0 pixels changed on Demo 1
+   and Demo 6) and stores linear RGB glow in `.gba`, replacing five 4-octave 3D
+   `fbm` evaluations (160 hashes) per pixel in `voyage_background_sky` with
+   four texel loads.
+4. **Exact early-rejects in `env_voyage.wgsl`**:
+   Equi-angular face-UV bounds reject ~85% of neighbour cells before
+   `cube_direction` (`tan` + `normalize`) in `voyage_star_light` and
+   `voyage_ir_deep_field`, `voyage_ir_deep_field` uses adaptive `span` (`0` vs
+   `1`) and deferred secondary hashes, `foreground_stars` rejects ~99.5% of 3D
+   DDA slots on squared angular distance before `exp`, `sqrt`, and `h4`/`h5`,
+   `voyage_background_sky` replaces 22 per-pixel `pow(10, ...)` calls with a
+   geometric multiply, and `spiral_galaxy` guards `hii_nebula_shifted` with
+   `hii > 1e-4`.
+
+`s4_profile --full --runs 7 --scene` on Apple M5 Pro (times include native
+session setup and `rgba16float` readback, ~6.9 ms at 1280×720; PSNR/MAE
+against the pre-optimization build):
+
+| Voyage view | Preview 421×237 before | after | Speedup | Full 1280×720 before | after | Speedup | Mean RHS before → after | Full PSNR / MAE |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `2 c` forward (`voyage.json`) | 3.99 ms | 2.32 ms | 1.72× | 29.75 ms | 16.55 ms | 1.80× | 175.1 → 85.9 | 62.6 dB / 0.04 |
+| `20 c` forward cruise | 5.64 ms | 2.53 ms | 2.23× | 45.93 ms | 18.49 ms | 2.48× | 341.4 → 122.3 | 53.4 dB / 0.20 |
+| `20 c` side window (90°) | 5.89 ms | 2.24 ms | 2.63× | 50.58 ms | 17.28 ms | 2.93× | 400.0 → 139.3 | 55.1 dB / 0.12 |
+| `20 c` horizon rim (135°) | 5.20 ms | 2.14 ms | 2.43× | 42.45 ms | 15.26 ms | 2.78× | 385.5 → 146.2 | 59.2 dB / 0.04 |
+| `0.96 c` SR rocket (no bubble) | 2.00 ms | 1.70 ms | 1.18× | 12.77 ms | 12.35 ms | 1.03× | 0.0 → 0.0 | 69.7 dB / 0.01 |
+| `0 c` rest (null bubble) | 2.39 ms | 1.52 ms | 1.57× | 18.67 ms | 12.39 ms | 1.51× | 76.7 → 0.0 | 67.4 dB / 0.01 |
+
+Excluding the ~6.9 ms native allocation/readback floor, pure GPU frame time at
+1280×720 dropped ~3.4×–4.3× across the `20 c` warp views, and every `20 c`
+forward/side ray now finishes below the 224-RHS single-dispatch budget. In
+Google Chrome on `voyage.html` at `20 c` cruise:
+
+- **Retina (`deviceScaleFactor = 2`, `1920×1080` canvas, Min FPS 30):**
+  settled preview resolution rose from `1025×576`–`1172×659` at 29–33 fps
+  (25–38 ms frame spikes) to **full native `1920×1080`** (2.7×–3.5× the
+  pixels) at **38–40 fps** with **16.9–18.0 ms** longest frames.
+- **Retina (`deviceScaleFactor = 2`, Min FPS 60):** holds **`1274×716`** at
+  **53–57 fps** (sharper than the baseline could hold at 30 fps).
+- **Standard (`deviceScaleFactor = 1`, `1088×612` canvas, Min FPS 30):**
+  holds **60.0 fps** at full native resolution (up from 38–39 fps).
+
+All six S4 desert views and both Demo 1 / Demo 6 posters stayed at **0 px
+differ (0/255)**.
+
+### Voyage linear-HDR post-processing & visual upgrades (2026-12-14)
+
+Moving `voyage_tonemap` out of `env_voyage.wgsl` into a separate compute
+post-processing stage ([`post_voyage.wgsl`](../crates/render/shaders/post_voyage.wgsl),
+[`post.rs`](../crates/render/src/post.rs)) keeps linear HDR radiance in
+`rgba16float` (`hdr_sample` / `hdr_accum`) without adding any register pressure
+to the geodesic integrator or compiling any post-process code for non-voyage
+scenes:
+
+- **Hierarchical Karis/Jimenez bloom + 6-point diffraction spikes:** 13-tap
+  Karis firefly-safe soft-knee prefilter into a 5-level pyramid (`W/2 .. W/32`),
+  9-tap tent upsample with conservative `0.72` octave decay, and 3-axis
+  hexagonal aperture spikes on intense blueshifted stars and the spiral galaxy
+  core. Captured and trapped horizons are tagged via `env_pixel_alpha` (`0.5`)
+  and forced to exact `(0, 0, 0)` in `post_composite`.
+- **Auto-exposure (eye adaptation) & optional `cos⁴` vignette:** 1-workgroup
+  (`16×16`) stratified log-average luminance reduction (`64×48` taps, skipping
+  untraced/horizon/flag pixels) with shared 16-byte `ExposureState` in
+  `LiveRender` (asymmetric temporal eye adaptation in live canvas, instant
+  deterministic settle in CLI stills).
+- **CMB blueshift & star temporal stability:** 2.7255 K blackbody CMB evaluated
+  at `T_obs = 2.7255 g` in `env_voyage.wgsl` (`g` clamp raised from `120` to
+  `10000`), exact `1 / σ²` energy conservation across preview-vs-full pixel
+  footprints in all three star layers, and 4-sample R2 sub-pixel jitter
+  accumulation at rest (`VOYAGE_SAMPLES = 4`; live previews stay at 1 sample).
+
+Measured on Apple M5 Pro (`s4_profile --full --scene`, single sample, 20 c
+cruise at `1920×1080` and `421×237` preview):
+
+| Voyage `20 c` configuration | Preview 421×237 | Full 1920×1080 | Post-process delta (1080p) |
+|---|---:|---:|---:|
+| Raw linear-HDR tone map (`bloom: false, auto_exposure: false`) | 2.63 ms | 32.61 ms | baseline |
+| Bloom + diffraction spikes + auto-exposure (`voyage.json` defaults) | 2.95 ms | 32.78 ms | +0.17 ms (+0.5%) |
+| Bloom + diffraction spikes + auto-exposure + `cos⁴` vignette | 3.02 ms | 32.72 ms | +0.11 ms (+0.3%) |
+
+In Google Chrome on `voyage.html` at `20 c` cruise with bloom + diffraction
+spikes + auto-exposure active:
+
+- **Retina (`deviceScaleFactor = 2`, `1920×1080` canvas, Min FPS 30):**
+  settles at **full native `1920×1080`** at **40.3 fps** with **10.2 ms**
+  longest frame.
+- **Standard (`deviceScaleFactor = 1`, `1042×586` canvas, Min FPS 30):**
+  holds **full native `1042×586`** at **94.7–99.6 fps** with **10.2–10.4 ms**
+  longest frame.
+
+All six S4 desert views (`64.6 ms` previews, `287 ms` full) and non-voyage
+black-hole scenes remain unaffected.
+
 ## What would help next
 
 (Two items from the second round's list — a GPU-baked plant grid with a coarse
@@ -585,6 +735,11 @@ Prototypes of 2026-11-21 that did not earn their place:
 - Laine, S., Karras, T., & Aila, T. (2013). Megakernels considered harmful:
   wavefront path tracing on GPUs. *Proceedings of High-Performance Graphics
   2013*, 137–143. [doi:10.1145/2492045.2492060](https://doi.org/10.1145/2492045.2492060)
+- Fixsen, D. J. (2009). The temperature of the cosmic microwave background.
+  *The Astrophysical Journal*, 707(2), 916–920.
+  [doi:10.1088/0004-637X/707/2/916](https://doi.org/10.1088/0004-637X/707/2/916)
+- Jimenez, J. (2014). Next generation post processing in Call of Duty: Advanced
+  Warfare. *ACM SIGGRAPH 2014 Courses: Advances in Real-Time Rendering in Games*.
 - Tevs, A., Ihrke, I., & Seidel, H.-P. (2008). Maximum mipmaps for fast,
   accurate, and scalable dynamic height field rendering. *Proceedings of the
   2008 Symposium on Interactive 3D Graphics and Games*, 183–190.

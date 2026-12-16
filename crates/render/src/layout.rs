@@ -79,7 +79,7 @@ impl GpuRay {
 }
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
-/// WGSL `RenderParams` (128 bytes).
+/// WGSL `RenderParams` (160 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RenderParams {
@@ -100,8 +100,16 @@ pub struct RenderParams {
     pub atol: f32,
     pub null_tolerance: f32,
     pub length_unit: f32,
-    pub _pad1: f32,
-    pub _pad2: f32,
+    /// Voyage flags: 0 for standard scenes; bit 0 active, bit 1 Doppler shift
+    /// & beaming, bit 2 approaching spiral galaxy, bit 3 3D foreground stars,
+    /// bit 4 extended-range HDR output, bit 5 bloom & diffraction spikes,
+    /// bit 6 auto-exposure, bit 7 optical vignette (`VOYAGE_*` in env_voyage.wgsl).
+    pub voyage_flags: u32,
+    pub _pad1: u32,
+    /// Ship position in external interstellar coordinates (x, y, z, speed_c).
+    pub voyage_pos: [f32; 4],
+    /// Approaching spiral galaxy centre and disk radius (gx, gy, gz, radius).
+    pub voyage_gal: [f32; 4],
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
@@ -212,7 +220,7 @@ mod tests {
     #[test]
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 112);
-        assert_eq!(size_of::<RenderParams>(), 128);
+        assert_eq!(size_of::<RenderParams>(), 160);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);

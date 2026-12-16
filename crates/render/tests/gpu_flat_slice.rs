@@ -273,6 +273,7 @@ fn gpu_job_for(job: &oracle::Job) -> render::GpuJob {
         r_sky: job.settings().r_sky,
         sky: render::Sky::NumberedGrid,
         desert: None,
+        voyage: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -616,5 +617,549 @@ fn the_wgsl_horizon_rule_reads_the_energy_the_ray_started_with() {
             .map(|s| s.trapped_at_horizon)
             .collect::<Vec<_>>(),
         [true, true, false, false]
+    );
+}
+
+// Value: protects=the voyage Hamiltonian arc-length integrator and deferred advance_shade sky pass: (1) forward 20c axial shift matches exact 1+v=21.0 with null k, (2) rear 20c axial ray ends TRAPPED, (3) splitting across many small dispatches (rhs_budget=21, max_budget_scale=1, rounds_per_submit=1) produces the exact same pixels and probe rays as a single unbounded dispatch, and (4) a 0c null bubble takes 0 RHS evaluations; fails_when=STATUS_HAMILTONIAN pause/resume corrupts state across dispatches, deferred sky shading drops or double-shades rays, or Hamiltonian reconstruction violates g(k,k)=0 or g=1+v; why_new=the Hamiltonian integrator and deferred sky pass are new voyage optimizations; seam=render::Voyage + SessionOptions::rhs_budget; no_claim=per-pixel Milky Way glow parity (measured in docs/performance.md)
+#[test]
+fn voyage_hamiltonian_matches_exact_physics_and_is_budget_invariant() {
+    let Some(r) = renderer() else { return };
+    let make_job = |speed: f64, look: [f64; 3], side: u32| {
+        let metric = FlatSlice::with_background_shift(
+            &[WarpBubble {
+                centre: [0.0; 3],
+                radius: 10.0,
+                sigma: 1.0 / 1.8,
+                speed,
+                direction: [1.0, 0.0, 0.0],
+                lapse: 1.0,
+                shape: metric::BubbleShape::Sphere,
+            }],
+            [-speed, 0.0, 0.0],
+        )
+        .expect("valid comoving bubble");
+        let job = oracle::Job::new(
+            Analytic::FlatSlice(metric),
+            oracle::Camera {
+                position: [0.0, 0.0, 0.0, 0.0],
+                forward: look,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 75.0,
+                width: side,
+                height: side,
+            },
+            oracle::Settings::default(),
+            [0x42; 32],
+        )
+        .expect("valid job");
+        let t = job.camera_tetrad();
+        render::GpuJob {
+            metric: *job.metric(),
+            camera: render::CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width: side,
+                height: side,
+            },
+            r_sky: 1e4,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: Some(render::Voyage {
+                ship_position: [28.75, 0.0, 0.0],
+                speed,
+                galaxy_position: [72.0, 0.0, 0.0],
+                galaxy_radius: 12.5,
+                doppler: true,
+                hdr: false,
+                galaxy: true,
+                starfield: true,
+                bloom: false,
+                auto_exposure: false,
+                vignette: false,
+                samples: 1,
+            }),
+            capture_delta: job.settings().capture_delta,
+            length_unit: job.length_unit(),
+            revision: job.revision(),
+            settings: render::GpuSettings::default(),
+        }
+    };
+
+    // 1. Forward 20 c: exact axial frequency shift g = 1 + v = 21.0 and budget invariance.
+    let fwd = make_job(20.0, [1.0, 0.0, 0.0], 33);
+    let centre = (16, 16);
+    let probes = vec![centre, (4, 4), (28, 28)];
+    let unbounded = r
+        .render(
+            &fwd,
+            render::SessionOptions {
+                rhs_budget: u32::MAX,
+                max_budget_scale: 1,
+                rounds_per_submit: 1,
+                read_diagnostics: true,
+                probes: probes.clone(),
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("unbounded render");
+    let sliced = r
+        .render(
+            &fwd,
+            render::SessionOptions {
+                rhs_budget: 21,
+                max_budget_scale: 1,
+                rounds_per_submit: 1,
+                read_diagnostics: true,
+                probes,
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("sliced render");
+    assert_eq!(
+        sliced.rgba, unbounded.rgba,
+        "multi-dispatch Hamiltonian + deferred sky pixels must match unbounded"
+    );
+    assert_eq!(
+        sliced.probes, unbounded.probes,
+        "multi-dispatch probe rays must match unbounded bit for bit"
+    );
+    let axis = &unbounded.probes[0];
+    assert_eq!(axis.class(), Some(TerminationClass::Sky));
+    let g_axis = 1.0 / (-f64::from(axis.k[0]));
+    assert!(
+        (g_axis - 21.0).abs() < 1e-4,
+        "expected exact axial shift g = 21.0, got {g_axis}"
+    );
+    // Check null constraint g(k, k) = 0 in external comoving Minkowski (β = (-20, 0, 0)).
+    let kt = f64::from(axis.k[0]);
+    let kx = f64::from(axis.k[1]);
+    let ky = f64::from(axis.k[2]);
+    let kz = f64::from(axis.k[3]);
+    let gkk = (-1.0 + 400.0) * kt * kt + 40.0 * kt * kx + kx * kx + ky * ky + kz * kz;
+    assert!(
+        gkk.abs() / (kt * kt) < 1e-4,
+        "reconstructed exit momentum must lie on the null cone: g(k,k)/(kt)^2 = {}",
+        gkk / (kt * kt)
+    );
+
+    // 2. Rear 20 c: centre ray terminates TRAPPED behind the superluminal horizon.
+    let rear = make_job(20.0, [-1.0, 0.0, 0.0], 17);
+    let rear_frame = r
+        .render(
+            &rear,
+            render::SessionOptions {
+                rhs_budget: 21,
+                max_budget_scale: 1,
+                rounds_per_submit: 1,
+                probes: vec![(8, 8)],
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("rear render");
+    assert_eq!(
+        rear_frame.probes[0].class(),
+        Some(TerminationClass::Trapped)
+    );
+
+    // 3. 0 c null bubble: skips integration completely (0 RHS, 1 flat step).
+    let rest = make_job(0.0, [1.0, 0.0, 0.0], 17);
+    let rest_frame = r
+        .render(
+            &rest,
+            render::SessionOptions {
+                probes: vec![(8, 8)],
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("rest render");
+    assert_eq!(rest_frame.probes[0].class(), Some(TerminationClass::Sky));
+    assert_eq!(rest_frame.probes[0].rhs, 0);
+    assert_eq!(rest_frame.probes[0].steps, 1);
+}
+
+// Value: protects=all four voyage visual upgrades on the real GPU: (1) 2.7255 K CMB blueshift stays dark at g=21, glows crimson at g~450, and turns bright warm white at g~1500; (2) Karis/Jimenez bloom + 6-point diffraction spikes spread bright galaxy/star highlights while every trapped horizon pixel stays exact pitch black (0, 0, 0); (3) auto-exposure tames blinding forward blueshift and lifts dim redshifted rear starfields, while optional optical vignette darkens corners relative to centre; (4) energy-conserving pixel-footprint stars keep mean brightness consistent across preview vs full resolution and accumulate cleanly across 4 R2 jitter samples; fails_when=post_voyage.wgsl breaks horizon masking, CMB clamping stays stuck at g<=120, bloom washes out black horizons, auto-exposure fails to adapt or resets wrongly, vignette darkens centre, or preview stars blow out by ~4x-9x; why_new=verifies the four new space-sim visual upgrades end-to-end on Metal/WebGPU; seam=none; no_claim=perceptual aesthetics of artistic weights
+#[test]
+fn voyage_visual_upgrades_cmb_bloom_exposure_vignette_and_star_stability() {
+    let Some(r) = renderer() else { return };
+
+    #[allow(clippy::too_many_arguments)]
+    let render_voyage = |speed: f64,
+                         radius: f64,
+                         wall: f64,
+                         look_at: [f64; 3],
+                         fov_deg: f64,
+                         width: u32,
+                         height: u32,
+                         galaxy: bool,
+                         starfield: bool,
+                         bloom: bool,
+                         auto_exposure: bool,
+                         vignette: bool,
+                         samples: u32| {
+        let mut b = bubble([0.0; 3], radius, wall, speed, 1.0);
+        b.direction = [1.0, 0.0, 0.0];
+        let metric = FlatSlice::with_background_shift(&[b], [-speed, 0.0, 0.0]).unwrap();
+        let ojob = oracle::Job::new(
+            Analytic::FlatSlice(metric),
+            oracle::Camera {
+                position: [0.0, 0.0, 0.0, 0.0],
+                forward: look_at,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: fov_deg,
+                width,
+                height,
+            },
+            oracle::Settings::default(),
+            [0x55; 32],
+        )
+        .expect("valid oracle job");
+        let t = ojob.camera_tetrad();
+        let job = render::GpuJob {
+            metric: *ojob.metric(),
+            camera: render::CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width,
+                height,
+            },
+            r_sky: 10000.0,
+            settings: render::GpuSettings::default(),
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: Some(render::Voyage {
+                ship_position: [12.0, 0.0, 0.0],
+                speed,
+                galaxy_position: [72.0, 0.0, -1.2],
+                galaxy_radius: 12.5,
+                doppler: true,
+                galaxy,
+                starfield,
+                hdr: false,
+                bloom,
+                auto_exposure,
+                vignette,
+                samples,
+            }),
+            capture_delta: ojob.settings().capture_delta,
+            length_unit: ojob.length_unit(),
+            revision: ojob.revision(),
+        };
+        r.render(
+            &job,
+            render::SessionOptions {
+                read_diagnostics: true,
+                probes: vec![(width / 2, height / 2)],
+                ..Default::default()
+            },
+            |_| {},
+        )
+        .expect("voyage render")
+    };
+
+    let mean_rgb = |frame: &render::Frame| -> [f64; 3] {
+        let n = (frame.width * frame.height) as f64;
+        let mut s = [0.0; 3];
+        for px in frame.rgba.as_chunks::<4>().0 {
+            s[0] += f64::from(px[0]);
+            s[1] += f64::from(px[1]);
+            s[2] += f64::from(px[2]);
+        }
+        [s[0] / n, s[1] / n, s[2] / n]
+    };
+
+    // 1. CMB blueshift: T_obs = 2.7255 * g.
+    //    Narrow 0.25° forward view straight down the Alcubierre bubble's +x
+    //    beaming cone (odd 65x37 grid so pixel (32, 18) is exact 0° on-axis):
+    //    At g = 21 (20 c): T_obs = 57 K -> no CMB emission.
+    //    At g = 451 (450 c): T_obs = 1229 K -> deep crimson glow (R >> G > B).
+    //    At g = 1501 (1500 c): T_obs = 4091 K -> blazing warm white.
+    let cmb_off = render_voyage(
+        20.0,
+        10.0,
+        2.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        false,
+        false,
+        1,
+    );
+    let cmb_red = render_voyage(
+        450.0,
+        40.0,
+        8.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        false,
+        false,
+        1,
+    );
+    let cmb_hot = render_voyage(
+        1500.0,
+        60.0,
+        12.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        false,
+        false,
+        1,
+    );
+    let m_red = mean_rgb(&cmb_red);
+    let m_hot = mean_rgb(&cmb_hot);
+    let center_rgb = |f: &render::Frame| -> [u8; 3] {
+        let c = (((f.height / 2) * f.width + (f.width / 2)) * 4) as usize;
+        [f.rgba[c], f.rgba[c + 1], f.rgba[c + 2]]
+    };
+    let c_off = center_rgb(&cmb_off);
+    let c_red = center_rgb(&cmb_red);
+    let c_hot = center_rgb(&cmb_hot);
+    assert!(
+        c_red[0] > c_off[0].saturating_add(80) && u16::from(c_red[0]) > u16::from(c_red[1]) * 2,
+        "CMB at g=451 should glow strongly crimson: off={c_off:?}, red={c_red:?}, mean_red={m_red:?}"
+    );
+    assert!(
+        c_hot[1] > c_red[1].saturating_add(80) && c_hot[2] > c_red[2].saturating_add(80),
+        "CMB at g=1501 should rise into bright warm white: red={c_red:?}, hot={c_hot:?}, mean_hot={m_hot:?}"
+    );
+
+    // 2. Bloom + diffraction spikes brighten halos around the galaxy core & stars,
+    //    while every TRAPPED rear-horizon pixel stays strictly pitch black (0, 0, 0).
+    let no_bloom = render_voyage(
+        2.0,
+        10.0,
+        2.0,
+        [1.0, 0.0, -0.05],
+        75.0,
+        160,
+        90,
+        true,
+        true,
+        false,
+        false,
+        false,
+        1,
+    );
+    let with_bloom = render_voyage(
+        2.0,
+        10.0,
+        2.0,
+        [1.0, 0.0, -0.05],
+        75.0,
+        160,
+        90,
+        true,
+        true,
+        true,
+        false,
+        false,
+        1,
+    );
+    let mb0 = mean_rgb(&no_bloom);
+    let mb1 = mean_rgb(&with_bloom);
+    assert!(
+        mb1[0] + mb1[1] + mb1[2] > mb0[0] + mb0[1] + mb0[2] + 3.0,
+        "linear-HDR bloom + diffraction spikes should add visible highlight energy: off={mb0:?}, on={mb1:?}"
+    );
+
+    let rear_bloom = render_voyage(
+        2.0,
+        10.0,
+        2.0,
+        [-0.7, 0.7, 0.0],
+        75.0,
+        96,
+        54,
+        true,
+        true,
+        true,
+        true,
+        false,
+        1,
+    );
+    let mut trapped_count = 0usize;
+    for (i, diag) in rear_bloom.diagnostics.iter().enumerate() {
+        if diag[0] == TerminationClass::Trapped as u32 {
+            trapped_count += 1;
+            let px = &rear_bloom.rgba[i * 4..i * 4 + 4];
+            assert_eq!(
+                px,
+                &[0, 0, 0, 255],
+                "trapped horizon pixel {i} must stay exact pitch black with bloom + auto-exposure"
+            );
+        }
+    }
+    assert!(
+        trapped_count > 100,
+        "rear-quadrant 2 c view must contain trapped horizon pixels, got {trapped_count}"
+    );
+
+    // 3. Auto-exposure tames blinding CMB/forward scenes AND lifts dim redshifted rear skies;
+    //    optional vignette darkens corners while leaving the centre untouched.
+    let hot_auto = render_voyage(
+        1500.0,
+        60.0,
+        12.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        true,
+        false,
+        1,
+    );
+    let m_hot_auto = mean_rgb(&hot_auto);
+    assert!(
+        m_hot_auto[0] + m_hot_auto[1] + m_hot_auto[2] + 20.0 < m_hot[0] + m_hot[1] + m_hot[2],
+        "auto-exposure should tame blinding forward radiance: raw={m_hot:?}, auto={m_hot_auto:?}"
+    );
+
+    let dim_raw = render_voyage(
+        0.85,
+        10.0,
+        2.0,
+        [-1.0, 0.0, 0.0],
+        75.0,
+        64,
+        36,
+        false,
+        true,
+        false,
+        false,
+        false,
+        1,
+    );
+    let dim_auto = render_voyage(
+        0.85,
+        10.0,
+        2.0,
+        [-1.0, 0.0, 0.0],
+        75.0,
+        64,
+        36,
+        false,
+        true,
+        false,
+        true,
+        false,
+        1,
+    );
+    let m_dim_raw = mean_rgb(&dim_raw);
+    let m_dim_auto = mean_rgb(&dim_auto);
+    assert!(
+        m_dim_auto[0] + m_dim_auto[1] + m_dim_auto[2] > m_dim_raw[0] + m_dim_raw[1] + m_dim_raw[2],
+        "auto-exposure should lift dim redshifted rear starfield: raw={m_dim_raw:?}, auto={m_dim_auto:?}"
+    );
+
+    let vig_off = render_voyage(
+        450.0,
+        40.0,
+        8.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        false,
+        false,
+        1,
+    );
+    let vig_on = render_voyage(
+        450.0,
+        40.0,
+        8.0,
+        [1.0, 0.0, 0.0],
+        0.25,
+        65,
+        37,
+        false,
+        false,
+        false,
+        false,
+        true,
+        1,
+    );
+    let px_at = |f: &render::Frame, x: u32, y: u32| -> u32 {
+        let idx = ((y * f.width + x) * 4) as usize;
+        u32::from(f.rgba[idx]) + u32::from(f.rgba[idx + 1]) + u32::from(f.rgba[idx + 2])
+    };
+    let center_diff = px_at(&vig_off, 32, 18).abs_diff(px_at(&vig_on, 32, 18));
+    let corner_drop = px_at(&vig_off, 0, 0).saturating_sub(px_at(&vig_on, 0, 0));
+    assert!(
+        center_diff <= 2 && corner_drop >= 10,
+        "optical vignette should keep centre intact (diff={center_diff}) and darken corners (drop={corner_drop})"
+    );
+
+    // 4. Resolution-invariant star energy conservation & 4-sample R2 jitter accumulation.
+    let stars_preview = render_voyage(
+        2.0,
+        10.0,
+        2.0,
+        [0.0, 1.0, 0.0],
+        75.0,
+        160,
+        90,
+        false,
+        true,
+        false,
+        false,
+        false,
+        1,
+    );
+    let stars_full = render_voyage(
+        2.0,
+        10.0,
+        2.0,
+        [0.0, 1.0, 0.0],
+        75.0,
+        320,
+        180,
+        false,
+        true,
+        false,
+        false,
+        false,
+        render::VOYAGE_SAMPLES,
+    );
+    let mp = mean_rgb(&stars_preview);
+    let mf = mean_rgb(&stars_full);
+    let sum_p = mp[0] + mp[1] + mp[2];
+    let sum_f = mf[0] + mf[1] + mf[2];
+    let ratio = sum_p / sum_f.max(1e-6);
+    assert!(
+        (0.65..=1.55).contains(&ratio),
+        "energy-conserving star footprint must avoid preview brightness blowout: preview={mp:?}, full={mf:?}, ratio={ratio:.2}"
     );
 }

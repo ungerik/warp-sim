@@ -432,3 +432,17 @@ fn galaxy_density(face: u32, uv: vec2f) -> f32 {
     let d11 = textureLoad(density_map, i + vec2u(1u, 1u), face, 0).r;
     return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
 }
+
+// The Milky Way's pre-baked linear RGB glow from channels .gba of the cube map,
+// interpolated bilinearly (4 texture loads instead of 5×4-octave 3D fbm).
+fn galaxy_glow(face: u32, uv: vec2f) -> vec3f {
+    let last = f32(DENSITY_MAP_SIZE - 1u);
+    let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * last;
+    let i = min(vec2u(x), vec2u(DENSITY_MAP_SIZE - 2u));
+    let f = x - vec2f(i);
+    let g00 = textureLoad(density_map, i, face, 0).gba;
+    let g10 = textureLoad(density_map, i + vec2u(1u, 0u), face, 0).gba;
+    let g01 = textureLoad(density_map, i + vec2u(0u, 1u), face, 0).gba;
+    let g11 = textureLoad(density_map, i + vec2u(1u, 1u), face, 0).gba;
+    return mix(mix(g00, g10, f.x), mix(g01, g11, f.x), f.y);
+}

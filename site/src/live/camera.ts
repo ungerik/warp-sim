@@ -59,6 +59,15 @@ export interface ControlProps<V> {
   file: SceneFile | undefined;
   /** Moves the view and renders it, as every control does. */
   steer(next: (view: V) => V): void;
+  /**
+   * Advances an animated view without clearing the reader's active camera
+   * preset or drag hint; returns `false` if the renderer refused the frame so
+   * playback can stop instead of retrying. Falls back to `steer` in minimal
+   * test harnesses.
+   */
+  tick?(next: (view: V) => V): boolean | void;
+  /** Whether the WebGPU canvas is currently live in view (active or done). */
+  live?: boolean;
   /** The live figure's world, as the scene the view makes sees it. */
   world: World;
 }

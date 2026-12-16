@@ -65,9 +65,46 @@ pub fn density_map_source() -> String {
     format!("{SKY_STARS_WGSL}\n{DENSITY_MAP_WGSL}")
 }
 
+/// The voyage linear-HDR post-processing module: sub-pixel accumulation,
+/// auto-exposure, Karis/Jimenez bloom pyramid, 6-point diffraction spikes,
+/// optional lens vignette, and SDR/HDR tone mapping.
+pub const POST_VOYAGE_WGSL: &str = include_str!("../shaders/post_voyage.wgsl");
+
+pub const ACCUM_SAMPLE: &str = "accum_sample";
+pub const EXPOSURE_REDUCE: &str = "exposure_reduce";
+pub const BLOOM_PREFILTER: &str = "bloom_prefilter";
+pub const BLOOM_DOWNSAMPLE: &str = "bloom_downsample";
+pub const BLOOM_UPSAMPLE: &str = "bloom_upsample";
+pub const DIFFRACTION_SPIKES: &str = "diffraction_spikes";
+pub const POST_COMPOSITE: &str = "post_composite";
+
+/// The voyage sky, a piece of the stars environment that only voyage jobs
+/// compile ([`voyage_environment`]): its spectral tables, galaxy and
+/// foreground stars would otherwise cost every stars scene registers in the
+/// integrator's kernels.
+pub const ENV_VOYAGE_WGSL: &str = include_str!("../shaders/env_voyage.wgsl");
+
+/// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
+/// the star sky runs inline in `advance`, using the coordinate-time integrator.
+const STILL_STARS_SKY_WGSL: &str = "\
+fn stars_sky(d: vec3f, g: f32) -> vec3f {\n\
+    return star_sky(d);\n\
+}\n\
+fn stars_pixel(px: u32, py: u32) -> vec2f { return vec2f(0.5); }\n\
+fn stars_pixel_alpha(code: u32) -> f32 { return 1.0; }\n\
+fn env_sky_deferred() -> bool { return false; }\n\
+fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }\n\
+fn env_use_hamiltonian_bubbles() -> bool { return false; }\n";
+
 /// The stars environment module: the star-sky piece and the stars' own.
 pub fn stars_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}")
+}
+
+/// The stars environment of a voyage job: the stars' module with the voyage
+/// sky ([`ENV_VOYAGE_WGSL`]) as its `stars_sky`.
+pub fn voyage_environment() -> String {
+    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}")
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky
@@ -153,11 +190,16 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
             }],
         )
     } else {
+        let (key, environment) = if job.voyage.is_some() {
+            ("voyage", voyage_environment())
+        } else {
+            ("stars", stars_environment())
+        };
         (
-            "stars",
+            key,
             vec![
                 PipelineModule {
-                    source: integrator_source(metric::wgsl::METRIC_WGSL, &stars_environment()),
+                    source: integrator_source(metric::wgsl::METRIC_WGSL, &environment),
                     layouts: &["warp-sim frame", "warp-sim revision"],
                     entries: &INTEGRATOR_ENTRIES,
                 },

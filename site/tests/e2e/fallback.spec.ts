@@ -370,3 +370,64 @@ test("Demo 1: the field of view's label stays on one line, without WebGPU too", 
     }
   }
 });
+
+// Value: protects=voyage.html fallback contract without WebGPU, without a GPU adapter, and on a failed scene fetch (loaded 1280×720 poster, no canvas, absent/disabled controls, explicit status/alert labels, zero adapter calls on scene error); fails_when=voyage poster breaks or renders a canvas without WebGPU, controls remain enabled without an adapter, fallback/error copy disappears, or a missing voyage.json requests a GPU adapter; why_new=existing voyage fallback test only checked data-state, any img visibility, and a loose regex without checking naturalWidth, canvas absence, disabled controls, or adapterless/scene-error states; seam=none; no_claim=live WebGPU voyage rendering and rear horizon pixels (webgpu.spec.ts)
+test('Warp bubble voyage: without WebGPU, shows its poster with the fallback label', async ({
+  page,
+  context,
+}) => {
+  // 1. Without WebGPU: loaded 1280×720 poster, no <canvas>, no interactive controls,
+  // and explicit fallback status explaining WebGPU unavailability.
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.goto('/voyage.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'unsupported');
+  const poster = figure.locator('img.warp-poster');
+  await expect(poster).toBeVisible();
+  await expect(poster).toHaveAttribute('src', 'demo/voyage.png');
+  expect(await poster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+  await expect(figure.locator('canvas')).toHaveCount(0);
+  await expect(figure.locator('.warp-source')).toHaveText('f32 GPU still');
+  await expect(figure.getByRole('status')).toContainText('WebGPU is not available in this browser');
+  await expect(figure.getByRole('status')).toContainText('fly through the warp bubble in real time');
+  await expect(figure.locator('.warp-controls')).toHaveCount(0);
+  await expect(figure.getByRole('button')).toHaveCount(0);
+
+  // 2. WebGPU without an adapter: poster stays intact, no canvas, controls are disabled,
+  // and alert reports GPU unavailability with Retry.
+  const noAdapterPage = await context.newPage();
+  try {
+    await adapterlessWebGpu(noAdapterPage);
+    await noAdapterPage.goto('/voyage.html');
+    const noAdapterFigure = noAdapterPage.locator('figure.warp-orbit');
+    await expect(noAdapterFigure).toHaveAttribute('data-state', 'failed');
+    await expect(noAdapterFigure.getByRole('alert')).toContainText('GPU unavailable (no GPU adapter)');
+    await expect(noAdapterFigure.getByRole('button', { name: 'Retry' })).toBeVisible();
+    const noAdapterPoster = noAdapterFigure.locator('img.warp-poster');
+    await expect(noAdapterPoster).toBeVisible();
+    expect(await noAdapterPoster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+    await expect(noAdapterFigure.locator('canvas')).toBeHidden();
+    await expect(noAdapterFigure.locator('fieldset.warp-controls')).toHaveAttribute('disabled', '');
+    await expect(noAdapterFigure.getByRole('button', { name: 'Rear view (180°)' })).toBeDisabled();
+    await expect(noAdapterFigure.getByLabel('Flight time')).toBeDisabled();
+    await expect(noAdapterFigure.getByLabel('Bubble radius')).toBeDisabled();
+    expect(await adapterRequests(noAdapterPage)).toBe(1);
+
+    // 3. Missing voyage scene file: poster stays intact with scene-error alert and no GPU request.
+    await noAdapterPage.route('**/demo/voyage.json', (route) => route.fulfill({ status: 404 }));
+    await noAdapterPage.goto('/voyage.html');
+    await expect(noAdapterFigure).toHaveAttribute('data-state', 'failed');
+    await expect(noAdapterFigure.getByRole('alert')).toContainText(
+      'The scene demo/voyage.json cannot be rendered live (HTTP 404)',
+    );
+    await expect(noAdapterPoster).toBeVisible();
+    expect(await noAdapterPoster.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1280);
+    await expect(noAdapterFigure.locator('canvas')).toHaveCount(0);
+    await expect(noAdapterFigure.locator('.warp-controls')).toHaveCount(0);
+    expect(await adapterRequests(noAdapterPage)).toBe(0);
+  } finally {
+    await noAdapterPage.close();
+  }
+});

@@ -109,12 +109,19 @@ struct Previews {
     options: SessionOptions,
     /// The last complete preview, and its edit.
     front: Option<(wgpu::Texture, u64)>,
+    /// Shared eye-adaptation state for voyage preview sessions.
+    exposure: Option<wgpu::Buffer>,
 }
 
 /// A scene rendered while it is being edited.
 pub struct LiveRender {
     renderer: Renderer,
     full: Session,
+    /// Shared eye-adaptation state across preview resizes and full-res
+    /// refinement for voyage scenes.
+    exposure: Option<wgpu::Buffer>,
+    /// Timestamp of the previous `frame_at` call for smooth eye adaptation.
+    last_frame_ms: Option<f64>,
     /// The latest edit's full-resolution job.
     job: GpuJob,
     /// The edit the full session traces; `None` before it starts.
@@ -149,7 +156,10 @@ impl LiveRender {
         options: SessionOptions,
     ) -> Result<Self, RenderError> {
         let preview_first = preview_first && preview.is_some();
-        let full_session = renderer.session(full, options.clone())?;
+        let exposure = (full.voyage.is_some() || preview.is_some_and(|p| p.voyage.is_some()))
+            .then(|| crate::post::create_exposure_state(&renderer.device));
+        let full_session =
+            renderer.session_with_exposure(full, options.clone(), exposure.clone())?;
         let preview = match preview {
             Some(job) => {
                 job.validate()?;
@@ -174,6 +184,7 @@ impl LiveRender {
                         ..options
                     },
                     front: None,
+                    exposure: exposure.clone(),
                 })
             }
             None => None,
@@ -181,6 +192,8 @@ impl LiveRender {
         Ok(Self {
             renderer: renderer.clone(),
             full: full_session,
+            exposure,
+            last_frame_ms: None,
             job: full.clone(),
             full_edit: (!preview_first).then_some(0),
             full_traced: false,
@@ -258,6 +271,10 @@ impl LiveRender {
         {
             self.now_ms = now_ms;
         }
+        let dt_sec = self
+            .last_frame_ms
+            .map_or(0.0, |prev| ((now_ms - prev) * 1e-3).clamp(0.0, 0.25) as f32);
+        self.last_frame_ms = Some(now_ms);
         let edit_ms = *self.edit_ms.get_or_insert(now_ms);
         let mut left = steps;
         let latest = self.latest;
@@ -265,13 +282,14 @@ impl LiveRender {
         if let Some(tier) = &mut self.preview {
             for preview in &mut tier.sessions {
                 preview.waiting = false;
+                preview.session.set_post_dt(dt_sec);
             }
             let wanted = tier.taken.is_none_or(|taken| taken < latest);
-            let started = wanted && tier.take_up(&self.renderer, latest)?;
+            let started = wanted && tier.take_up(&self.renderer, latest, dt_sec)?;
             tier.step(&self.renderer, &mut left)?;
             if wanted && !started {
                 // A session these steps freed takes the edit up at once.
-                if tier.take_up(&self.renderer, latest)? {
+                if tier.take_up(&self.renderer, latest, dt_sec)? {
                     tier.step(&self.renderer, &mut left)?;
                 } else {
                     self.stalls += 1;
@@ -290,6 +308,7 @@ impl LiveRender {
         }
         // Only the newest edit is worth tracing at full resolution.
         if self.full_edit == Some(latest) {
+            self.full.set_post_dt(dt_sec);
             while !self.full_traced && left > 0 {
                 left -= 1;
                 let progress = self.full.step()?;
@@ -378,6 +397,14 @@ impl LiveRender {
     }
 }
 
+impl Drop for LiveRender {
+    fn drop(&mut self) {
+        if let Some(buf) = &self.exposure {
+            buf.destroy();
+        }
+    }
+}
+
 fn check_size(job: &GpuJob, size: (u32, u32)) -> Result<(), RenderError> {
     let got = (job.camera.width, job.camera.height);
     if got != size {
@@ -395,7 +422,12 @@ impl Previews {
     /// picture would never be shown), or a new one while there are fewer
     /// than [`PREVIEW_SESSIONS`]. A session of another size is replaced.
     /// False when every session is busy.
-    fn take_up(&mut self, renderer: &Renderer, edit: u64) -> Result<bool, RenderError> {
+    fn take_up(
+        &mut self,
+        renderer: &Renderer,
+        edit: u64,
+        dt_sec: f32,
+    ) -> Result<bool, RenderError> {
         let shown = self.front.as_ref().map(|(_, e)| *e);
         let free = self
             .sessions
@@ -405,13 +437,26 @@ impl Previews {
         match free {
             Some(i) if self.sessions[i].session.size() == size => {
                 self.sessions[i].session.retrace(&self.job)?;
+                self.sessions[i].session.set_post_dt(dt_sec);
             }
             Some(i) => {
-                self.sessions[i].session = renderer.session(&self.job, self.options.clone())?;
+                let mut session = renderer.session_with_exposure(
+                    &self.job,
+                    self.options.clone(),
+                    self.exposure.clone(),
+                )?;
+                session.set_post_dt(dt_sec);
+                self.sessions[i].session = session;
             }
             None if self.sessions.len() < PREVIEW_SESSIONS => {
+                let mut session = renderer.session_with_exposure(
+                    &self.job,
+                    self.options.clone(),
+                    self.exposure.clone(),
+                )?;
+                session.set_post_dt(dt_sec);
                 self.sessions.push(Preview {
-                    session: renderer.session(&self.job, self.options.clone())?,
+                    session,
                     edit,
                     traced: false,
                     waiting: false,
@@ -558,6 +603,7 @@ mod tests {
             r_sky: job.settings().r_sky,
             sky: Sky::NumberedGrid,
             desert: None,
+            voyage: None,
             capture_delta: job.settings().capture_delta,
             length_unit: job.length_unit(),
             revision: job.revision(),

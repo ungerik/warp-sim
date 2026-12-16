@@ -314,11 +314,20 @@ fn scene_error(message: &str) -> JsValue {
     err.into()
 }
 
+/// Disables HDR voyage shading when the WebGPU surface fell back to 8-bit SDR
+/// so extended-range linear values are not hard-clipped on a UNORM swapchain.
+fn gate_voyage_hdr(job: &mut render::GpuJob, hdr_surface: bool) {
+    if !hdr_surface && let Some(v) = &mut job.voyage {
+        v.hdr = false;
+    }
+}
+
 /// A scene rendering onto a canvas.
 #[wasm_bindgen]
 pub struct LiveView {
     renderer: Renderer,
     surface: wgpu::Surface<'static>,
+    surface_format: wgpu::TextureFormat,
     presenter: Presenter,
     live: LiveRender,
     /// The most pixels the next edit's preview holds; none for a view
@@ -329,6 +338,14 @@ pub struct LiveView {
     revision: RevisionId,
     /// The newest revision traced and its complete image presented.
     done: bool,
+    /// Whether the WebGPU surface is configured for extended-range HDR (`Rgba16Float`).
+    hdr_surface: bool,
+    /// Whether at least one frame has successfully presented on this surface.
+    presented_once: bool,
+    /// Active full and preview jobs, retained so an HDR->SDR surface downgrade
+    /// can re-gate `voyage.hdr` and retrace immediately even when paused.
+    last_full: render::GpuJob,
+    last_preview: Option<render::GpuJob>,
     frames_without_texture: u32,
 }
 
@@ -405,7 +422,7 @@ impl LiveView {
             preview: preview_job,
             ..
         } = &jobs;
-        let (revision, full, preview_job) = (*revision, full.clone(), preview_job.clone());
+        let (revision, mut full, mut preview_job) = (*revision, full.clone(), preview_job.clone());
         let (width, height) = (full.camera.width, full.camera.height);
         canvas.set_width(width);
         canvas.set_height(height);
@@ -422,34 +439,46 @@ impl LiveView {
         let renderer = created.map_err(js)?;
         prewarm_pipelines_for(&raw_device, &full).await;
         // From here on a device exists: a failed setup destroys it.
-        let setup = || -> Result<(Presenter, LiveRender), RenderError> {
-            let format = renderer.configure_surface(&surface, width, height)?;
-            let presenter = Presenter::new(&renderer, format)?;
-            let live = LiveRender::new(
-                &renderer,
-                &full,
-                preview_job.as_ref(),
-                preview_first,
-                SessionOptions {
-                    read_diagnostics: false,
-                    ..Default::default()
-                },
-            )?;
-            Ok((presenter, live))
-        };
-        let (presenter, live) = setup().map_err(|err| {
+        let prefer_hdr = full.voyage.is_some();
+        let mut setup =
+            || -> Result<(wgpu::TextureFormat, Presenter, LiveRender, bool), RenderError> {
+                let (format, hdr_surface) =
+                    renderer.configure_surface_hdr(&surface, width, height, prefer_hdr)?;
+                gate_voyage_hdr(&mut full, hdr_surface);
+                if let Some(preview) = &mut preview_job {
+                    gate_voyage_hdr(preview, hdr_surface);
+                }
+                let presenter = Presenter::new(&renderer, format)?;
+                let live = LiveRender::new(
+                    &renderer,
+                    &full,
+                    preview_job.as_ref(),
+                    preview_first,
+                    SessionOptions {
+                        read_diagnostics: false,
+                        ..Default::default()
+                    },
+                )?;
+                Ok((format, presenter, live, hdr_surface))
+            };
+        let (surface_format, presenter, live, hdr_surface) = setup().map_err(|err| {
             renderer.destroy_device();
             js(err)
         })?;
         Ok(LiveView {
             renderer,
             surface,
+            surface_format,
             presenter,
             live,
             preview_pixels: preview,
             grounds: std::mem::take(grounds),
             revision,
             done: false,
+            hdr_surface,
+            presented_once: false,
+            last_full: full,
+            last_preview: preview_job,
             frames_without_texture: 0,
         })
     }
@@ -480,9 +509,17 @@ impl LiveView {
                 size.0, size.1, full.camera.width, full.camera.height
             )));
         }
+        let mut full = full.clone();
+        let mut preview = preview.clone();
+        gate_voyage_hdr(&mut full, self.hdr_surface);
+        if let Some(p) = &mut preview {
+            gate_voyage_hdr(p, self.hdr_surface);
+        }
         self.live
-            .edit(full, preview.as_ref())
+            .edit(&full, preview.as_ref())
             .map_err(|err| JsValue::from(js(err)))?;
+        self.last_full = full;
+        self.last_preview = preview;
         self.revision = *revision;
         // The walker stands on the ground the canvas now renders.
         self.grounds.commit(&jobs);
@@ -530,15 +567,22 @@ impl LiveView {
                 self.presenter
                     .present_live_surface(&self.live, texture)
                     .map_err(js)?;
+                self.presented_once = true;
                 true
             }
             // Nothing to draw into this frame; the next one tries again.
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => false,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                let (width, height) = self.live.size();
-                self.renderer
-                    .configure_surface(&self.surface, width, height)
-                    .map_err(js)?;
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.reconfigure_surface(self.hdr_surface)?;
+                false
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                // Retry HDR once on a transient surface loss after a prior good
+                // presentation; otherwise drop to SDR so browsers rejecting
+                // ExtendedSrgb recover immediately without looping.
+                let prefer_hdr =
+                    self.hdr_surface && self.presented_once && self.frames_without_texture == 0;
+                self.reconfigure_surface(prefer_hdr)?;
                 false
             }
             wgpu::CurrentSurfaceTexture::Validation => {
@@ -661,6 +705,36 @@ impl LiveView {
     #[wasm_bindgen(js_name = loseDevice)]
     pub fn lose_device(&self) {
         self.renderer.destroy_device();
+    }
+}
+
+impl LiveView {
+    /// Reconfigures the WebGPU surface after `Outdated` or `Lost`, rebuilding
+    /// the presenter when the swapchain format changes and re-gating active
+    /// HDR voyage jobs onto SDR if extended HDR is no longer active.
+    fn reconfigure_surface(&mut self, prefer_hdr: bool) -> Result<(), JsError> {
+        let was_hdr = self.hdr_surface;
+        let (width, height) = self.live.size();
+        let (format, hdr_surface) = self
+            .renderer
+            .configure_surface_hdr(&self.surface, width, height, prefer_hdr)
+            .map_err(js)?;
+        self.hdr_surface = hdr_surface;
+        if format != self.surface_format {
+            self.presenter = Presenter::new(&self.renderer, format).map_err(js)?;
+            self.surface_format = format;
+        }
+        if was_hdr && !hdr_surface && self.last_full.voyage.as_ref().is_some_and(|v| v.hdr) {
+            gate_voyage_hdr(&mut self.last_full, false);
+            if let Some(p) = &mut self.last_preview {
+                gate_voyage_hdr(p, false);
+            }
+            self.live
+                .edit(&self.last_full, self.last_preview.as_ref())
+                .map_err(js)?;
+            self.done = false;
+        }
+        Ok(())
     }
 }
 

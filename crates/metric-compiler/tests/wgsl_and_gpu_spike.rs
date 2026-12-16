@@ -338,6 +338,7 @@ fn emitted_wgsl_validates_with_naga_and_matches_provider_layout() {
                 "entity_count".to_owned(),
                 offset_of!(SceneParams, entity_count)
             ),
+            ("bg_shift".to_owned(), offset_of!(SceneParams, bg_shift)),
             ("entities".to_owned(), offset_of!(SceneParams, entities)),
         ]
     );

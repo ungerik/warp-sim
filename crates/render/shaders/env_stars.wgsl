@@ -6,8 +6,10 @@
 //
 // Environment interface. Every environment module declares
 //
-//   fn env_sky(d: vec3f) -> vec3f        the colour of a ray that ends SKY
+//   fn env_sky(d: vec3f, g: f32) -> vec3f
+//                                        the colour of a ray that ends SKY
 //                                        leaving along the unit direction d
+//                                        with frequency shift g = ω_obs/ω_emit
 //   fn env_hit(x0, x1: vec3f) -> EnvHit  the first surface on the chord
 //                                        from x0 to x1, if any (EnvHit and
 //                                        its codes are the integrator's)
@@ -40,12 +42,15 @@
 // adds the ground, the hull and the sun behind the same interface. Its sky
 // is the star-sky piece (sky_stars.wgsl), which render::shader puts before
 // it; the Milky Way's density map is filled by a module of its own
-// (density_map.wgsl).
+// (density_map.wgsl). Its star sky goes through `stars_sky(d, g)`, which
+// render::shader supplies: the plain star sky for still scenes, or the
+// voyage piece (env_voyage.wgsl), compiled only for voyage jobs so its
+// code costs the other scenes no registers.
 
 // The environment interface: what a ray ending SKY shows, by RenderParams.sky.
-fn env_sky(d: vec3f) -> vec3f {
+fn env_sky(d: vec3f, g: f32) -> vec3f {
     if (render.sky == SKY_STARS) {
-        return star_sky(d);
+        return stars_sky(d, g);
     }
     return sky_color(d) / 255.0;
 }
@@ -117,9 +122,14 @@ fn env_step_can_hit(x0: vec3f, x1: vec3f, sag: f32) -> bool {
     return false;
 }
 
-// One ray per pixel, through its centre.
+// Where in pixel (px, py) its ray goes; still scenes trace the centre
+// (0.5, 0.5) while voyage jobs apply R2 sub-pixel jitter across samples.
 fn env_pixel(px: u32, py: u32) -> vec2f {
-    return vec2f(0.5);
+    return stars_pixel(px, py);
+}
+
+fn env_pixel_alpha(code: u32) -> f32 {
+    return stars_pixel_alpha(code);
 }
 
 fn env_resolve(p: u32, code: u32, colour: vec3f) -> vec3f {

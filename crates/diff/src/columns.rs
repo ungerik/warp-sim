@@ -13,7 +13,7 @@ use render::environment::{
     AssetBytes, Desert, DoorRow, GridSpec, HullPose, Site, Terrain, TerrainError, arizona,
     papoose_terrain, sun_direction,
 };
-use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky};
+use render::{CameraRays, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
 use scene::{Doors, RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
@@ -31,6 +31,9 @@ pub struct JobInputs {
     /// (`docs/designs/s4-demo.md`, decision D10 A: the oracle knows no
     /// surfaces).
     pub desert: Option<DesertInputs>,
+    /// Interstellar voyage surroundings (3D foreground stars, approaching
+    /// spiral galaxy, Doppler shift), painted by the GPU column.
+    pub voyage: Option<Voyage>,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -102,12 +105,50 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         SkyPattern::NumberedGrid => Sky::NumberedGrid,
         SkyPattern::Stars => Sky::Stars,
     };
+    let voyage = scene.voyage().map(|v| {
+        let speed = (v.velocity[0] * v.velocity[0]
+            + v.velocity[1] * v.velocity[1]
+            + v.velocity[2] * v.velocity[2])
+            .sqrt();
+        let dir = if speed > 0.0 {
+            [
+                v.velocity[0] / speed,
+                v.velocity[1] / speed,
+                v.velocity[2] / speed,
+            ]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        Voyage {
+            ship_position: [
+                dir[0] * v.distance,
+                dir[1] * v.distance,
+                dir[2] * v.distance,
+            ],
+            speed,
+            galaxy_position: [
+                dir[0] * v.galaxy_distance,
+                dir[1] * v.galaxy_distance,
+                dir[2] * v.galaxy_distance - 1.2,
+            ],
+            galaxy_radius: v.galaxy_radius,
+            doppler: v.doppler,
+            galaxy: v.galaxy,
+            starfield: v.starfield,
+            hdr: v.hdr,
+            bloom: v.bloom,
+            auto_exposure: v.auto_exposure,
+            vignette: v.vignette,
+            samples: render::VOYAGE_SAMPLES,
+        }
+    });
     JobInputs {
         metric,
         camera,
         settings,
         sky,
         desert: desert_inputs(scene),
+        voyage,
     }
 }
 
@@ -223,6 +264,7 @@ pub fn gpu_job(
     Ok(GpuJob {
         sky: inputs.sky,
         desert,
+        voyage: inputs.voyage,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -248,6 +290,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         r_sky: job.settings().r_sky,
         sky: Sky::NumberedGrid,
         desert: None,
+        voyage: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -743,5 +786,88 @@ mod tests {
         assert!(gpu.desert.is_some());
         gpu.validate()
             .unwrap_or_else(|err| panic!("a desert over a bubble is refused: {err}"));
+    }
+
+    // Value: protects=voyage scenes map velocity, distance, galaxy geometry and all flag bits through inputs, gpu_job, SceneParams.bg_shift and RenderParams; fails_when=columns::inputs drops a voyage field, bg_shift loses its minus sign, or GpuJob::render_params mispacks voyage_flags/pos/gal; why_new=no CPU test maps a voyage scene through columns::inputs, gpu_job, render_params or scene_params; seam=none; no_claim=WGSL shader consumption of voyage_flags and bg_shift (GPU webgpu.spec.ts)
+    #[test]
+    fn voyage_scenes_map_onto_comoving_gpu_and_oracle_jobs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../site/public/demo/voyage.json");
+        let text = std::fs::read_to_string(&path).expect("site/public/demo/voyage.json");
+        let (scene, revision) = scene::parse_with_revision(&text).expect("valid voyage.json");
+        let v_entity = scene.voyage().expect("voyage entity");
+        let job_inputs = inputs(&scene);
+        let voyage = job_inputs.voyage.expect("mapped voyage");
+        assert_eq!(voyage.ship_position, [v_entity.distance, 0.0, 0.0]);
+        assert!((voyage.speed - 2.0).abs() < 1e-12);
+        assert_eq!(
+            voyage.galaxy_position,
+            [v_entity.galaxy_distance, 0.0, -1.2]
+        );
+        assert_eq!(voyage.galaxy_radius, v_entity.galaxy_radius);
+        assert!(!voyage.hdr);
+
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        let sp = gpu.scene_params();
+        assert_eq!(sp.entity_count, 1);
+        assert_eq!(sp.bg_shift, [-2.0, 0.0, 0.0, 0.0]);
+
+        let rp = gpu.render_params();
+        // voyage.json enables doppler, galaxy, starfield, bloom (bit 5), and auto_exposure (bit 6).
+        assert_eq!(rp.voyage_flags, 0b0110_1111);
+        assert_eq!(rp.voyage_pos, [v_entity.distance as f32, 0.0, 0.0, 2.0]);
+        assert_eq!(
+            rp.voyage_gal,
+            [
+                v_entity.galaxy_distance as f32,
+                0.0,
+                -1.2,
+                v_entity.galaxy_radius as f32,
+            ]
+        );
+
+        // Each voyage boolean flag packs into its own bit, and pure SR (no bubble)
+        // keeps entity_count == 0, length_unit == 1.0, and negative 3D bg_shift.
+        let mut raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        raw["entities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| e["kind"] == "voyage");
+        raw["entities"][0]["velocity"] = serde_json::json!([0.6, 0.4, 0.0]);
+        raw["entities"][0]["distance"] = serde_json::json!(12.5);
+        for (doppler, galaxy, starfield, hdr, bloom, auto_exposure, vignette, expected_flags) in [
+            (false, false, false, false, false, false, false, 1u32),
+            (true, false, false, false, false, false, false, 1 | (1 << 1)),
+            (false, true, false, false, false, false, false, 1 | (1 << 2)),
+            (false, false, true, false, false, false, false, 1 | (1 << 3)),
+            (false, false, false, true, false, false, false, 1 | (1 << 4)),
+            (false, false, false, false, true, false, false, 1 | (1 << 5)),
+            (false, false, false, false, false, true, false, 1 | (1 << 6)),
+            (false, false, false, false, false, false, true, 1 | (1 << 7)),
+            (true, true, true, true, true, true, true, 0b1111_1111),
+        ] {
+            raw["entities"][0]["doppler"] = doppler.into();
+            raw["entities"][0]["galaxy"] = galaxy.into();
+            raw["entities"][0]["starfield"] = starfield.into();
+            raw["entities"][0]["hdr"] = hdr.into();
+            raw["entities"][0]["bloom"] = bloom.into();
+            raw["entities"][0]["auto_exposure"] = auto_exposure.into();
+            raw["entities"][0]["vignette"] = vignette.into();
+            let (s, rev) = scene::parse_with_revision(&raw.to_string()).unwrap();
+            let inp = inputs(&s);
+            let oj = oracle_job(&inp, rev).unwrap();
+            assert_eq!(oj.length_unit(), 1.0);
+            let gj = gpu_job(&inp, rev, GpuSettings::default()).unwrap();
+            gj.validate().unwrap();
+            assert_eq!(gj.scene_params().entity_count, 0);
+            assert_eq!(gj.scene_params().bg_shift, [-0.6, -0.4, 0.0, 0.0]);
+            let p = gj.render_params();
+            assert_eq!(p.voyage_flags, expected_flags);
+            let sr_speed = 0.52_f64.sqrt();
+            assert!((p.voyage_pos[0] - (12.5 * 0.6 / sr_speed) as f32).abs() < 1e-5);
+            assert!((p.voyage_pos[1] - (12.5 * 0.4 / sr_speed) as f32).abs() < 1e-5);
+            assert!((p.voyage_pos[3] - (sr_speed as f32)).abs() < 1e-6);
+        }
     }
 }

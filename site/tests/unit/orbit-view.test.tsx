@@ -24,10 +24,12 @@ import {
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
+import { voyage } from '../../src/components/voyage';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { BUBBLE_PRESETS, LAZAR_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
 import { presetsFor, type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
+import { minWallFor, VOYAGE_TRAVEL, voyageDistanceAt } from '../../src/live/voyage';
 import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
 
@@ -1464,5 +1466,445 @@ describe('OrbitView with the desert model', () => {
       await settle();
     });
     expect(figure.querySelector('.warp-loading-title')!.textContent).toBe('Compiling GPU shaders…');
+  });
+});
+
+describe('OrbitView with the voyage model', () => {
+  // Value: protects=OrbitView with voyage model validates/clamps cruise speed, keeps active preset during tick, switches to SR safely, and wires Space and optical toggles; fails_when=blank cruise speed becomes 0.1 instead of reverting, tick clears preset, SR keeps bubble dials or speed > 0.99 c, or Space/toggles fail; why_new=no unit or DOM test mounts OrbitView with model={voyage} or tests VoyageSceneControls and OrbitView.tick; seam=none; no_claim=WebGPU pixel rendering or HDR canvas tone mapping (webgpu.spec.ts)
+  it('voyage cockpit: cruise speed clamping, tick preserves presets, SR mode, and optical toggles', async () => {
+    const voyageText = readFileSync(join(site, 'public/demo/voyage.json'), 'utf8');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(voyageText, { status: 200 })),
+    );
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      rafQueue.delete(id);
+    });
+
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/voyage.json"
+        model={voyage}
+        poster="demo/voyage.png"
+        width={1280}
+        height={720}
+        alt="Warp voyage"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+
+    type ParsedVoyageScene = {
+      entities: Array<{
+        kind: string;
+        velocity?: [number, number, number];
+        distance?: number;
+        doppler?: boolean;
+        hdr?: boolean;
+        galaxy?: boolean;
+        starfield?: boolean;
+      }>;
+      sky?: { pattern?: string };
+    };
+    const lastScene = (): ParsedVoyageScene => {
+      const handle = engine.handles.at(-1)!;
+      return JSON.parse(handle.updates.at(-1) ?? engine.scenes.at(-1)!) as ParsedVoyageScene;
+    };
+
+    // Select Rear view (180°) preset and fire one animation frame: OrbitView.tick
+    // advances distance without clearing the active preset's aria-pressed state.
+    const rearButton = screen.getByRole('button', { name: 'Rear view (180°)' });
+    await act(async () => fireEvent.click(rearButton));
+    expect(rearButton.getAttribute('aria-pressed')).toBe('true');
+    const beforeDist = lastScene().entities.find((e) => e.kind === 'voyage')?.distance ?? 0;
+    const pendingRafs = [...rafQueue.values()];
+    rafQueue.clear();
+    expect(pendingRafs.length).toBeGreaterThan(0);
+    await act(async () => {
+      pendingRafs[0](performance.now() + 50);
+    });
+    const afterDist = lastScene().entities.find((e) => e.kind === 'voyage')?.distance ?? 0;
+    expect(afterDist).toBeGreaterThan(beforeDist);
+    expect(rearButton.getAttribute('aria-pressed')).toBe('true');
+
+    // Space key pauses playback; Restart from 0 c resets time to 0 and resumes playing.
+    await act(async () => fireEvent.keyDown(frame, { key: ' ' }));
+    expect(screen.getByRole('button', { name: 'Play' }).getAttribute('aria-pressed')).toBe('false');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Restart from 0 c' })));
+    expect(screen.getByRole('button', { name: 'Pause' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByLabelText('Flight time').getAttribute('aria-valuetext')).toBe('0.0 s');
+
+    // Cruise speed input: valid input updates mode label; out-of-range values clamp to [0.1, 100].
+    const peakInput = screen.getByLabelText('Warp voyage cruise speed in c') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(peakInput);
+      fireEvent.change(peakInput, { target: { value: '50' } });
+      fireEvent.blur(peakInput);
+    });
+    expect(peakInput.value).toBe('50');
+    expect(screen.getByRole('button', { name: 'Warp voyage (0 → 50 c → 0)' })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.focus(peakInput);
+      fireEvent.change(peakInput, { target: { value: '500' } });
+      fireEvent.keyDown(peakInput, { key: 'Enter' });
+    });
+    expect(peakInput.value).toBe('100');
+
+    await act(async () => {
+      fireEvent.focus(peakInput);
+      fireEvent.change(peakInput, { target: { value: '0.01' } });
+      fireEvent.blur(peakInput);
+    });
+    expect(peakInput.value).toBe('0.1');
+
+    // Switching to Relativistic rocket removes warp_bubble and disables bubble geometry dials.
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Relativistic rocket (0 → 0.96 c → 0)' })),
+    );
+    expect(lastScene().entities.map((e) => e.kind)).toEqual(['voyage']);
+    expect((screen.getByLabelText('Bubble radius') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Wall thickness') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByLabelText('Warp voyage cruise speed in c')).toBeNull();
+
+    // Switching to Manual rocket caps speed to <= 0.99 c and hides warp-only speed presets.
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Manual rocket (SR, 0–0.99 c)' })),
+    );
+    expect(screen.queryByRole('button', { name: '2 c' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '10 c' })).toBeNull();
+    expect(lastScene().entities[0].velocity?.[0] ?? 1).toBeLessThanOrEqual(0.99);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '0.9 c' })));
+    expect(lastScene().entities[0].velocity?.[0]).toBeCloseTo(0.9, 6);
+
+    // Optical and diagnostic checkboxes propagate into the emitted scene JSON.
+    await act(async () => fireEvent.click(screen.getByLabelText(/HDR output/)));
+    expect(lastScene().entities[0].hdr).toBe(true);
+    await act(async () => fireEvent.click(screen.getByLabelText(/Doppler shift/)));
+    expect(lastScene().entities[0].doppler).toBe(false);
+    await act(async () => fireEvent.click(screen.getByLabelText('Spiral galaxy')));
+    expect(lastScene().entities[0].galaxy).toBe(false);
+    await act(async () => fireEvent.click(screen.getByLabelText('3D foreground stars')));
+    expect(lastScene().entities[0].starfield).toBe(false);
+    await act(async () => fireEvent.click(screen.getByLabelText(/Numbered grid sky/)));
+    expect(lastScene().sky?.pattern).toBe('numbered_grid');
+
+    // Return to Warp voyage (currently 0.1 -> set 50) and clear input on blur:
+    // clearing/blanking a numeric input must revert to the previous cruise speed (50), not coerce "" to 0 -> 0.1.
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: /Warp voyage \(0 →/ })),
+    );
+    const peakAgain = screen.getByLabelText('Warp voyage cruise speed in c') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(peakAgain);
+      fireEvent.change(peakAgain, { target: { value: '50' } });
+      fireEvent.blur(peakAgain);
+    });
+    expect(peakAgain.value).toBe('50');
+    await act(async () => {
+      fireEvent.focus(peakAgain);
+      fireEvent.change(peakAgain, { target: { value: '' } });
+      fireEvent.blur(peakAgain);
+    });
+    expect(peakAgain.value).toBe('50');
+  });
+
+  type ParsedVoyageScene = {
+    camera: {
+      position: [number, number, number];
+      look_at: [number, number, number];
+      vertical_fov_deg: number;
+    };
+    entities: Array<{
+      kind: string;
+      radius?: number;
+      wall?: number;
+      speed?: number;
+      velocity?: [number, number, number];
+      distance?: number;
+    }>;
+  };
+
+  async function mountVoyage() {
+    const voyageText = readFileSync(join(site, 'public/demo/voyage.json'), 'utf8');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(voyageText, { status: 200 })),
+    );
+    // Hold animation frames so flight time stays deterministic during UI assertions.
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/voyage.json"
+        model={voyage}
+        poster="demo/voyage.png"
+        width={1280}
+        height={720}
+        alt="Warp voyage"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    const frame = figure.querySelector<HTMLElement>('.warp-frame')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    const lastScene = (): ParsedVoyageScene => {
+      const handle = engine.handles.at(-1)!;
+      return JSON.parse(handle.updates.at(-1) ?? engine.scenes.at(-1)!) as ParsedVoyageScene;
+    };
+    return { engine, figure, frame, lastScene };
+  }
+
+  // Value: protects=voyage cockpit 360° pointer drag with yaw wraparound, wheel FOV zoom clamping to [35, 120], arrow-key steering with pitch clamped to [-85, 85], Home reset to opening look_at, and aim readout (forward/port/starboard/rear); fails_when=drag yaw fails to wrap across ±180°, pitch exceeds ±85° or emits redundant updates at bounds, wheel stops zooming FOV within [35, 120], Home fails to restore forward aim, or readout thresholds drift; why_new=Pass 1 voyage cockpit test only exercised presets, Space, cruise speed, modes, and toggles without pointer drag, wheel zoom, arrow keys, pitch bounds, Home reset, or aim readout; seam=none; no_claim=real browser pixel layout or pointer capture across OS windows
+  it('voyage cockpit: 360° drag wrap, wheel FOV zoom, arrow keys, pitch bounds [-85, 85], Home reset, and aim readout', async () => {
+    const { engine, figure, frame, lastScene } = await mountVoyage();
+    const readout = () => figure.querySelector('.warp-view-controls .warp-readout')!.textContent!;
+    const pitchDegOf = () => (Math.asin(lastScene().camera.look_at[2]) * 180) / Math.PI;
+    const openingLookAt = lastScene().camera.look_at;
+
+    // Opening aim is forward (|yaw| <= 10°).
+    expect(readout()).toBe('forward · v = 2.00 c');
+
+    // Arrow keys step 5° per press: +10° stays forward, +15° shows port, -15° shows starboard.
+    await act(async () => {
+      fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+      fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+    });
+    expect(readout()).toBe('forward · v = 2.00 c');
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
+    expect(readout()).toBe('15° port · v = 2.00 c');
+    expect(lastScene().camera.look_at[1]).toBeGreaterThan(0);
+
+    await act(async () => {
+      for (let i = 0; i < 6; i++) fireEvent.keyDown(frame, { key: 'ArrowRight' });
+    });
+    expect(readout()).toBe('15° starboard · v = 2.00 c');
+    expect(lastScene().camera.look_at[1]).toBeLessThan(0);
+
+    // Home resets yaw & pitch back to the opening forward look_at and activates Forward cockpit.
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect(readout()).toBe('forward · v = 2.00 c');
+    expect(screen.getByRole('button', { name: 'Forward cockpit' }).getAttribute('aria-pressed')).toBe('true');
+    lastScene().camera.look_at.forEach((c, i) => expect(c).toBeCloseTo(openingLookAt[i], 6));
+
+    // Pitch arrow keys clamp strictly to [-85°, +85°] with no redundant update past the clamp.
+    await act(async () => {
+      for (let i = 0; i < 20; i++) fireEvent.keyDown(frame, { key: 'ArrowUp' });
+    });
+    expect(pitchDegOf()).toBeCloseTo(85, 6);
+    const updatesAtTop = engine.handles[0].updates.length;
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowUp' }));
+    expect(pitchDegOf()).toBeCloseTo(85, 6);
+    expect(engine.handles[0].updates.length).toBe(updatesAtTop);
+
+    await act(async () => {
+      for (let i = 0; i < 36; i++) fireEvent.keyDown(frame, { key: 'ArrowDown' });
+    });
+    expect(pitchDegOf()).toBeCloseTo(-85, 6);
+    const updatesAtBottom = engine.handles[0].updates.length;
+    await act(async () => fireEvent.keyDown(frame, { key: 'ArrowDown' }));
+    expect(pitchDegOf()).toBeCloseTo(-85, 6);
+    expect(engine.handles[0].updates.length).toBe(updatesAtBottom);
+
+    // Home restores opening pitch before testing 360° pointer drag.
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect(pitchDegOf()).toBeCloseTo((Math.asin(openingLookAt[2]) * 180) / Math.PI, 6);
+
+    // 360° pointer drag (jsdom height=0 -> perPixel = fovDeg = 75°/px):
+    // dx=-1 -> +75° port, dx=-1 -> +150° port, dx=-1 -> +225° wraps to -135° (135° starboard).
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 9, clientY: 10 });
+    });
+    expect(readout()).toBe('75° port · v = 2.00 c');
+    await act(async () => {
+      fireEvent.pointerMove(frame, { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 8, clientY: 10 });
+    });
+    expect(readout()).toBe('150° port · v = 2.00 c');
+
+    // Four ArrowLeft steps (+20°) from +150° reach +170°, crossing the |yaw| >= 170° rear threshold.
+    await act(async () => {
+      fireEvent.pointerUp(frame, { pointerId: 1, pointerType: 'mouse', button: 0 });
+      for (let i = 0; i < 4; i++) fireEvent.keyDown(frame, { key: 'ArrowLeft' });
+    });
+    expect(readout()).toBe('rear · v = 2.00 c');
+
+    // Dragging across +180° wraps cleanly to starboard rather than clamping.
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(frame, { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 9, clientY: 10 });
+      fireEvent.pointerUp(frame, { pointerId: 2, pointerType: 'mouse', button: 0 });
+    });
+    // +170° + 75° = +245° -> wraps to -115° (115° starboard).
+    expect(readout()).toBe('115° starboard · v = 2.00 c');
+
+    // Wheel zooms FOV in (deltaY < 0) and out (deltaY > 0), clamped strictly to [35, 120].
+    const fovBefore = lastScene().camera.vertical_fov_deg;
+    await act(async () => fireEvent.wheel(frame, { deltaY: -100 }));
+    const fovNarrower = lastScene().camera.vertical_fov_deg;
+    expect(fovNarrower).toBeLessThan(fovBefore);
+
+    await act(async () => fireEvent.wheel(frame, { deltaY: -10_000 }));
+    expect(lastScene().camera.vertical_fov_deg).toBe(35);
+    expect(screen.getByLabelText('Field of view').getAttribute('aria-valuetext')).toBe('35°');
+
+    await act(async () => fireEvent.wheel(frame, { deltaY: 10_000 }));
+    expect(lastScene().camera.vertical_fov_deg).toBe(120);
+    expect(screen.getByLabelText('Field of view').getAttribute('aria-valuetext')).toBe('120°');
+
+    // Home restores forward look direction after arbitrary drag + zoom.
+    await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
+    expect(readout()).toBe('forward · v = 2.00 c');
+    lastScene().camera.look_at.forEach((c, i) => expect(c).toBeCloseTo(openingLookAt[i], 6));
+  });
+
+  // Value: protects=voyage Flight time scrubber, Bubble radius and Wall thickness sliders, and minWallFor wall-floor clamping in emitted warp_bubble JSON at high speed and large radius; fails_when=scrubbing Flight time fails to update speed/distance/horizon telemetry, bubble geometry sliders stop updating warp_bubble radius/wall, or emitted wall drops below minWallFor(radius, speed) at 100 c and radius 24; why_new=no test drives Flight time, Bubble radius, or Wall thickness sliders through OrbitView or verifies minWallFor clamping through UI state; seam=none; no_claim=f32 GPU integrator step convergence inside the bubble wall (gpu_flat_slice.rs)
+  it('voyage cockpit: Flight time scrubber, Bubble radius/Wall thickness sliders, and minWallFor clamping', async () => {
+    const { lastScene } = await mountVoyage();
+    const bubbleOf = () => lastScene().entities.find((e) => e.kind === 'warp_bubble')!;
+    const flightOf = () => lastScene().entities.find((e) => e.kind === 'voyage')!;
+
+    // Scrub Flight time to departure (0 s), superluminal cruise (17 s), and arrival (36 s).
+    const timeSlider = screen.getByLabelText('Flight time') as HTMLInputElement;
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '0' } }));
+    expect(timeSlider.getAttribute('aria-valuetext')).toBe('0.0 s');
+    expect(flightOf().velocity?.[0]).toBe(0);
+    expect(flightOf().distance).toBe(0);
+    expect(screen.getByText('At rest — departing toward spiral galaxy')).toBeTruthy();
+
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '17' } }));
+    expect(timeSlider.getAttribute('aria-valuetext')).toBe('17.0 s');
+    expect(bubbleOf().speed).toBeCloseTo(20.0, 6);
+    expect(flightOf().distance).toBeCloseTo(voyageDistanceAt(17.0, true), 6);
+    expect(screen.getByText('Superluminal warp cruise (20 c)')).toBeTruthy();
+    expect(screen.getByText('event horizon open')).toBeTruthy();
+
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '36' } }));
+    expect(timeSlider.getAttribute('aria-valuetext')).toBe('36.0 s');
+    expect(flightOf().velocity?.[0]).toBe(0);
+    expect(flightOf().distance).toBeCloseTo(VOYAGE_TRAVEL, 6);
+    expect(screen.getByText('Arrived — hovering at rest before the galaxy')).toBeTruthy();
+
+    // Bubble radius and Wall thickness sliders update the emitted warp_bubble entity directly.
+    const radiusSlider = screen.getByLabelText('Bubble radius') as HTMLInputElement;
+    const wallSlider = screen.getByLabelText('Wall thickness') as HTMLInputElement;
+    await act(async () => fireEvent.change(radiusSlider, { target: { value: '16' } }));
+    expect(radiusSlider.getAttribute('aria-valuetext')).toBe('16.0');
+    expect(bubbleOf().radius).toBe(16);
+
+    await act(async () => fireEvent.change(wallSlider, { target: { value: '3.2' } }));
+    expect(wallSlider.getAttribute('aria-valuetext')).toBe('3.2');
+    expect(bubbleOf().wall).toBeCloseTo(3.2, 6);
+
+    // At 100 c cruise with max radius (24) and thinnest wall slider (0.6), sceneFor clamps
+    // warp_bubble.wall up to minWallFor(24, 100) (> 1.18) rather than emitting 0.6.
+    const peakInput = screen.getByLabelText('Warp voyage cruise speed in c') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(peakInput);
+      fireEvent.change(peakInput, { target: { value: '100' } });
+      fireEvent.blur(peakInput);
+    });
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '17' } }));
+    await act(async () => fireEvent.change(radiusSlider, { target: { value: '24' } }));
+    await act(async () => fireEvent.change(wallSlider, { target: { value: '0.6' } }));
+
+    const expectedFloor = minWallFor(24, 100);
+    expect(expectedFloor).toBeGreaterThan(1.18);
+    expect(wallSlider.getAttribute('aria-valuetext')).toBe('0.6');
+    expect(bubbleOf().speed).toBeCloseTo(100, 6);
+    expect(bubbleOf().radius).toBe(24);
+    expect(bubbleOf().wall).toBeCloseTo(expectedFloor, 9);
+
+    // Raising the wall slider above the floor uses the slider value verbatim.
+    await act(async () => fireEvent.change(wallSlider, { target: { value: '2.5' } }));
+    expect(bubbleOf().wall).toBeCloseTo(2.5, 6);
+
+    // Dropping back to wall=0.6 and scrubbing to rest (0 c) relaxes the floor back to 0.6.
+    await act(async () => fireEvent.change(wallSlider, { target: { value: '0.6' } }));
+    await act(async () => fireEvent.change(timeSlider, { target: { value: '0' } }));
+    expect(bubbleOf().wall).toBeCloseTo(0.6, 6);
+  });
+
+  // Value: protects=OrbitView.tick rolls back view and sent scene when controller.update refuses a tick scene, and the voyage then shows Play; fails_when=a refused playback tick advances Flight time, desyncs displayed telemetry from the rendered revision, or leaves the button on Pause over a stopped loop; why_new=Pass 1-2 voyage cockpit tests only tested accepted ticks and never exercised update refusal rollback in OrbitView.tick; seam=none; no_claim=real WebGPU shader error reporting
+  it('rolls back voyage view state when a playback tick is refused by the renderer', async () => {
+    const voyageText = readFileSync(join(site, 'public/demo/voyage.json'), 'utf8');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(voyageText, { status: 200 })),
+    );
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      rafQueue.delete(id);
+    });
+
+    const engine = new FakeEngine();
+    const view = render(
+      <OrbitView
+        scene="demo/voyage.json"
+        model={voyage}
+        poster="demo/voyage.png"
+        width={1280}
+        height={720}
+        alt="Warp voyage"
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+
+    const timeSlider = screen.getByLabelText('Flight time') as HTMLInputElement;
+    const beforeTime = timeSlider.value;
+    const handle = engine.handles.at(-1)!;
+    const err = new Error('rejected tick');
+    err.name = 'SceneError';
+    handle.updateError = err;
+
+    const pendingRafs = [...rafQueue.values()];
+    rafQueue.clear();
+    expect(pendingRafs.length).toBeGreaterThan(0);
+    await act(async () => {
+      pendingRafs[0](performance.now() + 80);
+    });
+
+    expect(timeSlider.value).toBe(beforeTime);
+    expect(figure.textContent).toContain('rejected tick');
+    // A refused tick stops the RAF loop rather than retrying at 60-120 Hz,
+    // and pauses playback so the button offers Play, not a stuck Pause.
+    expect(rafQueue.size).toBe(0);
+    expect(screen.getByRole('button', { name: /^Play$/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Pause$/ })).toBeNull();
   });
 });

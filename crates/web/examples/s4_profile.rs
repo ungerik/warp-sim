@@ -206,6 +206,9 @@ mod profile {
         if let Some(desert) = job.desert.as_mut() {
             desert.samples = 1;
         }
+        if let Some(voyage) = job.voyage.as_mut() {
+            voyage.samples = 1;
+        }
         job
     }
 

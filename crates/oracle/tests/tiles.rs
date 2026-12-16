@@ -536,3 +536,162 @@ fn a_camera_inside_a_bubble_needs_a_static_observer() {
     assert!((u[0] - 4.0).abs() < 1e-12 && u[1..] == [0.0; 3], "{u:?}");
     assert_eq!(job.length_unit(), 10.0);
 }
+
+/// Comoving Alcubierre warp bubble (arXiv:gr-qc/0009013; Clark, Hiscock &
+/// Larson, arXiv:gr-qc/9907019): a pilot at the bubble centre sees forward
+/// axial light blueshifted by 1 + v (subluminal and superluminal alike), rear
+/// axial light redshifted by 1 − v for v < 1, and a black rear event horizon
+/// (TRAPPED) for v > 1. Without a bubble (Special Relativity, v < 1), a pilot
+/// sees exact Einstein aberration and Doppler shift.
+#[test]
+fn comoving_alcubierre_and_special_relativity_match_closed_forms() {
+    let comoving_bubble = |v: f64| {
+        Analytic::FlatSlice(
+            FlatSlice::with_background_shift(
+                &[WarpBubble {
+                    centre: [0.0; 3],
+                    radius: 10.0,
+                    sigma: 0.6,
+                    speed: v,
+                    direction: [1.0, 0.0, 0.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }],
+                [-v, 0.0, 0.0],
+            )
+            .unwrap(),
+        )
+    };
+    let cockpit = |forward: [f64; 3]| Camera {
+        position: [0.0, 0.0, 0.0, 0.0],
+        forward,
+        up: [0.0, 0.0, 1.0],
+        vertical_fov_deg: 60.0,
+        width: 1,
+        height: 1,
+    };
+
+    for v in [0.5, 0.9, 2.0, 5.0] {
+        let metric = comoving_bubble(v);
+        let fwd_job = Job::new(
+            metric,
+            cockpit([1.0, 0.0, 0.0]),
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap();
+        let fwd = trace_pixel(&fwd_job, 0, 0);
+        assert_eq!(fwd.class, TerminationClass::Sky, "v={v} forward");
+        assert!(
+            (fwd.exit_direction[0] - 1.0).abs() < 1e-10,
+            "v={v} fwd dir {:?}",
+            fwd.exit_direction
+        );
+        assert!(
+            (fwd.frequency_ratio - (1.0 + v)).abs() < 1e-7 * (1.0 + v),
+            "v={v}: got {} expected {}",
+            fwd.frequency_ratio,
+            1.0 + v
+        );
+
+        let rear_job = Job::new(
+            metric,
+            cockpit([-1.0, 0.0, 0.0]),
+            Settings::default(),
+            [0; 32],
+        )
+        .unwrap();
+        let rear = trace_pixel(&rear_job, 0, 0);
+        if v < 1.0 {
+            assert_eq!(rear.class, TerminationClass::Sky, "v={v} rear");
+            assert!(
+                (rear.exit_direction[0] + 1.0).abs() < 1e-10,
+                "v={v} rear dir {:?}",
+                rear.exit_direction
+            );
+            assert!(
+                (rear.frequency_ratio - (1.0 - v)).abs() < 1e-7,
+                "v={v}: got {} expected {}",
+                rear.frequency_ratio,
+                1.0 - v
+            );
+        } else {
+            assert_eq!(
+                rear.class,
+                TerminationClass::Trapped,
+                "v={v}: superluminal rear ray must hit the rear horizon"
+            );
+        }
+    }
+
+    // Near-light-speed subluminal comoving warp (0.9995 c -> |k^t| = 2000 > TRAP_BLUESHIFT,
+    // and 0.99 c with R=4, wall=5 -> ~3020 time units > base 2400 budget): neither has a
+    // horizon, so both rear axial rays must escape to the sky with exact g = 1 - v.
+    for (v, radius, wall) in [(0.9995_f64, 10.0_f64, 1.8_f64), (0.99, 4.0, 5.0)] {
+        let bubble = WarpBubble {
+            centre: [0.0; 3],
+            radius,
+            sigma: 1.0 / wall,
+            speed: v,
+            direction: [1.0, 0.0, 0.0],
+            lapse: 1.0,
+            shape: metric::BubbleShape::Sphere,
+        };
+        let metric = Analytic::FlatSlice(
+            FlatSlice::with_background_shift(&[bubble], [-v, 0.0, 0.0]).unwrap(),
+        );
+        let rear = trace_pixel(
+            &Job::new(
+                metric,
+                cockpit([-1.0, 0.0, 0.0]),
+                Settings::default(),
+                [0; 32],
+            )
+            .unwrap(),
+            0,
+            0,
+        );
+        assert_eq!(
+            rear.class,
+            TerminationClass::Sky,
+            "v={v}, R={radius}, wall={wall}: subluminal rear ray must escape, not trap"
+        );
+        assert!(
+            (rear.frequency_ratio - (1.0 - v)).abs() < 1e-5,
+            "v={v}: rear frequency ratio got {} expected {}",
+            rear.frequency_ratio,
+            1.0 - v
+        );
+    }
+
+    // Special Relativity (no bubble, v = 0.9 and v = 0.96): exact Einstein aberration & Doppler,
+    // including oblique 45° camera angles compensated by look_at.x *= 1/γ for the boosted metric.
+    let v: f64 = 0.9;
+    let gamma = 1.0 / (1.0 - v * v).sqrt();
+    let inv_gamma = (1.0 - v * v).sqrt();
+    let sr = Analytic::FlatSlice(FlatSlice::with_background_shift(&[], [-v, 0.0, 0.0]).unwrap());
+    let f45 = std::f64::consts::FRAC_PI_4;
+    for (dir, theta_cam) in [
+        ([1.0, 0.0, 0.0], 0.0_f64),
+        ([f45.cos() * inv_gamma, f45.sin(), 0.0], f45),
+        ([0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_2),
+        ([-1.0, 0.0, 0.0], std::f64::consts::PI),
+    ] {
+        let job = Job::new(sr, cockpit(dir), Settings::default(), [0; 32]).unwrap();
+        let rec = trace_pixel(&job, 0, 0);
+        assert_eq!(rec.class, TerminationClass::Sky);
+        let c = theta_cam.cos();
+        let want_cos_sky = (c - v) / (1.0 - v * c);
+        let want_g = 1.0 / (gamma * (1.0 - v * c));
+        assert!(
+            (rec.exit_direction[0] - want_cos_sky).abs() < 1e-12,
+            "theta={theta_cam}: got {} expected {want_cos_sky}",
+            rec.exit_direction[0]
+        );
+        assert!(
+            (rec.frequency_ratio - want_g).abs() < 1e-12 * want_g,
+            "theta={theta_cam}: got {} expected {want_g}",
+            rec.frequency_ratio
+        );
+    }
+}
