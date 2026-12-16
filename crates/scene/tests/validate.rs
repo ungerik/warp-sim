@@ -128,6 +128,22 @@ fn accretion_disk_must_lie_between_the_horizon_and_the_sky() {
         "entities[0] (bh).disk.outer_radius",
         "inside the sky sphere",
     );
+    // Inside the sky in r but not at √(r² + a²), where the edge lies on the
+    // plane (adversarial review: the disk vanished without an error).
+    assert_only_issue(
+        &disk(|d| d["outer_radius"] = json!(1e4 - 1e-5)),
+        "entities[0] (bh).disk.outer_radius",
+        "inside the sky sphere",
+    );
+    // Distinct in f64, one value in the GPU's f32.
+    assert_only_issue(
+        &disk(|d| {
+            d["inner_radius"] = json!(6.0);
+            d["outer_radius"] = json!(6.0 * (1.0 + 1e-9));
+        }),
+        "entities[0] (bh).disk.outer_radius",
+        "also in f32",
+    );
     assert_only_issue(
         &disk(|d| d["temperature"] = json!(500.0)),
         "entities[0] (bh).disk.temperature",

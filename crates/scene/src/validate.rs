@@ -168,11 +168,18 @@ fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issu
             ),
         ));
     }
-    if !(disk.outer_radius.is_finite() && disk.outer_radius > inner && disk.outer_radius < r_sky) {
+    // On the plane a Boyer-Lindquist radius r lies √(r² + a²) from the
+    // centre, which the sky sphere must enclose; the radii must also stay
+    // distinct in the GPU's f32, where the disk fades out between them.
+    if !(disk.outer_radius.is_finite()
+        && disk.outer_radius > inner
+        && (disk.outer_radius as f32) > (inner as f32)
+        && disk.outer_radius.hypot(bh.spin * bh.mass) < r_sky)
+    {
         issues.push(Issue::new(
             format!("{path}.disk.outer_radius"),
             format!(
-                "must be finite, beyond the inner edge {} and inside the sky sphere r_sky = {}, got {}",
+                "must be finite, beyond the inner edge {} (also in f32) and, at √(r² + a²) from the centre, inside the sky sphere r_sky = {}, got {}",
                 format_f64(inner),
                 format_f64(r_sky),
                 format_f64(disk.outer_radius)

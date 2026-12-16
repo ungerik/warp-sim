@@ -55,10 +55,11 @@ pub struct GpuRay {
     /// The Killing energy k_t at the camera, which the ray conserves in a
     /// static metric (`metric::MetricProvider::trapped_at_horizon`).
     pub energy: f32,
-    /// Light from the environment's glowing air on the ray's way (WGSL
-    /// `env_glow`, Lazar's corona), ∫ g⁴ ε ds.
+    /// Light from the environment's glow on the ray's way (WGSL `env_glow`):
+    /// Lazar's corona, ∫ g⁴ ε ds, or the accretion disk's shifted light.
     pub glow: f32,
-    /// The same weighted by its shift g, ∫ g⁵ ε ds.
+    /// The corona's light weighted by its shift g, ∫ g⁵ ε ds, or the disk's
+    /// emission without its shift, its optical depth.
     pub glow_shift: f32,
 }
 

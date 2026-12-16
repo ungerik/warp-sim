@@ -412,6 +412,15 @@ mod tests {
         );
     }
 
+    // Value: protects=one disk temperature range for the scene validator and GpuJob::validate; fails_when=one side moves its bound and a scene the validator accepts fails as a GPU job (or the reverse); why_new=the range is now checked twice, in crates that do not depend on each other; seam=none; no_claim=the bounds' values
+    #[test]
+    fn scene_and_gpu_job_share_the_disk_temperature_range() {
+        assert_eq!(
+            scene::DISK_TEMPERATURE_RANGE,
+            render::DISK_TEMPERATURE_RANGE
+        );
+    }
+
     // Value: protects=a scene's disk reaching the GPU job with its look, its outer edge, and the ISCO of the hole's own mass and spin as the inner edge when left out; fails_when=disk_inputs drops the disk or film_look, or passes the dimensionless spin as a (wrong edge for M != 1); why_new=disk_inputs is new and untested; seam=none; no_claim=the disk's pixels
     /// A scene's accretion disk reaches the GPU job, its inner edge resolved
     /// to the prograde ISCO of a hole of mass 2 (so a spin passed in the

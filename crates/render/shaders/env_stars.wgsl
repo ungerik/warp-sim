@@ -88,14 +88,15 @@ fn env_max_step(x: vec3f, v: vec3f) -> f32 {
 //         its mean where a pixel covers more than a streak's width)
 //     ──► shift g = (k·u)_camera / (k·u)_gas, u the gas's circular orbit
 //         turning with the hole: g = 1 in the film look (DISK_FILM)
-//     ──► glow (S·B(g), S·B(g)·g), B(g) = how much brighter the gas's
-//         blackbody looks at g·T than at T
+//     ──► glow (S·B(g), S), B(g) = how much brighter the gas's blackbody
+//         looks at g·T than at T
 //
-// At the end (env_add_glow) the summed glow is coloured as a blackbody at
-// the mean shifted temperature g·T, tone mapped, and laid over what the ray
-// ended on, which the sheet dims by its optical depth (the emission summed
-// without its shift: the disk is marginally optically thick, James et al.
-// 2015 section 4.1.1). The gas glows at one temperature everywhere, as the
+// At the end (env_add_glow) the summed light is coloured as a blackbody at
+// the shifted temperature g·T whose B(g) is the crossings' mean, tone
+// mapped, and laid over what the ray ended on, which the sheet dims by its
+// optical depth, the emission summed without its shift (the disk is
+// marginally optically thick, James et al. 2015 section 4.1.1): gas
+// redshifted dark still hides what lies behind it. The gas glows at one temperature everywhere, as the
 // film's disk did; colour and brightness change only by the shift.
 //
 // Why g needs no frequency at the camera: a camera ray starts as
@@ -142,6 +143,12 @@ fn disk_brightness(g: f32) -> f32 {
     return (exp(DISK_PLANCK_T / t) - 1.0) / (exp(shifted) - 1.0);
 }
 
+// The shift g whose disk_brightness is b > 0, its inverse.
+fn disk_shift_of_brightness(b: f32) -> f32 {
+    let t = render.disk.z;
+    return DISK_PLANCK_T / (t * log(1.0 + (exp(DISK_PLANCK_T / t) - 1.0) / b));
+}
+
 // The shift g of light from gas on a prograde circular orbit at Boyer-
 // Lindquist radius r, received with momentum k at event x; −1 where no such
 // orbit exists (inside the photon orbit) or the light is not received.
@@ -149,15 +156,14 @@ fn disk_brightness(g: f32) -> f32 {
 // 151796) Ω = √M / (r^{3/2} + a√M): ∂_t and ∂_φ are the Killing vectors of
 // both Boyer-Lindquist and Kerr-Schild coordinates, ∂_φ = −y ∂_x + x ∂_y in
 // the Cartesian chart, so u needs only the metric at x. The orbit turns the
-// way the hole drags space, the sign of −g_tφ (+φ without spin).
+// way the hole spins, the sign of a (+φ without spin).
 fn disk_shift(x: vec4f, k: vec4f, r: f32, m: f32, a: f32) -> f32 {
     let g = metric_at(x).g;
     let phi = vec4f(0.0, -x.z, x.y, 0.0);
     let t = vec4f(1.0, 0.0, 0.0, 0.0);
-    var sense = 1.0;
-    if (a != 0.0 && dot(t, g * phi) > 0.0) {
-        sense = -1.0;
-    }
+    // From the spin's sign, not from g_tφ, which rounds to 0 in f32 for a
+    // tiny spin and would turn the gas either way from pixel to pixel.
+    let sense = select(1.0, -1.0, a < 0.0);
     let root_m = sqrt(m);
     let omega = sense * root_m / (r * sqrt(r) + abs(a) * root_m);
     let v = t + omega * phi;
@@ -178,9 +184,10 @@ fn disk_shift(x: vec4f, k: vec4f, r: f32, m: f32, a: f32) -> f32 {
 fn disk_emission(p: vec3f, r: f32, m: f32, blur: f32) -> f32 {
     let r_in = render.disk.x;
     let r_out = render.disk.y;
-    // Soft edges: the inner one over a few per cent of its radius, the outer
-    // one over the disk's outer half, so the disk thins out into space.
-    let inner = smoothstep(r_in * 0.97, r_in * 1.06, r);
+    // Soft edges: the inner one over a few per cent of its radius, outside
+    // it (inside lie no orbits the validator allows), the outer one over the
+    // disk's outer half, so the disk thins out into space.
+    let inner = smoothstep(r_in, r_in * 1.09, r);
     let outer = 1.0 - smoothstep(mix(r_in, r_out, 0.25), r_out, r);
     let profile = pow(r_in / max(r, r_in), 1.8);
     // Streaks sheared along the orbits into a trailing spiral, sampled on a
@@ -215,15 +222,8 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
     let hole = disk_hole();
     // On the plane z = 0 a Kerr-Schild point lies at x² + y² = r² + a².
     let r = sqrt(max(dot(p.xy, p.xy) - hole.y * hole.y, 0.0));
-    if (r < render.disk.x * 0.97 || r > render.disk.y) {
+    if (r < render.disk.x || r > render.disk.y) {
         return vec2f(0.0);
-    }
-    var g = 1.0;
-    if (render.disk_look == DISK_SHIFTED) {
-        g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
-        if (!(g > 0.0)) {
-            return vec2f(0.0);
-        }
     }
     // A pixel's footprint on the plane, in M: its angle at the camera's
     // distance, stretched by how obliquely the step meets the plane.
@@ -231,8 +231,17 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f) -> vec2f {
     let slope = abs(chord.z) / max(length(chord), 1e-30);
     let pixel = 2.0 * render.tan_half_fov / f32(render.height);
     let blur = length(p - render.origin.yzw) * pixel / max(slope, 1e-3) / hole.x;
-    let light = disk_emission(p, r, hole.x, blur) * disk_brightness(g);
-    return vec2f(light, light * g);
+    let emission = disk_emission(p, r, hole.x, blur);
+    var g = 1.0;
+    if (render.disk_look == DISK_SHIFTED) {
+        g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
+        // No light where no orbit is received, but the gas still hides
+        // what lies behind it.
+        if (!(g > 0.0)) {
+            return vec2f(0.0, emission);
+        }
+    }
+    return vec2f(emission * disk_brightness(g), emission);
 }
 
 fn disk_srgb_decode(c: vec3f) -> vec3f {
@@ -243,10 +252,19 @@ fn disk_srgb_decode(c: vec3f) -> vec3f {
 
 // The disk's summed light over what the ray ended on (see above).
 fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
-    if (render.disk_look == DISK_NONE || !(glow.x > 0.0) || class_failed(code)) {
+    if (render.disk_look == DISK_NONE || !(glow.y > 0.0) || class_failed(code)) {
         return c;
     }
-    let g = glow.y / glow.x;
+    let behind = disk_srgb_decode(c) * exp(-DISK_OPACITY * glow.y);
+    if (!(glow.x > 0.0)) {
+        return srgb_encode(behind);
+    }
+    // The film look's gas is unshifted; the physical look's is coloured at
+    // the shift whose brightness is the crossings' mean, exact for one.
+    var g = 1.0;
+    if (render.disk_look == DISK_SHIFTED) {
+        g = disk_shift_of_brightness(glow.x / glow.y);
+    }
     let colour = blackbody(clamp(render.disk.z * g, 1700.0, 25000.0));
     // Graded like the film's frames, which run from cream white through
     // peach to orange at one temperature: a 4500 K blackbody is a pale peach
@@ -263,8 +281,6 @@ fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
     let hue = max(mix(vec3f(1.0), colour / max(dot(colour, DISK_LUMA), 1e-6), saturation), vec3f(0.0));
     let lit = hue * l;
     let shown = lit / max(max(lit.r, max(lit.g, lit.b)), 1.0);
-    let depth = glow.x / max(disk_brightness(g), 1e-6);
-    let behind = disk_srgb_decode(c) * exp(-DISK_OPACITY * depth);
     return srgb_encode(min(behind + shown, vec3f(1.0)));
 }
 

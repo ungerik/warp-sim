@@ -188,8 +188,9 @@ struct Ray {
     // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
     // conserves in a static metric (the TRAPPED rule, part two).
     energy: f32,
-    // Light the environment's glowing air gave the ray on its way
-    // (env_glow), and the same weighted by its shift: (∫ g⁴ ε ds, ∫ g⁵ ε ds).
+    // The two sums the environment's env_glow collects on the ray's way:
+    // the desert's corona light and the same weighted by its shift,
+    // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light and its unshifted emission.
     glow: f32,
     glow_shift: f32,
 }
@@ -1333,7 +1334,7 @@ fn advance(
                             h_taken *= surface.s;
                             sky = false;
                         }
-                        let glow = env_glow(y.x, y.k, y1.x, y.k);
+                        let glow = env_glow(y.x, y.k, y1.x, y1.k);
                         ray.glow += glow.x;
                         ray.glow_shift += glow.y;
                         ray.steps += 1u;

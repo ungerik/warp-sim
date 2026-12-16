@@ -128,6 +128,12 @@ pub struct Voyage {
     pub samples: u32,
 }
 
+/// The accretion disk's temperature range in kelvin, the scene's
+/// `DISK_TEMPERATURE_RANGE`, which the shader's f32 blackbody handles: far
+/// below it (about 300 K) its Planck factor exp(hc / λkT) overflows, far
+/// above it the factors round to 1 and their differences to 0.
+pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
+
 /// A thin accretion disk in a black hole's equatorial plane (Showcase
 /// Demo 2), painted by the stars environment as a glowing sheet
 /// (`shaders/env_stars.wgsl`, "The accretion disk"): radii are
@@ -383,12 +389,35 @@ impl GpuJob {
                     "an accretion disk renders in the stars environment only",
                 );
             }
+            // The scene validator's bounds again (scene::DISK_TEMPERATURE_RANGE
+            // and the disk's radii), for jobs built without a scene: outside
+            // them the shader's blackbody overflows f32 or paints where no
+            // gas can orbit.
+            let (mass, spin) = match self.metric {
+                Analytic::Schwarzschild { mass } => (mass, 0.0),
+                Analytic::Kerr { mass, spin } => (mass, spin),
+                _ => unreachable!("checked above"),
+            };
+            let (lo, hi) = DISK_TEMPERATURE_RANGE;
+            if !(disk.temperature >= lo && disk.temperature <= hi) {
+                return invalid("disk.temperature", "must be within 1000 to 10000 K");
+            }
             positive_f32("disk.inner_radius", disk.inner_radius)?;
-            positive_f32("disk.temperature", disk.temperature)?;
-            if !(disk.outer_radius > disk.inner_radius && (disk.outer_radius as f32).is_finite()) {
+            if !(disk.inner_radius > metric::kerr_prograde_photon_orbit_radius(mass, spin)) {
+                return invalid(
+                    "disk.inner_radius",
+                    "must be outside the prograde photon orbit",
+                );
+            }
+            // Compared in f32 as well: the shader fades the disk out between
+            // the two radii, which must stay distinct once packed.
+            if !(disk.outer_radius > disk.inner_radius
+                && (disk.outer_radius as f32) > (disk.inner_radius as f32)
+                && disk.outer_radius.hypot(spin) < self.r_sky)
+            {
                 return invalid(
                     "disk.outer_radius",
-                    "must be finite and beyond the inner edge",
+                    "must be beyond the inner edge (in f32 too) and inside the sky sphere",
                 );
             }
         }
@@ -578,7 +607,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 27] = [
+        let cases: [(&str, Edit); 32] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -733,6 +762,45 @@ pub(crate) mod tests {
             ("disk.outer_radius", |j| {
                 j.disk = Some(Disk {
                     outer_radius: 1e39,
+                    ..DISK
+                })
+            }),
+            // Value: protects=GpuJob::validate holds jobs built without a scene to the scene's disk bounds (temperature range, inner edge outside the photon orbit, radii distinct in f32, outer edge inside the sky at √(r² + a²)); fails_when=a bound is dropped: the shader's Planck factor overflows into NaN pixels, paints gas where no orbit exists, fades over a zero-width interval, or the disk lies beyond the sky and silently vanishes; why_new=the adversarial review found these jobs accepted; seam=none; no_claim=the scene validator's messages (scene/tests/validate.rs)
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: 500.0,
+                    ..DISK
+                })
+            }),
+            ("disk.temperature", |j| {
+                j.disk = Some(Disk {
+                    temperature: 2e4,
+                    ..DISK
+                })
+            }),
+            // Inside the photon orbit, 3 M without spin.
+            ("disk.inner_radius", |j| {
+                j.disk = Some(Disk {
+                    inner_radius: 2.9,
+                    ..DISK
+                })
+            }),
+            // Distinct in f64, one value in f32.
+            ("disk.outer_radius", |j| {
+                j.disk = Some(Disk {
+                    outer_radius: DISK.inner_radius * (1.0 + 1e-9),
+                    ..DISK
+                })
+            }),
+            // Inside the sky in r, beyond it at √(r² + a²).
+            ("disk.outer_radius", |j| {
+                j.metric = Analytic::Kerr {
+                    mass: 1.0,
+                    spin: 0.9,
+                };
+                j.disk = Some(Disk {
+                    inner_radius: metric::kerr_prograde_isco_radius(1.0, 0.9),
+                    outer_radius: j.r_sky - 1e-5,
                     ..DISK
                 })
             }),

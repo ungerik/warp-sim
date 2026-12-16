@@ -2039,7 +2039,7 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
     let (none, none_rays) = render(r, &plain, SessionOptions::default());
     // Per side of the image, the brightness the disk adds: the sum over
     // its pixels of the increase in the sRGB channels.
-    let added = |frame: &Frame| {
+    let added = |frame: &Frame, none: &Frame| {
         let mut sides = [0.0_f64; 2];
         let mut painted = 0;
         for (i, (a, b)) in frame
@@ -2062,9 +2062,12 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
         (painted, sides)
     };
     let mut ratios = Vec::new();
+    let mut depths = Vec::new();
     for film_look in [true, false] {
         let job = with_disk(film_look);
         let (frame, rays) = render(r, &job, SessionOptions::default());
+        // The disk's optical depth, its emission without the shift.
+        depths.push(rays.iter().map(|ray| ray.glow_shift).collect::<Vec<_>>());
         // The same rays, bit for bit, apart from the light they collected.
         for (i, (a, b)) in rays.iter().zip(&none_rays).enumerate() {
             assert_eq!(
@@ -2073,7 +2076,7 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
                 "film_look {film_look}, pixel {i}"
             );
         }
-        let (painted, [left, right]) = added(&frame);
+        let (painted, [left, right]) = added(&frame, &none);
         let fraction = painted as f64 / (width * height) as f64;
         let ratio = left / right.max(1.0);
         eprintln!(
@@ -2088,6 +2091,39 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
     };
     assert!((0.67..1.5).contains(&film), "film look left/right {film}");
     assert!(physical > 2.0, "physical look left/right {physical}");
+    // The shifts change the disk's light, never how much it hides: gas
+    // redshifted dark is as opaque as in the film look (adversarial review:
+    // the depth was rebuilt from the shifted light, so it went see-through).
+    assert!(depths[0].iter().any(|&d| d > 0.0));
+    assert_eq!(
+        depths[0], depths[1],
+        "optical depth per ray, film vs physical"
+    );
+    // A hole spinning the other way turns its gas the other way: the right
+    // side approaches and outshines the left, also for a spin so small that
+    // g_tφ rounds away in f32 (adversarial review: the sense came from it).
+    for reversed in [-spin, -1e-9] {
+        let mirrored = GpuJob {
+            metric: Analytic::Kerr {
+                mass,
+                spin: reversed,
+            },
+            ..with_disk(false)
+        };
+        let (frame, _) = render(r, &mirrored, SessionOptions::default());
+        let (none, _) = render(
+            r,
+            &GpuJob {
+                disk: None,
+                ..mirrored.clone()
+            },
+            SessionOptions::default(),
+        );
+        let (_, [left, right]) = added(&frame, &none);
+        let ratio = left / right.max(1.0);
+        eprintln!("disk at spin {reversed}: left/right brightness {ratio:.2}");
+        assert!(ratio < 0.5, "spin {reversed}: left/right {ratio}");
+    }
 }
 
 /// The site's "Edge on" preset puts the camera exactly in the disk's plane,
