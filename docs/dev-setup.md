@@ -107,6 +107,11 @@ What the GPU suite covers:
   ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
   null and desert bubble scenes
   ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
+- **Accretion disk (Demo 2):** the disk paints over rays that end exactly
+  where they do without it; the physical look makes the approaching side
+  outshine the receding one while the film look keeps them even; a camera in
+  the disk's plane sees both halves alike
+  ([`crates/render/tests/gpu.rs`](../crates/render/tests/gpu.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
 
@@ -156,7 +161,8 @@ npx playwright test         # browser tests without a GPU
 ```
 
 - `npm test` (Vitest) covers the figure lifecycle, tile queue, Demo 1 controls
-  and preview budget, Demo 6 walking camera, bubble dials, Lazar's lobes,
+  and preview budget, Demo 2's spin and look dials and the disk's inner edge
+  (the prograde ISCO), Demo 6 walking camera, bubble dials, Lazar's lobes,
   corona and night mode, terrain fetch, and Rust/WASM revision-id parity.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -191,6 +197,15 @@ re-render its poster:
 ```sh
 cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
 cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
+```
+
+After editing Demo 2's scene, the star sky shader or the accretion disk
+([`crates/render/shaders/env_stars.wgsl`](../crates/render/shaders/env_stars.wgsl)),
+re-render its poster:
+
+```sh
+cargo run --release -p cli -- render site/public/demo/interstellar.json -o target/demo/interstellar.png
+cp target/demo/interstellar.gpu.png site/public/demo/interstellar.png
 ```
 
 After editing Demo 6's scene, its terrain, the desert shaders
@@ -231,6 +246,10 @@ What they verify:
 - **Demo 1:** every view change creates a new revision; identical cameras
   produce identical frames; dragging keeps the page painting with more than 45
   new pictures per second.
+- **Demo 2:** the disk renders live; the look switch sits first under the
+  picture; switching to physics and moving the spin each create a new revision
+  with a new picture, and the film's spin and look give back the first frame
+  byte for byte.
 - **Demo 6:** the desert renders live on its terrain; every preset, site switch,
   and hangar-door toggle creates a new revision while identical views match byte
   for byte; looking along the ground keeps frames under 50 ms at Min FPS 30

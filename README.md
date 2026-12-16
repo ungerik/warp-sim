@@ -30,6 +30,23 @@ rendered with `warp-sim render` (regeneration steps in [`docs/dev-setup.md`](doc
 checked by [`crates/web/tests/demo_files.rs`](crates/web/tests/demo_files.rs) and
 [`crates/cli/tests/demo_posters.rs`](crates/cli/tests/demo_posters.rs)).
 
+### Demo 2: The Interstellar view
+
+The black-hole page's second figure ([`site/black-hole.html`](site/black-hole.html)), below Demo 1: a Kerr black hole spinning at the
+film *Interstellar*'s a/M = 0.6 with a thin accretion disk glowing as a 4500 K
+blackbody from its innermost stable circular orbit out to 20 M, seen from the
+film's camera position (James et al. 2015,
+[arXiv:1502.03808](https://arxiv.org/abs/1502.03808)). It opens in the film
+look, without the disk's Doppler and gravitational shifts as the film showed it
+(a labelled non-GR layer); one click switches to what physics says. A spin
+slider moves the shadow and the disk's inner edge. The disk is a *preview*:
+only the GPU column paints it, and the oracle traces the same rays without it.
+
+![A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades, its far side bent over the top of the shadow and under its bottom](site/public/demo/interstellar.png)
+
+The still is the GPU column of [`site/public/demo/interstellar.json`](site/public/demo/interstellar.json),
+checked by the same two tests as Demo 1's.
+
 ### Demo 4: Inside a warp bubble (near light speed and beyond)
 
 View from inside a spaceship's cockpit traveling through interstellar space toward a
@@ -130,7 +147,8 @@ npm run dev      # serve the site at http://localhost:5173/
 
 Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
-`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole),
+`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole)
+and Demo 2 (the Interstellar view),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -155,6 +173,13 @@ npm run build && npx vite preview
 | `[` / `]` | Narrower / wider field of view (works with Option/AltGr where the keyboard layout requires it; Ctrl/Cmd keep browser shortcuts) |
 | `Home` | Return to the starting view |
 | Controls below the picture | Preset views, field of view (30°–150°, whole degrees), **Flat space**, **Numbered grid sky** |
+
+#### Demo 2 (Interstellar view)
+
+| Input | Action |
+|---|---|
+| Drag, wheel, keys | As in Demo 1: orbit, look around, move closer or farther (no nearer than just outside the spinning hole's ergosphere) |
+| Controls below the picture | **As in the film (no shifts)** or **As physics says (Doppler and gravitational shifts)**, first under the picture; preset views (**The film's camera**, **Edge on**, **From above**, **Close in**), field of view (10°–120°), **Spin a/M** (0–0.99) |
 
 #### Demo 4 (Warp bubble voyage)
 
@@ -183,7 +208,7 @@ you steer and traces the full image once the view rests. The line below the
 picture reports which is shown, along with the scene's revision id.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120; Demo 1 starts at 60, Demo 6 at 30). The page
+  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demo 6 at 30). The page
   automatically enlarges the preview while your GPU keeps up and shrinks it when
   previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
