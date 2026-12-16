@@ -335,6 +335,108 @@ export function telemetryOf(view: VoyageView): Telemetry {
   };
 }
 
+/** Top of the cockpit HUD's speed bar, in units of c. */
+export const HUD_SPEED_MAX = 20;
+
+export interface SpeedGauge {
+  /**
+   * The readout: the speed with one digit after the point, without the unit,
+   * rounded to the nearest tenth, except that a speed below light speed
+   * never reads 1.0: a rocket at 0.96 or 0.99 c reads 0.9.
+   */
+  text: string;
+  /** How full the bar is, from 0 c (0) to HUD_SPEED_MAX (1). */
+  level: number;
+  /**
+   * The readout is past the top of the bar (the cruise speed can reach
+   * 100 c): judged on the readout, so 20.0 c never pulses.
+   */
+  over: boolean;
+}
+
+/** The cockpit HUD's speed readout and bar for `speed` c. */
+export function speedGauge(speed: number): SpeedGauge {
+  const v = Number.isFinite(speed) ? Math.max(speed, 0) : 0;
+  const tenths = v < 1 ? Math.min(Math.round(v * 10), 9) : Math.round(v * 10);
+  return {
+    text: (tenths / 10).toFixed(1),
+    level: Math.min(v / HUD_SPEED_MAX, 1),
+    over: tenths > HUD_SPEED_MAX * 10,
+  };
+}
+
+/** The eye's band, as the renderer's spectral tables bound it, in nm. */
+export const VISIBLE_NM: readonly [number, number] = [380, 740];
+/** The speed of light in nm·THz: a wavelength in nm is SPEED_OF_LIGHT_NM_THZ / ν THz. */
+const SPEED_OF_LIGHT_NM_THZ = 299_792.458;
+/** Visible frequencies, low (red) to high (violet), in THz. */
+export const VISIBLE_THZ: readonly [number, number] = [
+  SPEED_OF_LIGHT_NM_THZ / VISIBLE_NM[1],
+  SPEED_OF_LIGHT_NM_THZ / VISIBLE_NM[0],
+];
+/**
+ * The largest forward frequency ratio on the HUD's spectrum scale: the warp
+ * bubble's g = 1 + v at HUD_SPEED_MAX. The scale spans every source
+ * frequency seen as visible light straight ahead from rest to that speed.
+ */
+export const HUD_SHIFT_MAX = 1 + HUD_SPEED_MAX;
+/** The spectrum scale's ends in THz: the top (infrared) and the bottom (violet). */
+export const HUD_SPECTRUM_THZ: readonly [number, number] = [
+  VISIBLE_THZ[0] / HUD_SHIFT_MAX,
+  VISIBLE_THZ[1],
+];
+
+/**
+ * Where a frequency `thz` sits on the HUD's spectrum scale, from 0 at the
+ * bottom (violet, HUD_SPECTRUM_THZ[1]) to 1 at the top (HUD_SPECTRUM_THZ[0]).
+ * The scale is logarithmic, so a frequency shift moves the visible window
+ * without stretching it.
+ */
+export function spectrumPosition(thz: number): number {
+  const [lo, hi] = HUD_SPECTRUM_THZ;
+  return Math.log(hi / thz) / Math.log(hi / lo);
+}
+
+export interface SpectrumWindow {
+  /** Source frequencies seen as visible light straight ahead, low to high, in THz. */
+  thz: [number, number];
+  /** The readout: that band's low and high ends, three significant digits each, without the unit. */
+  labels: [string, string];
+  /** The window's bottom and top on the scale (spectrumPosition), held inside it. */
+  from: number;
+  to: number;
+  /** The shift is past the scale's top (faster than HUD_SPEED_MAX). */
+  over: boolean;
+}
+
+function threeDigits(x: number): string {
+  return Number(x.toPrecision(3)).toString();
+}
+
+/**
+ * The source frequencies a forward frequency ratio `shift` (g = ν_seen /
+ * ν_emitted) brings into the visible band: ν_emitted = ν_seen / g. Above 1
+ * the window slides from the visible band into the infrared.
+ */
+export function spectrumWindow(shift: number): SpectrumWindow {
+  const g = Number.isFinite(shift) && shift > 0 ? shift : 1;
+  const thz: [number, number] = [VISIBLE_THZ[0] / g, VISIBLE_THZ[1] / g];
+  const span = spectrumPosition(VISIBLE_THZ[0]);
+  const from = clamp(spectrumPosition(thz[1]), 0, 1 - span);
+  return {
+    thz,
+    labels: [threeDigits(thz[0]), threeDigits(thz[1])],
+    from,
+    to: from + span,
+    over: g > HUD_SHIFT_MAX * (1 + 1e-9),
+  };
+}
+
+/** The frequency ratio the HUD shows straight ahead: g, or 1 with the Doppler shift off. */
+export function hudShift(view: VoyageView): number {
+  return view.doppler ? telemetryOf(view).forwardShift : 1;
+}
+
 /** Advances the view by `dtSec` seconds of wall-clock animation time. */
 export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   if (!view.playing || !(dtSec > 0)) return view;

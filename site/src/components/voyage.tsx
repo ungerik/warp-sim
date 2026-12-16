@@ -16,6 +16,8 @@ import {
   flightState,
   formatC,
   FOV_RANGE,
+  HUD_SPEED_MAX,
+  hudShift,
   look,
   MANUAL_SPEED_PRESETS,
   MODE_OPTIONS,
@@ -23,11 +25,16 @@ import {
   RADIUS_RANGE,
   ROCKET_SPEED_RANGE,
   sceneFor,
+  speedGauge,
+  spectrumPosition,
+  spectrumWindow,
   telemetryOf,
   viewOfScene,
   VOYAGE_DURATION,
   type VoyageMode,
   type VoyageView,
+  VISIBLE_NM,
+  VISIBLE_THZ,
   WALL_RANGE,
   WARP_PEAK_RANGE,
   WARP_SPEED_RANGE,
@@ -103,6 +110,287 @@ function Dial({
         </span>
       </span>
     </span>
+  );
+}
+
+// The cockpit HUD's geometry, in units both its panels share: each a readout
+// on top and a scale below it from SCALE_BOTTOM up to SCALE_TOP. The speed
+// panel (SPEED_VIEW), 0 c to HUD_SPEED_MAX, stands at the picture's left
+// edge; the spectrum panel (SPECTRUM_VIEW), the source spectrum seen
+// straight ahead from violet (bottom) to the infrared (top), at its right
+// edge. Both are HUD_HEIGHT tall, so they draw at one scale.
+const HUD_HEIGHT = 316;
+/** Each panel's left edge and width. */
+const SPEED_VIEW = [20, 70] as const;
+const SPECTRUM_VIEW = [146, 84] as const;
+/**
+ * The readouts' left and right edges, as wide as the scale below each with
+ * its labels, and their bottom.
+ */
+const SPEED_PLATE = [26, 84] as const;
+const SPECTRUM_PLATE = [148, 227] as const;
+const PLATE_BOTTOM = 46;
+const SCALE_TOP = 66;
+const SCALE_BOTTOM = 306;
+const SCALE_HEIGHT = SCALE_BOTTOM - SCALE_TOP;
+const BAR_LEFT = 62;
+const BAR_RIGHT = 78;
+const BAR_INSET = 2;
+const PER_C = SCALE_HEIGHT / HUD_SPEED_MAX;
+const SPECTRUM_LEFT = 174;
+const SPECTRUM_RIGHT = 188;
+/** Where the band names stand, right of the window. */
+const BAND_LABEL_X = 222;
+/** The spectrum scale's numbered ticks, in THz. */
+const SPECTRUM_TICKS_THZ = [20, 50, 100, 200, 500];
+/** Where the near infrared ends and the mid infrared begins: 3 µm (ISO 20473), in THz. */
+const NEAR_IR_END_THZ = 100;
+
+/** A scale position (0 bottom, 1 top) as a y in the SVG. */
+function scaleY(position: number): number {
+  return SCALE_BOTTOM - position * SCALE_HEIGHT;
+}
+
+/**
+ * An sRGB colour for light of `nm` nanometres, for drawing the visible band
+ * (Dan Bruton's piecewise fit, dimmed toward the eye's limits): a picture of
+ * the spectrum, not the renderer's CIE 1931 colour.
+ */
+export function wavelengthColor(nm: number): string {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (nm < 440) [r, g, b] = [(440 - nm) / 60, 0, 1];
+  else if (nm < 490) [r, g, b] = [0, (nm - 440) / 50, 1];
+  else if (nm < 510) [r, g, b] = [0, 1, (510 - nm) / 20];
+  else if (nm < 580) [r, g, b] = [(nm - 510) / 70, 1, 0];
+  else if (nm < 645) [r, g, b] = [1, (645 - nm) / 65, 0];
+  else [r, g, b] = [1, 0, 0];
+  const fade = nm < 420 ? 0.3 + (0.7 * (nm - 380)) / 40 : nm > 700 ? 0.3 + (0.7 * (780 - nm)) / 80 : 1;
+  const channel = (c: number) => Math.round(255 * Math.max(0, Math.min(1, c * fade)) ** 0.8);
+  return `rgb(${channel(r)} ${channel(g)} ${channel(b)})`;
+}
+
+/** The visible band's colours top (red, low frequency) to bottom (violet), evenly in log frequency. */
+const RAINBOW_STOPS = Array.from({ length: 19 }, (_, i) => {
+  const nm = VISIBLE_NM[1] - (i * (VISIBLE_NM[1] - VISIBLE_NM[0])) / 18;
+  return {
+    offset: Math.log(VISIBLE_NM[1] / nm) / Math.log(VISIBLE_NM[1] / VISIBLE_NM[0]),
+    color: wavelengthColor(nm),
+  };
+});
+
+/**
+ * A readout's dark glass plate and corner brackets, from `left` to `right`,
+ * with its connector down to the scale at `x`.
+ */
+function ReadoutPlate({ edges: [left, right], x }: { edges: readonly [number, number]; x: number }) {
+  const b = PLATE_BOTTOM;
+  return (
+    <>
+      <rect className="warp-hud-plate" x={left} y="2" width={right - left} height={b - 2} />
+      <path
+        className="warp-hud-line"
+        d={`M${left} 12V2H${left + 8}M${right - 8} 2H${right}V12M${right} ${b - 10}V${b}H${right - 8}M${left + 8} ${b}H${left}V${b - 10}`}
+      />
+      <path className="warp-hud-line" d={`M${x} ${b}V${SCALE_TOP - 8}`} />
+    </>
+  );
+}
+
+/**
+ * The cockpit HUD over the picture, two panels. At the left edge, the speed:
+ * a readout in c with one digit after the point over a bar that fills from
+ * 0 to 20 c, the light barrier (1 c) marked across it. At the right edge, the
+ * source spectrum straight ahead:
+ * a log-frequency scale of every frequency the eye sees there at some speed
+ * up to 20 c, the visible band at the bottom and the infrared above it, with
+ * a window over the band seen as light now (ν_emitted = ν_seen / g). As the
+ * ship speeds up, the window slides up into the infrared. Past 20 c the bar
+ * and the window stay at the top and pulse; the readouts keep the truth.
+ */
+export function CockpitHud({ speed, shift }: { speed: number; shift: number }) {
+  // Ids for the gradients, without the colons React puts in its ids.
+  const id = `warp-hud-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const gauge = speedGauge(speed);
+  const band = spectrumWindow(shift);
+  const barMid = (BAR_LEFT + BAR_RIGHT) / 2;
+  const fillHeight = gauge.level * (SCALE_HEIGHT - 2 * BAR_INSET);
+  const visibleTop = scaleY(spectrumPosition(VISIBLE_THZ[0]));
+  const nearIrTop = scaleY(spectrumPosition(NEAR_IR_END_THZ));
+  const windowTop = scaleY(band.to);
+  const windowBottom = scaleY(band.from);
+  const bandLabel = (text: string, top: number, bottom: number) => {
+    const y = (top + bottom) / 2;
+    return (
+      <text
+        className="warp-hud-band"
+        x={BAND_LABEL_X}
+        y={y}
+        textAnchor="middle"
+        transform={`rotate(-90 ${BAND_LABEL_X} ${y})`}
+      >
+        {text}
+      </text>
+    );
+  };
+  return (
+    <>
+      <svg
+        className="warp-hud warp-hud-left"
+        viewBox={`${SPEED_VIEW[0]} 0 ${SPEED_VIEW[1]} ${HUD_HEIGHT}`}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`${id}-speed`} gradientUnits="userSpaceOnUse" x1="0" y1={SCALE_BOTTOM} x2="0" y2={SCALE_TOP}>
+            <stop offset="0" className="warp-hud-stop-cool" />
+            <stop offset={1 / HUD_SPEED_MAX} className="warp-hud-stop-cool" />
+            <stop offset="1" className="warp-hud-stop-hot" />
+          </linearGradient>
+        </defs>
+
+        {/* Speed readout: a dark glass plate, corner brackets, a label, the speed and its unit. */}
+        <ReadoutPlate edges={SPEED_PLATE} x={barMid} />
+        <text className="warp-hud-label" x={SPEED_PLATE[0] + 5} y="12">
+          VELOCITY
+        </text>
+        {/* 100.0 c and the like, five characters, squeezed to the plate's width. */}
+        <text
+          className="warp-hud-value"
+          x={SPEED_PLATE[1] - 11}
+          y="38"
+          textAnchor="end"
+          {...(gauge.text.length > 4 ? { textLength: 44, lengthAdjust: 'spacingAndGlyphs' } : {})}
+        >
+          {gauge.text}
+        </text>
+        <text className="warp-hud-unit" x={SPEED_PLATE[1] - 9} y="38">
+          c
+        </text>
+
+        {/* Speed scale: a tick per c, a longer one with its number every 5 c. */}
+        {Array.from({ length: HUD_SPEED_MAX + 1 }, (_, c) => {
+          const y = SCALE_BOTTOM - c * PER_C;
+          const major = c % 5 === 0;
+          return (
+            <g key={c}>
+              <path className="warp-hud-line" d={`M${major ? 44 : 52} ${y}H${BAR_LEFT - 4}`} />
+              {major && (
+                <text className="warp-hud-tick" x="40" y={y} dy="0.35em" textAnchor="end">
+                  {c}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {/* Speed bar: a frame that fills from the bottom up to the speed. */}
+        <g className="warp-hud-speed" data-over={gauge.over}>
+          <rect
+            className="warp-hud-frame"
+            x={BAR_LEFT}
+            y={SCALE_TOP}
+            width={BAR_RIGHT - BAR_LEFT}
+            height={SCALE_HEIGHT}
+          />
+          <rect
+            className="warp-hud-fill"
+            x={BAR_LEFT + BAR_INSET}
+            y={SCALE_BOTTOM - BAR_INSET - fillHeight}
+            width={BAR_RIGHT - BAR_LEFT - 2 * BAR_INSET}
+            height={fillHeight}
+            fill={`url(#${id}-speed)`}
+          />
+        </g>
+        {/* The light barrier, 1 c, across the bar. */}
+        <path className="warp-hud-barrier" d={`M48 ${SCALE_BOTTOM - PER_C}H${BAR_RIGHT + 6}`} />
+      </svg>
+      <svg
+        className="warp-hud warp-hud-right"
+        viewBox={`${SPECTRUM_VIEW[0]} 0 ${SPECTRUM_VIEW[1]} ${HUD_HEIGHT}`}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`${id}-rainbow`} x1="0" y1="0" x2="0" y2="1">
+            {RAINBOW_STOPS.map((stop) => (
+              <stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />
+            ))}
+          </linearGradient>
+          <linearGradient id={`${id}-ir`} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0" className="warp-hud-stop-ir-near" />
+            <stop offset="1" className="warp-hud-stop-ir-far" />
+          </linearGradient>
+        </defs>
+        {/* Spectrum readout: the source band seen as light now, in THz. */}
+        <ReadoutPlate edges={SPECTRUM_PLATE} x={(SPECTRUM_LEFT + SPECTRUM_RIGHT) / 2} />
+        <text className="warp-hud-label" x={SPECTRUM_PLATE[0] + 5} y="12">
+          SRC AHEAD THz
+        </text>
+        <text className="warp-hud-window-value" x={SPECTRUM_PLATE[1] - 6} y="36" textAnchor="end">
+          {band.labels.join('–')}
+        </text>
+
+        {/* Spectrum scale: the visible band in its colours, the infrared above it. */}
+        <rect
+          className="warp-hud-spectrum"
+          x={SPECTRUM_LEFT}
+          y={visibleTop}
+          width={SPECTRUM_RIGHT - SPECTRUM_LEFT}
+          height={SCALE_BOTTOM - visibleTop}
+          fill={`url(#${id}-rainbow)`}
+        />
+        <rect
+          className="warp-hud-spectrum"
+          x={SPECTRUM_LEFT}
+          y={SCALE_TOP}
+          width={SPECTRUM_RIGHT - SPECTRUM_LEFT}
+          height={visibleTop - SCALE_TOP}
+          fill={`url(#${id}-ir)`}
+        />
+        <rect
+          className="warp-hud-frame"
+          x={SPECTRUM_LEFT}
+          y={SCALE_TOP}
+          width={SPECTRUM_RIGHT - SPECTRUM_LEFT}
+          height={SCALE_HEIGHT}
+        />
+        {SPECTRUM_TICKS_THZ.map((thz) => {
+          const y = scaleY(spectrumPosition(thz));
+          return (
+            <g key={thz}>
+              <path className="warp-hud-line" d={`M${SPECTRUM_LEFT - 7} ${y}H${SPECTRUM_LEFT - 2}`} />
+              <text className="warp-hud-tick-small" x={SPECTRUM_LEFT - 9} y={y} dy="0.35em" textAnchor="end">
+                {thz}
+              </text>
+            </g>
+          );
+        })}
+        <path className="warp-hud-divider" d={`M${SPECTRUM_LEFT} ${visibleTop}H${SPECTRUM_RIGHT}`} />
+        <path className="warp-hud-divider" d={`M${SPECTRUM_LEFT} ${nearIrTop}H${SPECTRUM_RIGHT}`} />
+        {bandLabel('VISIBLE', visibleTop, SCALE_BOTTOM)}
+        {bandLabel('NEAR IR', nearIrTop, visibleTop)}
+        {bandLabel('MID IR', SCALE_TOP, nearIrTop)}
+
+        {/* The window: the source frequencies seen as light now, and the colours they are seen in. */}
+        <g className="warp-hud-window" data-over={band.over}>
+          <rect
+            className="warp-hud-window-frame"
+            x={SPECTRUM_LEFT - 3}
+            y={windowTop}
+            width={SPECTRUM_RIGHT - SPECTRUM_LEFT + 20}
+            height={windowBottom - windowTop}
+          />
+          <rect
+            className="warp-hud-spectrum"
+            x={SPECTRUM_RIGHT + 4}
+            y={windowTop + 2}
+            width="10"
+            height={windowBottom - windowTop - 4}
+            fill={`url(#${id}-rainbow)`}
+          />
+        </g>
+      </svg>
+    </>
   );
 }
 
@@ -507,6 +795,7 @@ export const voyage: CameraModel<VoyageView> = {
       </span>
     );
   },
+  overlay: (view) => <CockpitHud speed={flightState(view).speed} shift={hudShift(view)} />,
   sceneControls: (props) => <VoyageSceneControls {...props} />,
   sceneLegend: 'Warp flight controls and telemetry',
   diagnostics: ({ view, steer }) => (

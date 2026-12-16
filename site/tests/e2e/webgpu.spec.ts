@@ -450,7 +450,10 @@ test('Demo 6: the page stays responsive while the reader looks along the ground'
 
 /** The share of the canvas's pixels, as shown on screen, that are black. */
 async function blackShare(page: Page, figure: Locator): Promise<number> {
-  const shot = (await figure.locator('canvas').screenshot()).toString('base64');
+  // The voyage's HUD lies over the canvas: its dark glass is not the horizon.
+  const shot = (await figure.locator('canvas').screenshot({ style: '.warp-hud { visibility: hidden }' })).toString(
+    'base64',
+  );
   return page.evaluate(async (shot) => {
     const img = new Image();
     img.src = `data:image/png;base64,${shot}`;

@@ -8,11 +8,18 @@ import {
   clampView,
   DEFAULT_GALAXY_DISTANCE,
   flightState,
+  HUD_SPECTRUM_THZ,
+  HUD_SPEED_MAX,
+  hudShift,
   presetsFor,
   ROCKET_SPEED_RANGE,
   sceneFor,
+  speedGauge,
+  spectrumPosition,
+  spectrumWindow,
   telemetryOf,
   viewOfScene,
+  VISIBLE_THZ,
   VOYAGE_DURATION,
   VOYAGE_TRAVEL,
   voyageDistanceAt,
@@ -349,5 +356,91 @@ describe('voyage flight model', () => {
     expect(Number.isFinite(sanitized.radius)).toBe(true);
     expect(Number.isFinite(sanitized.wall)).toBe(true);
     expect(sanitized.manualDistance).toBe(0);
+  });
+});
+
+describe('cockpit speed HUD gauge', () => {
+  // The bar fills from 0 to 20 c; the readout has one digit after the point,
+  // rounded to the nearest tenth but never to light speed from below.
+  it('fills the bar in proportion to the speed', () => {
+    const g = speedGauge(12.34);
+    expect(g.text).toBe('12.3');
+    expect(g.level).toBeCloseTo(12.34 / HUD_SPEED_MAX, 12);
+    expect(g.over).toBe(false);
+    expect(speedGauge(0)).toEqual({ text: '0.0', level: 0, over: false });
+    expect(speedGauge(20)).toEqual({ text: '20.0', level: 1, over: false });
+    expect(speedGauge(2.3).text).toBe('2.3');
+    expect(speedGauge(2.37).text).toBe('2.4');
+    expect(speedGauge(0.94).text).toBe('0.9');
+  });
+
+  it('never reads a rocket below light speed as 1.0 c', () => {
+    // The rocket voyage cruises at 0.96 c; the manual rocket tops out at 0.99 c.
+    expect(speedGauge(0.96).text).toBe('0.9');
+    expect(speedGauge(0.99).text).toBe('0.9');
+    expect(speedGauge(1).text).toBe('1.0');
+  });
+
+  it('pins the bar full past 20 c and keeps the true speed in the readout', () => {
+    expect(speedGauge(100)).toEqual({ text: '100.0', level: 1, over: true });
+    // The pulse follows the readout: 20.0 c never pulses, 20.1 c does.
+    expect(speedGauge(19.96)).toMatchObject({ text: '20.0', over: false });
+    expect(speedGauge(20.04)).toMatchObject({ text: '20.0', over: false });
+    expect(speedGauge(20.1)).toMatchObject({ text: '20.1', over: true });
+  });
+
+  it('reads a negative or non-finite speed as rest', () => {
+    for (const speed of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(speedGauge(speed)).toEqual({ text: '0.0', level: 0, over: false });
+    }
+  });
+});
+
+describe('cockpit spectrum HUD window', () => {
+  // The scale spans every source frequency seen as visible light straight
+  // ahead from rest to 20 c (g = 1 .. 21); the window is the band seen now.
+  it('spans the visible band at rest and its 21-fold redder source at 20 c', () => {
+    expect(VISIBLE_THZ[0]).toBeCloseTo(299_792.458 / 740, 9);
+    expect(VISIBLE_THZ[1]).toBeCloseTo(299_792.458 / 380, 9);
+    expect(HUD_SPECTRUM_THZ[0]).toBeCloseTo(VISIBLE_THZ[0] / 21, 9);
+    expect(spectrumPosition(HUD_SPECTRUM_THZ[1])).toBe(0);
+    expect(spectrumPosition(HUD_SPECTRUM_THZ[0])).toBeCloseTo(1, 12);
+
+    const rest = spectrumWindow(1);
+    expect(rest.thz).toEqual([VISIBLE_THZ[0], VISIBLE_THZ[1]]);
+    expect(rest.labels).toEqual(['405', '789']);
+    expect(rest.from).toBe(0);
+    expect(rest.over).toBe(false);
+
+    const top = spectrumWindow(21);
+    expect(top.labels).toEqual(['19.3', '37.6']);
+    expect(top.to).toBeCloseTo(1, 12);
+    expect(top.over).toBe(false);
+  });
+
+  it('slides the window without stretching it: a shift of g divides the source band by g', () => {
+    const rest = spectrumWindow(1);
+    const at2c = spectrumWindow(3);
+    expect(at2c.thz[0]).toBeCloseTo(VISIBLE_THZ[0] / 3, 9);
+    expect(at2c.thz[1]).toBeCloseTo(VISIBLE_THZ[1] / 3, 9);
+    expect(at2c.from).toBeCloseTo(Math.log(3) / Math.log(HUD_SPECTRUM_THZ[1] / HUD_SPECTRUM_THZ[0]), 12);
+    expect(at2c.to - at2c.from).toBeCloseTo(rest.to - rest.from, 12);
+  });
+
+  it('pins the window at the top past 20 c, and reads a bad shift as none', () => {
+    const fast = spectrumWindow(101);
+    expect(fast.over).toBe(true);
+    expect(fast.to).toBeCloseTo(1, 12);
+    expect(fast.thz[0]).toBeCloseTo(VISIBLE_THZ[0] / 101, 9);
+    for (const shift of [0, -2, Number.NaN]) expect(spectrumWindow(shift).labels).toEqual(['405', '789']);
+  });
+
+  it('follows the forward shift of the flight, and none with the Doppler shift off', () => {
+    const base = viewOfScene(voyageFile);
+    const warp = { ...base, mode: 'manual-warp' as const, manualSpeed: 2 };
+    expect(hudShift(warp)).toBeCloseTo(3, 12);
+    expect(hudShift({ ...warp, doppler: false })).toBe(1);
+    const rocket = { ...base, mode: 'manual-rocket' as const, manualSpeed: 0.6 };
+    expect(hudShift(rocket)).toBeCloseTo(2, 12);
   });
 });

@@ -11,6 +11,7 @@
 //   presets(start, view), openingNote  the preset row and its note
 //   controls, diagnostics              the model's own controls, below
 //   sceneControls, sceneLegend         the scene's dials, a group of their own
+//   overlay                            a HUD drawn over the picture
 
 import type { ReactNode } from 'react';
 
@@ -119,6 +120,12 @@ export interface CameraModel<V extends { fovDeg: number }> {
   /** The model's controls after the field of view, and in the diagnostics row. */
   controls?(props: ControlProps<V>): ReactNode;
   diagnostics?(props: ControlProps<V>): ReactNode;
+  /**
+   * Drawn over the picture, poster and live canvas alike, as a game's HUD:
+   * decoration only (the controls say the same in words), so it takes no
+   * pointer and is hidden from assistive technology.
+   */
+  overlay?(view: V): ReactNode;
   /**
    * The scene's own dials (not the camera's), on a row of their own in a
    * group named `sceneLegend`.

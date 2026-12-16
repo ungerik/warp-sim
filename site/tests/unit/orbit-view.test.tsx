@@ -24,7 +24,7 @@ import {
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
-import { voyage } from '../../src/components/voyage';
+import { CockpitHud, voyage, wavelengthColor } from '../../src/components/voyage';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { BUBBLE_PRESETS, LAZAR_PRESETS, tiltDrop } from '../../src/live/ground';
 import { LiveSlot } from '../../src/live/slot';
@@ -1906,5 +1906,112 @@ describe('OrbitView with the voyage model', () => {
     expect(rafQueue.size).toBe(0);
     expect(screen.getByRole('button', { name: /^Play$/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Pause$/ })).toBeNull();
+  });
+});
+
+describe('the voyage cockpit HUD', () => {
+  // Value: protects=the HUD over the voyage picture (speed readout in c with one decimal over a bar filling 0..20 c with the 1 c barrier; the source spectrum scale with its window over the band seen as light); fails_when=the overlay slot is not drawn in the frame, a readout loses its digits or unit, the bar fills wrongly or grows a pointer, the window does not follow the shift, or the HUD takes pointer events or is announced; why_new=the overlay slot and CockpitHud are new; seam=none; no_claim=the HUD's look over live WebGPU pixels (webgpu.spec.ts)
+  const numberOf = (el: Element, name: string) => Number(el.getAttribute(name));
+
+  it('fills the speed bar to the speed, with no pointer', () => {
+    const { container } = render(<CockpitHud speed={5} shift={6} />);
+    // Two panels, each hidden from assistive technology: speed at the
+    // picture's left edge, the spectrum at its right.
+    const panels = [...container.querySelectorAll('svg.warp-hud')];
+    expect(panels.map((p) => p.getAttribute('class'))).toEqual(['warp-hud warp-hud-left', 'warp-hud warp-hud-right']);
+    expect(panels.map((p) => p.getAttribute('aria-hidden'))).toEqual(['true', 'true']);
+    const hud = panels[0];
+    expect(hud.querySelector('.warp-hud-value')!.textContent).toBe('5.0');
+    expect(hud.querySelector('.warp-hud-unit')!.textContent).toBe('c');
+    expect([...hud.querySelectorAll('.warp-hud-tick')].map((t) => t.textContent)).toEqual([
+      '0',
+      '5',
+      '10',
+      '15',
+      '20',
+    ]);
+    // A progress bar: the speed group holds its frame and its fill, no pointer.
+    expect([...hud.querySelector('.warp-hud-speed')!.children].map((c) => `${c.tagName}.${c.getAttribute('class')}`)).toEqual([
+      'rect.warp-hud-frame',
+      'rect.warp-hud-fill',
+    ]);
+    const frame = hud.querySelector('.warp-hud-speed .warp-hud-frame')!;
+    const fill = hud.querySelector('.warp-hud-speed .warp-hud-fill')!;
+    const inner = numberOf(frame, 'height') - 2 * (numberOf(fill, 'x') - numberOf(frame, 'x'));
+    expect(numberOf(fill, 'height')).toBeCloseTo(inner / 4, 10);
+    // The fill ends at the frame's bottom, inset as on its sides.
+    expect(numberOf(fill, 'y') + numberOf(fill, 'height')).toBeCloseTo(
+      numberOf(frame, 'y') + numberOf(frame, 'height') - (numberOf(fill, 'x') - numberOf(frame, 'x')),
+      10,
+    );
+    // The gradient the fill names exists, with an id CSS url() accepts.
+    const gradient = fill.getAttribute('fill')!.match(/^url\(#(.+)\)$/)![1];
+    expect(gradient).toMatch(/^[a-zA-Z0-9_-]+$/);
+    expect(hud.querySelector(`linearGradient[id="${gradient}"]`)).not.toBeNull();
+  });
+
+  it('slides the spectrum window up into the infrared as the shift grows', () => {
+    const windowAt = (shift: number) => {
+      const hud = render(<CockpitHud speed={0} shift={shift} />).container.querySelector('svg.warp-hud-right')!;
+      const frame = hud.querySelector('.warp-hud-window-frame')!;
+      return {
+        text: hud.querySelector('.warp-hud-window-value')!.textContent,
+        top: numberOf(frame, 'y'),
+        height: numberOf(frame, 'height'),
+        over: hud.querySelector('.warp-hud-window')!.getAttribute('data-over'),
+      };
+    };
+    const rest = windowAt(1);
+    const fast = windowAt(21);
+    expect(rest.text).toBe('405–789');
+    expect(fast.text).toBe('19.3–37.6');
+    // Up the screen is a smaller y; the window keeps its size on the log scale.
+    expect(fast.top).toBeLessThan(rest.top);
+    expect(fast.height).toBeCloseTo(rest.height, 10);
+    // At rest the window sits exactly on the visible band, at 20 c at the top.
+    const hud = render(<CockpitHud speed={0} shift={1} />).container;
+    const scale = [...hud.querySelectorAll('.warp-hud-frame')].at(-1)!;
+    expect(rest.top + rest.height).toBeCloseTo(numberOf(scale, 'y') + numberOf(scale, 'height'), 10);
+    expect(fast.top).toBeCloseTo(numberOf(scale, 'y'), 10);
+    expect([fast.over, windowAt(60).over]).toEqual(['false', 'true']);
+    expect(windowAt(60).top).toBeCloseTo(fast.top, 10);
+  });
+
+  it('pins the full bar and pulses past 20 c', () => {
+    const hud = render(<CockpitHud speed={42} shift={43} />).container.querySelector('svg.warp-hud-left')!;
+    expect(hud.querySelector('.warp-hud-value')!.textContent).toBe('42.0');
+    expect(hud.querySelector('.warp-hud-speed')!.getAttribute('data-over')).toBe('true');
+    const full = render(<CockpitHud speed={20} shift={21} />).container.querySelector('.warp-hud-fill')!;
+    expect(hud.querySelector('.warp-hud-fill')!.getAttribute('height')).toBe(full.getAttribute('height'));
+  });
+
+  it('colours the visible band violet to red', () => {
+    expect(wavelengthColor(430)).toMatch(/^rgb\(\d+ 0 255\)$/);
+    // Dimmed toward the eye's limits.
+    expect(wavelengthColor(400)).toMatch(/^rgb\(\d+ 0 1\d\d\)$/);
+    expect(wavelengthColor(530)).toMatch(/^rgb\(\d+ 255 0\)$/);
+    expect(wavelengthColor(650)).toBe('rgb(255 0 0)');
+  });
+
+  it("is drawn in the voyage frame over the poster, at the poster's 2 c", () => {
+    const view = render(
+      <OrbitView
+        scene="demo/voyage.json"
+        model={voyage}
+        poster="demo/voyage.png"
+        width={1280}
+        height={720}
+        alt="Warp voyage"
+        engine={new FakeEngine()}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const hud = view.container.querySelector('.warp-frame')!;
+    expect(hud.querySelectorAll(':scope > svg.warp-hud')).toHaveLength(2);
+    expect(hud.querySelector('.warp-hud-value')!.textContent).toBe('2.0');
+    // The poster's 2.01 c: g = 1 + v = 3.01 straight ahead, so the source
+    // band is about a third of the visible one (405–789 THz).
+    expect(hud.querySelector('.warp-hud-window-value')!.textContent).toBe('134–262');
   });
 });

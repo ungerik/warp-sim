@@ -666,6 +666,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         alt={alt}
         startingNote={preparing ? preparingNote : undefined}
         className="warp-orbit-frame"
+        data-hud={model.overlay ? '' : undefined}
         role="application"
         aria-roledescription={model.roleDescription}
         aria-label={model.legend}
@@ -678,6 +679,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         onContextMenu={(e) => active && e.preventDefault()}
         onKeyDown={onKeyDown}
       >
+        {model.overlay?.(shownView)}
         {showFps && active && (
           <div
             className="warp-fps"
