@@ -91,7 +91,14 @@
 }
 
 /* The Interstellar section cites arXiv ids and DOIs: long unbreakable link text
-   that must wrap at 320 px with 32 px text rather than scroll the page sideways. */
+   that must wrap at 320 px with 32 px text rather than scroll the page sideways.
+   Its long words ("23-million-pixel", "Boyer-Lindquist") break too where a
+   narrow window at a large text size has no room for them: Linux has no
+   Georgia, and its fallback serif is wider. */
+.warp-interstellar {
+  overflow-wrap: break-word;
+}
+
 .warp-interstellar a {
   overflow-wrap: anywhere;
 }
