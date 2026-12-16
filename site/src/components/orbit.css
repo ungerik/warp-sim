@@ -410,7 +410,7 @@
 
 /* The voyage cockpit's HUD (CockpitHud in voyage.tsx): the speed bar at the
    picture's left edge, the source spectrum at its right, scaled with the
-   picture so it reads the same on a phone and a wide screen. Like the FPS
+   picture down to a floor that keeps it legible on a phone. Like the FPS
    readout it takes no pointer, so drags over it steer the view.
 
    It has to read over black space and over the galaxy ahead, which turns
@@ -429,7 +429,10 @@
   left: 2.5%;
   z-index: 1;
   width: auto;
-  height: 58%;
+  /* A floor keeps the readouts legible in a phone's short picture, where 58%
+     would draw them about 8 px tall. */
+  height: max(58%, 11rem);
+  max-height: 92%;
   overflow: visible;
   transform: translateY(-50%);
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;

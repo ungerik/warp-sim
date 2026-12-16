@@ -405,7 +405,11 @@ export interface SpectrumWindow {
   /** The window's bottom and top on the scale (spectrumPosition), held inside it. */
   from: number;
   to: number;
-  /** The shift is past the scale's top (faster than HUD_SPEED_MAX). */
+  /**
+   * The shift is past the scale's top: judged like the speed readout, on the
+   * warp speed the shift means (g = 1 + v), so the window pulses with the
+   * speed bar and never while the readout says 20.0 c.
+   */
   over: boolean;
 }
 
@@ -428,7 +432,7 @@ export function spectrumWindow(shift: number): SpectrumWindow {
     labels: [threeDigits(thz[0]), threeDigits(thz[1])],
     from,
     to: from + span,
-    over: g > HUD_SHIFT_MAX * (1 + 1e-9),
+    over: speedGauge(g - 1).over,
   };
 }
 

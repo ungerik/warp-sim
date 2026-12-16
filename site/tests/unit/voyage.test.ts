@@ -432,6 +432,12 @@ describe('cockpit spectrum HUD window', () => {
     expect(fast.over).toBe(true);
     expect(fast.to).toBeCloseTo(1, 12);
     expect(fast.thz[0]).toBeCloseTo(VISIBLE_THZ[0] / 101, 9);
+    // It pulses with the speed bar: not while the readout says 20.0 c (20.04 c,
+    // g = 21.04), and from 20.1 c on.
+    for (const speed of [20, 20.04, 20.1, 42]) {
+      expect(spectrumWindow(1 + speed).over, `${speed} c`).toBe(speedGauge(speed).over);
+    }
+    expect(spectrumWindow(21.1).over).toBe(true);
     for (const shift of [0, -2, Number.NaN]) expect(spectrumWindow(shift).labels).toEqual(['405', '789']);
   });
 
