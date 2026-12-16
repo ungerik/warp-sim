@@ -526,8 +526,10 @@ test('landing page presents the project and the three demos in order with loaded
   await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
 });
 
-// Value: protects=every page Site nav (SiteNav and editor dark topbar) marks current page, exposes exact hrefs, navigates, and wraps cleanly at 390px; fails_when=any page omits a section link, points Black hole to index.html or wrong href, breaks navigation, or overflows .ed-brand at 390px; why_new=extended existing nav test to assert exact href targets on all 6 pages, real click navigation, and 390px wrap on editor nav; seam=none; no_claim=editor body horizontal overflow outside .ed-brand
-test('every page header includes Warp voyage and links to all site sections', async ({ page }) => {
+// Value: protects=every page uses the same SiteNav (.product) header, identical main column width, h1 typography/position, and first-paragraph layout/measure across all 6 pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
+test('every page shares the same header, column width, and first-paragraph layout', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
@@ -547,9 +549,33 @@ test('every page header includes Warp voyage and links to all site sections', as
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },
   ];
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  type PageMetrics = {
+    url: string;
+    scrollWidth: number;
+    mainLeft: number;
+    mainWidth: number;
+    navLeft: number;
+    navTop: number;
+    navFont: string;
+    h1Left: number;
+    h1Top: number;
+    h1FontSize: string;
+    h1FontFamily: string;
+    pLeft: number;
+    pGapFromH1: number;
+    pMaxWidth: string;
+    pWidth: number;
+    pFontSize: string;
+    pLineHeight: string;
+    pFontFamily: string;
+  };
+  const measured: PageMetrics[] = [];
+
   for (const entry of pages) {
     await page.goto(entry.url);
-    const nav = page.getByRole('navigation', { name: 'Site' });
+    const nav = page.locator('nav.product[aria-label="Site"]');
     await expect(nav, entry.url).toBeVisible();
     await expect(nav.locator('[aria-current="page"]'), entry.url).toHaveText(entry.current);
     for (const target of navTargets) {
@@ -558,54 +584,100 @@ test('every page header includes Warp voyage and links to all site sections', as
       await expect(link, `${entry.url} -> ${target.label}`).toBeVisible();
       await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
     }
+
+    const metrics = await page.evaluate((url) => {
+      const main = document.querySelector('main')!;
+      const navEl = document.querySelector('nav.product[aria-label="Site"]')!;
+      const h1 = main.querySelector(':scope > h1')!;
+      const p = main.querySelector(':scope > p')!;
+      const mainRect = main.getBoundingClientRect();
+      const navRect = navEl.getBoundingClientRect();
+      const h1Rect = h1.getBoundingClientRect();
+      const pRect = p.getBoundingClientRect();
+      const navCs = getComputedStyle(navEl);
+      const h1Cs = getComputedStyle(h1);
+      const pCs = getComputedStyle(p);
+      return {
+        url,
+        scrollWidth: document.documentElement.scrollWidth,
+        mainLeft: mainRect.left,
+        mainWidth: mainRect.width,
+        navLeft: navRect.left,
+        navTop: navRect.top,
+        navFont: `${navCs.fontSize} ${navCs.fontFamily}`,
+        h1Left: h1Rect.left,
+        h1Top: h1Rect.top,
+        h1FontSize: h1Cs.fontSize,
+        h1FontFamily: h1Cs.fontFamily,
+        pLeft: pRect.left,
+        pGapFromH1: pRect.top - h1Rect.bottom,
+        pMaxWidth: pCs.maxWidth,
+        pWidth: pRect.width,
+        pFontSize: pCs.fontSize,
+        pLineHeight: pCs.lineHeight,
+        pFontFamily: pCs.fontFamily,
+      };
+    }, entry.url);
+    expect(metrics.scrollWidth, `${entry.url} 1440px: no sideways scroll`).toBeLessThanOrEqual(1440);
+    measured.push(metrics);
   }
 
-  // Editor dark topbar nav wraps cleanly inside its header bar at 390px and navigates to black-hole.html.
+  const baseline = measured[0];
+  for (const m of measured.slice(1)) {
+    expect(Math.abs(m.mainLeft - baseline.mainLeft), `${m.url}: main left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.mainWidth - baseline.mainWidth), `${m.url}: main width matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.navLeft - baseline.navLeft), `${m.url}: nav left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.navTop - baseline.navTop), `${m.url}: nav top matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(m.navFont, `${m.url}: nav font matches ${baseline.url}`).toBe(baseline.navFont);
+    expect(Math.abs(m.h1Left - baseline.h1Left), `${m.url}: h1 left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.h1Top - baseline.h1Top), `${m.url}: h1 top matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(m.h1FontSize, `${m.url}: h1 font-size matches ${baseline.url}`).toBe(baseline.h1FontSize);
+    expect(m.h1FontFamily, `${m.url}: h1 font-family matches ${baseline.url}`).toBe(baseline.h1FontFamily);
+    expect(Math.abs(m.pLeft - baseline.pLeft), `${m.url}: first <p> left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.pGapFromH1 - baseline.pGapFromH1), `${m.url}: h1-to-p gap matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(m.pMaxWidth, `${m.url}: first <p> max-width matches ${baseline.url}`).toBe(baseline.pMaxWidth);
+    expect(Math.abs(m.pWidth - baseline.pWidth), `${m.url}: first <p> rendered width matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(m.pFontSize, `${m.url}: first <p> font-size matches ${baseline.url}`).toBe(baseline.pFontSize);
+    expect(m.pLineHeight, `${m.url}: first <p> line-height matches ${baseline.url}`).toBe(baseline.pLineHeight);
+    expect(m.pFontFamily, `${m.url}: first <p> font-family matches ${baseline.url}`).toBe(baseline.pFontFamily);
+  }
+
+  // At 390px, SiteNav wraps cleanly without overflow or vertical hit-box overlap on editor.html and /,
+  // and clicking nav links navigates accurately.
   await page.setViewportSize({ width: 390, height: 900 });
-  const edNavBounds = await page
-    .getByRole('navigation', { name: 'Site' })
-    .evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      const headerRect = el.closest('header')!.getBoundingClientRect();
-      return {
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-        right: rect.right,
-        headerRight: headerRect.right,
-      };
-    });
-  expect(edNavBounds.scrollWidth, 'editor.html 390px: nav wraps without own overflow').toBeLessThanOrEqual(
-    edNavBounds.clientWidth,
-  );
-  expect(edNavBounds.right, 'editor.html 390px: nav stays inside topbar').toBeLessThanOrEqual(
-    edNavBounds.headerRight + 0.5,
-  );
-  await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Black hole', exact: true }).click();
+  for (const url of ['/editor.html', '/']) {
+    await page.goto(url);
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scroll, `${url} 390px: no sideways scroll`).toBeLessThanOrEqual(390);
+    const siteNavLinks = page.locator('nav.product a');
+    await expect(siteNavLinks).toHaveCount(5);
+    const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      }),
+    );
+    const distinctRows = new Set(siteNavBoxes.map((b) => Math.round(b.top)));
+    expect(distinctRows.size, `${url} 390px: wraps across multiple rows`).toBeGreaterThan(1);
+    for (let i = 0; i < siteNavBoxes.length; i += 1) {
+      expect(siteNavBoxes[i].right, `${url} 390px: "${siteNavBoxes[i].label}" stays in viewport`).toBeLessThanOrEqual(390);
+      for (let j = i + 1; j < siteNavBoxes.length; j += 1) {
+        const a = siteNavBoxes[i];
+        const b = siteNavBoxes[j];
+        const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
+        const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+        expect(horizOverlap && vertOverlap, `${url} 390px: "${a.label}" overlaps "${b.label}"`).toBe(false);
+      }
+    }
+  }
+
+  // Click navigation from editor.html -> black-hole.html and from / lower-half row-1 link -> voyage.html.
+  await page.goto('/editor.html');
+  await page.locator('nav.product').getByRole('link', { name: 'Black hole', exact: true }).click();
   await expect(page).toHaveURL(/\/black-hole\.html$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Fly around a black hole' })).toBeVisible();
 
-  // SiteNav (.product) at 390px wraps onto multiple rows without vertical hit-box overlap,
-  // and clicking the lower half of a row-1 link still navigates to its own target.
   await page.goto('/');
-  const siteNavLinks = page.locator('nav.product a');
-  await expect(siteNavLinks).toHaveCount(5);
-  const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
-    els.map((el) => {
-      const r = el.getBoundingClientRect();
-      return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }),
-  );
-  const distinctRows = new Set(siteNavBoxes.map((b) => Math.round(b.top)));
-  expect(distinctRows.size, 'SiteNav 390px: wraps across multiple rows').toBeGreaterThan(1);
-  for (let i = 0; i < siteNavBoxes.length; i += 1) {
-    for (let j = i + 1; j < siteNavBoxes.length; j += 1) {
-      const a = siteNavBoxes[i];
-      const b = siteNavBoxes[j];
-      const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
-      const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
-      expect(horizOverlap && vertOverlap, `SiteNav 390px: "${a.label}" overlaps "${b.label}"`).toBe(false);
-    }
-  }
   const voyageNavLink = page.locator('nav.product').getByRole('link', { name: 'Warp voyage', exact: true });
   const voyageBox = (await voyageNavLink.boundingBox())!;
   await page.mouse.click(voyageBox.x + voyageBox.width / 2, voyageBox.y + voyageBox.height * 0.75);

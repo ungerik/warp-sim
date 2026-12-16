@@ -21,9 +21,9 @@ import type {
   SliceOverlay,
 } from './components/diagnostics/types';
 import { EDITOR_PRESETS, serializeEditorScene } from './editorPresets';
-import './engine.css';
 import { loadWasm } from './live/engine';
 import './page.css';
+import './engine.css';
 import { getSharedOraclePool } from './workers/pool';
 
 // Measured 4-resolution convergence data from `crates/diff/tests/sampled_proof.rs`
@@ -426,57 +426,59 @@ function EnginePage() {
         converges cleanly at <code>3.95</code>th order as brick resolution doubles:
       </p>
 
-      <table className="engine-table">
-        <thead>
-          <tr>
-            <th>Spacetime</th>
-            <th>Bricks (h)</th>
-            <th>Active / Invalid</th>
-            <th>GPU Storage</th>
-            <th>Metric L∞ err</th>
-            <th>Deflection err</th>
-            <th>Direct vs Sampled</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Schwarzschild</td>
-            <td>8³ (1.50 M)</td>
-            <td>504 / 8</td>
-            <td>6.62 MiB</td>
-            <td>2.23×10⁻⁵</td>
-            <td>1.60×10⁻⁴ rad</td>
-            <td>38 vs 1288 µs/ray (34×)</td>
-          </tr>
-          <tr>
-            <td>Schwarzschild</td>
-            <td>16³ (0.75 M)</td>
-            <td>4088 / 8</td>
-            <td>53.66 MiB</td>
-            <td>1.52×10⁻⁶</td>
-            <td>1.03×10⁻⁵ rad</td>
-            <td>38 vs 1908 µs/ray (50×)</td>
-          </tr>
-          <tr>
-            <td>Kerr (a = 0.9)</td>
-            <td>8³ (1.50 M)</td>
-            <td>504 / 8</td>
-            <td>6.62 MiB</td>
-            <td>2.10×10⁻⁵</td>
-            <td>2.71×10⁻⁴ rad</td>
-            <td>46 vs 1463 µs/ray (32×)</td>
-          </tr>
-          <tr>
-            <td>Kerr (a = 0.9)</td>
-            <td>16³ (0.75 M)</td>
-            <td>4088 / 8</td>
-            <td>53.66 MiB</td>
-            <td>1.44×10⁻⁶</td>
-            <td>1.76×10⁻⁵ rad</td>
-            <td>46 vs 1957 µs/ray (43×)</td>
-          </tr>
-        </tbody>
-      </table>
+      <div className="engine-table-wrap">
+        <table className="engine-table">
+          <thead>
+            <tr>
+              <th>Spacetime</th>
+              <th>Bricks (h)</th>
+              <th>Active / Invalid</th>
+              <th>GPU Storage</th>
+              <th>Metric L∞ err</th>
+              <th>Deflection err</th>
+              <th>Direct vs Sampled</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Schwarzschild</td>
+              <td>8³ (1.50 M)</td>
+              <td>504 / 8</td>
+              <td>6.62 MiB</td>
+              <td>2.23×10⁻⁵</td>
+              <td>1.60×10⁻⁴ rad</td>
+              <td>38 vs 1288 µs/ray (34×)</td>
+            </tr>
+            <tr>
+              <td>Schwarzschild</td>
+              <td>16³ (0.75 M)</td>
+              <td>4088 / 8</td>
+              <td>53.66 MiB</td>
+              <td>1.52×10⁻⁶</td>
+              <td>1.03×10⁻⁵ rad</td>
+              <td>38 vs 1908 µs/ray (50×)</td>
+            </tr>
+            <tr>
+              <td>Kerr (a = 0.9)</td>
+              <td>8³ (1.50 M)</td>
+              <td>504 / 8</td>
+              <td>6.62 MiB</td>
+              <td>2.10×10⁻⁵</td>
+              <td>2.71×10⁻⁴ rad</td>
+              <td>46 vs 1463 µs/ray (32×)</td>
+            </tr>
+            <tr>
+              <td>Kerr (a = 0.9)</td>
+              <td>16³ (0.75 M)</td>
+              <td>4088 / 8</td>
+              <td>53.66 MiB</td>
+              <td>1.44×10⁻⁶</td>
+              <td>1.76×10⁻⁵ rad</td>
+              <td>46 vs 1957 µs/ray (43×)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <h2>5. Counterexamples the design avoided</h2>
       <p>

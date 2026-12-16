@@ -26,7 +26,7 @@ import './diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
-import { SITE_NAV_ITEMS } from './SiteNav';
+import { SiteNav } from './SiteNav';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -798,43 +798,36 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   };
 
   return (
-    <div className="ed-shell">
-      <header className="ed-topbar">
-        <nav className="ed-brand" aria-label="Site">
-          <a href="./" className="ed-brand-home">
-            <strong>warp-sim</strong>
-          </a>
-          <span aria-hidden="true">·</span>
-          {SITE_NAV_ITEMS.map((item) =>
-            item.id === 'editor' ? (
-              <span key={item.id} aria-current="page">
-                {item.label}
-              </span>
-            ) : (
-              <a key={item.id} href={item.href}>
-                {item.label}
-              </a>
-            ),
-          )}
-        </nav>
-        <div className="ed-preset-bar">
-          <label htmlFor="preset-select">Preset:</label>
-          <select
-            id="preset-select"
-            value={preset.id}
-            onChange={(e) => selectPreset(e.target.value)}
-          >
-            {EDITOR_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-          <span className={preset.badge === 'validated' ? 'ed-badge-valid' : 'ed-badge-preview'}>
-            {preset.badge === 'validated' ? 'Validated' : 'Preview'}
-          </span>
+    <main className="editor-page">
+      <SiteNav current="editor" />
+      <h1>Spacetime editor</h1>
+      <p>
+        Compose rotating Kerr black holes, shift lobes, and lapse lobes live, inspect curvature
+        slices and boosted-observer weak energy condition margins, trace null and timelike
+        geodesics, and compare the live WebGPU camera tile by tile against the double-precision (
+        <code>f64</code>) WASM oracle.
+      </p>
+      <div className="ed-shell">
+        <div className="ed-topbar">
+          <div className="ed-preset-bar">
+            <label htmlFor="preset-select">Preset:</label>
+            <select
+              id="preset-select"
+              value={preset.id}
+              onChange={(e) => selectPreset(e.target.value)}
+            >
+              {EDITOR_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <span className={preset.badge === 'validated' ? 'ed-badge-valid' : 'ed-badge-preview'}>
+              {preset.badge === 'validated' ? 'Validated' : 'Preview'}
+            </span>
+          </div>
+          <p className="ed-preset-summary">{preset.summary}</p>
         </div>
-      </header>
 
       <div className="ed-body">
         {/* Left: Scene tree, Entity library, Selected entity parameters, Camera */}
@@ -1175,6 +1168,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
           Rev: <code>{revisionId ? revisionId.slice(0, 12) : '—'}</code>
         </span>
       </footer>
-    </div>
+      </div>
+    </main>
   );
 }

@@ -3,12 +3,17 @@
   font: 1.0625rem/1.6 Georgia, 'Times New Roman', serif;
   color: #1a1a1a;
   background: #fff;
+  scrollbar-gutter: stable;
   /* The page's column, the gutters beside it, Demo 1 on wide screens, and
      the title and introduction above it. */
   --column: 44rem;
   --gutter: 1rem;
   --wide: 64rem;
   --above: 22rem;
+}
+
+body {
+  margin: 0;
 }
 
 main {

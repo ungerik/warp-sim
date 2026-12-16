@@ -1,7 +1,3 @@
-.engine-page {
-  max-width: 50rem;
-}
-
 .engine-page h2 {
   margin-top: 2.4rem;
   border-bottom: 1px solid #e2e8f0;
@@ -51,10 +47,15 @@
   gap: 0.5rem;
 }
 
+.engine-table-wrap {
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+
 .engine-table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1rem 0;
+  margin: 0;
   font-family: system-ui, sans-serif;
   font-size: 0.84rem;
   font-variant-numeric: tabular-nums;

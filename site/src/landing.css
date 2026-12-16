@@ -1,42 +1,17 @@
-/* Landing page layout: wider editorial frame to showcase the three
-   16:9 rendered demo stills while keeping prose comfortable to read. */
-
-main.landing {
-  max-width: 68rem;
-  padding: 2rem var(--gutter) 4.5rem;
-}
-
-.landing-hero {
-  margin-top: 0.75rem;
-  margin-bottom: 2.5rem;
-}
-
-.landing-title {
-  margin: 0.55rem 0 0.9rem;
-  font: 700 clamp(2rem, 4.2vw, 2.85rem) / 1.12 system-ui, sans-serif;
-  letter-spacing: -0.025em;
-  color: #111;
-  max-width: 24ch;
-  overflow-wrap: break-word;
-}
-
-.landing-lead {
-  margin: 0;
-  max-width: 44rem;
-  font-size: 1.125rem;
-  line-height: 1.62;
-  color: #262626;
-}
+/* Landing page showcase sections: header, title, and intro stay on page.css's
+   shared --column so switching between pages never shifts the text column, while
+   the 16:9 demo cards and project strip break out symmetrically up to --wide. */
 
 .landing-note {
-  margin: 0.85rem 0 0;
-  max-width: 44rem;
-  font: 400 0.95rem/1.5 system-ui, sans-serif;
+  margin: -0.25rem 0 0;
+  font: 400 0.92rem/1.5 system-ui, sans-serif;
   color: #555;
 }
 
 .landing-section {
-  margin-top: 2.75rem;
+  --showcase: min(100vw - 2 * var(--gutter), var(--wide));
+  width: var(--showcase);
+  margin: 2.25rem 0 0 calc(50% - var(--showcase) / 2);
 }
 
 .landing-section-heading {

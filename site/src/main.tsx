@@ -116,21 +116,18 @@ function LandingPage() {
   return (
     <main className="landing">
       <SiteNav current="home" />
-      <header className="landing-hero">
-        <h1 className="landing-title">A visual exploration of spacetime manipulation</h1>
-        <p className="landing-lead">
-          <code>warp-sim</code> is a General Relativity ray tracer and spacetime laboratory that
-          runs live on your GPU in the browser. Every pixel is a light ray traced backwards through
-          curved spacetime&mdash;warp bubbles, black holes, and custom metrics&mdash;paired with an
-          offline double-precision (<code>f64</code>) CPU reference oracle and symbolic SymPy
-          checks so you can see both what bent space looks like and how we know the picture is
-          right.
-        </p>
-        <p className="landing-note">
-          Interactive demos run in real time on browsers with WebGPU (Chrome, Edge, or Safari and
-          Firefox with WebGPU enabled) and show project-rendered stills everywhere else.
-        </p>
-      </header>
+      <h1>A visual exploration of spacetime manipulation</h1>
+      <p>
+        <code>warp-sim</code> is a General Relativity ray tracer and spacetime laboratory that runs
+        live on your GPU in the browser. Every pixel is a light ray traced backwards through curved
+        spacetime&mdash;warp bubbles, black holes, and custom metrics&mdash;paired with an offline
+        double-precision (<code>f64</code>) CPU reference oracle and symbolic SymPy checks so you
+        can see both what bent space looks like and how we know the picture is right.
+      </p>
+      <p className="landing-note">
+        Interactive demos run in real time on browsers with WebGPU (Chrome, Edge, or Safari and
+        Firefox with WebGPU enabled) and show project-rendered stills everywhere else.
+      </p>
 
       <section className="landing-section" aria-labelledby="demos-heading">
         <h2 id="demos-heading" className="landing-section-heading">
