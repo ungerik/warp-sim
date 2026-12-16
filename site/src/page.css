@@ -4,12 +4,11 @@
   color: #1a1a1a;
   background: #fff;
   scrollbar-gutter: stable;
-  /* The page's column, the gutters beside it, Demo 1 on wide screens, and
-     the title and introduction above it. */
-  --column: 44rem;
+  /* One unified content column and side gutters across every page so the
+     header, title, prose, rendered figures, demo cards, and editor share
+     the same left and right edges over the full scrollable area. */
+  --column: 57rem;
   --gutter: 1rem;
-  --wide: 64rem;
-  --above: 22rem;
 }
 
 body {
@@ -19,33 +18,12 @@ body {
 main {
   max-width: var(--column);
   margin: 0 auto;
-  padding: 2rem var(--gutter) 4rem;
+  padding: 1.35rem var(--gutter) 4rem;
 }
 
-/* Demo 1 (OrbitView) is wider than the column on wide screens, at most
-   --wide, and centred on it: the picture is the page's evidence. Its 16:9
-   picture stays short enough that the row under it, with the drag hint, is
-   on the first screen below the title and the introduction (--above),
-   but never narrower than the column; on narrow screens it keeps the
-   gutters. The small viewport height, so a phone's toolbars never count;
-   every browser the site is built for has it. */
 main > figure.warp-orbit {
-  --demo: min(
-    100vw - 2 * var(--gutter),
-    max(var(--column), min(var(--wide), (100svh - var(--above)) * 16 / 9))
-  );
-  width: var(--demo);
-  margin-left: calc(50% - var(--demo) / 2);
-}
-
-/* The text under the wider picture keeps the column's measure. */
-main > figure.warp-orbit :is(.warp-caption, .warp-keys, .warp-label, .warp-preset-note, .warp-site-note) {
-  max-width: var(--column);
-}
-
-/* A comfortable measure for the prose; the figures keep the full column. */
-main > p {
-  max-width: 65ch;
+  width: 100%;
+  margin-top: 1rem;
 }
 
 /* The product's name and site navigation above the page title.
@@ -85,7 +63,7 @@ main > p {
 }
 
 h1 {
-  margin-top: 0.3rem;
+  margin: 0.3rem 0 0.6rem;
   font: 600 1.9rem/1.25 system-ui, sans-serif;
 }
 

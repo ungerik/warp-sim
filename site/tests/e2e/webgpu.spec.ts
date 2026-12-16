@@ -317,7 +317,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(longest).toBeLessThan(50);
 });
 
-// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, is on the first screen while the picture stays wider than the text column (decision D25); fails_when=the figure's width stops following the window's height (64rem pushed the hint below the fold), or the breakout leaves the page's stylesheet and the figure keeps the column; why_new=Codex design review, T14 fourth pass; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
+// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, stays on the first screen while the picture shares the page's unified content width; fails_when=the column grows too tall for 1470×830 or the picture drifts away from the page's content width; why_new=updated from earlier breakout assertion after unifying one content width over the scrollable area; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
 test('Demo 1: the drag hint is on the first screen of a laptop window', async ({ page }) => {
   for (const [width, height] of [
     [1440, 900],
@@ -336,7 +336,7 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
       return main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     });
     const picture = (await figure.locator('.warp-orbit-frame').boundingBox())!;
-    expect(picture.width, `${size}: wider than the column`).toBeGreaterThan(column + 1);
+    expect(Math.abs(picture.width - column), `${size}: matches the page column`).toBeLessThanOrEqual(1);
   }
 });
 

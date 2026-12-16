@@ -1,6 +1,5 @@
-/* Landing page showcase sections: header, title, and intro stay on page.css's
-   shared --column so switching between pages never shifts the text column, while
-   the 16:9 demo cards and project strip break out symmetrically up to --wide. */
+/* Landing page showcase sections share page.css's single --column width
+   so the header, intro, demo cards, and project strip align flush. */
 
 .landing-note {
   margin: -0.25rem 0 0;
@@ -9,9 +8,7 @@
 }
 
 .landing-section {
-  --showcase: min(100vw - 2 * var(--gutter), var(--wide));
-  width: var(--showcase);
-  margin: 2.25rem 0 0 calc(50% - var(--showcase) / 2);
+  margin-top: 2.25rem;
 }
 
 .landing-section-heading {

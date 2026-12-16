@@ -293,13 +293,13 @@ test('Demo 6: a missing terrain asset keeps the poster, labelled, before any GPU
   }
 });
 
-// Value: protects=Demo 1's width rule in page.css on the page CI builds: wider than the text column on laptop windows, its 16:9 picture short enough to leave the title, the introduction and the row under it on the first screen, the column's width on a short window, the gutters on a phone, and never a sideways scroll; fails_when=the rule's selector, custom properties or formula break, or the figure overflows a narrow window; why_new=testing review, T14 fifth pass (only the GPU-only project checked it, though it needs no GPU); seam=Playwright viewport sizes, the poster-only page; no_claim=the row itself (it shows only with WebGPU, webgpu.spec.ts)
+// Value: protects=Demo 1's figure and intro prose share one unified content column across desktop and phone viewports, keeping gutters on phones and never scrolling sideways; fails_when=the figure breaks wider than the text column, the intro paragraph is clamped narrower than the figure, or a narrow window overflows; why_new=updated from earlier breakout rule after unifying one content width over the scrollable area; seam=Playwright viewport sizes, the poster-only page; no_claim=the drag-hint row itself (webgpu.spec.ts)
 test("Demo 1's width follows the window, without WebGPU too", async ({ page }) => {
-  for (const [width, height, wider] of [
-    [1440, 900, true],
-    [1470, 830, true],
-    [1280, 720, false],
-    [390, 844, false],
+  for (const [width, height] of [
+    [1440, 900],
+    [1470, 830],
+    [1280, 720],
+    [390, 844],
   ] as const) {
     const size = `${width}×${height}`;
     await page.setViewportSize({ width, height });
@@ -307,35 +307,39 @@ test("Demo 1's width follows the window, without WebGPU too", async ({ page }) =
     const layout = await page.evaluate(() => {
       const main = document.querySelector('main')!;
       const style = getComputedStyle(main);
-      const column = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const mainRect = main.getBoundingClientRect();
+      const padLeft = parseFloat(style.paddingLeft);
+      const padRight = parseFloat(style.paddingRight);
+      const columnLeft = mainRect.left + padLeft;
+      const column = main.clientWidth - padLeft - padRight;
       const root = getComputedStyle(document.documentElement);
       const rem = parseFloat(root.fontSize);
-      // page.css's own lengths (all in rem), so the test follows them.
       const length = (name: string) => parseFloat(root.getPropertyValue(name)) * rem;
       const frame = document.querySelector('figure.warp-orbit .warp-orbit-frame')!.getBoundingClientRect();
+      const intro = main.querySelector(':scope > p')!.getBoundingClientRect();
       return {
         column,
-        rem,
+        columnLeft,
+        clientWidth: document.body.clientWidth,
         columnWidth: length('--column'),
         gutter: length('--gutter'),
-        above: length('--above'),
-        frame: { width: frame.width, height: frame.height },
+        frame: { left: frame.left, width: frame.width, height: frame.height },
+        intro: { left: intro.left, width: intro.width },
         scroll: document.documentElement.scrollWidth,
       };
     });
     expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
-    if (wider) {
-      expect(layout.frame.width, `${size}: wider than the column`).toBeGreaterThan(layout.column + 1);
-      // The title and the introduction above it (page.css's --above).
-      expect(layout.frame.height, `${size}: short enough`).toBeLessThanOrEqual(height - layout.above + 1);
-    } else if (width >= layout.columnWidth + 2 * layout.gutter) {
-      expect(Math.abs(layout.frame.width - layout.column), `${size}: the column`).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.frame.width - layout.column), `${size}: figure matches column width`).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.frame.left - layout.columnLeft), `${size}: figure matches column left`).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.intro.width - layout.column), `${size}: intro matches column width`).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.intro.left - layout.columnLeft), `${size}: intro matches column left`).toBeLessThanOrEqual(1);
+    if (layout.clientWidth >= layout.columnWidth + 2 * layout.gutter) {
+      expect(Math.abs(layout.column - layout.columnWidth), `${size}: full --column`).toBeLessThanOrEqual(1);
     } else {
-      // The window's width less the gutters (100vw counts a classic
-      // scrollbar, so it may reach a little into them), never less than
-      // the column.
-      expect(layout.frame.width, `${size}: the gutters`).toBeLessThanOrEqual(width - 2 * layout.gutter + 1);
-      expect(layout.frame.width, `${size}: at least the column`).toBeGreaterThanOrEqual(layout.column - 1);
+      expect(
+        Math.abs(layout.column - (layout.clientWidth - 2 * layout.gutter)),
+        `${size}: keeps side gutters`,
+      ).toBeLessThanOrEqual(1);
     }
   }
 });
@@ -534,12 +538,12 @@ test('every page shares the same header, column width, and first-paragraph layou
     Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
   });
   const pages = [
-    { url: '/', current: 'warp-sim' },
-    { url: '/voyage.html', current: 'Warp voyage' },
-    { url: '/black-hole.html', current: 'Black hole' },
-    { url: '/s4.html', current: 'S4 hover' },
-    { url: '/engine.html', current: 'Engine' },
-    { url: '/editor.html', current: 'Editor' },
+    { url: '/', current: 'warp-sim', contentSelector: 'section.landing-section' },
+    { url: '/voyage.html', current: 'Warp voyage', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
+    { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
   ];
   const navTargets = [
     { label: 'warp-sim', href: './' },
@@ -554,8 +558,8 @@ test('every page shares the same header, column width, and first-paragraph layou
   type PageMetrics = {
     url: string;
     scrollWidth: number;
-    mainLeft: number;
-    mainWidth: number;
+    columnLeft: number;
+    columnWidth: number;
     navLeft: number;
     navTop: number;
     navFont: string;
@@ -565,11 +569,12 @@ test('every page shares the same header, column width, and first-paragraph layou
     h1FontFamily: string;
     pLeft: number;
     pGapFromH1: number;
-    pMaxWidth: string;
     pWidth: number;
     pFontSize: string;
     pLineHeight: string;
     pFontFamily: string;
+    contentLeft: number;
+    contentWidth: number;
   };
   const measured: PageMetrics[] = [];
 
@@ -585,23 +590,28 @@ test('every page shares the same header, column width, and first-paragraph layou
       await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
     }
 
-    const metrics = await page.evaluate((url) => {
+    const metrics = await page.evaluate(({ url, contentSelector }) => {
       const main = document.querySelector('main')!;
+      const mainCs = getComputedStyle(main);
       const navEl = document.querySelector('nav.product[aria-label="Site"]')!;
       const h1 = main.querySelector(':scope > h1')!;
       const p = main.querySelector(':scope > p')!;
+      const content = main.querySelector(contentSelector)!;
       const mainRect = main.getBoundingClientRect();
+      const padLeft = parseFloat(mainCs.paddingLeft);
+      const padRight = parseFloat(mainCs.paddingRight);
       const navRect = navEl.getBoundingClientRect();
       const h1Rect = h1.getBoundingClientRect();
       const pRect = p.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
       const navCs = getComputedStyle(navEl);
       const h1Cs = getComputedStyle(h1);
       const pCs = getComputedStyle(p);
       return {
         url,
         scrollWidth: document.documentElement.scrollWidth,
-        mainLeft: mainRect.left,
-        mainWidth: mainRect.width,
+        columnLeft: mainRect.left + padLeft,
+        columnWidth: main.clientWidth - padLeft - padRight,
         navLeft: navRect.left,
         navTop: navRect.top,
         navFont: `${navCs.fontSize} ${navCs.fontFamily}`,
@@ -611,21 +621,25 @@ test('every page shares the same header, column width, and first-paragraph layou
         h1FontFamily: h1Cs.fontFamily,
         pLeft: pRect.left,
         pGapFromH1: pRect.top - h1Rect.bottom,
-        pMaxWidth: pCs.maxWidth,
         pWidth: pRect.width,
         pFontSize: pCs.fontSize,
         pLineHeight: pCs.lineHeight,
         pFontFamily: pCs.fontFamily,
+        contentLeft: contentRect.left,
+        contentWidth: contentRect.width,
       };
-    }, entry.url);
+    }, entry);
     expect(metrics.scrollWidth, `${entry.url} 1440px: no sideways scroll`).toBeLessThanOrEqual(1440);
+    expect(Math.abs(metrics.pWidth - metrics.columnWidth), `${entry.url}: first <p> spans full column`).toBeLessThanOrEqual(1);
+    expect(Math.abs(metrics.contentLeft - metrics.columnLeft), `${entry.url}: main content aligns with column left`).toBeLessThanOrEqual(1);
+    expect(Math.abs(metrics.contentWidth - metrics.columnWidth), `${entry.url}: main content spans full column`).toBeLessThanOrEqual(1);
     measured.push(metrics);
   }
 
   const baseline = measured[0];
   for (const m of measured.slice(1)) {
-    expect(Math.abs(m.mainLeft - baseline.mainLeft), `${m.url}: main left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.mainWidth - baseline.mainWidth), `${m.url}: main width matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.columnLeft - baseline.columnLeft), `${m.url}: column left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.columnWidth - baseline.columnWidth), `${m.url}: column width matches ${baseline.url}`).toBeLessThanOrEqual(1);
     expect(Math.abs(m.navLeft - baseline.navLeft), `${m.url}: nav left matches ${baseline.url}`).toBeLessThanOrEqual(1);
     expect(Math.abs(m.navTop - baseline.navTop), `${m.url}: nav top matches ${baseline.url}`).toBeLessThanOrEqual(1);
     expect(m.navFont, `${m.url}: nav font matches ${baseline.url}`).toBe(baseline.navFont);
@@ -635,11 +649,12 @@ test('every page shares the same header, column width, and first-paragraph layou
     expect(m.h1FontFamily, `${m.url}: h1 font-family matches ${baseline.url}`).toBe(baseline.h1FontFamily);
     expect(Math.abs(m.pLeft - baseline.pLeft), `${m.url}: first <p> left matches ${baseline.url}`).toBeLessThanOrEqual(1);
     expect(Math.abs(m.pGapFromH1 - baseline.pGapFromH1), `${m.url}: h1-to-p gap matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(m.pMaxWidth, `${m.url}: first <p> max-width matches ${baseline.url}`).toBe(baseline.pMaxWidth);
     expect(Math.abs(m.pWidth - baseline.pWidth), `${m.url}: first <p> rendered width matches ${baseline.url}`).toBeLessThanOrEqual(1);
     expect(m.pFontSize, `${m.url}: first <p> font-size matches ${baseline.url}`).toBe(baseline.pFontSize);
     expect(m.pLineHeight, `${m.url}: first <p> line-height matches ${baseline.url}`).toBe(baseline.pLineHeight);
     expect(m.pFontFamily, `${m.url}: first <p> font-family matches ${baseline.url}`).toBe(baseline.pFontFamily);
+    expect(Math.abs(m.contentLeft - baseline.contentLeft), `${m.url}: content left matches ${baseline.url}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.contentWidth - baseline.contentWidth), `${m.url}: content width matches ${baseline.url}`).toBeLessThanOrEqual(1);
   }
 
   // At 390px, SiteNav wraps cleanly without overflow or vertical hit-box overlap on editor.html and /,
