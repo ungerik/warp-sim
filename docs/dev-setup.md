@@ -206,6 +206,9 @@ re-render its poster:
 ```sh
 cargo run --release -p cli -- render site/public/demo/interstellar.json -o target/demo/interstellar.png
 cp target/demo/interstellar.gpu.png site/public/demo/interstellar.png
+# The same view as physics says it, the landing page's black-hole card.
+cargo run --release -p cli -- render site/public/demo/interstellar-physics.json -o target/demo/interstellar-physics.png
+cp target/demo/interstellar-physics.gpu.png site/public/demo/interstellar-physics.png
 ```
 
 After editing Demo 6's scene, its terrain, the desert shaders

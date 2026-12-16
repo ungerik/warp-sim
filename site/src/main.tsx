@@ -49,8 +49,8 @@ const DEMOS: readonly DemoCardSpec[] = [
     description:
       'Orbit a Schwarzschild black hole down to 2.001\u2009M near the event horizon, inspect the Einstein ring and photon sphere, toggle flat space for comparison, or switch to the numbered 10° grid sky verified pixel by pixel against our f64 CPU oracle. Below it, the Interstellar view: a spinning black hole with a glowing disk, as the film showed it and as physics says.',
     cta: 'Explore the black hole →',
-    image: 'demo/interstellar.png',
-    alt: "A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades; the far side of the disk is bent up over the top of the shadow and down under its bottom.",
+    image: 'demo/interstellar-physics.png',
+    alt: "A black shadow with a thin glowing disk across its middle, lopsided as physics says: the side turning towards the camera blazes cream white, the side turning away fades to dim orange; the far side of the disk is bent up over the top of the shadow and down under its bottom.",
     tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof', 'Interstellar disk'],
   },
   {
