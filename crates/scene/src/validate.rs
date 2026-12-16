@@ -20,7 +20,7 @@ use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
     BlackHole, Doors, Entity, Environment, Hull, LapseLobe, ShiftLobe, Site, TestParticleSet,
-    WarpBubble,
+    Voyage, WarpBubble,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -34,6 +34,7 @@ const RULES: &[Rule] = &[
     environment_entities,
     environment_parameters,
     hull_parameters,
+    voyage_entities,
     warp_bubbles,
     test_particle_sets,
     camera_view,
@@ -386,6 +387,11 @@ pub const MAX_BUBBLE_EXTENT: f64 = 1e5;
 /// Fastest flow through a warp bubble, in units of c.
 pub const MAX_BUBBLE_SPEED: f64 = 100.0;
 
+/// The least 1 − |β|²/α² a camera's static observer keeps (a bubble-less
+/// voyage: 1 − v²), so its 4-velocity and forward direction do not cancel
+/// to a null vector once packed as f32 for the GPU.
+pub const STATIC_OBSERVER_MARGIN: f64 = 1e-4;
+
 /// A warp bubble's clock rate, from the slowest to the fastest: below
 /// 10⁻³ the f32 GPU loses the core's lapse squared, α₀².
 pub const CLOCK_RATE_RANGE: (f64, f64) = (1e-3, 100.0);
@@ -467,7 +473,7 @@ fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
         fields_valid &= found.is_empty();
         issues.extend(found);
     }
-    if !fields_valid || lobes.len() > MAX_BUBBLES {
+    if !fields_valid || lobes.is_empty() || lobes.len() > MAX_BUBBLES {
         return;
     }
     let slice = match flat_slice(draft) {
@@ -578,6 +584,104 @@ fn bubble_issues(path: &str, b: &WarpBubble) -> Vec<Issue> {
     found
 }
 
+/// Interstellar voyage surroundings: at most one, on flat spacetime or warp
+/// bubbles (not beside a black hole or desert environment), with finite
+/// velocity, distance and galaxy bounds, and below light speed (by the f32
+/// margin [`STATIC_OBSERVER_MARGIN`]) without a warp bubble.
+fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
+    let found: Vec<_> = voyages(draft).collect();
+    let bubbled = flat_slice_lobes_of(draft).next().is_some();
+    if found.len() > 1 {
+        let first = found[0].0.path();
+        for (located, _) in &found[1..] {
+            issues.push(Issue::new(
+                located.path(),
+                format!("at most one voyage per scene, already have {first}"),
+            ));
+        }
+    }
+    if let Some((bh, _)) = black_holes(draft).next() {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with a black hole (voyage lives on flat spacetime or warp bubbles), have {}",
+                    bh.path()
+                ),
+            ));
+        }
+    }
+    if let Some((env, _)) = environments(draft).next() {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with an environment, have {}",
+                    env.path()
+                ),
+            ));
+        }
+    }
+    for (located, voyage) in &found {
+        let path = located.path();
+        let speed = norm(&voyage.velocity);
+        if !(speed.is_finite() && speed <= MAX_BUBBLE_SPEED) {
+            issues.push(Issue::new(
+                format!("{path}.velocity"),
+                format!(
+                    "speed must be finite and at most {MAX_BUBBLE_SPEED} c, got {}",
+                    format_f64(speed)
+                ),
+            ));
+        } else if !bubbled && !(1.0 - speed * speed > STATIC_OBSERVER_MARGIN) {
+            // Without a bubble the ship is a rocket in flat space: only a
+            // warp bubble carries it at or past c. camera_placement leaves
+            // this case to this rule.
+            issues.push(Issue::new(
+                format!("{path}.velocity"),
+                format!(
+                    "a voyage without a warp_bubble is a rocket in flat space and must fly below light speed (1 − v² > {STATIC_OBSERVER_MARGIN}, the f32 GPU's margin): speed must be below {} c, got {}; add a warp_bubble to go faster",
+                    format_f64((1.0 - STATIC_OBSERVER_MARGIN).sqrt()),
+                    format_f64(speed)
+                ),
+            ));
+        }
+        if !(voyage.distance.is_finite() && voyage.distance.abs() <= 1e6) {
+            issues.push(Issue::new(
+                format!("{path}.distance"),
+                format!(
+                    "must be finite and in [-1e6, 1e6], got {}",
+                    format_f64(voyage.distance)
+                ),
+            ));
+        }
+        if !(voyage.galaxy_distance.is_finite()
+            && voyage.galaxy_distance > 0.0
+            && voyage.galaxy_distance <= 1e5)
+        {
+            issues.push(Issue::new(
+                format!("{path}.galaxy_distance"),
+                format!(
+                    "must be finite and in (0, 1e5], got {}",
+                    format_f64(voyage.galaxy_distance)
+                ),
+            ));
+        }
+        if !(voyage.galaxy_radius.is_finite()
+            && voyage.galaxy_radius > 0.0
+            && voyage.galaxy_radius <= 1e4)
+        {
+            issues.push(Issue::new(
+                format!("{path}.galaxy_radius"),
+                format!(
+                    "must be finite and in (0, 1e4], got {}",
+                    format_f64(voyage.galaxy_radius)
+                ),
+            ));
+        }
+    }
+}
+
 /// The issues of one shift-vector lobe's own dials, under `path`.
 fn shift_lobe_issues(path: &str, s: &ShiftLobe) -> Vec<Issue> {
     let mut found = lobe_geometry_issues(path, &s.centre, s.radius, s.wall);
@@ -664,15 +768,28 @@ fn test_particle_sets(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
-/// The flat-slice spacetime of the scene's warp bubbles and sculpted lobes,
-/// when the scene has any: `None` without any, or when an entity failed to
-/// parse or a lobe's own dials are out of range (their rule reports them);
-/// `Err` when the lobes' clocks stop where they overlap.
+/// The flat-slice spacetime of the scene's warp bubbles, sculpted lobes,
+/// and/or comoving voyage frame, when the scene has any: `None` without any,
+/// or when an entity failed to parse or a lobe's own dials are out of range
+/// (their rule reports them); `Err` when the lobes' clocks stop where they
+/// overlap.
 fn flat_slice(draft: &Draft) -> Option<Result<FlatSlice, metric::BubbleError>> {
     let lobes: Vec<_> = flat_slice_lobes_of(draft).collect();
-    if lobes.is_empty()
-        || !draft.entities_complete
-        || lobes.len() > MAX_BUBBLES
+    let voyage_list: Vec<_> = voyages(draft).collect();
+    if !draft.entities_complete || lobes.len() > MAX_BUBBLES || voyage_list.len() > 1 {
+        return None;
+    }
+    let bg = match voyage_list.first() {
+        Some((_, v)) => {
+            let speed = norm(&v.velocity);
+            if !(speed.is_finite() && speed <= MAX_BUBBLE_SPEED) {
+                return None;
+            }
+            [-v.velocity[0], -v.velocity[1], -v.velocity[2]]
+        }
+        None => [0.0; 3],
+    };
+    if (lobes.is_empty() && bg == [0.0; 3])
         || lobes
             .iter()
             .any(|(l, lobe)| !lobe.issues(&l.path()).is_empty())
@@ -680,7 +797,7 @@ fn flat_slice(draft: &Draft) -> Option<Result<FlatSlice, metric::BubbleError>> {
         return None;
     }
     let metric: Vec<_> = lobes.iter().map(|(_, lobe)| lobe.metric()).collect();
-    Some(FlatSlice::new(&metric))
+    Some(FlatSlice::with_background_shift(&metric, bg))
 }
 
 /// View direction, up vector and field of view.
@@ -796,11 +913,35 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
     }
     if let Some(Ok(slice)) = flat_slice(draft) {
         let [x, y, z] = camera.position;
-        if slice.stationarity_frame(&[camera.time, x, y, z]).is_none() {
-            issues.push(Issue::new(
-                "camera.position",
-                "has no static observer: space in a warp bubble streams at least as fast as light here (|β| ≥ α), so no camera can stand still; move it out of the bubble's flow",
-            ));
+        let event = [camera.time, x, y, z];
+        // A slice without bubbles is a voyage's uniform boost: its speed
+        // rule (voyage_entities) says what is wrong, in its own words.
+        let bubbled = flat_slice_lobes_of(draft).next().is_some();
+        if bubbled {
+            if slice.stationarity_frame(&event).is_none() {
+                issues.push(Issue::new(
+                    "camera.position",
+                    "has no static observer: space in a warp bubble streams at least as fast as light here (|β| ≥ α), so no camera can stand still; move it out of the bubble's flow",
+                ));
+            } else {
+                // Also verify the static-observer margin survives f32 packing
+                // (so u and forward do not cancel to a null-zero vector on the GPU).
+                let g = slice.metric(&event);
+                let beta = [-g[0][1], -g[0][2], -g[0][3]];
+                let beta_sq = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
+                let alpha_sq = (-g[0][0] + beta_sq).max(0.0);
+                let beta_f32 = beta.map(|c| c as f32);
+                let beta_sq_f32 = beta_f32[0] * beta_f32[0]
+                    + beta_f32[1] * beta_f32[1]
+                    + beta_f32[2] * beta_f32[2];
+                let alpha_sq_f32 = alpha_sq as f32;
+                if !(alpha_sq_f32 - beta_sq_f32 > STATIC_OBSERVER_MARGIN as f32 * alpha_sq_f32) {
+                    issues.push(Issue::new(
+                        "camera.position",
+                        format!("static observer is too close to the light barrier for f32 GPU precision (1 − |β|²/α² must exceed {STATIC_OBSERVER_MARGIN})"),
+                    ));
+                }
+            }
         }
         // Beyond the support spheres spacetime is flat: the sky sphere
         // must lie there.
@@ -964,6 +1105,16 @@ fn environments(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Environ
         .iter()
         .filter_map(|located| match &located.entity {
             Entity::Environment(environment) => Some((located, environment)),
+            _ => None,
+        })
+}
+
+fn voyages(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Voyage)> {
+    draft
+        .entities
+        .iter()
+        .filter_map(|located| match &located.entity {
+            Entity::Voyage(voyage) => Some((located, voyage)),
             _ => None,
         })
 }

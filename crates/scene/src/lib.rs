@@ -83,7 +83,7 @@ pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     BlackHole, BubbleShape, Camera, CameraModel, Doors, Entity, Environment, Hull, HullShape,
     LapseLobe, OracleSettings, ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky,
-    SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, WarpBubble,
+    SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};

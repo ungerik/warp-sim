@@ -236,9 +236,9 @@ pub fn emit_rust_composed_adm(compiled: &CompiledComposedAdm) -> String {
 
     let _ = write!(
         out,
-        r#"fn accumulate_values(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> (f64, [f64; 3]) {{
+        r#"fn accumulate_values(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> (f64, [f64; 3]) {{
     let mut alpha = 1.0_f64;
-    let mut beta = [0.0_f64; 3];
+    let mut beta = bg_shift;
     for e in entities {{
 {skip_check}        let v = entity_values(x, e);
         alpha += v[0];
@@ -249,10 +249,10 @@ pub fn emit_rust_composed_adm(compiled: &CompiledComposedAdm) -> String {
     (alpha, beta)
 }}
 
-fn accumulate_fields(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> (f64, [f64; 4], [f64; 3], [[f64; 4]; 3]) {{
+fn accumulate_fields(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> (f64, [f64; 4], [f64; 3], [[f64; 4]; 3]) {{
     let mut alpha = 1.0_f64;
     let mut d_alpha = [0.0_f64; 4];
-    let mut beta = [0.0_f64; 3];
+    let mut beta = bg_shift;
     let mut d_beta = [[0.0_f64; 4]; 3];
     for e in entities {{
 {skip_check}        let v = entity_fields(x, e);
@@ -271,8 +271,8 @@ fn accumulate_fields(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> (f64, [f64; 4]
     (alpha, d_alpha, beta, d_beta)
 }}
 
-pub fn metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[f64; 4]; 4] {{
-    let (alpha, beta) = accumulate_values(x, entities);
+pub fn metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> [[f64; 4]; 4] {{
+    let (alpha, beta) = accumulate_values(x, entities, bg_shift);
     let b2 = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
     [
         [-alpha * alpha + b2, -beta[0], -beta[1], -beta[2]],
@@ -282,8 +282,8 @@ pub fn metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[f64; 4]; 4] {{
     ]
 }}
 
-pub fn inverse_metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[f64; 4]; 4] {{
-    let (alpha, beta) = accumulate_values(x, entities);
+pub fn inverse_metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> [[f64; 4]; 4] {{
+    let (alpha, beta) = accumulate_values(x, entities, bg_shift);
     let inv_a2 = 1.0 / (alpha * alpha);
     let mut g = [
         [-inv_a2, -beta[0] * inv_a2, -beta[1] * inv_a2, -beta[2] * inv_a2],
@@ -299,8 +299,8 @@ pub fn inverse_metric(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[f64; 4]; 4]
     g
 }}
 
-pub fn geodesic_acceleration(x: &[f64; 4], k: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [f64; 4] {{
-    let (alpha, d_alpha, beta, d_beta) = accumulate_fields(x, entities);
+pub fn geodesic_acceleration(x: &[f64; 4], k: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> [f64; 4] {{
+    let (alpha, d_alpha, beta, d_beta) = accumulate_fields(x, entities, bg_shift);
     let kt = k[0];
     let dk_alpha = k[0] * d_alpha[0] + k[1] * d_alpha[1] + k[2] * d_alpha[2] + k[3] * d_alpha[3];
     let dk_beta: [f64; 3] = std::array::from_fn(|i| {{
@@ -322,8 +322,8 @@ pub fn geodesic_acceleration(x: &[f64; 4], k: &[f64; 4], entities: &[[[f64; 4]; 
     [-w, b[1] - beta[0] * w, b[2] - beta[1] * w, b[3] - beta[2] * w]
 }}
 
-pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[[f64; 4]; 4]; 4] {{
-    let (alpha, d_alpha, beta, d_beta) = accumulate_fields(x, entities);
+pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> [[[f64; 4]; 4]; 4] {{
+    let (alpha, d_alpha, beta, d_beta) = accumulate_fields(x, entities, bg_shift);
     let inv_a2 = 1.0 / (alpha * alpha);
     let mut g_inv = [
         [-inv_a2, -beta[0] * inv_a2, -beta[1] * inv_a2, -beta[2] * inv_a2],
@@ -379,7 +379,7 @@ pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[[f64; 4]; 4]; 
 
         let _ = write!(
             out,
-            r#"pub fn metric_jet2(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> ([[f64; 4]; 4], [[f64; 4]; 4], [[[f64; 4]; 4]; 4], [[[[f64; 4]; 4]; 4]; 4]) {{
+            r#"pub fn metric_jet2(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3]) -> ([[f64; 4]; 4], [[f64; 4]; 4], [[[f64; 4]; 4]; 4], [[[[f64; 4]; 4]; 4]; 4]) {{
     const PAIRS: [(usize, usize); 10] = [
         (0, 0), (0, 1), (0, 2), (0, 3), (1, 1),
         (1, 2), (1, 3), (2, 2), (2, 3), (3, 3),
@@ -387,7 +387,7 @@ pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]]) -> [[[f64; 4]; 4]; 
     let mut alpha = 1.0_f64;
     let mut d_alpha = [0.0_f64; 4];
     let mut d2_alpha = [[0.0_f64; 4]; 4];
-    let mut beta = [0.0_f64; 3];
+    let mut beta = bg_shift;
     let mut d_beta = [[0.0_f64; 4]; 3];
     let mut d2_beta = [[[0.0_f64; 4]; 4]; 3];
     for e in entities {{

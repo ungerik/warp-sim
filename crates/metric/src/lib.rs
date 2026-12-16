@@ -166,6 +166,35 @@ pub trait MetricProvider {
         false
     }
 
+    /// Unit exit direction on the external celestial sphere for a ray leaving
+    /// the sky sphere with 4-momentum `k`. Default is the normalised spatial
+    /// part `k⃗ / |k⃗|`; a comoving metric with asymptotic shift β_∞ subtracts
+    /// `β_∞ kᵗ` to transform back into the external star rest frame.
+    fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
+        let n = spatial_norm(k);
+        if n > 0.0 && n.is_finite() {
+            [k[1] / n, k[2] / n, k[3] / n]
+        } else {
+            [0.0, 0.0, 0.0]
+        }
+    }
+
+    /// Frequency ratio ν_camera / ν_sky at sky event `x` for a backward ray
+    /// normalised with g(k, u_camera) = 1. Defaults to the static observer at
+    /// `x`; a comoving metric with asymptotic shift β_∞ evaluates against the
+    /// external rest frame (1, β_∞), which stays timelike at superluminal
+    /// speeds.
+    fn sky_frequency_ratio(&self, x: &Vec4, k: &Vec4) -> f64 {
+        match self.stationarity_frame(x) {
+            Some(xi) => {
+                let g = self.metric(x);
+                let u_norm = (-inner(&g, &xi, &xi)).sqrt();
+                u_norm / inner(&g, k, &xi)
+            }
+            None => 0.0,
+        }
+    }
+
     /// Whether spacetime is exactly flat Minkowski (`g = η` in this chart)
     /// everywhere in the closed box `[min, max]` at coordinate time `time`.
     /// `false` means the provider cannot certify it, not that the box is
@@ -317,6 +346,12 @@ impl MetricProvider for AnalyticProvider {
     }
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
+    }
+    fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
+        dispatch!(self, p => p.sky_direction(k))
+    }
+    fn sky_frequency_ratio(&self, x: &Vec4, k: &Vec4) -> f64 {
+        dispatch!(self, p => p.sky_frequency_ratio(x, k))
     }
     fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {
         dispatch!(self, p => p.flat_in_box(min, max, time))

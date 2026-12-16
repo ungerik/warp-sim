@@ -197,6 +197,15 @@ fn heart_matches_sympy_referee() {
     );
 }
 
+#[test]
+fn comoving_alcubierre_matches_sympy_referee() {
+    check_bubbles(
+        "flat_slice_comoving",
+        [BubbleShape::Sphere, BubbleShape::Sphere],
+        48,
+    );
+}
+
 /// The bubble fixture `name`, its two bubbles with `shapes`, against the
 /// FlatSlice provider, at no fewer than `least` points (each fixture's own
 /// count: a regeneration that loses points fails).
@@ -208,6 +217,12 @@ fn check_bubbles(name: &str, shapes: [BubbleShape; 2], least: usize) {
             let v = set.values.get(name).and_then(|v| v.as_str());
             rational(v.unwrap_or_else(|| panic!("{}: no parameter {name}", set.label)))
         };
+        let bg = ["bgx", "bgy", "bgz"].map(|name| {
+            set.values
+                .get(name)
+                .and_then(|v| v.as_str())
+                .map_or(0.0, rational)
+        });
         // Both bubbles, the absent one too (v = 0, α₀ = 1 adds nothing).
         let bubbles: Vec<WarpBubble> = (1..=2)
             .map(|i| WarpBubble {
@@ -220,7 +235,7 @@ fn check_bubbles(name: &str, shapes: [BubbleShape; 2], least: usize) {
                 shape: shapes[i - 1],
             })
             .collect();
-        let metric = FlatSlice::new(&bubbles).unwrap();
+        let metric = FlatSlice::with_background_shift(&bubbles, bg).unwrap();
         for (i, p) in set.points.iter().enumerate() {
             check_point(&format!("{} point {i}", set.label), &metric, p);
             checked += 1;

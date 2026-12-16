@@ -63,6 +63,14 @@ impl Scene {
         })
     }
 
+    /// The scene's interstellar voyage settings, if it has one (at most one).
+    pub fn voyage(&self) -> Option<&Voyage> {
+        self.entities.iter().find_map(|entity| match entity {
+            Entity::Voyage(voyage) => Some(voyage),
+            _ => None,
+        })
+    }
+
     /// The scene's warp bubbles, in file order.
     pub fn warp_bubbles(&self) -> impl Iterator<Item = &WarpBubble> {
         self.entities.iter().filter_map(|entity| match entity {
@@ -109,12 +117,18 @@ impl Scene {
             .collect()
     }
 
-    /// The spacetime of the scene's warp bubbles and sculpted lobes, if it has
-    /// any. Validation has built it once already, so it cannot fail here.
+    /// The spacetime of the scene's warp bubbles, sculpted lobes, and/or
+    /// comoving voyage frame, if it has any. Validation has built it once
+    /// already, so it cannot fail here.
     pub fn flat_slice(&self) -> Option<metric::FlatSlice> {
         let bubbles = self.flat_slice_lobes();
-        (!bubbles.is_empty())
-            .then(|| metric::FlatSlice::new(&bubbles).expect("the validator built these lobes"))
+        let bg = self.voyage().map_or([0.0; 3], |v| {
+            [-v.velocity[0], -v.velocity[1], -v.velocity[2]]
+        });
+        (!bubbles.is_empty() || bg != [0.0; 3]).then(|| {
+            metric::FlatSlice::with_background_shift(&bubbles, bg)
+                .expect("the validator built this flat slice")
+        })
     }
 }
 
@@ -135,6 +149,10 @@ pub enum Entity {
     /// `"kind": "warp_bubble"`: a warp bubble on flat spacetime (Showcase
     /// Demo 6, `docs/designs/s4-demo.md`, The bubble).
     WarpBubble(WarpBubble),
+    /// `"kind": "voyage"`: interstellar flight surroundings (ship velocity
+    /// relative to the stars, distance travelled, 3D foreground starfield,
+    /// approaching spiral galaxy, and Doppler shift toggle).
+    Voyage(Voyage),
     /// `"kind": "shift_lobe"`: a sculpted shift-vector lobe on flat spacetime
     /// with unit lapse (`α₀ = 1`, no time-rate control; milestone 2).
     ShiftLobe(ShiftLobe),
@@ -154,6 +172,7 @@ impl Entity {
         "hull",
         "environment",
         "warp_bubble",
+        "voyage",
         "shift_lobe",
         "lapse_lobe",
         "test_particle_set",
@@ -166,11 +185,76 @@ impl Entity {
             Self::Hull(hull) => hull.id.as_deref(),
             Self::Environment(environment) => environment.id.as_deref(),
             Self::WarpBubble(bubble) => bubble.id.as_deref(),
+            Self::Voyage(voyage) => voyage.id.as_deref(),
             Self::ShiftLobe(lobe) => lobe.id.as_deref(),
             Self::LapseLobe(lobe) => lobe.id.as_deref(),
             Self::TestParticleSet(set) => set.id.as_deref(),
         }
     }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+// The site's defaults (DEFAULT_GALAXY_DISTANCE and DEFAULT_GALAXY_RADIUS in
+// site/src/live/voyage.ts): a scene file without these fields renders the
+// same galaxy in `warp-sim render` as on the live canvas.
+fn default_galaxy_distance() -> f64 {
+    72.0
+}
+
+fn default_galaxy_radius() -> f64 {
+    12.5
+}
+
+/// Interstellar voyage surroundings for the relativistic & superluminal
+/// spaceship-cockpit demo.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Voyage {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Ship velocity vector v⃗ (units of c) relative to the distant stars and
+    /// spiral galaxy; sets the asymptotic background shift β_∞ = −v⃗.
+    pub velocity: [f64; 3],
+    /// Distance travelled along the flight path from the start (interstellar
+    /// units; drives 3D star parallax and galaxy approach).
+    #[serde(default)]
+    pub distance: f64,
+    /// Apply physical relativistic Doppler colour shift and Planck beaming.
+    #[serde(default = "default_true")]
+    pub doppler: bool,
+    /// Render the approaching spiral galaxy ahead.
+    #[serde(default = "default_true")]
+    pub galaxy: bool,
+    /// Render the 3D foreground starfield streaming past.
+    #[serde(default = "default_true")]
+    pub starfield: bool,
+    /// Starting distance from the origin to the spiral galaxy centre.
+    #[serde(default = "default_galaxy_distance")]
+    pub galaxy_distance: f64,
+    /// Visual radius of the spiral galaxy disk (interstellar units).
+    #[serde(default = "default_galaxy_radius")]
+    pub galaxy_radius: f64,
+    /// Output extended-range HDR colours (`ExtendedSrgb` > 1.0) for HDR
+    /// displays; defaults to `false` (SDR `[0, 1]`) for 8-bit PNG stills.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hdr: bool,
+    /// Non-GR camera-optics layer (Premises 5–6): linear-HDR hierarchical
+    /// Karis/Jimenez bloom and subtle aperture diffraction spikes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bloom: bool,
+    /// Non-GR camera-optics layer (Premises 5–6): smooth HDR auto-exposure /
+    /// eye adaptation balancing bright blueshifted forward views and dimmed
+    /// redshifted rear views.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_exposure: bool,
+    /// Non-GR camera-optics layer (Premises 5–6): optional subtle optical
+    /// lens vignette (`cos⁴` corner falloff), off by default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub vignette: bool,
 }
 
 /// A warp bubble on flat spacetime: Alcubierre's top hat of radius R and

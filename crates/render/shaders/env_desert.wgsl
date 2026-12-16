@@ -166,6 +166,10 @@ fn env_pixel(px: u32, py: u32) -> vec2f {
     return fract(vec2f(0.5) + f32(batch.sample) * vec2f(0.7548776662, 0.5698402910));
 }
 
+fn env_pixel_alpha(code: u32) -> f32 {
+    return 1.0;
+}
+
 fn srgb_decode(c: vec3f) -> vec3f {
     let lo = c / 12.92;
     let hi = pow((c + 0.055) / 1.055, vec3f(2.4));
@@ -1970,7 +1974,8 @@ fn nightfall() -> f32 {
 // and added in linear light, so twilight outshines it. The stars are shown
 // at their own exposure, as Demo 1's, not the scene's: a camera exposed for
 // a night desert shows them so.
-fn env_sky(d: vec3f) -> vec3f {
+fn env_sky(d: vec3f, g: f32) -> vec3f {
+    let _unused_g = g;
     let sky = tone_map(sky_radiance(d));
     let night = nightfall();
     if (night <= 0.0 || d.z <= 0.0) {
@@ -1980,6 +1985,10 @@ fn env_sky(d: vec3f) -> vec3f {
     let stars = srgb_decode(star_sky(d)) * air * night * smoothstep(0.0, 0.03, d.z);
     return srgb_encode(min(srgb_decode(sky) + stars, vec3f(1.0)));
 }
+
+fn env_sky_deferred() -> bool { return false; }
+fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }
+fn env_use_hamiltonian_bubbles() -> bool { return false; }
 
 fn linear(srgb: vec3f) -> vec3f {
     return pow(srgb / 255.0, vec3f(2.2));

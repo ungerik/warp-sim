@@ -93,6 +93,41 @@ impl Sky {
     }
 }
 
+/// Anti-aliasing sub-pixel jitter samples traced for resting full-resolution
+/// voyage frames and CLI stills; live previews trace 1 sample at pixel centre.
+pub const VOYAGE_SAMPLES: u32 = 4;
+
+/// Interstellar voyage surroundings packed into [`RenderParams`] for the
+/// spaceship-cockpit relativistic / superluminal demo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Voyage {
+    /// Ship position in external interstellar units (along the flight track).
+    pub ship_position: [f64; 3],
+    /// Ship speed |v⃗| in units of c.
+    pub speed: f64,
+    /// Spiral galaxy centre in external interstellar units.
+    pub galaxy_position: [f64; 3],
+    /// Spiral galaxy disk radius in interstellar units.
+    pub galaxy_radius: f64,
+    /// Apply physical Doppler colour shift and Planck beaming.
+    pub doppler: bool,
+    /// Render the approaching spiral galaxy.
+    pub galaxy: bool,
+    /// Render the 3D foreground starfield streaming past.
+    pub starfield: bool,
+    /// Output extended-range HDR colours (`ExtendedSrgb`) for HDR displays.
+    pub hdr: bool,
+    /// Non-GR camera-optics layer: linear-HDR bloom + diffraction spikes.
+    pub bloom: bool,
+    /// Non-GR camera-optics layer: HDR auto-exposure / eye adaptation.
+    pub auto_exposure: bool,
+    /// Non-GR camera-optics layer: optional subtle optical lens vignette.
+    pub vignette: bool,
+    /// Sub-pixel jitter accumulation samples (1 for previews, [`VOYAGE_SAMPLES`]
+    /// for resting full-resolution frames and stills).
+    pub samples: u32,
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -105,6 +140,9 @@ pub struct GpuJob {
     /// The desert environment (ground, hull, sun and its sky), if the scene
     /// has one; without it the stars environment renders.
     pub desert: Option<Desert>,
+    /// Interstellar voyage surroundings (3D starfield, approaching spiral
+    /// galaxy, relativistic Doppler shift), if the scene has one.
+    pub voyage: Option<Voyage>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -219,6 +257,16 @@ impl GpuJob {
             // FlatSlice::new validated the bubbles; their f32 packing must
             // stay finite, and their lengths normal.
             Analytic::FlatSlice(bubbles) => {
+                if !bubbles
+                    .background_shift()
+                    .iter()
+                    .all(|v| (*v as f32).is_finite())
+                {
+                    return invalid(
+                        "metric",
+                        "background shift has a component without a finite f32 value",
+                    );
+                }
                 for (i, [p0, p1, p2, p3]) in bubbles.entity_params().enumerate() {
                     let packed = p0.iter().chain(&p1).chain(&p2).chain(&p3);
                     if !packed.clone().all(|v| (*v as f32).is_finite())
@@ -268,6 +316,35 @@ impl GpuJob {
                 .check()
                 .or_else(|message| invalid("desert", message))?;
         }
+        if let Some(voyage) = &self.voyage {
+            if matches!(self.metric, Analytic::Schwarzschild { .. }) {
+                return invalid(
+                    "voyage",
+                    "a voyage needs flat spacetime, or warp bubbles on it",
+                );
+            }
+            if self.desert.is_some() {
+                return invalid("voyage", "cannot share a job with a desert environment");
+            }
+            if !voyage
+                .ship_position
+                .iter()
+                .chain(&voyage.galaxy_position)
+                .all(|v| (*v as f32).is_finite())
+            {
+                return invalid(
+                    "voyage",
+                    "ship_position and galaxy_position must have finite f32 components",
+                );
+            }
+            if !(voyage.speed >= 0.0 && (voyage.speed as f32).is_finite()) {
+                return invalid("voyage", "speed must be non-negative and finite in f32");
+            }
+            positive_f32("voyage.galaxy_radius", voyage.galaxy_radius)?;
+            if voyage.samples == 0 {
+                return invalid("voyage.samples", "must be at least 1");
+            }
+        }
         Ok(())
     }
 
@@ -297,8 +374,32 @@ impl GpuJob {
             atol: self.settings.atol as f32,
             null_tolerance: self.settings.null_tolerance as f32,
             length_unit: self.length_unit as f32,
-            _pad1: 0.0,
-            _pad2: 0.0,
+            voyage_flags: self.voyage.map_or(0, |v| {
+                1 | (u32::from(v.doppler) << 1)
+                    | (u32::from(v.galaxy) << 2)
+                    | (u32::from(v.starfield) << 3)
+                    | (u32::from(v.hdr) << 4)
+                    | (u32::from(v.bloom) << 5)
+                    | (u32::from(v.auto_exposure) << 6)
+                    | (u32::from(v.vignette) << 7)
+            }),
+            _pad1: 0,
+            voyage_pos: self.voyage.map_or([0.0; 4], |v| {
+                [
+                    v.ship_position[0] as f32,
+                    v.ship_position[1] as f32,
+                    v.ship_position[2] as f32,
+                    v.speed as f32,
+                ]
+            }),
+            voyage_gal: self.voyage.map_or([0.0; 4], |v| {
+                [
+                    v.galaxy_position[0] as f32,
+                    v.galaxy_position[1] as f32,
+                    v.galaxy_position[2] as f32,
+                    v.galaxy_radius as f32,
+                ]
+            }),
         }
     }
 
@@ -345,6 +446,7 @@ pub(crate) mod tests {
             r_sky: 1e4,
             sky: Sky::NumberedGrid,
             desert: None,
+            voyage: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -415,7 +517,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 15] = [
+        let cases: [(&str, Edit); 21] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -431,6 +533,96 @@ pub(crate) mod tests {
             // Value: protects=a GpuJob whose warp bubble has no finite f32 packing (a centre past f32's range, a subnormal sigma) is refused under metric, not packed; fails_when=validate's flat-slice check is dropped: SceneParams::new then panics on the sigma or packs an infinite centre; why_new=the bubble branch is new (T21) and GpuJob is public, built by the CLI, the web crate and tests; seam=none; no_claim=the scene validator's ranges
             ("metric", |j| j.metric = bubble_slice([1e39, 0.0, 0.0], 1.0)),
             ("metric", |j| j.metric = bubble_slice([0.0; 3], 1e-39)),
+            // Value: protects=GpuJob::validate refuses non-finite f32 background_shift and invalid Voyage fields or Schwarzschild pairing; fails_when=public Rust callers pack Inf/NaN into bg_shift or voyage uniforms; why_new=Step 11 review found background_shift and voyage unvalidated in GpuJob::validate; seam=none; no_claim=scene JSON schema validation (scene::validate)
+            ("metric", |j| {
+                j.metric = Analytic::FlatSlice(
+                    metric::FlatSlice::with_background_shift(&[], [1e39, 0.0, 0.0]).unwrap(),
+                );
+            }),
+            ("voyage", |j| {
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: 2.0,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+            }),
+            ("voyage", |j| {
+                j.metric = Analytic::Minkowski;
+                j.voyage = Some(Voyage {
+                    ship_position: [f64::NAN, 0.0, 0.0],
+                    speed: 0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+            }),
+            ("voyage", |j| {
+                j.metric = Analytic::Minkowski;
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: -0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+            }),
+            ("voyage.galaxy_radius", |j| {
+                j.metric = Analytic::Minkowski;
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: 0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 0.0,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 1,
+                });
+            }),
+            ("voyage.samples", |j| {
+                j.metric = Analytic::Minkowski;
+                j.voyage = Some(Voyage {
+                    ship_position: [0.0; 3],
+                    speed: 0.5,
+                    galaxy_position: [72.0, 0.0, -1.2],
+                    galaxy_radius: 12.5,
+                    doppler: true,
+                    galaxy: true,
+                    starfield: true,
+                    hdr: false,
+                    bloom: false,
+                    auto_exposure: false,
+                    vignette: false,
+                    samples: 0,
+                });
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),

@@ -33,6 +33,7 @@ pub mod environment;
 mod job;
 pub mod layout;
 pub mod live;
+pub mod post;
 mod present;
 mod probe;
 pub mod schedule;
@@ -41,6 +42,7 @@ mod staging;
 
 pub use device::{
     DENSITY_MAP_SIZE, DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice,
+    surface_choice_hdr,
 };
 pub use dispatch::{
     BatchReadback, DEFAULT_MAX_BATCH, DEFAULT_RHS_BUDGET, Frame, MAX_BUDGET_SCALE,
@@ -48,6 +50,7 @@ pub use dispatch::{
 };
 pub use job::{
     CAMERA_DISTANCE_RANGE, CameraRays, GpuJob, GpuSettings, JobError, MIN_TOLERANCE, Sky,
+    VOYAGE_SAMPLES, Voyage,
 };
 pub use layout::GpuRay;
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};

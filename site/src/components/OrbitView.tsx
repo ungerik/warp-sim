@@ -355,13 +355,14 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       try {
         file = JSON.parse(text) as SceneFile;
         if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
-        view = viewRef.current ?? model.viewOf(file);
+        const reuse = viewRef.current && !(again && !edited.current);
+        view = reuse ? viewRef.current! : model.viewOf(file);
       } catch (err) {
         throw notAScene(err);
       }
       // The view, and with it the controls, is the figure's from here on,
       // whether or not the assets and the renderer load.
-      if (!viewRef.current) {
+      if (!viewRef.current || (again && !edited.current)) {
         viewRef.current = view;
         setView(view);
         setStart({ file, view });
@@ -510,6 +511,43 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       reground();
     },
     [controller, model, reground],
+  );
+  /**
+   * Advances an animated view (playback tick) without clearing the active
+   * camera preset or drag hint.
+   */
+  const tick = useCallback(
+    (next: (v: V) => V): boolean => {
+      const current = viewRef.current;
+      if (!current || !base.current) return false;
+      const moved = next(current);
+      if (moved === current) return true;
+      const json = model.sceneFor(base.current, moved, ...size.current, world.current);
+      if (json === sent.current && JSON.stringify(moved) === JSON.stringify(current)) return true;
+      viewRef.current = moved;
+      setView(moved);
+      if (json === sent.current) return true;
+      const before = {
+        view: current,
+        json: sent.current,
+        edited: edited.current,
+        revision: controller.current.revision,
+      };
+      sent.current = json;
+      edited.current = true;
+      const rendered = controller.current.state === 'live' || controller.current.state === 'done';
+      if (!rendered) setPending(true);
+      controller.update(json);
+      if (rendered && controller.current.notice && controller.current.revision === before.revision) {
+        viewRef.current = before.view;
+        setView(before.view);
+        sent.current = before.json;
+        edited.current = before.edited;
+        return false;
+      }
+      return true;
+    },
+    [controller, model],
   );
   /** The scene file the moves are bounded by. */
   const fileOf = () => start?.file ?? base.current;
@@ -742,17 +780,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                 </span>
               </span>
             </span>
-            {model.controls?.({ view: shownView, file: start?.file, steer, world: world.current })}
+            {model.controls?.({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
           </div>
           {model.sceneControls && (
             <fieldset className="warp-scene-controls">
               <legend className="warp-visually-hidden">{model.sceneLegend}</legend>
-              {model.sceneControls({ view: shownView, file: start?.file, steer, world: world.current })}
+              {model.sceneControls({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
             </fieldset>
           )}
           <p className="warp-keys">{model.legend}</p>
           <div className="warp-diagnostics">
-            {model.diagnostics?.({ view: shownView, file: start?.file, steer, world: world.current })}
+            {model.diagnostics?.({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
             {/* The live picture's revision, in a place kept from the start
                 (hidden while the poster shows), so nothing below moves. */}
             <span

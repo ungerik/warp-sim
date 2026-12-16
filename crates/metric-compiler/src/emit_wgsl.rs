@@ -45,6 +45,7 @@ struct SceneParams {
     capture_delta: f32,
     ks_sign: f32,
     entity_count: u32,
+    bg_shift: vec4f,
     entities: array<EntityParams, MAX_ENTITIES>,
 }
 
@@ -235,7 +236,7 @@ pub fn emit_wgsl_composed_adm_fns(
         out,
         r#"fn {prefix}_alpha_beta(x: vec4f) -> vec4f {{
     var alpha = 1.0f;
-    var beta = vec3f(0.0f);
+    var beta = scene.bg_shift.xyz;
     let count = min(scene.entity_count, MAX_ENTITIES);
     for (var i = 0u; i < count; i++) {{
         let e = scene.entities[i];
@@ -328,7 +329,7 @@ fn {prefix}_entity_fields(x: vec4f, e: EntityParams) -> {prefix}_EntityDeriv {{
             r#"fn {prefix}_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {{
     var alpha = 1.0f;
     var grad_alpha = vec3f(0.0f);
-    var beta = vec3f(0.0f);
+    var beta = scene.bg_shift.xyz;
     var db0 = vec3f(0.0f);
     var db1 = vec3f(0.0f);
     var db2 = vec3f(0.0f);
@@ -411,7 +412,7 @@ fn {prefix}_entity_fields(x: vec4f, e: EntityParams) -> {prefix}_EntityDeriv {{
             r#"fn {prefix}_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {{
     var alpha = 1.0f;
     var d_alpha = vec4f(0.0f);
-    var beta = vec3f(0.0f);
+    var beta = scene.bg_shift.xyz;
     var db0 = vec4f(0.0f);
     var db1 = vec4f(0.0f);
     var db2 = vec4f(0.0f);
@@ -579,6 +580,38 @@ fn metric_in_trap_region(x: vec4f) -> bool {{
 
 fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {{
     return false;
+}}
+
+fn has_bg_shift() -> bool {{
+    return false;
+}}
+
+fn metric_exit_direction(k: vec4f) -> vec3f {{
+    return normalize(k.yzw);
+}}
+
+fn metric_frequency_shift(k: vec4f) -> f32 {{
+    return 1.0f / max(-k.x, 1e-30f);
+}}
+
+fn metric_subluminal_margin() -> f32 {{
+    return 0.0f;
+}}
+
+struct HamRHS {{
+    dx: vec4f,
+    dn: vec3f,
+    alpha: f32,
+    denom: f32,
+    in_bubble: bool,
+}}
+
+fn bubble_ham_rhs(x: vec4f, n: vec3f) -> HamRHS {{
+    return HamRHS(vec4f(-1.0f, n), vec3f(0.0f), 1.0f, 1.0f, false);
+}}
+
+fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {{
+    return NO_STEP_CAP;
 }}
 "#
     );

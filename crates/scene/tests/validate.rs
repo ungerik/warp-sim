@@ -1012,6 +1012,264 @@ fn the_camera_needs_a_static_observer_and_the_sky_encloses_the_bubbles() {
     );
 }
 
+// Value: protects=voyage scenes enforce count, exclusivity, velocity/distance/galaxy bounds, hdr canonical omission, and SR vs comoving static-observer rules; fails_when=any voyage_entities rule is dropped, hdr:false changes revision id, or a voyage without a bubble at or past c passes validation or is reported as a warp bubble's flow; why_new=crates/scene/tests/validate.rs has zero tests for Entity::Voyage or voyage_entities; seam=none; no_claim=GPU voyage shading and Doppler colors (env_voyage.wgsl)
+#[test]
+fn voyage_entity_validation_defaults_and_comoving_camera_placement() {
+    let voyage_scene = |edit: &dyn Fn(&mut serde_json::Value)| -> String {
+        let mut v = json!({
+            "schema_version": 1,
+            "name": "voyage-test",
+            "entities": [
+                {
+                    "kind": "voyage",
+                    "id": "flight",
+                    "velocity": [0.5, 0.0, 0.0]
+                }
+            ],
+            "camera": {
+                "model": "pinhole",
+                "time": 0.0,
+                "position": [0.0, 0.0, 0.0],
+                "look_at": [1.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "vertical_fov_deg": 75.0,
+                "width": 320,
+                "height": 180
+            },
+            "sky": { "r_sky": 10000.0, "pattern": "stars" }
+        });
+        edit(&mut v);
+        serde_json::to_string(&v).expect("serialisable")
+    };
+
+    // Defaults and canonical hdr:false omission preserve revision id; hdr:true changes it.
+    let base_text = voyage_scene(&|_| {});
+    let hdr_false = voyage_scene(&|v| v["entities"][0]["hdr"] = json!(false));
+    let hdr_true = voyage_scene(&|v| v["entities"][0]["hdr"] = json!(true));
+    let parsed = scene::parse(&base_text).expect("valid SR voyage scene");
+    let voyage = parsed.voyage().expect("voyage entity");
+    assert_eq!(voyage.distance, 0.0);
+    assert!(voyage.doppler && voyage.galaxy && voyage.starfield);
+    // The site's defaults (site/src/live/voyage.ts), so the poster and the
+    // live canvas place the same galaxy.
+    assert_eq!((voyage.galaxy_distance, voyage.galaxy_radius), (72.0, 12.5));
+    assert!(!voyage.hdr);
+    assert!(!voyage.bloom && !voyage.auto_exposure && !voyage.vignette);
+    // Canonical omission of false camera-optics booleans preserves revision id;
+    // enabling any one of them changes it.
+    for field in ["bloom", "auto_exposure", "vignette"] {
+        let with_false = voyage_scene(&|v| v["entities"][0][field] = json!(false));
+        let with_true = voyage_scene(&|v| v["entities"][0][field] = json!(true));
+        assert_eq!(
+            scene::revision_id(&with_false).unwrap(),
+            scene::revision_id(&base_text).unwrap(),
+            "{field}: false must match omitted revision id"
+        );
+        assert_ne!(
+            scene::revision_id(&with_true).unwrap(),
+            scene::revision_id(&base_text).unwrap(),
+            "{field}: true must produce a distinct revision id"
+        );
+    }
+    assert_eq!(
+        parsed
+            .flat_slice()
+            .expect("boosted SR slice")
+            .background_shift(),
+        [-0.5, 0.0, 0.0]
+    );
+    assert_eq!(
+        scene::revision_id(&base_text).unwrap(),
+        scene::revision_id(&hdr_false).unwrap()
+    );
+    assert_ne!(
+        scene::revision_id(&base_text).unwrap(),
+        scene::revision_id(&hdr_true).unwrap()
+    );
+
+    // Zero-velocity voyage without a warp bubble reduces to Minkowski (flat_slice is None).
+    let at_rest = scene::parse(&voyage_scene(&|v| {
+        v["entities"][0]["velocity"] = json!([0.0, 0.0, 0.0]);
+    }))
+    .expect("at-rest voyage");
+    assert!(at_rest.flat_slice().is_none());
+
+    // Without a warp bubble the ship is a rocket in flat space: at or past c
+    // its speed rule says so (not the camera's warp-bubble flow message),
+    // whereas a matching comoving warp bubble cancels the shift inside the core.
+    for speed in [1.0, 2.0] {
+        assert_only_issue(
+            &voyage_scene(&|v| v["entities"][0]["velocity"] = json!([speed, 0.0, 0.0])),
+            "entities[0] (flight).velocity",
+            "a voyage without a warp_bubble is a rocket in flat space and must fly below light speed",
+        );
+    }
+    assert!(
+        scene::parse(&voyage_scene(&|v| {
+            v["entities"][0]["velocity"] = json!([0.9999, 0.0, 0.0])
+        }))
+        .is_ok()
+    );
+    let comoving = voyage_scene(&|v| {
+        v["entities"][0]["velocity"] = json!([2.0, 0.0, 0.0]);
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "warp_bubble",
+            "id": "bubble",
+            "centre": [0.0, 0.0, 0.0],
+            "radius": 10.0,
+            "wall": 1.8,
+            "speed": 2.0,
+            "direction": [1.0, 0.0, 0.0],
+            "clock_rate": 1.0
+        }));
+    });
+    assert!(scene::parse(&comoving).is_ok());
+
+    // At most one voyage per scene.
+    assert_only_issue(
+        &voyage_scene(&|v| {
+            v["entities"].as_array_mut().unwrap().push(json!({
+                "kind": "voyage",
+                "id": "flight2",
+                "velocity": [0.2, 0.0, 0.0]
+            }));
+        }),
+        "entities[1] (flight2)",
+        "at most one voyage per scene, already have entities[0] (flight)",
+    );
+
+    // Exclusivity with black_hole and environment.
+    assert_has_issue(
+        &voyage_scene(&|v| {
+            v["entities"].as_array_mut().unwrap().push(json!({
+                "kind": "black_hole",
+                "id": "bh",
+                "mass": 1.0,
+                "spin": 0.0,
+                "position": [0.0, 0.0, 0.0]
+            }));
+        }),
+        "entities[0] (flight)",
+        "cannot share a scene with a black hole",
+    );
+    assert_has_issue(
+        &voyage_scene(&|v| {
+            v["entities"].as_array_mut().unwrap().push(json!({
+                "kind": "environment",
+                "id": "site",
+                "site": "arizona",
+                "terrain": [],
+                "sun": { "elevation_deg": 35.0, "azimuth_deg": 120.0 }
+            }));
+            v["sky"]["r_sky"] = json!(100000.0);
+        }),
+        "entities[0] (flight)",
+        "cannot share a scene with an environment",
+    );
+
+    // Numeric parameter bounds.
+    let cases: [(&str, serde_json::Value, &str); 9] = [
+        (
+            "velocity",
+            json!([101.0, 0.0, 0.0]),
+            "speed must be finite and at most 100 c",
+        ),
+        (
+            "distance",
+            json!(1_000_001.0),
+            "must be finite and in [-1e6, 1e6]",
+        ),
+        (
+            "distance",
+            json!(-1_000_001.0),
+            "must be finite and in [-1e6, 1e6]",
+        ),
+        (
+            "galaxy_distance",
+            json!(0.0),
+            "must be finite and in (0, 1e5]",
+        ),
+        (
+            "galaxy_distance",
+            json!(-5.0),
+            "must be finite and in (0, 1e5]",
+        ),
+        (
+            "galaxy_distance",
+            json!(100_001.0),
+            "must be finite and in (0, 1e5]",
+        ),
+        (
+            "galaxy_radius",
+            json!(0.0),
+            "must be finite and in (0, 1e4]",
+        ),
+        (
+            "galaxy_radius",
+            json!(-1.0),
+            "must be finite and in (0, 1e4]",
+        ),
+        (
+            "galaxy_radius",
+            json!(10_001.0),
+            "must be finite and in (0, 1e4]",
+        ),
+    ];
+    for (field, value, fragment) in cases {
+        assert_only_issue(
+            &voyage_scene(&|v| v["entities"][0][field] = value.clone()),
+            &format!("entities[0] (flight).{field}"),
+            fragment,
+        );
+    }
+
+    // Pure-SR velocity too close to 1.0 c rounds |β| to 1.0 in f32 and must be rejected.
+    assert_only_issue(
+        &voyage_scene(&|v| v["entities"][0]["velocity"] = json!([0.99999999, 0.0, 0.0])),
+        "entities[0] (flight).velocity",
+        "the f32 GPU's margin",
+    );
+}
+
+// Value: protects=a voyage scene file without galaxy_distance or galaxy_radius renders the same galaxy in `warp-sim render` (its poster) as on the live canvas; fails_when=the Rust serde defaults in crates/scene/src/model.rs and DEFAULT_GALAXY_DISTANCE / DEFAULT_GALAXY_RADIUS in site/src/live/voyage.ts drift apart; why_new=code review found 34 / 7.5 in Rust against 72 / 12.5 on the site; seam=a textual read of the site's TypeScript constants; no_claim=the galaxy's pixels
+#[test]
+fn voyage_galaxy_defaults_match_the_site() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/src/live/voyage.ts");
+    let source = std::fs::read_to_string(&path).expect("site/src/live/voyage.ts");
+    let constant = |name: &str| -> f64 {
+        let prefix = format!("export const {name} = ");
+        let line = source
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(prefix.as_str()))
+            .unwrap_or_else(|| panic!("{name} in {}", path.display()));
+        line.trim_end_matches(';').trim().parse().expect("a number")
+    };
+    let parsed = scene::parse(
+        &json!({
+            "schema_version": 1,
+            "name": "voyage-defaults",
+            "entities": [{ "kind": "voyage", "velocity": [0.5, 0.0, 0.0] }],
+            "camera": {
+                "model": "pinhole",
+                "time": 0.0,
+                "position": [0.0, 0.0, 0.0],
+                "look_at": [1.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0],
+                "vertical_fov_deg": 75.0,
+                "width": 320,
+                "height": 180
+            },
+            "sky": { "r_sky": 10000.0, "pattern": "stars" }
+        })
+        .to_string(),
+    )
+    .expect("valid voyage scene");
+    let voyage = parsed.voyage().expect("voyage entity");
+    assert_eq!(voyage.galaxy_distance, constant("DEFAULT_GALAXY_DISTANCE"));
+    assert_eq!(voyage.galaxy_radius, constant("DEFAULT_GALAXY_RADIUS"));
+}
+
 #[test]
 fn shift_and_lapse_lobes_compose_and_enforce_lapse_positivity() {
     let composed = with(|v| {

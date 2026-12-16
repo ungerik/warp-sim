@@ -41,10 +41,11 @@ use std::sync::{Arc, OnceLock};
 
 use crate::device::{DIAGNOSTICS_FORMAT, IMAGE_FORMAT, Integrator};
 use crate::layout::{BatchParams, GpuRay};
+use crate::post::VoyagePostTarget;
 use crate::schedule::{self, Assignment, EditPolicy, Generation, Schedule};
 use crate::shader::WORKGROUP_SIZE;
 use crate::staging::StagingRing;
-use crate::{GpuJob, RenderError, Renderer};
+use crate::{GpuJob, RenderError, Renderer, Sky};
 
 /// Largest default batch: about 117 MB of ray state (112 bytes a ray).
 pub const DEFAULT_MAX_BATCH: u32 = 1 << 20;
@@ -333,8 +334,21 @@ pub struct Session {
     /// made when the first revision with a warp bubble is pinned: only a
     /// bubble starts one.
     shades: Option<wgpu::Buffer>,
+    /// Linear-HDR post-processing target (accumulation, auto-exposure, bloom
+    /// pyramid, diffraction spikes, tone mapping) for voyage star-sky jobs.
+    voyage_post: Option<VoyagePostTarget>,
+    /// Optional eye-adaptation buffer shared by [`crate::LiveRender`] across
+    /// preview resizes and full-res refinement.
+    shared_exposure: Option<wgpu::Buffer>,
+    /// Elapsed seconds for smooth live eye adaptation (0.0 for deterministic
+    /// stills).
+    post_dt_sec: f32,
     /// Ray slots per batch.
     batch_size: u32,
+}
+
+fn is_voyage_star_sky(job: &GpuJob) -> bool {
+    job.voyage.is_some() && job.sky == Sky::Stars
 }
 
 const COUNTER_SLOTS: usize = 3;
@@ -386,11 +400,20 @@ impl Renderer {
     /// not pack or exceeds the device's limits, or, in a browser, when it
     /// asks to read rays back.
     pub fn session(&self, job: &GpuJob, options: SessionOptions) -> Result<Session, RenderError> {
+        self.session_with_exposure(job, options, None)
+    }
+
+    pub(crate) fn session_with_exposure(
+        &self,
+        job: &GpuJob,
+        options: SessionOptions,
+        shared_exposure: Option<wgpu::Buffer>,
+    ) -> Result<Session, RenderError> {
         // Reading rays back waits for the staging ring to drain.
         if options.read_back_rays {
             crate::device::blocking_allowed()?;
         }
-        let session = self.scoped(|| Session::new(self, job, options))?;
+        let session = self.scoped(|| Session::new(self, job, options, shared_exposure))?;
         Ok(session)
     }
 
@@ -449,6 +472,7 @@ impl Session {
         renderer: &Renderer,
         job: &GpuJob,
         options: SessionOptions,
+        shared_exposure: Option<wgpu::Buffer>,
     ) -> Result<Self, RenderError> {
         job.validate()?;
         options.check()?;
@@ -619,6 +643,9 @@ impl Session {
             sample: 0,
             means: None,
             shades: None,
+            voyage_post: None,
+            shared_exposure,
+            post_dt_sec: 0.0,
             batch_size,
             options,
         };
@@ -628,6 +655,10 @@ impl Session {
         session.pin(0, job);
         renderer.check()?;
         Ok(session)
+    }
+
+    pub(crate) fn set_post_dt(&mut self, dt_sec: f32) {
+        self.post_dt_sec = dt_sec;
     }
 
     /// The latest published revision.
@@ -673,8 +704,15 @@ impl Session {
         self.revisions
             .iter()
             .find(|p| p.generation == latest)
-            .and_then(|p| p.job.desert.as_ref())
-            .map_or(1, |d| d.samples)
+            .map_or(1, |p| {
+                if let Some(d) = &p.job.desert {
+                    d.samples
+                } else if is_voyage_star_sky(&p.job) {
+                    p.job.voyage.as_ref().map_or(1, |v| v.samples)
+                } else {
+                    1
+                }
+            })
     }
 
     /// Whether the latest revision has samples left to trace once this
@@ -865,6 +903,11 @@ impl Session {
                 };
                 (integrator, Some(group), density_map)
             }
+            None if job.voyage.is_some() => (
+                self.renderer.voyage_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
             None => {
                 let stars = self.renderer.stars();
                 (stars.integrator.clone(), None, stars.density_map.clone())
@@ -881,6 +924,28 @@ impl Session {
             textures,
             _plants: pinned_plants,
         });
+        if is_voyage_star_sky(job) {
+            let want_multi = job.voyage.as_ref().is_some_and(|v| v.samples > 1);
+            let needs_new = self
+                .voyage_post
+                .as_ref()
+                .is_none_or(|vp| vp.multi_sample() != want_multi);
+            if needs_new {
+                if let Some(old) = self.voyage_post.take() {
+                    old.destroy();
+                }
+                let pipelines = self.renderer.voyage_post_pipelines();
+                self.voyage_post = Some(VoyagePostTarget::new(
+                    &self.renderer.device,
+                    pipelines,
+                    self.width,
+                    self.height,
+                    want_multi,
+                    &self.image_view,
+                    self.shared_exposure.clone(),
+                ));
+            }
+        }
     }
 
     fn pinned(&self, generation: Generation) -> &Pinned {
@@ -951,7 +1016,7 @@ impl Session {
                 1,
             );
             self.renderer.queue.submit([encoder.finish()]);
-            self.end_batch(flight)?;
+            self.end_batch(flight, false)?;
         }
         self.release();
         self.renderer.check()?;
@@ -968,6 +1033,9 @@ impl Session {
             let generation = self.publish_scoped(job, EditPolicy::Cancel)?;
             let mut encoder = self.renderer.encoder();
             clear_texture(&mut encoder, &self.image);
+            if let Some(vp) = &self.voyage_post {
+                vp.clear(&mut encoder);
+            }
             self.renderer.queue.submit([encoder.finish()]);
             Ok(generation)
         })
@@ -1030,7 +1098,7 @@ impl Session {
             Some(flight) if flight.finished >= flight.range.end - flight.range.start => {
                 let flight = self.in_flight.take().expect("checked above");
                 self.schedule.complete_current();
-                self.end_batch(flight)?;
+                self.end_batch(flight, true)?;
                 self.release();
             }
             Some(_) => {
@@ -1084,8 +1152,12 @@ impl Session {
                 // COPY_SRC: the resource test reads it to see it alive.
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
             });
-        let frame_group =
-            self.frame_group(&params, &self.pinned(assignment.generation).density_map);
+        let use_voyage_post = is_voyage_star_sky(&self.pinned(assignment.generation).job);
+        let frame_group = self.frame_group(
+            &params,
+            &self.pinned(assignment.generation).density_map,
+            use_voyage_post,
+        );
         let pinned = self.pinned(assignment.generation);
         let mut encoder = self.renderer.encoder();
         encoder.clear_buffer(&self.qstate, 0, None);
@@ -1121,8 +1193,17 @@ impl Session {
         &self,
         params: &wgpu::Buffer,
         density_map: &wgpu::TextureView,
+        use_voyage_post: bool,
     ) -> wgpu::BindGroup {
         let renderer = &self.renderer;
+        let target_view = if use_voyage_post {
+            self.voyage_post
+                .as_ref()
+                .expect("voyage post target pinned for voyage star-sky job")
+                .hdr_sample_view()
+        } else {
+            &self.image_view
+        };
         renderer
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1135,7 +1216,7 @@ impl Session {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&self.image_view),
+                        resource: wgpu::BindingResource::TextureView(target_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -1217,7 +1298,7 @@ impl Session {
     /// the first anti-aliasing sample's, through the pixels' centres, where
     /// the oracle's probe dump puts them; the later samples only refine the
     /// image.
-    fn end_batch(&mut self, flight: InFlight) -> Result<(), RenderError> {
+    fn end_batch(&mut self, flight: InFlight, completed: bool) -> Result<(), RenderError> {
         let count = flight.range.end - flight.range.start;
         let bytes = u64::from(count) * size_of::<GpuRay>() as u64;
         let centres = flight.sample == 0;
@@ -1251,6 +1332,26 @@ impl Session {
                 self.probe_count,
                 1,
             );
+        }
+        if completed {
+            let pinned = self.pinned(flight.assignment.generation);
+            if is_voyage_star_sky(&pinned.job)
+                && let Some(vp) = &self.voyage_post
+            {
+                let flags = pinned.job.render_params().voyage_flags;
+                let dt = self.post_dt_sec;
+                self.post_dt_sec = 0.0;
+                vp.encode(
+                    &self.renderer.queue,
+                    &mut encoder,
+                    self.renderer.voyage_post_pipelines(),
+                    flight.range.start,
+                    count,
+                    flight.sample,
+                    flags,
+                    dt,
+                );
+            }
         }
         let submission = self.renderer.queue.submit([encoder.finish()]);
         if let (Some(ring), Some(s)) = (self.ray_ring.as_mut(), slot) {
@@ -1466,6 +1567,9 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.image.destroy();
         self.diagnostics.destroy();
+        if let Some(vp) = &self.voyage_post {
+            vp.destroy();
+        }
         for buffer in [
             &self.rays,
             &self.finished,

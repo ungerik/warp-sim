@@ -54,7 +54,7 @@ pub struct EntityParams {
 }
 
 /// The scene-parameter uniform buffer at `@group(1) @binding(0)`, mirroring
-/// WGSL `SceneParams` byte for byte (672 bytes).
+/// WGSL `SceneParams` byte for byte (688 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SceneParams {
@@ -65,6 +65,9 @@ pub struct SceneParams {
     /// +1 ingoing, −1 outgoing Kerr-Schild.
     pub ks_sign: f32,
     pub entity_count: u32,
+    /// Constant asymptotic background shift (β_∞, 0): zero for stationary
+    /// slices, −v ê for a comoving warp bubble or boosted ship frame.
+    pub bg_shift: [f32; 4],
     pub entities: [EntityParams; MAX_ENTITIES],
 }
 
@@ -96,6 +99,7 @@ impl SceneParams {
             capture_delta: capture_delta as f32,
             ks_sign: KerrSchildOrientation::for_direction(direction).sign() as f32,
             entity_count: 0,
+            bg_shift: [0.0; 4],
             entities: [EntityParams::default(); MAX_ENTITIES],
         };
         match *metric {
@@ -124,6 +128,8 @@ impl SceneParams {
                 };
             }
             Analytic::FlatSlice(bubbles) => {
+                let bg = bubbles.background_shift();
+                params.bg_shift = [bg[0] as f32, bg[1] as f32, bg[2] as f32, 0.0];
                 params.entity_count = bubbles.len() as u32;
                 for (slot, [p0, p1, p2, p3]) in
                     params.entities.iter_mut().zip(bubbles.entity_params())

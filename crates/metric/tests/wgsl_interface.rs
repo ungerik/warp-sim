@@ -50,6 +50,7 @@ fn scene_params_layout_matches_rust() {
         ("capture_delta", offset_of!(SceneParams, capture_delta)),
         ("ks_sign", offset_of!(SceneParams, ks_sign)),
         ("entity_count", offset_of!(SceneParams, entity_count)),
+        ("bg_shift", offset_of!(SceneParams, bg_shift)),
         ("entities", offset_of!(SceneParams, entities)),
     ];
     assert_eq!(members.len(), expected.len());
@@ -190,7 +191,7 @@ fn scene_params_pack_the_backward_chart() {
     assert_eq!(kerr.entities[0].kind, metric::wgsl::ENTITY_KERR);
     assert_eq!(kerr.entities[0].p0, [2.0, 1.8, 0.0, 0.0]);
     assert_eq!(kerr.ks_sign, -1.0);
-    assert_eq!(bytemuck::bytes_of(&flat).len(), 672);
+    assert_eq!(bytemuck::bytes_of(&flat).len(), 688);
 }
 
 /// Each bubble fills one entity slot in order: p0 = (centre, R),

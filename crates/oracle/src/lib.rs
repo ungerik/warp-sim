@@ -14,7 +14,7 @@ pub mod sky;
 use camera::CameraFrame;
 pub use camera::CameraTetrad;
 use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
-use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner, spatial_norm};
+use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, spatial_norm};
 use serde::{Deserialize, Serialize};
 
 /// Pinhole camera carried by a static observer (the stationarity frame of
@@ -479,17 +479,9 @@ pub fn sky_observables<M: MetricProvider + ?Sized>(
     x: &metric::Vec4,
     k: &metric::Vec4,
 ) -> ([f64; 3], f64) {
-    let n = spatial_norm(k);
-    let exit_direction = [k[1] / n, k[2] / n, k[3] / n];
+    let exit_direction = metric.sky_direction(k);
     // ν_camera / ν_sky = g(k,u)_camera / g(k,u)_sky with g(k,u)_camera = 1.
-    let frequency_ratio = match metric.stationarity_frame(x) {
-        Some(xi) => {
-            let g = metric.metric(x);
-            let u_norm = (-inner(&g, &xi, &xi)).sqrt();
-            u_norm / inner(&g, k, &xi)
-        }
-        None => 0.0,
-    };
+    let frequency_ratio = metric.sky_frequency_ratio(x, k);
     (exit_direction, frequency_ratio)
 }
 

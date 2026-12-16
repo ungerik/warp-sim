@@ -30,6 +30,35 @@ rendered with `warp-sim render` (regeneration steps in [`docs/dev-setup.md`](doc
 checked by [`crates/web/tests/demo_files.rs`](crates/web/tests/demo_files.rs) and
 [`crates/cli/tests/demo_posters.rs`](crates/cli/tests/demo_posters.rs)).
 
+### Demo 4: Inside a warp bubble (near light speed and beyond)
+
+View from inside a spaceship's cockpit traveling through interstellar space toward a
+grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
+
+- **Spacetime:** Alcubierre's top-hat warp bubble in the spaceship's comoving
+  frame ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)), where the
+  ship sits in flat space at 0 g while external space streams past at −v (from
+  0 c through 0.9 c, across 1 c, and up to 10 c). Forward axial light
+  blueshifts by 1 + v and rear light redshifts by 1 − v until a black
+  superluminal event horizon opens behind the ship at 1 c
+  ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019),
+  [arXiv:1107.5650](https://arxiv.org/abs/1107.5650)). Labelled a *preview*
+  until the validation ladder has run on it.
+- **Animation & comparison:** Smoothly accelerates from rest across light speed
+  to 20 c through a 3D foreground starfield toward a glowing spiral galaxy,
+  cruises superluminally, and decelerates back to a stop right in front of the
+  galaxy. Switch to **Relativistic rocket (Special Relativity)** to fly the
+  same approach without a bubble and compare Lorentz aberration and Doppler
+  beaming side by side.
+- **Controls:** Drag to look 360° around the cockpit (or jump to **Forward**,
+  **Side window**, **Horizon rim**, and **Rear view**), press **Play / Pause**
+  (`Space`) or **Restart from 0 c**, scrub the flight timeline, switch to
+  manual speed (0–10 c in warp, 0–0.99 c in SR), tune bubble radius and wall
+  thickness, and toggle **Doppler shift & beaming**, **Spiral galaxy**, **3D
+  foreground stars**, or **Numbered grid sky**.
+
+![View from inside a spaceship warp bubble traveling at twice the speed of light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way](site/public/demo/voyage.png)
+
 ### Demo 6: The S4 hover test
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
@@ -84,6 +113,7 @@ npm run dev      # serve the site at http://localhost:5173/
 ```
 
 Open `http://localhost:5173/` for Demo 1 (the black hole),
+`http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -108,6 +138,16 @@ npm run build && npx vite preview
 | `[` / `]` | Narrower / wider field of view (works with Option/AltGr where the keyboard layout requires it; Ctrl/Cmd keep browser shortcuts) |
 | `Home` | Return to the starting view |
 | Controls below the picture | Preset views, field of view (30°–150°, whole degrees), **Flat space**, **Numbered grid sky** |
+
+#### Demo 4 (Warp bubble voyage)
+
+| Input | Action |
+|---|---|
+| Drag or arrow keys | Look 360° around the spaceship cockpit (forward toward the spiral galaxy, out the side window, or astern at the superluminal rear horizon) |
+| `Space` | Play or pause the flight animation |
+| Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
+| `Home` | Return to the starting view |
+| Controls below the picture | Cockpit view presets, **Play / Pause**, **Restart from 0 c**, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
 
 #### Demo 6 (S4 hover test)
 

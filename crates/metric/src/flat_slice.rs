@@ -221,11 +221,14 @@ struct Lobe {
 }
 
 /// Warp bubbles on Minkowski space, at most [`MAX_BUBBLES`], in inertial
-/// Cartesian coordinates.
+/// Cartesian coordinates, optionally with a constant asymptotic background
+/// shift β_∞ (for comoving Alcubierre warp bubbles β(x) = −v(1 − f(r)) ê or
+/// boosted flat-space observers in Special Relativity).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlatSlice {
     lobes: [Lobe; MAX_BUBBLES],
     count: usize,
+    background_shift: [f64; 3],
 }
 
 /// α, ∇α, β and the shift's Jacobian `jac[i][j]` = ∂_j βⁱ at a point.
@@ -480,7 +483,28 @@ impl FlatSlice {
     /// support of a set of bubbles that all meet one of them, so this bounds
     /// α from below everywhere.
     pub fn new(bubbles: &[WarpBubble]) -> Result<Self, BubbleError> {
-        if bubbles.is_empty() || bubbles.len() > MAX_BUBBLES {
+        Self::with_background_shift(bubbles, [0.0; 3])
+    }
+
+    /// Bubbles on Minkowski space with a constant asymptotic background shift
+    /// `background_shift` (β_∞). With `background_shift = -v ê` and one bubble
+    /// of speed `v` along `ê` at the origin, the shift is `β = -v (1 - f) ê`
+    /// (zero inside the bubble, `-v ê` outside): the comoving frame of an
+    /// Alcubierre warp bubble moving at velocity `v ê`. With no bubbles and
+    /// `|β_∞| < 1`, this is flat Minkowski space in a boosted ship frame
+    /// (Special Relativity).
+    pub fn with_background_shift(
+        bubbles: &[WarpBubble],
+        background_shift: [f64; 3],
+    ) -> Result<Self, BubbleError> {
+        if !finite(&background_shift) {
+            return Err(BubbleError {
+                bubble: None,
+                message: "background shift must be finite".to_owned(),
+            });
+        }
+        let has_bg = background_shift != [0.0; 3];
+        if (bubbles.is_empty() && !has_bg) || bubbles.len() > MAX_BUBBLES {
             return Err(BubbleError {
                 bubble: None,
                 message: format!("needs 1 to {MAX_BUBBLES} bubbles, got {}", bubbles.len()),
@@ -531,9 +555,24 @@ impl FlatSlice {
                 );
             }
         }
-        // Unused slots repeat the first bubble; `count` hides them.
-        let lobes: [Lobe; MAX_BUBBLES] =
-            std::array::from_fn(|i| Lobe::new(bubbles.get(i).unwrap_or(&bubbles[0])));
+        let fallback = WarpBubble {
+            centre: [0.0; 3],
+            radius: 1.0,
+            sigma: 1.0,
+            speed: 0.0,
+            direction: [1.0, 0.0, 0.0],
+            lapse: 1.0,
+            shape: BubbleShape::Sphere,
+        };
+        // Unused slots repeat the first bubble (or fallback when empty); `count` hides them.
+        let lobes: [Lobe; MAX_BUBBLES] = std::array::from_fn(|i| {
+            Lobe::new(
+                bubbles
+                    .get(i)
+                    .or_else(|| bubbles.first())
+                    .unwrap_or(&fallback),
+            )
+        });
         let lobes_in_use = &lobes[..bubbles.len()];
         for (i, a) in lobes_in_use.iter().enumerate() {
             let lapse = lapse_bound(lobes_in_use, a);
@@ -550,7 +589,13 @@ impl FlatSlice {
         Ok(Self {
             lobes,
             count: bubbles.len(),
+            background_shift,
         })
+    }
+
+    /// Constant asymptotic background shift β_∞ (zero for stationary slices).
+    pub fn background_shift(&self) -> [f64; 3] {
+        self.background_shift
     }
 
     fn lobes(&self) -> &[Lobe] {
@@ -588,6 +633,9 @@ impl FlatSlice {
     /// requires it positive, the scene validator at least the slowest clock
     /// rate the f32 GPU resolves.
     pub fn lapse_floor(&self) -> (usize, f64) {
+        if self.count == 0 {
+            return (0, 1.0);
+        }
         self.lobes()
             .iter()
             .enumerate()
@@ -596,6 +644,40 @@ impl FlatSlice {
                 (0, f64::INFINITY),
                 |low, x| if x.1 < low.1 { x } else { low },
             )
+    }
+
+    /// When a boosted slice (`background_shift != 0`) with bubbles stays
+    /// strictly subluminal everywhere (componentwise upper bound on `|β|`
+    /// strictly below the lapse lower bound `α_min`), returns the positive
+    /// coordinate-speed margin `α_min − |β|_max > 0`. No flow horizon exists
+    /// anywhere in such a slice.
+    fn subluminal_margin(&self) -> Option<f64> {
+        if self.count == 0 || self.background_shift == [0.0; 3] {
+            return None;
+        }
+        let mut lo = self.background_shift;
+        let mut hi = self.background_shift;
+        let mut min_alpha = 1.0;
+        for lobe in self.lobes() {
+            for c in 0..3 {
+                if lobe.flow[c] < 0.0 {
+                    lo[c] += lobe.flow[c];
+                } else {
+                    hi[c] += lobe.flow[c];
+                }
+            }
+            if lobe.deficit > 0.0 {
+                min_alpha -= lobe.deficit;
+            }
+        }
+        let max_beta_sq: f64 = (0..3)
+            .map(|c| {
+                let m = lo[c].abs().max(hi[c].abs());
+                m * m
+            })
+            .sum();
+        let max_beta = max_beta_sq.sqrt();
+        (min_alpha > 0.0 && max_beta < min_alpha).then_some(min_alpha - max_beta)
     }
 
     /// The thinnest wall 1/σ of bubble `i` the f32 GPU steps through: one
@@ -610,6 +692,7 @@ impl FlatSlice {
     /// below it to resolve the wall. Panics if `i` is not a bubble's index.
     pub fn thinnest_wall(&self, i: usize) -> f64 {
         let fastest = 1.0
+            + length(&self.background_shift)
             + self
                 .lobes()
                 .iter()
@@ -621,8 +704,12 @@ impl FlatSlice {
     }
 
     /// The smallest bubble radius: the scene's unit of length for the
-    /// integrators' absolute step limits.
+    /// integrators' absolute step limits (1.0 when there are no bubbles, only
+    /// a constant background shift).
     pub fn smallest_radius(&self) -> f64 {
+        if self.count == 0 {
+            return 1.0;
+        }
         self.lobes()
             .iter()
             .map(|l| l.radius)
@@ -646,7 +733,7 @@ impl FlatSlice {
         let mut out = Fields {
             alpha: 1.0,
             grad_alpha: [0.0; 3],
-            beta: [0.0; 3],
+            beta: self.background_shift,
             jac: [[0.0; 3]; 3],
         };
         for lobe in self.lobes() {
@@ -676,19 +763,19 @@ impl MetricProvider for FlatSlice {
 
     fn metric(&self, x: &Vec4) -> Mat4 {
         let (buf, count) = self.packed_entities();
-        generated::metric(x, &buf[..count])
+        generated::metric(x, &buf[..count], self.background_shift)
     }
 
     fn inverse_metric(&self, x: &Vec4) -> Mat4 {
         let (buf, count) = self.packed_entities();
-        generated::inverse_metric(x, &buf[..count])
+        generated::inverse_metric(x, &buf[..count], self.background_shift)
     }
 
     /// Contracted geodesic acceleration −Γ^μ_{αβ} k^α k^β, generated at build
     /// time by `metric-compiler` over the N-entity parameter loop.
     fn geodesic_acceleration(&self, x: &Vec4, k: &Vec4) -> Vec4 {
         let (buf, count) = self.packed_entities();
-        generated::geodesic_acceleration(x, k, &buf[..count])
+        generated::geodesic_acceleration(x, k, &buf[..count], self.background_shift)
     }
 
     /// Finite, with a positive lapse.
@@ -733,25 +820,35 @@ impl MetricProvider for FlatSlice {
     /// radius r_s is never below r, so its support in r_s lies inside the
     /// same sphere in r.
     fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], _time: f64) -> bool {
-        self.lobes().iter().all(|lobe| {
-            let gap: [f64; 3] = std::array::from_fn(|a| {
-                (min[a] - lobe.centre[a])
-                    .max(lobe.centre[a] - max[a])
-                    .max(0.0)
-            });
-            length(&gap) >= lobe.support
-        })
+        self.background_shift == [0.0; 3]
+            && self.lobes().iter().all(|lobe| {
+                let gap: [f64; 3] = std::array::from_fn(|a| {
+                    (min[a] - lobe.centre[a])
+                        .max(lobe.centre[a] - max[a])
+                        .max(0.0)
+                });
+                length(&gap) >= lobe.support
+            })
     }
 
     /// TRAP_CROSSINGS crossings of the largest bubble, 2(R + WALL_SHELL/σ)
-    /// each (decision D12 A).
+    /// each (decision D12 A); scaled by `1 / (α_min − |β|_max)` on strictly
+    /// subluminal boosted slices so escaping rear rays never exhaust the
+    /// coordinate-time budget; `None` when there are no bubbles.
     fn trap_budget(&self) -> Option<f64> {
+        if self.count == 0 {
+            return None;
+        }
         let widest = self
             .lobes()
             .iter()
             .map(|l| 2.0 * (l.radius + l.shell()))
             .fold(0.0, f64::max);
-        Some(TRAP_CROSSINGS * widest)
+        let base = TRAP_CROSSINGS * widest;
+        Some(match self.subluminal_margin() {
+            Some(margin) => base / margin.max(1e-6),
+            None => base,
+        })
     }
 
     /// Inside any bubble's support sphere.
@@ -763,9 +860,64 @@ impl MetricProvider for FlatSlice {
     }
 
     /// α|kᵗ| > TRAP_BLUESHIFT |k_t|, the energy k_t = (|β|² − α²) kᵗ − β·k⃗
-    /// taken at the ray's start.
+    /// taken at the ray's start. Strictly subluminal boosted slices have no
+    /// flow horizon anywhere, so finite subluminal rear redshifts are never
+    /// classified as trapped.
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
-        self.fields(x).alpha * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
+        self.count > 0
+            && self.subluminal_margin().is_none()
+            && self.fields(x).alpha * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
+    }
+
+    /// Sky exit direction in the external star rest frame (where distant stars
+    /// have 4-velocity (1, β_∞)): `normalize(k⃗ − β_∞ kᵗ)`.
+    fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
+        let bg = self.background_shift;
+        if bg == [0.0; 3] {
+            let n = crate::spatial_norm(k);
+            return if n > 0.0 && n.is_finite() {
+                [k[1] / n, k[2] / n, k[3] / n]
+            } else {
+                [0.0, 0.0, 0.0]
+            };
+        }
+        let v = [
+            k[1] - bg[0] * k[0],
+            k[2] - bg[1] * k[0],
+            k[3] - bg[2] * k[0],
+        ];
+        let n = length(&v);
+        if n > 0.0 && n.is_finite() {
+            [v[0] / n, v[1] / n, v[2] / n]
+        } else {
+            [0.0, 0.0, 0.0]
+        }
+    }
+
+    /// Distant sky stars sit at rest in the external universe, with 4-velocity
+    /// `(1, β_∞)` outside every bubble's support sphere (strictly timelike for
+    /// any speed, including superluminal warp bubbles).
+    fn sky_frequency_ratio(&self, x: &Vec4, k: &Vec4) -> f64 {
+        if self.background_shift != [0.0; 3] {
+            let bg = self.background_shift;
+            let u_sky = [1.0, bg[0], bg[1], bg[2]];
+            let g = self.metric(x);
+            let norm2 = -crate::inner(&g, &u_sky, &u_sky);
+            let denom = crate::inner(&g, k, &u_sky);
+            return if norm2 > 0.0 && denom != 0.0 && denom.is_finite() {
+                norm2.sqrt() / denom
+            } else {
+                0.0
+            };
+        }
+        match self.stationarity_frame(x) {
+            Some(xi) => {
+                let g = self.metric(x);
+                let u_norm = (-crate::inner(&g, &xi, &xi)).sqrt();
+                u_norm / crate::inner(&g, k, &xi)
+            }
+            None => 0.0,
+        }
     }
 }
 
@@ -774,7 +926,7 @@ impl Christoffel for FlatSlice {
     /// N-entity parameter loop.
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
         let (buf, count) = self.packed_entities();
-        generated::christoffel(x, &buf[..count])
+        generated::christoffel(x, &buf[..count], self.background_shift)
     }
 }
 
@@ -783,7 +935,7 @@ impl MetricDerivatives for FlatSlice {
     /// generated at build time by `metric-compiler`.
     fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
         let (buf, count) = self.packed_entities();
-        let (g, g_inv, dg, d2g) = generated::metric_jet2(x, &buf[..count]);
+        let (g, g_inv, dg, d2g) = generated::metric_jet2(x, &buf[..count], self.background_shift);
         MetricJet2 { g, g_inv, dg, d2g }
     }
 }
@@ -1481,5 +1633,67 @@ mod tests {
         assert!(metric.in_trap_region(&[0.0, 100.0, metric.support_radius(1) * 0.99, 0.0]));
         assert!(!metric.in_trap_region(&[0.0, 50.0, 0.0, 0.0]));
         assert!(!metric.in_trap_region(&[0.0, metric.support_radius(0), 0.0, 0.0]));
+    }
+
+    // Value: protects=FlatSlice::with_background_shift rejects non-finite shifts, upholds zero-bubble SR invariants, scales thinnest_wall by |bg|, and guards zero k; fails_when=non-finite bg_shift passes, empty boosted slice panics or traps rays, thinnest_wall omits |bg|, or sky_direction returns NaN on zero k; why_new=flat_slice unit tests only construct zero-shift slices and never test non-finite bg_shift or bg-scaled thinnest_wall; seam=none; no_claim=Christoffel/geodesic accuracy (sympy_referee.rs and tiles.rs)
+    #[test]
+    fn background_shift_errors_zero_bubble_invariants_and_wall_bound() {
+        for bad in [
+            [f64::NAN, 0.0, 0.0],
+            [0.0, f64::INFINITY, 0.0],
+            [0.0, 0.0, f64::NEG_INFINITY],
+        ] {
+            let err = FlatSlice::with_background_shift(&[], bad).unwrap_err();
+            assert_eq!(err.bubble, None);
+            assert!(
+                err.message.contains("background shift must be finite"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            FlatSlice::with_background_shift(&[], [0.0; 3])
+                .unwrap_err()
+                .bubble,
+            None
+        );
+
+        // Zero-bubble boosted SR slice: no trap region, unit length scale & lapse, never trapped.
+        let sr = FlatSlice::with_background_shift(&[], [-0.6, 0.0, 0.0]).unwrap();
+        assert_eq!(sr.len(), 0);
+        assert!(sr.is_empty());
+        assert_eq!(sr.smallest_radius(), 1.0);
+        assert_eq!(sr.lapse_floor(), (0, 1.0));
+        assert_eq!(sr.trap_budget(), None);
+        assert!(!sr.in_trap_region(&[0.0; 4]));
+        assert!(!sr.trapped_at_horizon(&[0.0; 4], &[-1e6, 0.0, 0.0, 0.0], 1.0));
+        assert_eq!(sr.sky_direction(&[0.0; 4]), [0.0; 3]);
+        assert_eq!(sr.sky_frequency_ratio(&[0.0; 4], &[0.0; 4]), 0.0);
+
+        // Near-light-speed subluminal comoving bubble (0.9995 c): no horizon anywhere,
+        // so trapped_at_horizon stays false even at |k^t| = 2000 and trap_budget scales by 1/(1-v).
+        let sub_b = WarpBubble {
+            speed: 0.9995,
+            direction: [1.0, 0.0, 0.0],
+            ..bubble(10.0, 1.0)
+        };
+        let sub = FlatSlice::with_background_shift(&[sub_b], [-0.9995, 0.0, 0.0]).unwrap();
+        assert!(!sub.trapped_at_horizon(&[0.0; 4], &[2000.0, -1.0, 0.0, 0.0], 1.0));
+        assert!(sub.trap_budget().unwrap() > 1e6);
+
+        // Comoving bubble: thinnest_wall scales by 1 + |β_∞| + v.
+        let b = WarpBubble {
+            speed: 20.0,
+            direction: [1.0, 0.0, 0.0],
+            ..bubble(10.0, 1.0)
+        };
+        let stationary = FlatSlice::new(&[b]).unwrap();
+        let comoving = FlatSlice::with_background_shift(&[b], [-20.0, 0.0, 0.0]).unwrap();
+        let expected = WALL_FLOOR_MARGIN * GPU_STEP_FLOOR * 10.0 * (1.0 + 20.0 + 20.0) / WALL_CHORD;
+        assert!(
+            (comoving.thinnest_wall(0) - expected).abs() < 1e-15 * expected,
+            "{} vs {expected}",
+            comoving.thinnest_wall(0)
+        );
+        assert!(comoving.thinnest_wall(0) > stationary.thinnest_wall(0));
     }
 }
