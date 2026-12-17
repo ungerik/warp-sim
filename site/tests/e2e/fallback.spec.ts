@@ -10,10 +10,12 @@
 // labelled, when a terrain asset is missing.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, type Page, test } from '@playwright/test';
+
+import { TYPES } from '../../scripts/release-checks.mjs';
 
 const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first figure. */
@@ -179,16 +181,13 @@ test('the demo files are served, and nothing outside their directory', async ({ 
   expect((await scene.json()).name).toBe('black-hole');
   const poster = await request.get('demo/black-hole.png');
   expect(poster.headers()['content-type']).toBe('image/png');
-  // The icons and the crawlers' files at the root of the same directory.
-  for (const [path, type] of [
-    ['favicon.ico', 'image/x-icon'],
-    ['robots.txt', 'text/plain; charset=utf-8'],
-    ['sitemap.xml', 'application/xml'],
-    ['llms.txt', 'text/plain; charset=utf-8'],
-  ]) {
+  // The icons and the crawlers' files at the root of the same directory,
+  // with a type the release accepts (Caddy names some differently).
+  for (const path of ['favicon.ico', 'robots.txt', 'sitemap.xml', 'llms.txt']) {
     const response = await request.get(path);
     expect(response.status(), path).toBe(200);
-    expect(response.headers()['content-type'], path).toBe(type);
+    const type = response.headers()['content-type'].split(';')[0].trim();
+    expect(TYPES[extname(path)], path).toContain(type);
   }
   for (const path of ['demo/..%2f..%2fpackage.json', '..%2fpackage.json', 'demo/..%5c..%5cpackage.json']) {
     const response = await request.get(path);
