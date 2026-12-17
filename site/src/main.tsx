@@ -7,10 +7,10 @@
 // used by the browser test suite.
 
 import { type ReactNode, StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { Renderer } from './components/Renderer';
 import { SiteNav } from './components/SiteNav';
+import { mount } from './mount';
 import './page.css';
 import './landing.css';
 
@@ -206,11 +206,11 @@ function Single({ scene }: { scene: string }) {
 
 const SCENE_PATH = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.json$/;
 
-const scene = new URLSearchParams(location.search).get('scene');
-const root = document.getElementById('root');
-if (!root) throw new Error('index.html has no #root');
-createRoot(root).render(
-  <StrictMode>
-    {scene && SCENE_PATH.test(scene) ? <Single scene={`scenes/${scene}`} /> : <LandingPage />}
-  </StrictMode>,
+// The prerendered page is the landing page; a single figure renders afresh.
+const scene = import.meta.env.SSR ? null : new URLSearchParams(location.search).get('scene');
+const single = scene !== null && SCENE_PATH.test(scene);
+mount(
+  'index.html',
+  <StrictMode>{single ? <Single scene={`scenes/${scene}`} /> : <LandingPage />}</StrictMode>,
+  { hydrate: !single },
 );

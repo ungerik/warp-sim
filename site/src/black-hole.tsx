@@ -3,12 +3,12 @@
 // view and the GPU renders it live.
 
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
 import { SiteNav } from './components/SiteNav';
+import { mount } from './mount';
 import './page.css';
 
 function Page() {
@@ -90,9 +90,8 @@ function Page() {
   );
 }
 
-const root = document.getElementById('root');
-if (!root) throw new Error('black-hole.html has no #root');
-createRoot(root).render(
+mount(
+  'black-hole.html',
   <StrictMode>
     <Page />
   </StrictMode>,

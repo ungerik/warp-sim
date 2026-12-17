@@ -2,7 +2,8 @@
 // whose `public/` holds the files the host serves at the root of
 // https://warp-sim.unger.software (README.md, "Deploying the site"). It
 // installs the site's packages from the lockfile, builds the WASM bindings
-// (scripts/wasm.mjs, release profile) and every page (vite build), checks
+// (scripts/wasm.mjs, release profile) and every page (vite build, then
+// scripts/prerender.mjs writes each page's first render into it), checks
 // the build (scripts/release-checks.mjs), and packs it with scripts/tar.mjs,
 // every entry dated the commit's time. The same commit built with the same
 // toolchain (Rust from rust-toolchain.toml, wasm-bindgen-cli 0.2.129,
@@ -69,6 +70,7 @@ if (!Number.isSafeInteger(mtime) || mtime < 0) fail(`git gave no commit time for
 run('npm', ['ci', '--no-audit', '--no-fund']);
 run('node', ['scripts/wasm.mjs']);
 run('npx', ['--no-install', 'vite', 'build']);
+run('node', ['scripts/prerender.mjs']);
 
 // Every page the site has is an .html file in site/.
 const pages = readdirSync(site).filter((f) => f.endsWith('.html'));

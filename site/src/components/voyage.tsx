@@ -6,6 +6,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
+import { useBrowserValue } from '../hydration';
 import { type CameraModel, type ControlProps, type PanelProps } from '../live/camera';
 import {
   advanceVoyage,
@@ -566,10 +567,10 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   const skyId = useId();
   const cameraId = useId();
   const opticsId = useId();
-  const displayHdr =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(dynamic-range: high)').matches;
+  const displayHdr = useBrowserValue(
+    () => typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches,
+    false,
+  );
   const [peakDraft, setPeakDraft] = useState<string>(() => formatC(view.warpPeak));
   const [editingPeak, setEditingPeak] = useState(false);
 

@@ -5,10 +5,10 @@
 // counterexamples avoided, and linked scientific references.
 
 import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { BoundsGridPlot } from './components/diagnostics/BoundsGridPlot';
 import { CostPanel } from './components/diagnostics/CostPanel';
+import { mount } from './mount';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
@@ -585,9 +585,8 @@ function EnginePage() {
   );
 }
 
-const root = document.getElementById('root');
-if (!root) throw new Error('engine.html has no #root');
-createRoot(root).render(
+mount(
+  'engine.html',
   <StrictMode>
     <EnginePage />
   </StrictMode>,

@@ -229,6 +229,18 @@ models), plus each page's description, canonical URL and link-preview tags
 in its `<head>`. A new page needs all of them;
 `site/tests/unit/seo.test.ts` fails until it has them.
 
+The build also writes each page's first render into its HTML
+([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by
+`npm run build` and the release), so its text is there without JavaScript,
+and React hydrates it in the browser
+([`site/src/mount.tsx`](../site/src/mount.tsx)). A component's first render
+must therefore not read the browser (`navigator.gpu`, `matchMedia`,
+`location`): read it with `useBrowserValue`
+([`site/src/hydration.ts`](../site/src/hydration.ts)), which gives
+hydration the prerendered value and the browser's from the next render.
+`site/tests/e2e/prerender.spec.ts` fails on a hydration mismatch, with and
+without WebGPU. The editor is not prerendered.
+
 After editing Demo 6's scene, its terrain, the desert shaders
 ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
 [`plant_bake.wgsl`](../crates/render/shaders/plant_bake.wgsl),
