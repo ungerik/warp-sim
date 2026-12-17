@@ -1,0 +1,21 @@
+# warp-sim
+
+> warp-sim is a General Relativity ray tracer and spacetime laboratory that runs live on the GPU in the browser (WebGPU). Every pixel is a light ray traced backwards through curved spacetime: warp bubbles, black holes and custom metrics. Each picture is checked against an offline double-precision (f64) CPU reference oracle and symbolic SymPy checks, so the site shows both what bent space looks like and how we know the picture is right.
+
+The [landing page](https://warp-sim.unger.software/) introduces the pages below. They render their content with JavaScript and WebGPU; browsers without WebGPU see stills rendered by the project itself. The demo scenes are plain JSON files beside the pages (for example `/demo/interstellar-physics.json`), and each demo's poster is the GPU renderer's still of that very file (`/demo/interstellar-physics.png`).
+
+## Interactive demos
+
+- [Inside a warp bubble: near light speed and beyond](https://warp-sim.unger.software/voyage.html): a spaceship cockpit in an Alcubierre warp bubble accelerating from rest past the speed of light toward a spiral galaxy; Planck-spectrum blueshift, the black superluminal horizon that opens at 1 c, and a Special Relativity rocket to compare.
+- [Fly around a black hole](https://warp-sim.unger.software/black-hole.html): orbit a Schwarzschild black hole down to 2.001 M near the event horizon, with the Einstein ring and photon sphere, verified pixel by pixel against the f64 CPU oracle; below it a spinning (Kerr) black hole with its accretion disk, as the film Interstellar showed it and as physics says.
+- [The S4 hover test](https://warp-sim.unger.software/s4.html): a 16 m disc in a tunable Alcubierre warp bubble hovering over real USGS 3DEP terrain at Papoose Lake, Nevada, after Bob Lazar's account; bubble radius, flow and clock rate are adjustable.
+
+## How it works
+
+- [How the engine works](https://warp-sim.unger.software/engine.html): the symbolic metric compiler, the Kerr checks, curvature and plausibility diagnostics, coarse bounds and the sampled cubic B-spline backend, with links to the scientific sources.
+- [Spacetime editor](https://warp-sim.unger.software/editor.html): compose rotating Kerr black holes, shift lobes and lapse lobes live; inspect curvature slices and weak energy condition margins, trace null and timelike geodesics, and compare the live WebGPU camera tile by tile against the f64 WASM oracle.
+
+## Optional
+
+- [Validation evidence](https://github.com/ungerik/warp-sim/blob/main/docs/validation.md): test images, referees, precision and speed of the renderer against its oracles.
+- [Source code](https://github.com/ungerik/warp-sim): the Rust workspace (metrics, geodesic integrators, CPU oracle, WebGPU renderer) and this site.

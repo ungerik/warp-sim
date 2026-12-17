@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "name": "favicon",
+  "entities": [
+    {
+      "kind": "black_hole",
+      "id": "bh",
+      "mass": 1.0,
+      "spin": 0.6,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "disk": {
+        "outer_radius": 20.0,
+        "temperature": 4500.0,
+        "film_look": false
+      }
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      0.0,
+      -73.9664852123,
+      4.44624170943
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 16.0,
+    "width": 512,
+    "height": 512
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

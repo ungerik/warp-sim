@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Every page of the site (site/*.html). site/tests/unit/seo.test.ts checks
+     that a page added there is listed here, in llms.txt, and carries the
+     shared head tags. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://warp-sim.unger.software/</loc></url>
+  <url><loc>https://warp-sim.unger.software/voyage.html</loc></url>
+  <url><loc>https://warp-sim.unger.software/black-hole.html</loc></url>
+  <url><loc>https://warp-sim.unger.software/s4.html</loc></url>
+  <url><loc>https://warp-sim.unger.software/engine.html</loc></url>
+  <url><loc>https://warp-sim.unger.software/editor.html</loc></url>
+</urlset>

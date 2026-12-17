@@ -212,6 +212,26 @@ cargo run --release -p cli -- render site/public/demo/interstellar-physics.json 
 cp target/demo/interstellar-physics.gpu.png site/public/demo/interstellar-physics.png
 ```
 
+The site's favicon is that same black hole, framed square:
+[`site/icons/favicon.json`](../site/icons/favicon.json) is
+`interstellar-physics.json` at 512 × 512 (`cargo test -p web --test
+demo_files` checks that they keep the same physics and camera, and that
+`site/icons/favicon.png` is its GPU still). After editing either, render it
+again; the script also scales the still to `favicon.ico`, `icon-192.png` and
+`apple-touch-icon.png` in `site/public/` (needs ImageMagick 7, `brew install
+imagemagick`):
+
+```sh
+scripts/render_favicon.sh
+```
+
+What crawlers read without running the pages' JavaScript lives beside the
+icons in `site/public/`: `robots.txt`, `sitemap.xml` and
+[`llms.txt`](https://llmstxt.org/) (the site summarised for language
+models), plus each page's description, canonical URL and link-preview tags
+in its `<head>`. A new page needs all of them;
+`site/tests/unit/seo.test.ts` fails until it has them.
+
 After editing Demo 6's scene, its terrain, the desert shaders
 ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
 [`plant_bake.wgsl`](../crates/render/shaders/plant_bake.wgsl),

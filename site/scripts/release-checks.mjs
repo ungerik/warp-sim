@@ -74,6 +74,9 @@ export const TYPES = {
   '.json': ['application/json'],
   '.png': ['image/png'],
   '.svg': ['image/svg+xml'],
+  '.ico': ['image/x-icon', 'image/vnd.microsoft.icon'],
+  '.txt': ['text/plain'],
+  '.xml': ['application/xml', 'text/xml'],
 };
 
 /**

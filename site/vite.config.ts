@@ -9,14 +9,18 @@ import react from '@vitejs/plugin-react';
 import { type Connect, defineConfig, type Plugin } from 'vite';
 
 const TYPES: Record<string, string> = {
+  '.ico': 'image/x-icon',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml',
 };
 
 /**
  * Serves `dir` beside the public directory (vite has one) in the dev and
- * preview servers, and copies it into the build: the site's own files, the
- * showcase's scenes and their GPU-column posters, at /demo/....
+ * preview servers, and copies it into the build: the site's own files (the
+ * icons, robots.txt, sitemap.xml and llms.txt at the root), the showcase's
+ * scenes and their GPU-column posters, at /demo/....
  */
 function secondPublicDir(dir: string): Plugin {
   /** The file a request names under `dir` and its type, if it is one this serves. */

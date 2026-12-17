@@ -172,13 +172,24 @@ test('the single-figure route: a missing scene, no poster, no foreign images', a
 // site's own (vite.config.ts, secondPublicDir), ahead of the server's own
 // checks: it serves files under public/ and nothing a `..` in the path
 // reaches, encoded or not.
-// Value: protects=the dev and preview servers' second public directory serves its scene and poster with their types and no file outside it; fails_when=secondPublicDir loses its startsWith guard (a request for /demo/..%2f..%2fpackage.json then gets the site's package.json, or any .json or .png on the disk) or its content types; why_new=the poster test loads one demo file, nothing tried a path out of the directory; seam=none (vite preview, the browser tests' server); no_claim=the production host, which serves the built files only
+// Value: protects=the dev and preview servers' second public directory serves its scenes, posters, icons and crawler files with their types and no file outside it; fails_when=secondPublicDir loses its startsWith guard (a request for /demo/..%2f..%2fpackage.json then gets the site's package.json, or any .json or .png on the disk) or its content types; why_new=the poster test loads one demo file, nothing tried a path out of the directory; seam=none (vite preview, the browser tests' server); no_claim=the production host, which serves the built files only
 test('the demo files are served, and nothing outside their directory', async ({ request }) => {
   const scene = await request.get('demo/black-hole.json');
   expect(scene.headers()['content-type']).toBe('application/json');
   expect((await scene.json()).name).toBe('black-hole');
   const poster = await request.get('demo/black-hole.png');
   expect(poster.headers()['content-type']).toBe('image/png');
+  // The icons and the crawlers' files at the root of the same directory.
+  for (const [path, type] of [
+    ['favicon.ico', 'image/x-icon'],
+    ['robots.txt', 'text/plain; charset=utf-8'],
+    ['sitemap.xml', 'application/xml'],
+    ['llms.txt', 'text/plain; charset=utf-8'],
+  ]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()['content-type'], path).toBe(type);
+  }
   for (const path of ['demo/..%2f..%2fpackage.json', '..%2fpackage.json', 'demo/..%5c..%5cpackage.json']) {
     const response = await request.get(path);
     expect(await response.text(), path).not.toContain('"name": "warp-sim-site"');
