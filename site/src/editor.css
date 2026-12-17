@@ -1,37 +1,42 @@
+/* The spacetime editor (SpacetimeEditor.tsx): a bar with the preset, then
+   three columns of soft cards. The viewport is in the middle, with the view
+   tabs over it and play and the time scrubber right under it; the scene and
+   the selected entity's dials are to its left, the camera and the
+   diagnostics to its right. The widgets are the site's (widgets.css). */
 .ed-shell,
 .ed-shell * {
   box-sizing: border-box;
 }
 
 .ed-shell {
+  display: grid;
+  gap: 0.6rem;
   width: 100%;
   margin: 1.5rem 0 0;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  background: #f4f6f9;
-  color: #0f172a;
-  border: 1px solid #d4dce6;
-  border-radius: 8px;
-  overflow: hidden;
-  font: 400 1rem/1.45 system-ui, -apple-system, sans-serif;
+  color: var(--ui-ink);
+  font: 400 0.9rem/1.45 system-ui, -apple-system, sans-serif;
+}
+
+.ed-topbar,
+.ed-panel {
+  min-width: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ui-soft);
 }
 
 .ed-topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
-  padding: 0.65rem 0.9rem;
-  background: #fff;
-  color: #0f172a;
-  border-bottom: 1px solid #d4dce6;
-  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 0.85rem;
 }
 
 .ed-preset-summary {
   margin: 0;
-  font-size: 0.8rem;
-  color: #475569;
+  color: var(--ui-dim);
+  font-size: 0.86rem;
 }
 
 .ed-preset-bar {
@@ -39,49 +44,18 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.82rem;
 }
 
 .ed-preset-bar label {
+  color: var(--ui-dim);
   font-weight: 600;
-  color: #334155;
-}
-
-.ed-preset-bar select {
-  padding: 0.3rem 0.5rem;
-  border-radius: 4px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
-  color: #0f172a;
-  font-size: 0.82rem;
-  max-width: 100%;
-}
-
-.ed-badge-valid {
-  background: #dcfce7;
-  color: #166534;
-  border: 1px solid #bbf7d0;
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.ed-badge-preview {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #fde68a;
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: 0.78rem;
 }
 
 .ed-body {
   display: grid;
-  grid-template-columns: 240px minmax(320px, 1fr) 282px;
-  gap: 0.75rem;
-  padding: 0.75rem;
+  grid-template-columns: 256px minmax(320px, 1fr) 282px;
+  gap: 0.6rem;
   align-items: start;
 }
 
@@ -89,106 +63,108 @@
   .ed-body {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* Stacked, the viewport comes first. */
+  .ed-body > main {
+    order: -1;
+  }
 }
 
 .ed-panel {
-  min-width: 0;
-  background: #fff;
-  border: 1px solid #d4dce6;
-  border-radius: 6px;
-  padding: 0.75rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.7rem;
+  padding: 0.75rem 0.85rem;
 }
 
 .ed-panel h2 {
   margin: 0;
-  font: 600 0.85rem/1.3 system-ui, -apple-system, sans-serif;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #475569;
+  color: var(--ui-dim);
+  font: 600 0.78rem/1.2 system-ui, -apple-system, sans-serif;
+}
+
+/* A second heading in a panel starts a new group. */
+.ed-panel h2:not(:first-child) {
+  margin-top: 0.5rem;
 }
 
 .ed-tree {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .ed-tree li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
+  gap: 0.3rem;
 }
 
 .ed-tree-btn {
   flex: 1;
+  min-width: 0;
+  min-height: 2.1rem;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 0.45rem;
+  color: var(--ui-ink);
+  background: transparent;
+  font: inherit;
   text-align: left;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #f8fafc;
-  color: #0f172a;
   cursor: pointer;
-  font-size: 0.8rem;
+}
+
+.ed-tree-btn small {
+  color: var(--ui-dim);
+}
+
+.ed-tree-btn:hover {
+  background: var(--ui-trough);
 }
 
 .ed-tree-btn.active {
-  background: #e0f2fe;
-  border-color: #0284c7;
+  background: #fff;
+  box-shadow: var(--ui-raise);
   font-weight: 600;
 }
 
 .ed-remove-btn {
-  padding: 0.28rem 0.5rem;
-  border: 1px solid #fecaca;
-  border-radius: 4px;
-  background: #fff;
-  color: #b91c1c;
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 0;
+  border-radius: 50%;
+  color: #b3261e;
+  background: transparent;
+  font: inherit;
   cursor: pointer;
-  font-size: 0.75rem;
 }
 
+.ed-remove-btn:hover {
+  background: #fbe9e7;
+}
+
+/* What can be added to the scene, as chips under its tree. */
 .ed-library {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
 
-.ed-library button {
-  padding: 0.28rem 0.55rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #fff;
-  color: #1e293b;
-  cursor: pointer;
-  font-size: 0.76rem;
+.ed-library .ui-btn {
+  min-height: 1.9rem;
+  padding: 0 0.6rem;
+  font-size: 0.8rem;
 }
 
-.ed-library button:hover {
-  background: #f1f5f9;
-}
-
-.ed-slider {
+/* A select under its label. */
+.ed-stacked {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  font-size: 0.78rem;
-}
-
-.ed-slider-row {
-  display: flex;
-  justify-content: space-between;
-  color: #334155;
-}
-
-.ed-slider input[type='range'] {
-  width: 100%;
+  gap: 0.25rem;
 }
 
 .ed-tabs {
@@ -196,40 +172,15 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
-  border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 0.5rem;
-}
-
-.ed-tab-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-
-.ed-tab {
-  padding: 0.3rem 0.6rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #f8fafc;
-  color: #334155;
-  cursor: pointer;
-  font-size: 0.8rem;
-}
-
-.ed-tab.active {
-  background: #0f172a;
-  border-color: #0f172a;
-  color: #fff;
-  font-weight: 600;
+  gap: 0.4rem 0.8rem;
 }
 
 .ed-view-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  font-size: 0.8rem;
+  margin-bottom: 0.45rem;
+}
+
+.ed-tabs .ed-view-controls {
+  margin-bottom: 0;
 }
 
 .ed-viewport-grid {
@@ -262,24 +213,20 @@
 }
 
 .ed-rev-box {
-  font-size: 0.76rem;
-  color: #334155;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.55rem;
+  color: #45433e;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+  font-size: 0.8rem;
   word-break: break-all;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  padding: 0.45rem 0.55rem;
 }
 
+/* Play, the time and its value: right under the viewport. */
 .ed-scrubber {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
-  padding: 0.55rem 1rem;
-  background: #fff;
-  border-top: 1px solid #d4dce6;
-  font-size: 0.8rem;
-  flex-wrap: wrap;
+  gap: 0.7rem;
 }
 
 .ed-scrubber input[type='range'] {
@@ -287,10 +234,28 @@
   min-width: 140px;
 }
 
-.ed-scrubber button {
-  padding: 0.25rem 0.65rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: #f8fafc;
-  cursor: pointer;
+.ed-scrubber label {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-scrubber-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+/* A finger gets 44 px to hit here too (widgets.css has the kit's rule). */
+@media (pointer: coarse) {
+  .ed-library .ui-btn,
+  .ed-tree-btn {
+    min-height: 2.75rem;
+  }
+
+  .ed-remove-btn {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }

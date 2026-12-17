@@ -11,7 +11,7 @@
 
 import { useId } from 'react';
 
-import type { CameraModel, ControlProps } from '../live/camera';
+import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
   applyDiskPreset,
   DISK_FOV_RANGE,
@@ -27,6 +27,7 @@ import {
 } from '../live/disk';
 import { clampView, look, orbit, poseOf, withFov, zoom } from '../live/view';
 import { blackHole, formatDistance, OrbitView, READOUT_WIDEST } from './OrbitView';
+import { Dial } from './widgets';
 
 /** What the controls show before the scene file is loaded: their place, disabled. */
 const PLACEHOLDER: DiskView = {
@@ -45,28 +46,26 @@ const PLACEHOLDER: DiskView = {
 /** The spin readout's widest text. */
 const SPIN_WIDEST = '0.00';
 
-function DiskSceneControls({ view, file, steer }: ControlProps<DiskView>) {
-  const spinId = useId();
+/** The hole's spin beside the camera's field of view: one card. */
+function DiskPanels({ view, file, steer, fov }: PanelProps<DiskView>) {
   const isco = iscoRadius(view.spin);
   return (
-    <span className="warp-fov">
-      <label htmlFor={spinId}>Spin a/M</label>
-      <span className="warp-fov-slider">
-        <input
-          id={spinId}
-          type="range"
+    <div className="ui-card ui-wide">
+      <div className="ui-dials">
+        <Dial
+          label="Spin a/M"
+          value={view.spin}
           min={SPIN_RANGE[0]}
           max={SPIN_RANGE[1]}
           step={0.01}
-          value={view.spin}
-          aria-valuetext={`a/M = ${view.spin.toFixed(2)}, the disk's inner edge at ${isco.toFixed(2)} M`}
-          onChange={(e) => file && steer((v) => withSpin(v, Number(e.target.value), file))}
+          text={view.spin.toFixed(2)}
+          announce={`a/M = ${view.spin.toFixed(2)}, the disk's inner edge at ${isco.toFixed(2)} M`}
+          widest={SPIN_WIDEST}
+          onChange={(spin) => file && steer((v) => withSpin(v, spin, file))}
         />
-        <span className="warp-fov-value warp-readout" data-widest={SPIN_WIDEST} aria-hidden="true">
-          <span>{view.spin.toFixed(2)}</span>
-        </span>
-      </span>
-    </span>
+        {fov}
+      </div>
+    </div>
   );
 }
 
@@ -75,12 +74,12 @@ function DiskLookControls({ view, file, steer }: ControlProps<DiskView>) {
   const lookName = useId();
   const setLook = (filmLook: boolean) => file && steer((v) => clampView({ ...v, filmLook }, diskLimits(file, v.spin)));
   return (
-    <span role="radiogroup" aria-label="How the disk looks" className="warp-disk-look">
-      <label className="warp-check">
+    <span role="radiogroup" aria-label="How the disk looks" className="ui-seg ui-seg-lead">
+      <label>
         <input type="radio" name={lookName} checked={view.filmLook} onChange={() => setLook(true)} />
         As in the film (no shifts)
       </label>
-      <label className="warp-check">
+      <label>
         <input type="radio" name={lookName} checked={!view.filmLook} onChange={() => setLook(false)} />
         As physics says (Doppler and gravitational shifts)
       </label>
@@ -128,15 +127,15 @@ export const interstellar: CameraModel<DiskView> = {
     start
       ? `The film’s camera: ${formatDistance(start.distance)} M from the hole, ${start.elevationDeg.toFixed(2)}° above the disk.`
       : 'The view the figure opens with.',
-  controls: ({ view, file }: ControlProps<DiskView>) => (
+  readout: ({ view, file }: ControlProps<DiskView>) => (
     <span className="warp-readout" data-widest={READOUT_WIDEST}>
       <span>{file ? `r = ${formatDistance(view.distance)} M` : 'r = … M'}</span>
     </span>
   ),
-  sceneControls: (props) => <DiskSceneControls {...props} />,
+  sceneControls: (props) => <DiskPanels {...props} />,
   sceneLegend: 'The black hole and its disk',
   leadControls: (props) => <DiskLookControls {...props} />,
-  leadLegend: 'How the disk looks',
+  leadLegend: 'The look and the views',
 };
 
 const DNGR_PAPER = 'https://arxiv.org/abs/1502.03808';

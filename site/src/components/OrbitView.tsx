@@ -19,17 +19,21 @@
 //                     is on
 //   source line       directly below the picture: what it shows, as below
 //                     every figure
-//   frame rate        the readout's switch (Show FPS) and the rate the
-//                     previews keep at least (Min FPS: 30, 60 or 120 new
-//                     pictures a second while the reader steers)
-//   caption           what the picture shows, before the controls
-//   presets           the views, and what the one chosen shows
-//   view              field of view (whole degrees), then the model's own
-//                     controls (Demo 1: flat space, the distance; Demo 6:
-//                     the desert, the hangar door, the time of day, the craft)
-//   keys              a legend of the controls above
-//   diagnostics       the revision id (and Demo 1's numbered grid sky of
-//                     the validation figures), smaller and grey
+//   lead group        what changes the picture most, right under it: the
+//                     model's own (the Interstellar look, the voyage's
+//                     playback, Demo 6's bubbles), the view presets with
+//                     the drag hint, and the note on the view chosen with
+//                     the view in numbers
+//   caption           what the picture shows, before the dials
+//   cards             the dials by topic (widgets.css): the field of view
+//                     (whole degrees) and the model's own (Demo 1: flat
+//                     space; Demo 6: the bubble, the craft, the site)
+//   fold              closed until asked for, what is for checking the
+//                     renderer: the readout's switch (Show FPS) and the
+//                     rate the previews keep at least (Min FPS: 30, 60 or
+//                     120 new pictures a second while the reader steers),
+//                     the revision id (and Demo 1's numbered grid sky of
+//                     the validation figures), and a legend of the keys
 //
 // The FPS readout leads with the rate Min FPS governs: how many new
 // pictures (complete previews, full images) the renderer puts on the canvas
@@ -77,6 +81,7 @@ import {
   zoom,
 } from '../live/view';
 import { FigureFrame, FigureStatus, SceneText, useLiveFigure } from './Renderer';
+import { Dial } from './widgets';
 import './orbit.css';
 
 export interface OrbitViewProps<V extends { fovDeg: number } = View> {
@@ -287,29 +292,29 @@ export const blackHole: CameraModel<View> = {
     })),
   openingNote,
   controls: ({ view, file, steer }: ControlProps<View>) => (
-    <>
-      <label className="warp-check">
-        <input
-          type="checkbox"
-          checked={view.flat}
-          onChange={(e) =>
-            file && steer((v) => clampView({ ...v, flat: e.target.checked }, limitsForScene(file)))
-          }
-        />
-        Flat space (no black hole)
-      </label>
-      {/* Not a live region: a wheel or a drag changes it many times a second.
-          It keeps the width of its widest text, so it never moves to a line of
-          its own as the distance changes. */}
-      <span className="warp-readout" data-widest={READOUT_WIDEST}>
-        <span>
-          {file ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
-        </span>
+    <label className="ui-switch">
+      <input
+        type="checkbox"
+        checked={view.flat}
+        onChange={(e) =>
+          file && steer((v) => clampView({ ...v, flat: e.target.checked }, limitsForScene(file)))
+        }
+      />
+      Flat space (no black hole)
+    </label>
+  ),
+  // Not a live region: a wheel or a drag changes it many times a second.
+  // It keeps the width of its widest text, so it never moves to a line of
+  // its own as the distance changes.
+  readout: ({ view, file }: ControlProps<View>) => (
+    <span className="warp-readout" data-widest={READOUT_WIDEST}>
+      <span>
+        {file ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
       </span>
-    </>
+    </span>
   ),
   diagnostics: ({ view, file, steer }: ControlProps<View>) => (
-    <label className="warp-check">
+    <label className="ui-switch">
       <input
         type="checkbox"
         checked={view.gridSky}
@@ -366,7 +371,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [target, setTarget] = useState<number>(previewTarget);
   /** The live view's ground, for a model that walks on it. */
   const world = useRef<World>({ terrainHeight: () => Number.NaN });
-  const fovId = useId();
+  const presetsId = useId();
   const captionId = useId();
   /** The preset the view was last moved to, until the reader steers away. */
   const [preset, setPreset] = useState<CameraPreset<V> | undefined>(undefined);
@@ -694,10 +699,33 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     }
   };
 
+  const controlProps: ControlProps<V> = {
+    view: shownView,
+    file: start?.file,
+    steer,
+    tick,
+    live: active,
+    world: world.current,
+  };
+  const fov = Math.round(shownView.fovDeg);
+  const fovDial = (
+    <Dial
+      label="Field of view"
+      value={fov}
+      min={model.fovRange[0]}
+      max={model.fovRange[1]}
+      step={1}
+      text={`${fov}°`}
+      onChange={(fovDeg) => {
+        const file = fileOf();
+        if (file) steer((v) => model.withFov(v, fovDeg, file));
+      }}
+    />
+  );
   return (
     <figure
       ref={live.figure}
-      className="warp-figure warp-orbit"
+      className="warp-figure warp-orbit ui"
       data-state={snapshot.state}
       data-progress={snapshot.progress.toFixed(3)}
       data-revision={snapshot.revision ?? ''}
@@ -748,39 +776,58 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         startingNote={preparing ? preparingNote : undefined}
       />
       {controls && (
-        <fieldset className="warp-fps-bar" disabled={!active}>
-          <legend className="warp-visually-hidden">Frame rate</legend>
-          <label>
-            <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
-            Show FPS
-          </label>
-          <label>
-            Min FPS
-            <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
-              {TARGET_OPTIONS.map((rate) => (
-                <option key={rate} value={rate}>
-                  {rate}
-                </option>
+        <fieldset className="warp-lead-controls ui-lead" disabled={!usable}>
+          <legend className="warp-visually-hidden">{model.leadLegend ?? 'Views and position'}</legend>
+          {model.leadControls?.(controlProps)}
+          <div className="ui-row">
+            {model.presetsLabel && (
+              <span className="ui-title" id={presetsId}>
+                {model.presetsLabel}
+              </span>
+            )}
+            <div
+              className="ui-seg"
+              role="group"
+              aria-label={model.presetsLabel ? undefined : 'Views'}
+              aria-labelledby={model.presetsLabel ? presetsId : undefined}
+            >
+              {presets.map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  aria-pressed={preset?.name === p.name}
+                  onClick={() => {
+                    const file = fileOf();
+                    if (file) steer((v) => p.apply(v, file), p);
+                  }}
+                >
+                  {p.name}
+                </button>
               ))}
-            </select>
-          </label>
-          {/* Kept in the row, hidden once the reader steers, so nothing
-              moves when it comes or goes; the frame's accessible name says
-              it already. */}
-          <span className="warp-hint" aria-hidden="true" data-shown={active && !steered}>
-            {model.hint}
-          </span>
+            </div>
+            {/* Kept in the row, hidden once the reader steers, so nothing
+                moves when it comes or goes; the frame's accessible name says
+                it already. */}
+            <span className="warp-hint ui-push" aria-hidden="true" data-shown={active && !steered}>
+              {model.hint}
+            </span>
+          </div>
+          <div className="ui-row warp-lead-foot">
+            {/* The longest note, invisible under the one shown, keeps the
+                line's height at every width. */}
+            <p className="warp-preset-note ui-note" data-longest={longestNote}>
+              <span aria-live="polite">
+                {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+              </span>
+            </p>
+            {model.leadNote?.(controlProps)}
+            {model.readout && <span className="warp-view-readout ui-push">{model.readout(controlProps)}</span>}
+          </div>
         </fieldset>
       )}
-      {controls && model.leadControls && (
-        <fieldset className="warp-lead-controls" disabled={!usable}>
-          <legend className="warp-visually-hidden">{model.leadLegend}</legend>
-          {model.leadControls({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
-        </fieldset>
-      )}
-      {/* The caption under the picture, before the controls: a figcaption
-          must be the figure's first or last child, so it names the figure
-          by aria-labelledby. */}
+      {/* The caption under the picture's main controls, before the dials: a
+          figcaption must be the figure's first or last child, so it names the
+          figure by aria-labelledby. */}
       {caption && (
         <p id={captionId} className="warp-caption">
           {caption}
@@ -789,72 +836,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       {controls && (
         <fieldset className="warp-controls" disabled={!usable}>
           <legend className="warp-visually-hidden">{model.sceneControls ? 'Camera and scene' : 'Camera'}</legend>
-          <div className="warp-presets">
-            {presets.map((p) => (
-              <button
-                key={p.name}
-                type="button"
-                aria-pressed={preset?.name === p.name}
-                onClick={() => {
-                  const file = fileOf();
-                  if (file) steer((v) => p.apply(v, file), p);
-                }}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          {/* The longest note, invisible under the one shown, keeps the
-              line's height at every width. */}
-          <p className="warp-preset-note" data-longest={longestNote}>
-            <span aria-live="polite">
-              {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
-            </span>
-          </p>
-          <div className="warp-view-controls">
-            <span className="warp-fov">
-              <label htmlFor={fovId}>Field of view</label>
-              {/* The slider and its value stay together, beside the label or under it. */}
-              <span className="warp-fov-slider">
-                <input
-                  id={fovId}
-                  type="range"
-                  min={model.fovRange[0]}
-                  max={model.fovRange[1]}
-                  step={1}
-                  value={Math.round(shownView.fovDeg)}
-                  aria-valuetext={`${Math.round(shownView.fovDeg)}°`}
-                  onChange={(e) => {
-                    const file = fileOf();
-                    if (file) steer((v) => model.withFov(v, Number(e.target.value), file));
-                  }}
-                />
-                {/* Not a live region: the slider announces its value. */}
-                <span className="warp-fov-value" aria-hidden="true">
-                  {Math.round(shownView.fovDeg)}°
-                </span>
-              </span>
-            </span>
-            {model.controls?.({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
-          </div>
-          {model.sceneControls && (
-            <fieldset className="warp-scene-controls">
-              <legend className="warp-visually-hidden">{model.sceneLegend}</legend>
-              {model.sceneControls({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
-            </fieldset>
-          )}
-          <p className="warp-keys">{model.legend}</p>
-          <div className="warp-diagnostics">
-            {model.diagnostics?.({ view: shownView, file: start?.file, steer, tick, live: active, world: world.current })}
-            {/* The live picture's revision, in a place kept from the start
-                (hidden while the poster shows), so nothing below moves. */}
-            <span
-              className="warp-revision"
-              data-shown={Boolean(active && snapshot.revision)}
-              title={active ? snapshot.revision : undefined}
-            >
-              revision {(active && snapshot.revision ? snapshot.revision : '--------').slice(0, 8)}
-            </span>
+          <div className="ui-cards" role={model.sceneLegend ? 'group' : undefined} aria-label={model.sceneLegend}>
+            {model.sceneControls ? (
+              model.sceneControls({ ...controlProps, fov: fovDial })
+            ) : (
+              <div className="ui-card ui-wide">
+                <div className="ui-dials">
+                  {fovDial}
+                  {model.controls && <span className="ui-row">{model.controls(controlProps)}</span>}
+                </div>
+              </div>
+            )}
           </div>
           {snapshot.notice && (
             <p className="warp-label" role="status">
@@ -863,6 +855,44 @@ export function OrbitView<V extends { fovDeg: number } = View>({
             </p>
           )}
         </fieldset>
+      )}
+      {controls && (
+        <details className="warp-fold ui-fold">
+          <summary>Renderer and keys</summary>
+          {/* Usable while the picture is out of view, as the fold is at the
+              figure's end: the readout shows once the picture is live again. */}
+          <fieldset className="warp-fps-bar ui-row" disabled={!usable}>
+            <legend className="warp-visually-hidden">Frame rate</legend>
+            <label className="ui-switch">
+              <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
+              Show FPS
+            </label>
+            <label className="ui-field">
+              Min FPS
+              <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+                {TARGET_OPTIONS.map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </fieldset>
+          <fieldset className="warp-diagnostics ui-row" disabled={!usable}>
+            <legend className="warp-visually-hidden">Diagnostics</legend>
+            {model.diagnostics?.(controlProps)}
+            {/* The live picture's revision, in a place kept from the start
+                (hidden while the poster shows), so nothing beside it moves. */}
+            <span
+              className="warp-revision ui-push"
+              data-shown={Boolean(active && snapshot.revision)}
+              title={active ? snapshot.revision : undefined}
+            >
+              revision {(active && snapshot.revision ? snapshot.revision : '--------').slice(0, 8)}
+            </span>
+          </fieldset>
+          <p className="warp-keys">{model.legend}</p>
+        </details>
       )}
     </figure>
   );

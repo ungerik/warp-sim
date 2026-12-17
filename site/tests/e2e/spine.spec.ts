@@ -15,6 +15,22 @@ test('Explainer page 2 (engine.html) renders interactive figures, WASM revision 
   await expect(page.getByRole('link', { name: /arXiv:1910\.12873/ })).toBeVisible();
   await expect(page.getByText(/Null rays: 15/)).toBeVisible({ timeout: 20_000 });
 
+  // Value: protects=the curvature figure's field picker, a row of buttons, chooses what the slice shows: the pressed button names the field, and pressing another has the WASM worker compute that field's slice, whose title the figure then carries, with exactly one button pressed; fails_when=a button's field id is not one the worker knows (the slice turns into an error or keeps the old field), the press does not reach the slice request, or the pressed state does not follow the choice (none or two look chosen); why_new=the picker was a select and became buttons with a table of field ids of its own; nothing chose a field on this page before; seam=none (the built page and its WASM worker); no_claim=the slice's values (crates/layers tests), the five fields not pressed here
+  const sliceFigure = page.locator('figure', { has: page.getByRole('group', { name: 'GR slice' }) });
+  const fields = sliceFigure.getByRole('group', { name: 'GR slice' });
+  const pressed = () => fields.locator('button[aria-pressed="true"]');
+  await expect(fields.getByRole('button')).toHaveCount(6);
+  await expect(pressed()).toHaveText(['Observer-sampled WEC margin']);
+  await expect(sliceFigure.locator('.diag-header strong', { hasText: 'Observer-sampled WEC margin' })).toBeVisible({
+    timeout: 20_000,
+  });
+  await fields.getByRole('button', { name: 'Kretschmann K' }).click();
+  await expect(pressed()).toHaveText(['Kretschmann K']);
+  await expect(sliceFigure.locator('.diag-header strong', { hasText: 'Kretschmann scalar' })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(sliceFigure.locator('.diag-error')).toHaveCount(0);
+
   expect(errors).toEqual([]);
 });
 

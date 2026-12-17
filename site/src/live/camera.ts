@@ -8,12 +8,15 @@
 //   model.viewOf(file)                 the view a scene file opens with
 //   model.sceneFor(file, view, w, h)   the scene the renderer takes
 //   drag, zoom, arrow, key, withFov    the reader's moves, bounded by the file
-//   presets(start, view), openingNote  the preset row and its note
-//   controls, diagnostics              the model's own controls, below
-//   sceneControls, sceneLegend         the scene's dials, a group of their own
+//   presets(start, view), openingNote  the view presets and their note
+//   presetsLabel, readout              a label before them, the view in numbers
+//   leadControls, leadNote, leadLegend what changes the picture most, first in
+//                                      the group right under the picture
+//   sceneControls, sceneLegend         the cards of dials, laid out by the model
+//   controls                           the camera's switches, where the model
+//                                      lays out no cards of its own
+//   diagnostics                        for checking the renderer, in the fold
 //   overlay                            a HUD drawn over the picture
-//   leadControls, leadLegend           the dial the figure is about, right
-//                                      under the picture's FPS row
 
 import type { ReactNode } from 'react';
 
@@ -75,6 +78,12 @@ export interface ControlProps<V> {
   world: World;
 }
 
+/** What a model's cards get: its controls' props and the camera's pieces to place. */
+export interface PanelProps<V> extends ControlProps<V> {
+  /** The field-of-view slider. */
+  fov: ReactNode;
+}
+
 export interface CameraModel<V extends { fovDeg: number }> {
   /** The figure's role for assistive technology ("black hole view"). */
   roleDescription: string;
@@ -119,8 +128,16 @@ export interface CameraModel<V extends { fovDeg: number }> {
   presets(start: V, view?: V): CameraPreset<V>[];
   /** The note under the presets before the reader first steers. */
   openingNote(start?: V): string;
-  /** The model's controls after the field of view, and in the diagnostics row. */
+  /**
+   * A label before the view presets ("Look"), where the group under the
+   * picture holds more than them.
+   */
+  presetsLabel?: string;
+  /** The view in numbers (the distance), at the end of the line under the view presets. */
+  readout?(props: ControlProps<V>): ReactNode;
+  /** The camera's own switches, beside the field of view (unless `sceneControls` lays the cards out). */
   controls?(props: ControlProps<V>): ReactNode;
+  /** For checking the renderer: in the fold at the figure's end. */
   diagnostics?(props: ControlProps<V>): ReactNode;
   /**
    * Drawn over the picture, poster and live canvas alike, as a game's HUD:
@@ -129,16 +146,20 @@ export interface CameraModel<V extends { fovDeg: number }> {
    */
   overlay?(view: V): ReactNode;
   /**
-   * The scene's own dials (not the camera's), on a row of their own in a
-   * group named `sceneLegend`.
+   * The figure's cards (`ui-card`, two columns, `ui-wide` for a full row)
+   * under the caption: the scene's dials and the camera's, laid out by the
+   * model, which places the field-of-view slider it is handed.
    */
-  sceneControls?(props: ControlProps<V>): ReactNode;
+  sceneControls?(props: PanelProps<V>): ReactNode;
+  /** The name of the cards' group. */
   sceneLegend?: string;
   /**
-   * The dial the figure is about (the Interstellar figure's film look or
-   * physics), in a group named `leadLegend` right under the FPS row, before
-   * the caption, so it is the first control a reader meets.
+   * What changes the picture most (the Interstellar figure's film look or
+   * physics, the voyage's playback, Demo 6's bubbles), first in the group
+   * right under the picture, which is named `leadLegend`.
    */
   leadControls?(props: ControlProps<V>): ReactNode;
+  /** A note of the model's own on the group's last line, beside the note on the view. */
+  leadNote?(props: ControlProps<V>): ReactNode;
   leadLegend?: string;
 }
