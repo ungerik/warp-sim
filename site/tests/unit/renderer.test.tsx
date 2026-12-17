@@ -3,6 +3,8 @@
 // or the scene, and unmounting frees the device.
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FigureFrame, Renderer, sourceLabel } from '../../src/components/Renderer';
@@ -76,6 +78,55 @@ describe('Renderer', () => {
     expect(figure.dataset.state).toBe('unsupported');
     expect(screen.getByRole('status').textContent).toMatch(/WebGPU is not available/);
     expect(screen.getByAltText('the black hole')).toBeTruthy();
+  });
+
+  // Value: protects=a prerendered figure is its poster, and a browser hydrates it without a mismatch, with WebGPU or without (then labelled after hydration); fails_when=useLiveFigure drops the prerendered poster (the node prerender has no WebGPU, so its HTML says unsupported and a WebGPU browser redraws the page); why_new=only the local webgpu lane of prerender.spec.ts saw this; seam=none (the engine prop); no_claim=the figure after it starts
+  it('is the poster in the prerendered HTML and hydrates to what this browser has', async () => {
+    const figureOf = (engine: FakeEngine) => (
+      <Renderer
+        scene="scenes/black-hole.json"
+        poster="images/black-hole-oracle.png"
+        width={320}
+        height={180}
+        alt="the black hole"
+        caption="A caption."
+        engine={engine}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />
+    );
+    // The prerender, in node, has no WebGPU.
+    const html = renderToString(figureOf(new FakeEngine(false)));
+    expect(html).toContain('data-state="poster"');
+    expect(html).not.toMatch(/WebGPU is not available/);
+
+    const roots: Root[] = [];
+    // An attribute that differs is only logged, not recovered from.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [gpu, state] of [
+        [true, 'poster'],
+        [false, 'unsupported'],
+      ] as const) {
+        const container = document.createElement('div');
+        container.innerHTML = html;
+        document.body.append(container);
+        const errors: unknown[] = [];
+        await act(async () => {
+          roots.push(
+            hydrateRoot(container, figureOf(new FakeEngine(gpu)), { onRecoverableError: (e) => errors.push(e) }),
+          );
+        });
+        expect(errors, `WebGPU ${gpu}`).toEqual([]);
+        expect(container.querySelector('figure')!.dataset.state, `WebGPU ${gpu}`).toBe(state);
+      }
+      expect(document.body.textContent).toMatch(/WebGPU is not available/);
+      expect(logged.mock.calls).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      await act(async () => roots.forEach((root) => root.unmount()));
+      document.body.replaceChildren();
+    }
   });
 
   it('labels a GPU failure and retries', async () => {

@@ -139,7 +139,9 @@ if (unit.length) {
 }
 
 if (runnable.length) {
+  // As npm run build: the pages' first render written into them.
   await tool('vite', ['build']);
+  await run('node', ['scripts/prerender.mjs']);
   const out = await tool('playwright', ['test', '--reporter=list', ...runnable]);
   const passed = count(out, /(\d+)\s+passed/);
   const bad = count(out, /(\d+)\s+failed/);
