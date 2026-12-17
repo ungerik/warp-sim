@@ -170,7 +170,10 @@ function bubbleOf({ view, steer }: ControlProps<GroundView>) {
 function BubblePresets({ view, file, steer, world }: ControlProps<GroundView>) {
   const nameId = useId();
   const lazarId = useId();
-  const chosen = presetOf(view.bubble);
+  // Before the scene file is read the view is the placeholder, whose bubble
+  // is no page's: no preset is pressed and the note stays empty (the page's
+  // prerendered HTML shows this, beside a poster with the scene's bubble).
+  const chosen = file ? presetOf(view.bubble) : undefined;
   // Lazar's presets lift the craft (an orbiting camera turns after it).
   const lift = (v: GroundView, hover: number): GroundView =>
     file ? moveCraft(v, { hover }, file, world) : clampView({ ...v, hover });
@@ -218,7 +221,7 @@ function BubblePresets({ view, file, steer, world }: ControlProps<GroundView>) {
         </div>
       </div>
       <span className="ui-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
-        <span aria-live="polite">{chosen ? chosen.description : OWN_BUBBLE}</span>
+        <span aria-live="polite">{chosen ? chosen.description : file ? OWN_BUBBLE : ''}</span>
       </span>
     </>
   );

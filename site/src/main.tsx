@@ -207,6 +207,9 @@ function Single({ scene }: { scene: string }) {
 const SCENE_PATH = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*\.json$/;
 
 // The prerendered page is the landing page; a single figure renders afresh.
+// Until the script has run, ?scene= shows the landing page: it is a route
+// for the tests and for checking one scene, which no page links to, and the
+// page's canonical URL keeps crawlers on the landing page.
 const scene = import.meta.env.SSR ? null : new URLSearchParams(location.search).get('scene');
 const single = scene !== null && SCENE_PATH.test(scene);
 mount(

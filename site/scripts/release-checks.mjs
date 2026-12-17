@@ -39,7 +39,10 @@ export function checkBuild(dist, pages, localDirs) {
     for (const [, url] of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
       if (/^[a-z][a-z0-9+.-]*:|^#|^\/\//i.test(url)) continue; // another site, or the page itself
       const path = url.split(/[?#]/)[0];
-      const file = path.startsWith('/') ? path.slice(1) : posix.join(posix.dirname(page), path);
+      const target = path.startsWith('/') ? path.slice(1) : posix.join(posix.dirname(page), path);
+      // A directory (the pages' home link `./`) is its index.html, as the
+      // host serves it.
+      const file = path.endsWith('/') ? posix.join(target, 'index.html') : target;
       if (!builtSet.has(file)) problems.push(`${page} names ${url}, which the build does not have`);
     }
   }

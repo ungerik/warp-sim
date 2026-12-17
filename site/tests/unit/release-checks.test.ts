@@ -56,6 +56,14 @@ describe('checkBuild', () => {
     expect(built).toContain('assets/warp_sim-1.wasm');
   });
 
+  // Value: protects=a prerendered page's home link (`./`, SiteNav) passes as the index.html the host serves for it, and a link to a directory without one is still reported; fails_when=a directory URL is looked up as a file; why_new=prerendering put SiteNav's links into the built pages, and checkBuild refused `./`; seam=none; no_claim=how Caddy serves a directory (check-release.mjs)
+  it('takes a directory for its index.html', () => {
+    const dist = build({ 's4.html': '<!doctype html><a href="./">home</a><a href="/">root</a><a href="docs/">docs</a>' });
+    expect(checkBuild(dist, ['index.html', 's4.html'], [tempDir()]).problems).toEqual([
+      's4.html names docs/, which the build does not have',
+    ]);
+  });
+
   // Value: protects=a home directory of / (as in some containers) does not turn every `//` in a module into a local path; fails_when=the root directory is searched for as `//`; why_new=the other tests pass temporary directories; seam=none; no_claim=none
   it('ignores the root directory as a local directory', () => {
     const dist = build({ 'assets/index-1.js': 'fetch("https://example.org/a")' });

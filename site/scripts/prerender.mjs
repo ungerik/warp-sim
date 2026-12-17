@@ -15,7 +15,7 @@
 // The editor is not prerendered: its first render depends on WebGPU
 // throughout, and it has little text to read.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +24,8 @@ import { createServer } from 'vite';
 
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(site, 'dist');
-export const PAGES = ['index.html', 'voyage.html', 'black-hole.html', 's4.html', 'engine.html'];
+/** Every page of the site but the editor (see above). */
+const PAGES = readdirSync(site).filter((f) => f.endsWith('.html') && f !== 'editor.html');
 const EMPTY_ROOT = '<div id="root"></div>';
 
 const vite = await createServer({
@@ -48,7 +49,8 @@ try {
     const file = join(dist, page);
     const built = readFileSync(file, 'utf8');
     if (built.split(EMPTY_ROOT).length !== 2) throw new Error(`${page}: no single empty ${EMPTY_ROOT} in the build`);
-    writeFileSync(file, built.replace(EMPTY_ROOT, `<div id="root">${html}</div>`));
+    // A function, so a `$` in the page's text is not read as a pattern.
+    writeFileSync(file, built.replace(EMPTY_ROOT, () => `<div id="root">${html}</div>`));
     console.log(`prerendered ${page}: ${html.length} bytes`);
   }
 } finally {
