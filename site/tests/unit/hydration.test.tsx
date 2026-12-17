@@ -37,17 +37,18 @@ describe('useBrowserValue', () => {
     document.body.append(container);
     const paragraph = container.firstChild;
     const errors: unknown[] = [];
-    // An attribute that differs is only logged, not recovered from.
+    // An attribute that differs is only logged, not recovered from. (The
+    // calls are read before mockRestore, which clears them.)
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await act(async () => {
         hydrateRoot(container, <Probe />, { onRecoverableError: (e) => errors.push(e) });
       });
+      expect(logged.mock.calls).toEqual([]);
     } finally {
       logged.mockRestore();
     }
     expect(errors).toEqual([]);
-    expect(logged.mock.calls).toEqual([]);
     expect(seen[0]).toBe('prerendered');
     expect(seen.at(-1)).toBe('browser');
     // Adopted, not thrown away: the prerendered element is the one shown.
