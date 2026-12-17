@@ -13,6 +13,7 @@ import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
 import { SiteNav } from './components/SiteNav';
+import { Dial } from './components/widgets';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -25,6 +26,16 @@ import { loadWasm } from './live/engine';
 import './page.css';
 import './engine.css';
 import { getSharedOraclePool } from './workers/pool';
+
+/** What the curvature figure's slice can show. */
+const SLICE_FIELDS: readonly { id: GrOverlayField; label: string }[] = [
+  { id: 'wec_min_margin', label: 'Observer-sampled WEC margin' },
+  { id: 'eulerian_energy_density', label: 'Eulerian energy density ρ_E' },
+  { id: 'kretschmann', label: 'Kretschmann K' },
+  { id: 'tidal_max_eigenvalue', label: 'Peak tidal gradient' },
+  { id: 'clock_rate', label: 'Static clock rate dτ/dt' },
+  { id: 'horizon_temperature', label: 'Horizon temperature proxy' },
+];
 
 // Measured 4-resolution convergence data from `crates/diff/tests/sampled_proof.rs`
 // (`static_reconstruction_proof_on_first_shift_lobe`, cubic B-spline 7³ bricks).
@@ -311,21 +322,19 @@ function EnginePage() {
         cluster Dormand-Prince step dots along the photon ring:
       </p>
 
-      <figure className="engine-figure">
-        <div className="engine-controls">
-          <label>
-            Kerr spin <code>a/M = {kerrSpin.toFixed(2)}</code>
-            <input
-              type="range"
-              min={-0.98}
-              max={0.98}
-              step={0.02}
-              value={kerrSpin}
-              onChange={(e) => setKerrSpin(Number(e.target.value))}
-            />
-          </label>
-        </div>
+      <figure className="engine-figure ui">
         <GeodesicsPlot data={kerrGeo} mode="both" showStepDots size={360} />
+        <div className="ui-lead engine-controls">
+          <Dial
+            label="Kerr spin a/M"
+            value={kerrSpin}
+            min={-0.98}
+            max={0.98}
+            step={0.02}
+            text={kerrSpin.toFixed(2)}
+            onChange={setKerrSpin}
+          />
+        </div>
         <div className="engine-repro">
           <span>
             Scene revision: <code>{kerrRev ? kerrRev.slice(0, 16) : 'computing…'}</code>
@@ -347,48 +356,46 @@ function EnginePage() {
         gradients before tracing begins.
       </p>
 
-      <figure className="engine-figure">
-        <div className="engine-controls">
-          <label>
-            Shift |β| = <code>{lobeStrength.toFixed(2)}c</code>
-            <input
-              type="range"
-              min={0}
-              max={1.2}
-              step={0.05}
-              value={lobeStrength}
-              onChange={(e) => setLobeStrength(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            Lapse α₀ = <code>{lobeClock.toFixed(2)}</code>
-            <input
-              type="range"
-              min={0.2}
-              max={1.5}
-              step={0.05}
-              value={lobeClock}
-              onChange={(e) => setLobeClock(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            GR Slice:
-            <select
-              value={lobeField}
-              onChange={(e) => setLobeField(e.target.value as GrOverlayField)}
-            >
-              <option value="wec_min_margin">Observer-sampled WEC margin</option>
-              <option value="eulerian_energy_density">Eulerian energy density ρ_E</option>
-              <option value="kretschmann">Kretschmann K</option>
-              <option value="tidal_max_eigenvalue">Peak tidal gradient</option>
-              <option value="clock_rate">Static clock rate dτ/dt</option>
-              <option value="horizon_temperature">Horizon temperature proxy</option>
-            </select>
-          </label>
+      <figure className="engine-figure ui">
+        <div className="ui-lead engine-controls">
+          <div className="ui-row">
+            <span className="ui-title" id="engine-slice-field">
+              GR slice
+            </span>
+            <div className="ui-seg" role="group" aria-labelledby="engine-slice-field">
+              {SLICE_FIELDS.map((f) => (
+                <button key={f.id} type="button" aria-pressed={lobeField === f.id} onClick={() => setLobeField(f.id)}>
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="engine-figure-grid">
           <SliceCanvas data={lobeSlice} displaySize={280} />
           <BoundsGridPlot data={lobeBounds} size={280} />
+        </div>
+        <div className="ui-lead engine-controls">
+          <div className="ui-dials">
+            <Dial
+              label="Shift |β|"
+              value={lobeStrength}
+              min={0}
+              max={1.2}
+              step={0.05}
+              text={`${lobeStrength.toFixed(2)}c`}
+              onChange={setLobeStrength}
+            />
+            <Dial
+              label="Lapse α₀"
+              value={lobeClock}
+              min={0.2}
+              max={1.5}
+              step={0.05}
+              text={lobeClock.toFixed(2)}
+              onChange={setLobeClock}
+            />
+          </div>
         </div>
         <div style={{ marginTop: '0.75rem' }}>
           <CostPanel report={lobeCost} />
@@ -414,7 +421,7 @@ function EnginePage() {
         drift, re-projects <code>k^t</code> onto the light cone, and discards stale FSAL slopes.
       </p>
 
-      <figure className="engine-figure">
+      <figure className="engine-figure ui">
         <SampledConvergenceChart />
       </figure>
 

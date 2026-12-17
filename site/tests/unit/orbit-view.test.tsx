@@ -191,6 +191,7 @@ describe('OrbitView', () => {
   });
 
   // Value: protects=a figure without WebGPU offers no controls; out of view the controls still take moves (on a small screen the reader scrolls past the picture to reach them), and the note says the move shows once the picture is back in view, and the figure back in view restarts on the newest view, previewed first, without fetching the scene file again; fails_when=the controls are disabled whenever the picture is off screen, a move made there is lost or refused by a stale notice, gives no word of when it shows, the word outlives the start that renders it, or every start refetches the file (a server gone meanwhile fails the figure); why_new=the reader found the dials disabled on a phone and the figure failing to come back with the dev server stopped (the note: design review at /ship); seam=the global fetch, counted; no_claim=what the browser shows while off screen
+  // Value: protects=the fold at the figure's end (Show FPS, Min FPS, the diagnostics) works while the picture is out of view, as the cards do: opened there, far below the picture, Show FPS can be switched on, no readout is drawn over the poster, and the readout is there once the picture is live again; fails_when=the frame-rate or diagnostics group follows the live picture again (disabled whenever it is off screen, so a reader who scrolled down to the fold on a phone or a tall figure can never switch the readout on), the switch's choice is lost over the restart, or the readout is drawn over a poster; why_new=the frame-rate row moved from under the picture into the fold and its group now follows the controls' state, not the live picture's; the lines below covered the Camera group only; seam=none; no_claim=that the fold is off screen with the picture in a real browser (jsdom lays nothing out; webgpu.spec.ts, Demo 6, local only)
   it('is not steered before it is live, and restarts on the reader\'s view, previewed first', async () => {
     const engine = new FakeEngine(false);
     render(
@@ -211,6 +212,14 @@ describe('OrbitView', () => {
     expect(figure.dataset.state).toBe('poster');
     // Out of view the controls still take moves; the next start renders them.
     expect((screen.getByRole('group', { name: 'Camera' }) as HTMLFieldSetElement).disabled).toBe(false);
+    // So do the switches of the fold at the figure's end, the furthest from
+    // the picture; over the poster there is no readout to show yet.
+    for (const name of ['Frame rate', 'Diagnostics']) {
+      expect((screen.getByRole('group', { name }) as HTMLFieldSetElement).disabled, name).toBe(false);
+    }
+    await act(async () => fireEvent.click(screen.getByLabelText('Show FPS')));
+    expect((screen.getByLabelText('Show FPS') as HTMLInputElement).checked).toBe(true);
+    expect(figure.querySelector('.warp-fps')).toBeNull();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
     expect(screen.getByText('r = 3.000 M')).toBeTruthy();
     // The note says when the move shows, in place of the preset's.
@@ -223,6 +232,8 @@ describe('OrbitView', () => {
     });
     expect(live.starts).toBe(2);
     expect(screen.queryByText(PENDING_NOTE)).toBeNull();
+    // The readout asked for out of view, over the picture now it is live.
+    expect(figure.querySelector('.warp-fps')!.parentElement).toBe(pictureOf(figure));
     expect(live.options.at(-1)).toEqual({ interactive: true, previewFirst: true, previewPixels: 100_000 });
     expect(Math.hypot(...JSON.parse(live.scenes.at(-1)!).camera.position)).toBeCloseTo(3, 9);
     // The scene file as the first start fetched it.
@@ -294,11 +305,11 @@ describe('OrbitView', () => {
     expect(figure.querySelector('.warp-fps')).toBeNull();
     await act(async () => fireEvent.click(screen.getByLabelText('Show FPS')));
     const readout = figure.querySelector('.warp-fps')!;
-    // Over the picture, as FPS readouts are; its switch in the row below.
+    // Over the picture, as FPS readouts are; its switch in the fold at the
+    // figure's end, with what else is for checking the renderer.
     expect(readout.parentElement).toBe(frame);
-    expect(screen.getByLabelText('Show FPS').closest('.warp-fps-bar')).toBe(
-      frame.nextElementSibling?.nextElementSibling,
-    );
+    expect(screen.getByLabelText('Show FPS').closest('.warp-fps-bar')!.parentElement).toBe(figure.lastElementChild);
+    expect(figure.lastElementChild!.matches('details.warp-fold')).toBe(true);
     expect(readout.textContent).toContain('measuring…');
     expect(engine.handles[0].updates).toEqual([]);
     // A third of a second of frames that never finish the picture: the
@@ -446,15 +457,16 @@ describe('OrbitView', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
-  // Value: protects=the order below Demo 1's picture: the source line directly under it, as under every figure, then the frame-rate row, then the caption, then the camera controls, with the figure named by its caption; fails_when=the source line moves below the frame-rate row again, the caption goes back to the end of the figure, far from the picture it explains, or the figure loses its name; why_new=design review and Codex, T14 third pass (decisions D18, D19); seam=none; no_claim=layout in a real browser (jsdom computes none)
+  // Value: protects=the order below Demo 1's picture: the source line directly under it, as under every figure, then the views (what changes the picture most), then the caption, then the cards of dials, then the fold of renderer checks (frame rate, diagnostics, keys), with the figure named by its caption; fails_when=the source line leaves the picture's edge, the frame-rate row comes back between the picture and its main controls, the caption goes back to the end of the figure, far from the picture it explains, or the figure loses its name; why_new=design review and Codex, T14 third pass (decisions D18, D19); seam=none; no_claim=layout in a real browser (jsdom computes none)
   it('puts the source line under the picture and the caption before the controls', async () => {
     const { figure } = await mount();
     expect([...figure.children].map((e) => e.classList[0])).toEqual([
       'warp-frame',
       'warp-source',
-      'warp-fps-bar',
+      'warp-lead-controls',
       'warp-caption',
       'warp-controls',
+      'warp-fold',
     ]);
     expect(screen.getByRole('figure', { name: 'What the picture shows.' })).toBe(figure);
   });
@@ -823,7 +835,7 @@ describe('OrbitView with the desert model', () => {
     }
   }
 
-  // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; fails_when=the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
+  // Value: protects=Demo 6's figure starts the renderer with the height assets prepareStart fetched, on the poster's camera, orbiting, and turning orbiting off there keeps that camera; its own controls walk and turn the reader as its legend says: W, A, S, D (in either case) and the up arrow walk, the side arrows turn, Shift and an arrow look up or down, the wheel walks forward, a drag grabs the scene; and it keeps one field-of-view slider, in its Camera card, steering the camera; fails_when=the model's cards drop the field-of-view slider the figure hands them or the figure renders a second one, the start options lose the assets or are read before they arrive, OrbitView stops asking the model for its own keys or lower-casing them, or a control of the ground model walks or turns the wrong way; why_new=the camera-model seam and the ground model are new (T20) and only the local WebGPU test drove them, by presets and dials; seam=none (FakeEngine stands in for the WASM renderer); no_claim=the ground the walker stands on (the fake has no terrainHeight: the file's eye height holds)
   it("starts on the fetched assets and walks and turns the reader as Demo 6's legend says", async () => {
     vi.stubGlobal(
       'fetch',
@@ -914,6 +926,16 @@ describe('OrbitView with the desert model', () => {
     const dragged = camera();
     expectAt(dragged, [wheeled.position[0], wheeled.position[1]], 'drag');
     expect(turned(heading(dragged), heading(wheeled))).toBeCloseTo(-dragged.vertical_fov_deg, 1);
+
+    // One field-of-view slider, in the Camera card the model lays out (the
+    // figure hands it over and renders none of its own), and it steers.
+    const fov = within(figure).getAllByRole('slider', { name: 'Field of view' });
+    expect(fov).toHaveLength(1);
+    expect(within(within(figure).getByRole('group', { name: 'Camera' })).getByRole('slider')).toBe(fov[0]);
+    await act(async () => {
+      fireEvent.change(fov[0], { target: { value: '50' } });
+    });
+    expect(camera().vertical_fov_deg).toBe(50);
   });
 
   // Value: protects=a walking reader stands on the ground the renderer stands on: after a switch of site the scene is sent again on the new site's ground, and after the figure restarts (scrolled away and back) on the ground the new start knows, instead of the eye at the file's height inside a hill or tens of metres over the other site; the scene controls form a group of their own; fails_when=OrbitView never re-places the view once the renderer's ground changes (reground), or sends it again when nothing moves; why_new=review finding (five reviewers: a stale eye height after a site switch or a restart); seam=a FakeHandle whose terrainHeight follows the last scene it took; no_claim=the WASM view's own ground (crates/web's Grounds tests)
@@ -1699,7 +1721,7 @@ describe('OrbitView with the voyage model', () => {
   // Value: protects=voyage cockpit 360° pointer drag with yaw wraparound, wheel FOV zoom clamping to [35, 120], arrow-key steering with pitch clamped to [-85, 85], Home reset to opening look_at, and aim readout (forward/port/starboard/rear); fails_when=drag yaw fails to wrap across ±180°, pitch exceeds ±85° or emits redundant updates at bounds, wheel stops zooming FOV within [35, 120], Home fails to restore forward aim, or readout thresholds drift; why_new=Pass 1 voyage cockpit test only exercised presets, Space, cruise speed, modes, and toggles without pointer drag, wheel zoom, arrow keys, pitch bounds, Home reset, or aim readout; seam=none; no_claim=real browser pixel layout or pointer capture across OS windows
   it('voyage cockpit: 360° drag wrap, wheel FOV zoom, arrow keys, pitch bounds [-85, 85], Home reset, and aim readout', async () => {
     const { engine, figure, frame, lastScene } = await mountVoyage();
-    const readout = () => figure.querySelector('.warp-view-controls .warp-readout')!.textContent!;
+    const readout = () => figure.querySelector('.warp-view-readout .warp-readout')!.textContent!;
     const pitchDegOf = () => (Math.asin(lastScene().camera.look_at[2]) * 180) / Math.PI;
     const openingLookAt = lastScene().camera.look_at;
 

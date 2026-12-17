@@ -84,8 +84,8 @@ grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
   and the telemetry below the picture gives the speed and forward shift as
   text.
 - **Controls:** Drag to look 360° around the cockpit (or jump to **Forward**,
-  **Side window**, **Horizon rim**, and **Rear view**), press **Play / Pause**
-  (`Space`) or **Restart from 0 c**, scrub the flight timeline, switch to
+  **Side window**, **Horizon rim**, and **Rear view**), press the play / pause
+  button (`Space`) or the restart button beside it, scrub the flight timeline, switch to
   manual speed (0–10 c in warp, 0–0.99 c in SR), tune bubble radius and wall
   thickness, and toggle **Doppler shift & beaming**, **Spiral galaxy**, **3D
   foreground stars**, or **Numbered grid sky**.
@@ -189,7 +189,7 @@ npm run build && npx vite preview
 | `Space` | Play or pause the flight animation |
 | Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
 | `Home` | Return to the starting view |
-| Controls below the picture | Cockpit view presets, **Play / Pause**, **Restart from 0 c**, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
+| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
 
 #### Demo 6 (S4 hover test)
 
@@ -205,10 +205,16 @@ npm run build && npx vite preview
 
 Every change of view is a new scene revision: the canvas shows a preview while
 you steer and traces the full image once the view rests. The line below the
-picture reports which is shown, along with the scene's revision id.
+picture reports which is shown.
+
+The controls nearest the picture are the ones that change it most (views and
+presets); cards of dials follow the caption. What is for checking the renderer
+sits in **Renderer and keys**, a fold at the end of each live figure, closed
+until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
+4), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demo 6 at 30). The page
+  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demos 4 and 6 at 30). The page
   automatically enlarges the preview while your GPU keeps up and shrinks it when
   previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top

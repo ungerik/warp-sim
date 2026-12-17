@@ -28,66 +28,40 @@
   outline-offset: 2px;
 }
 
-.warp-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  /* A fieldset is no narrower than its content by default: let it fit. */
-  min-width: 0;
-  margin: 0.5rem 0 0;
-  padding: 0;
-  border: 0;
-  font: 0.9rem/1.4 system-ui, sans-serif;
-  /* Sliders and checkboxes in the page's ink, not the browser's blue. */
-  accent-color: #1a1a1a;
+/* Below the picture, nearest first (widgets.css has the widgets' look):
+   the group of what changes the picture most, the caption, the cards of
+   dials, and the fold of what is for checking the renderer. */
+.warp-lead-controls {
+  margin-top: 0.5rem;
 }
 
-/* Until the figure is live only the controls are dimmed; the legend and the
-   preset note keep their contrast. */
-.warp-controls:disabled :is(.warp-presets button, .warp-night, .warp-check, .warp-fov, .warp-voyage-speed-input input) {
-  opacity: 0.55;
+.warp-orbit > .warp-caption {
+  margin: 0.6rem 0.1rem 0;
 }
 
-.warp-presets,
-.warp-view-controls,
-.warp-scene-controls,
+.warp-controls,
+.warp-fps-bar,
 .warp-diagnostics {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 1.25rem;
-}
-
-/* The scene's own dials (Demo 6's site and craft): a group of their own, on
-   a row of their own under the camera's. */
-.warp-scene-controls {
+  /* A fieldset is no narrower than its content by default: let it fit. */
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.warp-scene-controls select {
-  padding: 0.1rem 0.3rem;
+.warp-controls,
+.warp-fold {
+  margin-top: 0.6rem;
 }
 
-/* The dial the figure is about, right under the FPS row: no box around it,
-   in the page's ink at body size, so it reads before the camera's controls. */
-.warp-lead-controls {
-  min-width: 0;
-  margin: 0.4rem 0 0.5rem;
-  padding: 0;
-  border: 0;
-  font: 500 1rem/1.4 system-ui, sans-serif;
-  accent-color: #1a1a1a;
+.warp-controls > .warp-label {
+  margin-top: 0.6rem;
 }
 
-/* The Interstellar view's look switch: its two choices side by side, on a
-   line of their own when the row is narrow. */
-.warp-disk-look {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0 1.25rem;
+/* The note on the view and the view in numbers share the group's last
+   line. */
+.warp-lead-foot {
+  align-items: flex-start;
 }
 
 /* The Interstellar section cites arXiv ids and DOIs: long unbreakable link text
@@ -103,157 +77,29 @@
   overflow-wrap: anywhere;
 }
 
-/* The Night button beside the time of day: the selects' size and style. */
-.warp-night {
-  padding: 0.1rem 0.6rem;
-}
-
-.warp-site-note {
-  color: #555;
-}
-
-/* The warp bubble (Demo 6): its presets, a note on the one chosen and its
-   five dials, on rows of their own under the site's and the craft's. */
-.warp-bubble {
-  display: flex;
-  flex-basis: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 1.25rem;
-}
-
-.warp-bubble > .warp-presets,
-.warp-bubble-note,
-.warp-flow-note {
-  flex-basis: 100%;
-}
-
-.warp-bubble-name {
-  font-weight: 600;
-}
-
+/* Wider columns than other dials get: "Flow direction" beside the room its
+   longest value keeps ("45° from down") is not to be cut. */
 .warp-bubble-dials {
-  display: contents;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
 }
 
 /* While the bubble is off its dials show Hover's values, dimmed; moving one
-   turns the bubble on. */
-.warp-bubble-dials[data-off='true'] .warp-fov {
+   turns the bubble on. (The voyage's are disabled then, and dimmed as every
+   disabled dial.) */
+.warp-bubble-dials[data-off='true'] .ui-dial:not(:has(:disabled)) {
   opacity: 0.55;
 }
 
-/* "preview": the bubble's metric passed its SymPy check, not yet the
-   validation ladder (premise 11); a link to the paragraph that says so. */
-.warp-preview-label {
-  padding: 0.05rem 0.45rem;
-  border: 1px solid #8a6d00;
-  border-radius: 0.25rem;
-  color: #6b5400;
-  background: #fff8db;
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
-  text-decoration: none;
+/* The time of day with the Night button at its slider's end. */
+.warp-time-of-day {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: flex-end;
+  gap: 0.75rem;
 }
 
-/* A switch the scene does not have (the hangar door in Arizona) is dimmed
-   as the controls are before the figure is live. */
-.warp-check:has(input:disabled) {
-  opacity: 0.55;
-}
-
-.warp-presets {
-  gap: 0.4rem;
-}
-
-/* Touch targets of 44 px, as the fallback label's Retry button. */
-.warp-presets button {
-  min-height: 2.75rem;
-  padding: 0 0.75rem;
-}
-
-/* The presets, the Night button and the selects: one control style. */
-.warp-presets button,
-.warp-night,
-.warp-fps-bar select,
-.warp-scene-controls select {
-  border: 1px solid #8c959f;
-  border-radius: 0.25rem;
-  color: #1a1a1a;
-  background: #f6f8fa;
-  font: inherit;
-  cursor: pointer;
-}
-
-.warp-presets button:enabled:hover,
-.warp-night:enabled:hover,
-.warp-fps-bar select:enabled:hover,
-.warp-scene-controls select:enabled:hover {
-  background: #eaeef2;
-}
-
-.warp-presets button:focus-visible,
-.warp-night:focus-visible,
-.warp-fps-bar select:focus-visible,
-.warp-scene-controls select:focus-visible {
-  outline: 2px solid #1a1a1a;
-  outline-offset: 2px;
-}
-
-/* The preset chosen, in the page's ink: the same width as the others, so
-   choosing one moves no button. */
-.warp-presets button[aria-pressed='true'] {
-  border-color: #1a1a1a;
-  color: #fff;
-  background: #1a1a1a;
-}
-
-.warp-controls:disabled :is(.warp-presets button, .warp-night) {
-  cursor: default;
-}
-
-.warp-check,
-.warp-fov {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 2.75rem;
-}
-
-/* The label stays on one line and the slider keeps its value beside it.
-   On a narrow screen the slider gives way first, down to 4rem; on a row too
-   narrow for that, at any text size, the slider and its value go under the
-   label (no item shrinks below its basis then, so the label never wraps
-   unless it alone is wider than the row). The slider has a width of its
-   own (the group is sized from it). */
-.warp-fov {
-  flex-wrap: wrap;
-  row-gap: 0.25rem;
-  max-width: 100%;
-}
-
-.warp-fov-slider {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  /* Beside the label while the slider's least width and the value fit there. */
-  flex: 1 1 calc(4rem + 0.5rem + 2.5em);
-  min-width: 0;
-}
-
-.warp-fov input {
-  width: 10rem;
-  flex: 0 1 10rem;
-  min-width: 4rem;
-}
-
-.warp-fov-value,
 .warp-readout {
   font-variant-numeric: tabular-nums;
-}
-
-.warp-fov-value {
-  flex-shrink: 0;
-  min-width: 2.5em;
 }
 
 /* The distance readout keeps the place of its widest text. */
@@ -271,13 +117,21 @@
   grid-area: 1 / 1;
 }
 
+/* Beside the presets: at the row's end, its text against the edge. */
+.warp-view-readout > .warp-readout {
+  justify-items: end;
+  font-weight: 600;
+}
+
 /* The preset note (the preset chosen, the view the figure opens with, or
    the reader's own view) over the longest of them, invisible: the line
    keeps that height at every width, so the controls below stay put. */
 .warp-preset-note {
   display: grid;
-  margin: 0;
-  color: #1a1a1a;
+}
+
+.warp-lead-foot > :is(.warp-preset-note, .ui-note) {
+  flex: 1 1 18rem;
 }
 
 .warp-preset-note::before {
@@ -292,19 +146,19 @@
 
 /* The bubble's notes the same way: the chosen bubble's over the longest,
    and the out-of-flow note over itself, its place kept while it is empty. */
-.warp-bubble-note,
+.warp-bubble-note[data-longest],
 .warp-flow-note {
   display: grid;
 }
 
-.warp-bubble-note::before,
+.warp-bubble-note[data-longest]::before,
 .warp-flow-note::before {
   content: attr(data-longest);
   visibility: hidden;
 }
 
-.warp-bubble-note::before,
-.warp-bubble-note > span,
+.warp-bubble-note[data-longest]::before,
+.warp-bubble-note[data-longest] > span,
 .warp-flow-note::before,
 .warp-flow-note > span {
   grid-area: 1 / 1;
@@ -312,18 +166,10 @@
 
 .warp-keys {
   margin: 0;
-  color: #555;
-}
-
-/* For checking the renderer rather than looking at the hole: smaller and
-   grey, below the rest. */
-.warp-diagnostics {
-  color: #555;
-  font-size: 0.8rem;
 }
 
 .warp-controls .warp-label {
-  margin: 0;
+  margin-bottom: 0;
 }
 
 .warp-visually-hidden {
@@ -333,53 +179,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* The frame rate row (Show FPS, Min FPS and the drag hint): under the
-   source line, below the picture. Smaller and grey, as the diagnostics:
-   they are for checking the renderer. */
-.warp-fps-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 1.25rem;
-  min-width: 0;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  border: 0;
-  color: #555;
-  font: 0.8rem/1.4 system-ui, sans-serif;
-  accent-color: #1a1a1a;
-}
-
-.warp-fps-bar:disabled label {
-  opacity: 0.55;
-}
-
-/* Touch targets of 44 px, as the presets. */
-.warp-fps-bar label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 2.75rem;
-}
-
-/* Styled as the presets, at the text's own height: the row's labels keep
-   44 px for a pointer, and a finger gets a select that tall. */
-.warp-fps-bar select {
-  padding: 0.1rem 0.3rem;
-}
-
-.warp-fps-bar:disabled select {
-  cursor: default;
-}
-
-@media (pointer: coarse) {
-  .warp-night,
-  .warp-fps-bar select,
-  .warp-scene-controls select {
-    min-height: 2.75rem;
-  }
 }
 
 /* The FPS readout over the picture's top right corner, as FPS readouts
@@ -491,11 +290,11 @@
   }
 }
 
-/* Until the reader first steers: at the row's far end, under the picture.
-   It keeps its place once hidden, so nothing below moves. */
+/* Until the reader first steers: at the far end of the presets' line (on a
+   narrow screen on a line of its own). It keeps its place once hidden, so nothing below moves. */
 .warp-hint {
-  margin-left: auto;
-  color: #1a1a1a;
+  color: var(--ui-dim);
+  font-size: 0.86rem;
 }
 
 .warp-hint[data-shown='false'] {
@@ -682,108 +481,95 @@
   }
 }
 
-/* Warp voyage playback & cockpit telemetry (voyage.tsx). */
-.warp-voyage-panel {
-  gap: 0.55rem 1.25rem;
+/* Warp voyage playback & cockpit telemetry (voyage.tsx). The transport:
+   play, restart, the flight's time across the row and its value. */
+.warp-voyage-playback {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
 }
 
+.warp-voyage-playback > :is(input[type='range'], .ui-dial),
+.warp-time-of-day > .ui-dial {
+  flex: 1 1 auto;
+}
+
+.warp-voyage-time {
+  flex: none;
+  align-content: center;
+  white-space: nowrap;
+  justify-items: end;
+  font-weight: 600;
+}
+
+/* What the instruments read, a tile each. Three to a row, so the longest
+   reading ("accelerating forward") fits its tile and no tile grows while
+   the ship flies. */
+/* Six readings: the phase across the row (its texts are the long ones, and
+   on a line of their own they wrap at no width a desktop has), then three,
+   then two. No reading changes the height: what is below stays in place
+   through a flight. */
 .warp-telemetry {
-  display: flex;
-  flex-direction: column;
-  flex-basis: 100%;
-  gap: 0.35rem;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid #d0d7de;
-  border-radius: 0.35rem;
-  background: #f6f8fa;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.4rem;
   font-variant-numeric: tabular-nums;
 }
 
-.warp-telemetry-phase {
-  font-weight: 600;
-  color: #1a1a1a;
-}
-
-.warp-telemetry-metrics {
+.warp-stat {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1rem;
-  font-size: 0.85rem;
-  color: #444;
+  flex-direction: column;
+  grid-column: span 2;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.55rem;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
 }
 
-.warp-metric-pill strong {
-  color: #1a1a1a;
+.warp-stat:first-child {
+  grid-column: 1 / -1;
 }
 
-.warp-metric-pill[data-superluminal='true'] strong {
-  color: #0550ae;
+.warp-stat:nth-last-child(-n + 2) {
+  grid-column: span 3;
 }
 
-.warp-metric-pill[data-horizon='true'] strong {
+.warp-stat small {
+  color: var(--ui-dim);
+  font-size: 0.72rem;
+}
+
+.warp-stat[data-superluminal='true'] strong {
+  color: var(--ui-accent);
+}
+
+.warp-stat[data-horizon='true'] strong {
   color: #9a3412;
 }
 
-.warp-voyage-playback {
-  display: flex;
-  flex-basis: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.9rem;
-}
+/* On a phone the phase, then two to a row, each with room for a reading of
+   two lines. */
+@media (max-width: 40rem) {
+  .warp-telemetry {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 
-.warp-voyage-playback button {
-  min-height: 2.35rem;
-  padding: 0 0.85rem;
-}
+  .warp-stat,
+  .warp-stat:nth-last-child(-n + 2) {
+    grid-column: auto;
+  }
 
-.warp-voyage-playback button.warp-night[aria-pressed='true'] {
-  border-color: #1a1a1a;
-  color: #fff;
-  background: #1a1a1a;
-}
+  .warp-stat:last-child {
+    grid-column: 1 / -1;
+  }
 
-.warp-voyage-playback button.warp-night[aria-pressed='true']:enabled:hover {
-  background: #333;
-}
-
-.warp-voyage-speed-input {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 2.35rem;
-}
-
-.warp-voyage-speed-input input {
-  width: 4.75rem;
-  min-height: 2.1rem;
-  padding: 0.2rem 0.45rem;
-  border: 1px solid #c6cdd5;
-  border-radius: 0.25rem;
-  color: #1a1a1a;
-  background: #fff;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-}
-
-.warp-voyage-speed-input input:enabled:hover {
-  border-color: #57606a;
-  background: #f6f8fa;
-}
-
-.warp-voyage-speed-input input:focus-visible {
-  outline: 2px solid #1a1a1a;
-  outline-offset: 2px;
+  .warp-stat strong {
+    min-height: 2.8em;
+  }
 }
 
 .warp-voyage-speed-input .warp-unit {
   font-weight: 600;
-  color: #444;
-}
-
-@media (pointer: coarse) {
-  .warp-voyage-playback button,
-  .warp-voyage-speed-input input {
-    min-height: 2.75rem;
-  }
 }

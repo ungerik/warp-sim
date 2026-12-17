@@ -274,6 +274,8 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   const figure = demo(page);
   const start = await settled(page);
   // The FPS readout is HTML over the canvas: on while dragging, no revision.
+  // Its switch is in the fold at the figure's end.
+  await figure.locator('details.warp-fold > summary').click();
   await figure.getByLabel('Show FPS', { exact: true }).check();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
@@ -336,7 +338,7 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   expect(longest).toBeLessThan(50);
 });
 
-// Value: protects=on a laptop window the row under Demo 1's picture, with the drag hint, stays on the first screen while the picture shares the page's unified content width; fails_when=the column grows too tall for 1470×830 or the picture drifts away from the page's content width; why_new=updated from earlier breakout assertion after unifying one content width over the scrollable area; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
+// Value: protects=on a laptop window the views under Demo 1's picture, with the drag hint on their last line, stay on the first screen while the picture shares the page's unified content width; fails_when=the column grows too tall for 1470×830 or the picture drifts away from the page's content width; why_new=updated from earlier breakout assertion after unifying one content width over the scrollable area; seam=Playwright's viewport sizes; no_claim=every window size (at 1280×720 the column alone already reaches past the first screen)
 test('Demo 1: the drag hint is on the first screen of a laptop window', async ({ page }) => {
   for (const [width, height] of [
     [1440, 900],
@@ -347,8 +349,8 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
     await page.goto('/black-hole.html');
     const figure = demo(page);
     await expect(figure.getByText('Drag the picture to fly around')).toHaveAttribute('data-shown', 'true');
-    const row = (await figure.locator('.warp-fps-bar').boundingBox())!;
-    expect(row.y + row.height, `${size}: the row's bottom`).toBeLessThanOrEqual(height);
+    const hint = (await figure.getByText('Drag the picture to fly around').boundingBox())!;
+    expect(hint.y + hint.height, `${size}: the hint's bottom`).toBeLessThanOrEqual(height);
     const column = await page.evaluate(() => {
       const main = document.querySelector('main')!;
       const style = getComputedStyle(main);
@@ -380,13 +382,13 @@ test('Interstellar view: the look switch and the spin are revisions that change 
   await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
   const first = await figure.locator('canvas').screenshot();
 
-  // The switch opens on the film's look, right under the frame-rate row and
-  // above the caption: the first control a reader meets.
+  // The switch opens on the film's look, right under the picture's source
+  // line and above the caption: the first control a reader meets.
   const film = figure.getByRole('radio', { name: 'As in the film (no shifts)' });
   const physics = figure.getByRole('radio', { name: /As physics says/ });
   await expect(film).toBeChecked();
   const switchTop = (await figure.locator('.warp-lead-controls').boundingBox())!.y;
-  expect(switchTop).toBeGreaterThan((await figure.locator('.warp-fps-bar').boundingBox())!.y);
+  expect(switchTop).toBeGreaterThan((await figure.locator('.warp-source').boundingBox())!.y);
   expect(switchTop).toBeLessThan((await figure.locator('.warp-caption').boundingBox())!.y);
 
   // Physics: a new revision and a new picture (the approaching side brightens).
@@ -416,6 +418,9 @@ const desert = (page: Page) => page.locator('figure.warp-orbit');
 
 async function desertSettled(page: Page): Promise<string> {
   const figure = desert(page);
+  // The site's dials are in the last card: reaching one can scroll the
+  // picture out of view, where the figure rests. Look at it again.
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
   return (await figure.getAttribute('data-revision')) ?? '';
 }
@@ -480,9 +485,13 @@ test('Demo 6: the page stays responsive while the reader looks along the ground'
   // Grazing: in the yard, the eye 1.7 m up, looking across the playa.
   await figure.getByRole('button', { name: 'Outside the hangar' }).click();
   await desertSettled(page);
+  // Its switch is in the fold at the figure's end.
+  await figure.locator('details.warp-fold > summary').click();
   await figure.getByLabel('Show FPS', { exact: true }).check();
+  // Reaching the fold scrolled the picture away, where the figure rests:
+  // back in view it starts again, and is measured once that start settled.
+  await desertSettled(page);
   const frame = figure.locator('.warp-orbit-frame');
-  await frame.scrollIntoViewIfNeeded();
   const box = (await frame.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y);

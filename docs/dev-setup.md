@@ -160,7 +160,8 @@ npx playwright install chromium
 npx playwright test         # browser tests without a GPU
 ```
 
-- `npm test` (Vitest) covers the figure lifecycle, tile queue, Demo 1 controls
+- `npm test` (Vitest) covers the figure lifecycle, tile queue, the shared
+  slider of the widget kit, Demo 1 controls
   and preview budget, Demo 2's spin and look dials and the disk's inner edge
   (the prograde ISCO), Demo 6 walking camera, bubble dials, Lazar's lobes,
   corona and night mode, terrain fetch, and Rust/WASM revision-id parity.

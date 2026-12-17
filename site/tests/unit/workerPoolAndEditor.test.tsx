@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(cleanup);
@@ -229,6 +229,34 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     // Switch to Curvature tab and verify GR field selector appears.
     fireEvent.click(screen.getByRole('tab', { name: 'Curvature' }));
     expect(screen.getByLabelText(/Field:/i)).toBeTruthy();
+
+    // Value: protects=the editor's view tabs say which one is shown (exactly one aria-selected, which is all the segmented control's highlight reads), its time scrubber sits with the viewport it scrubs and moves the scene's time, and the camera's sliders, now in the right panel, still edit the camera; fails_when=a tab click shows the view without moving aria-selected (no tab or two look chosen: the `active` class is gone), the scrubber leaves the viewport's region, loses its `t =` label or stops setting the time, or the moved camera sliders lose their labels or their handlers; why_new=the widget redesign moved the scrubber under the viewport and the camera to the right panel, and made aria-selected the tabs' only state; this test named the scrubber but never touched it, and none read the tabs' state; seam=none; no_claim=how any of it looks or where it is laid out (jsdom lays nothing out), playback (the debounce test below)
+    const selected = () =>
+      screen
+        .getAllByRole('tab')
+        .filter((t) => t.getAttribute('aria-selected') === 'true')
+        .map((t) => t.textContent);
+    expect(selected()).toEqual(['Curvature']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Clocks' }));
+    expect(selected()).toEqual(['Clocks']);
+
+    const viewport = within(screen.getByRole('main', { name: 'Viewport' }));
+    const scrubber = viewport.getByRole('slider', { name: /^t = 0\.0$/ }) as HTMLInputElement;
+    expect(viewport.getByRole('button', { name: 'Play' })).toBeTruthy();
+    fireEvent.change(scrubber, { target: { value: '12.5' } });
+    expect(viewport.getByRole('slider', { name: /^t = 12\.5$/ })).toBe(scrubber);
+    // The track is filled up to the thumb: 12.5 of 40.
+    expect(scrubber.style.getPropertyValue('--ui-fill')).toBe('31.25%');
+
+    const camera = within(screen.getByRole('complementary', { name: 'Camera, diagnostics and cost' }));
+    const fov = camera.getByRole('slider', { name: 'Vertical FOV' }) as HTMLInputElement;
+    fireEvent.change(fov, { target: { value: '70' } });
+    expect(fov.getAttribute('aria-valuetext')).toBe('70.0°');
+    const distance = camera.getByRole('slider', { name: 'Distance |y|' }) as HTMLInputElement;
+    fireEvent.change(distance, { target: { value: '30' } });
+    expect(distance.getAttribute('aria-valuetext')).toBe('30.0');
+    // The camera's move left the time where the scrubber put it.
+    expect(scrubber.value).toBe('12.5');
   });
 
   it('does not wedge WebGPU startup when scene edits occur while wasmEngine.start is in flight', async () => {

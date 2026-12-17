@@ -5,7 +5,7 @@
 
 import { useId } from 'react';
 
-import { type CameraModel, type ControlProps, WHEEL_ZOOM } from '../live/camera';
+import { type CameraModel, type ControlProps, type PanelProps, WHEEL_ZOOM } from '../live/camera';
 import {
   type Bubble,
   BUBBLE_PRESETS,
@@ -28,6 +28,7 @@ import {
   viewOfScene,
   walk,
 } from '../live/ground';
+import { Dial } from './widgets';
 
 export const GROUND_LEGEND =
   'Drag to fly around the craft, scroll or pinch to come closer; with Orbit the craft off, drag to look around and scroll to walk. Keys, once you click the picture: the arrows fly around it (walking: W, A, S, D or the arrows walk and turn, Shift with the arrows looks up and down), + and − come closer, [ and ] change the field of view, Home resets.';
@@ -87,50 +88,6 @@ const PLACEHOLDER: GroundView = {
   doorsOpen: false,
   corona: false,
 };
-
-/** A labelled slider of the scene's dials; its value keeps the place of `widest`. */
-function Dial({
-  label,
-  value,
-  min,
-  max,
-  step,
-  text,
-  widest,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  text: string;
-  widest: string;
-  onChange: (value: number) => void;
-}) {
-  const id = useId();
-  return (
-    <span className="warp-fov">
-      <label htmlFor={id}>{label}</label>
-      <span className="warp-fov-slider">
-        <input
-          id={id}
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          aria-valuetext={text}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
-        {/* Its widest text, invisible under it: dragging moves nothing beside it. */}
-        <span className="warp-fov-value warp-readout" data-widest={widest} aria-hidden="true">
-          <span>{text}</span>
-        </span>
-      </span>
-    </span>
-  );
-}
 
 /**
  * Steps of a dial on a logarithmic scale: each arrow press moves the wall
@@ -194,123 +151,89 @@ const LONGEST_BUBBLE_NOTE = [OWN_BUBBLE, ...ALL_PRESETS.map((p) => p.description
 const FLOW_NOTE =
   'Where you stood, space streams at more than nine tenths of the speed of light (past it no one can stand still): the camera stands just outside that flow.';
 
-/**
- * The warp bubble: its presets and Lazar's configurations (which also lift
- * the craft, so the lobes and the heart clear the ground), its five dials
- * (dimmed while it is off, showing Hover's values; their ranges are the
- * arrangement's), the preview label (its metric passed the SymPy
- * check, not yet the validation ladder; it links to the page's paragraph
- * that says so) and a note when the camera stands outside the flow because
- * it streams too near light's speed there. Both notes keep their place at
- * every width, so the controls below never move.
- */
-function BubbleControls({ view, file, steer, world }: ControlProps<GroundView>) {
-  const nameId = useId();
-  const lazarId = useId();
+/** What the bubble's presets and dials work on. */
+function bubbleOf({ view, steer }: ControlProps<GroundView>) {
   const shown = view.bubble ?? BUBBLE_PRESETS[1].bubble!;
-  const ranges = dialRanges(shown);
-  const off = !view.bubble;
   const set = (patch: Partial<Bubble>) =>
     steer((v) => clampView({ ...v, bubble: { ...(v.bubble ?? shown), ...patch } }));
+  return { shown, set };
+}
+
+/**
+ * Right under the picture, the warp bubble: its presets and Lazar's
+ * configurations (which also lift the craft, so the lobes and the heart
+ * clear the ground), the preview label (its metric passed the SymPy check,
+ * not yet the validation ladder; it links to the page's paragraph that says
+ * so) and a note on the bubble chosen, which keeps its place at every width,
+ * so the controls below never move.
+ */
+function BubblePresets({ view, file, steer, world }: ControlProps<GroundView>) {
+  const nameId = useId();
+  const lazarId = useId();
   const chosen = presetOf(view.bubble);
-  const moved = file ? movedOutOfFlow(file, view, world) : false;
   // Lazar's presets lift the craft (an orbiting camera turns after it).
   const lift = (v: GroundView, hover: number): GroundView =>
     file ? moveCraft(v, { hover }, file, world) : clampView({ ...v, hover });
   return (
-    <div className="warp-bubble">
-      <div className="warp-presets" role="group" aria-labelledby={nameId}>
-        <span className="warp-bubble-name" id={nameId}>
+    <>
+      <div className="ui-row" role="group" aria-labelledby={nameId}>
+        <span className="ui-title" id={nameId}>
           Warp bubble
         </span>
-        {BUBBLE_PRESETS.map((p) => (
-          <button
-            key={p.name}
-            type="button"
-            aria-pressed={chosen?.name === p.name}
-            onClick={() => steer((v) => clampView({ ...v, bubble: p.bubble && { ...p.bubble } }))}
-          >
-            {p.name}
-          </button>
-        ))}
+        <div className="ui-seg">
+          {BUBBLE_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              aria-pressed={chosen?.name === p.name}
+              onClick={() => steer((v) => clampView({ ...v, bubble: p.bubble && { ...p.bubble } }))}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
         <a
-          className="warp-preview-label"
+          className="ui-badge"
           href="#bubble-preview"
           title="The bubble's spacetime passes its SymPy check; the validation ladder that checks the renderer pixel by pixel has not run on it yet."
         >
           preview
         </a>
       </div>
-      <div className="warp-presets" role="group" aria-labelledby={lazarId}>
-        <span className="warp-bubble-name" id={lazarId}>
+      <div className="ui-row" role="group" aria-labelledby={lazarId}>
+        <span className="ui-title" id={lazarId}>
           Lazar&rsquo;s amplifiers
         </span>
-        {LAZAR_PRESETS.map((p) => (
-          <button
-            key={p.name}
-            type="button"
-            aria-pressed={chosen?.name === p.name}
-            onClick={() => steer((v) => clampView({ ...lift(v, p.hover), bubble: { ...p.bubble } }))}
-          >
-            {p.name}
-          </button>
-        ))}
+        <div className="ui-seg">
+          {LAZAR_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              aria-pressed={chosen?.name === p.name}
+              onClick={() => steer((v) => clampView({ ...lift(v, p.hover), bubble: { ...p.bubble } }))}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
       </div>
-      <span className="warp-site-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
+      <span className="ui-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
         <span aria-live="polite">{chosen ? chosen.description : OWN_BUBBLE}</span>
       </span>
-      <span className="warp-bubble-dials" data-off={off}>
-        <Dial
-          label="Radius"
-          value={shown.radius}
-          min={ranges.radius[0]}
-          max={ranges.radius[1]}
-          step={shown.lobes ? 0.1 : 0.5}
-          text={`${shown.radius.toFixed(1)} m`}
-          widest="40.0 m"
-          onChange={(radius) => set({ radius })}
-        />
-        <LogDial
-          label="Wall"
-          range={ranges.wall}
-          value={shown.wall}
-          text={`${shown.wall < 1 ? shown.wall.toFixed(2) : shown.wall.toFixed(1)} m`}
-          widest="0.20 m"
-          onChange={(wall) => set({ wall })}
-        />
-        <Dial
-          label="Flow"
-          value={shown.speed}
-          min={ranges.speed[0]}
-          max={ranges.speed[1]}
-          step={0.01}
-          text={`${shown.speed.toFixed(2)}c`}
-          widest="2.00c"
-          onChange={(speed) => set({ speed })}
-        />
-        <Dial
-          label="Flow direction"
-          value={shown.flowDeg}
-          min={ranges.flow[0]}
-          max={ranges.flow[1]}
-          step={1}
-          text={formatFlow(shown.flowDeg)}
-          widest="45° from down"
-          onChange={(flowDeg) => set({ flowDeg })}
-        />
-        <LogDial
-          label="Clock rate"
-          range={ranges.clock}
-          value={shown.clockRate}
-          text={`×${shown.clockRate < 0.1 ? shown.clockRate.toFixed(3) : shown.clockRate.toFixed(2)}`}
-          widest="×0.020"
-          onChange={(clockRate) => set({ clockRate })}
-        />
-      </span>
-      <span className="warp-site-note warp-flow-note" role="status" data-longest={FLOW_NOTE}>
-        <span>{moved ? FLOW_NOTE : ''}</span>
-      </span>
-    </div>
+    </>
+  );
+}
+
+/**
+ * A note when the camera stands outside the flow because it streams too near
+ * light's speed where the reader stood. It keeps its place while empty.
+ */
+function FlowNote({ view, file, world }: ControlProps<GroundView>) {
+  const moved = file ? movedOutOfFlow(file, view, world) : false;
+  return (
+    <span className="ui-note warp-flow-note" role="status" data-longest={FLOW_NOTE}>
+      <span>{moved ? FLOW_NOTE : ''}</span>
+    </span>
   );
 }
 
@@ -320,106 +243,191 @@ export function formatDegrees(deg: number): string {
   return `${d < 0 ? '−' : ''}${Math.abs(d)}°`;
 }
 
-/** The camera's own switch, beside the field of view. */
-function CameraControls({ view, steer }: ControlProps<GroundView>) {
-  return (
-    <label className="warp-check">
-      <input
-        type="checkbox"
-        checked={view.mode === 'orbit'}
-        onChange={(e) => steer((v) => clampView({ ...v, mode: e.target.checked ? 'orbit' : 'walk' }))}
-      />
-      Orbit the craft
-    </label>
-  );
-}
-
-/** The scene's dials: the site, the hangar door, the sun, the craft and its bubble. */
-function SceneControls(props: ControlProps<GroundView>) {
-  const { view, steer } = props;
+/**
+ * The cards: the bubble's five dials across the row (dimmed while it is off,
+ * showing Hover's values; their ranges are the arrangement's), the camera
+ * beside the craft, cards about as tall, then the site across the row.
+ */
+function GroundPanels(props: PanelProps<GroundView>) {
+  const { view, steer, fov } = props;
+  const { shown, set } = bubbleOf(props);
+  const ranges = dialRanges(shown);
   // Orbiting, the camera stays and turns after the craft (moveCraft).
   const moveCraftIn = (v: GroundView, craft: Partial<Pick<GroundView, 'hover' | 'tiltDeg'>>) =>
     props.file ? moveCraft(v, craft, props.file, props.world) : clampView({ ...v, ...craft });
+  const bubbleId = useId();
+  const craftId = useId();
+  const cameraId = useId();
+  const siteGroupId = useId();
   const siteId = useId();
   const papoose = view.site === 'papoose';
   return (
     <>
-      <span className="warp-fov">
-        <label htmlFor={siteId}>Desert</label>
-        <select
-          id={siteId}
-          value={view.site}
-          // Another site is another ground: the walker stands on it.
-          onChange={(e) => steer((v) => clampView({ ...v, site: e.target.value as Site, grounded: true }))}
-        >
-          <option value="papoose">Papoose Lake, Nevada (USGS elevation)</option>
-          <option value="arizona">Arizona (made up)</option>
-        </select>
-      </span>
-      {!papoose && <span className="warp-site-note">Procedural ground and plants, no hangar.</span>}
-      <label className="warp-check">
-        <input
-          type="checkbox"
-          checked={view.doorsOpen}
-          disabled={!papoose}
-          onChange={(e) => steer((v) => clampView({ ...v, doorsOpen: e.target.checked }))}
-        />
-        Hangar door open{!papoose && ' (Papoose only)'}
-      </label>
-      <Dial
-        label="Time of day"
-        value={view.hour}
-        min={HOUR_RANGE[0]}
-        max={HOUR_RANGE[1]}
-        step={0.25}
-        text={formatHour(view.hour)}
-        widest="23:45"
-        onChange={(hour) => steer((v) => clampView({ ...v, hour, sun: undefined }))}
-      />
-      <button
-        type="button"
-        className="warp-night"
-        title="The sun 35° below the horizon: the stars and the Milky Way, Demo 1's sky, over the desert, exposed for them as a long exposure would be."
-        onClick={() => steer((v) => clampView({ ...v, hour: NIGHT_HOUR, sun: undefined }))}
-      >
-        Night
-      </button>
-      {/* Logarithmic, as the wall and the clocks: steps of about 5%, fine
-          at the few metres the account is about, coarse at 100 m. */}
-      <LogDial
-        label="Hover"
-        range={HOVER_RANGE}
-        value={view.hover}
-        text={`${view.hover.toFixed(1)} m`}
-        widest="100.0 m"
-        onChange={(hover) => steer((v) => moveCraftIn(v, { hover }))}
-      />
-      <Dial
-        label="Tilt"
-        value={view.tiltDeg}
-        min={TILT_RANGE[0]}
-        max={TILT_RANGE[1]}
-        step={1}
-        text={formatDegrees(view.tiltDeg)}
-        widest="−90°"
-        onChange={(tiltDeg) => steer((v) => moveCraftIn(v, { tiltDeg }))}
-      />
-      <label className="warp-check">
-        <input
-          type="checkbox"
-          checked={view.corona}
-          onChange={(e) => steer((v) => clampView({ ...v, corona: e.target.checked }))}
-        />
-        Corona under the craft
-        <a
-          className="warp-preview-label"
-          href="#corona"
-          title="Lazar's blue glow at the bottom of the craft is air made to glow, not general relativity: a layer painted on top of the traced light, off unless you turn it on."
-        >
-          not GR
-        </a>
-      </label>
-      <BubbleControls {...props} />
+      <div className="ui-card ui-wide" role="group" aria-labelledby={bubbleId}>
+        <span className="ui-title" id={bubbleId}>
+          Bubble
+        </span>
+        <span className="ui-dials warp-bubble-dials" data-off={!view.bubble}>
+          <Dial
+            label="Radius"
+            value={shown.radius}
+            min={ranges.radius[0]}
+            max={ranges.radius[1]}
+            step={shown.lobes ? 0.1 : 0.5}
+            text={`${shown.radius.toFixed(1)} m`}
+            widest="40.0 m"
+            onChange={(radius) => set({ radius })}
+          />
+          <LogDial
+            label="Wall"
+            range={ranges.wall}
+            value={shown.wall}
+            text={`${shown.wall < 1 ? shown.wall.toFixed(2) : shown.wall.toFixed(1)} m`}
+            widest="0.20 m"
+            onChange={(wall) => set({ wall })}
+          />
+          <Dial
+            label="Flow"
+            value={shown.speed}
+            min={ranges.speed[0]}
+            max={ranges.speed[1]}
+            step={0.01}
+            text={`${shown.speed.toFixed(2)}c`}
+            widest="2.00c"
+            onChange={(speed) => set({ speed })}
+          />
+          <Dial
+            label="Flow direction"
+            value={shown.flowDeg}
+            min={ranges.flow[0]}
+            max={ranges.flow[1]}
+            step={1}
+            text={formatFlow(shown.flowDeg)}
+            widest="45° from down"
+            onChange={(flowDeg) => set({ flowDeg })}
+          />
+          <LogDial
+            label="Clock rate"
+            range={ranges.clock}
+            value={shown.clockRate}
+            text={`×${shown.clockRate < 0.1 ? shown.clockRate.toFixed(3) : shown.clockRate.toFixed(2)}`}
+            widest="×0.020"
+            onChange={(clockRate) => set({ clockRate })}
+          />
+        </span>
+      </div>
+
+      <div className="ui-card" role="group" aria-labelledby={cameraId}>
+        <span className="ui-title" id={cameraId}>
+          Camera
+        </span>
+        <div className="ui-dials">{fov}</div>
+        <div className="ui-row">
+          <label className="ui-switch">
+            <input
+              type="checkbox"
+              checked={view.mode === 'orbit'}
+              onChange={(e) => steer((v) => clampView({ ...v, mode: e.target.checked ? 'orbit' : 'walk' }))}
+            />
+            Orbit the craft
+          </label>
+        </div>
+      </div>
+
+      <div className="ui-card" role="group" aria-labelledby={craftId}>
+        <span className="ui-title" id={craftId}>
+          Craft
+        </span>
+        <div className="ui-dials">
+          {/* Logarithmic, as the wall and the clocks: steps of about 5%, fine
+              at the few metres the account is about, coarse at 100 m. */}
+          <LogDial
+            label="Hover"
+            range={HOVER_RANGE}
+            value={view.hover}
+            text={`${view.hover.toFixed(1)} m`}
+            widest="100.0 m"
+            onChange={(hover) => steer((v) => moveCraftIn(v, { hover }))}
+          />
+          <Dial
+            label="Tilt"
+            value={view.tiltDeg}
+            min={TILT_RANGE[0]}
+            max={TILT_RANGE[1]}
+            step={1}
+            text={formatDegrees(view.tiltDeg)}
+            widest="−90°"
+            onChange={(tiltDeg) => steer((v) => moveCraftIn(v, { tiltDeg }))}
+          />
+        </div>
+        <div className="ui-row">
+          <label className="ui-switch">
+            <input
+              type="checkbox"
+              checked={view.corona}
+              onChange={(e) => steer((v) => clampView({ ...v, corona: e.target.checked }))}
+            />
+            Corona under the craft
+          </label>
+          <a
+            className="ui-badge"
+            href="#corona"
+            title="Lazar's blue glow at the bottom of the craft is air made to glow, not general relativity: a layer painted on top of the traced light, off unless you turn it on."
+          >
+            not GR
+          </a>
+        </div>
+      </div>
+
+      <div className="ui-card ui-wide" role="group" aria-labelledby={siteGroupId}>
+        <span className="ui-title" id={siteGroupId}>
+          Site
+        </span>
+        <div className="ui-row">
+          <span className="ui-field">
+            <label htmlFor={siteId}>Desert</label>
+            <select
+              id={siteId}
+              value={view.site}
+              // Another site is another ground: the walker stands on it.
+              onChange={(e) => steer((v) => clampView({ ...v, site: e.target.value as Site, grounded: true }))}
+            >
+              <option value="papoose">Papoose Lake, Nevada (USGS elevation)</option>
+              <option value="arizona">Arizona (made up)</option>
+            </select>
+          </span>
+          {!papoose && <span className="ui-note">Procedural ground and plants, no hangar.</span>}
+          <label className="ui-switch">
+            <input
+              type="checkbox"
+              checked={view.doorsOpen}
+              disabled={!papoose}
+              onChange={(e) => steer((v) => clampView({ ...v, doorsOpen: e.target.checked }))}
+            />
+            Hangar door open{!papoose && ' (Papoose only)'}
+          </label>
+          <span className="warp-time-of-day">
+            <Dial
+              label="Time of day"
+              value={view.hour}
+              min={HOUR_RANGE[0]}
+              max={HOUR_RANGE[1]}
+              step={0.25}
+              text={formatHour(view.hour)}
+              widest="23:45"
+              onChange={(hour) => steer((v) => clampView({ ...v, hour, sun: undefined }))}
+            />
+            <button
+              type="button"
+              className="ui-btn"
+              title="The sun 35° below the horizon: the stars and the Milky Way, Demo 1's sky, over the desert, exposed for them as a long exposure would be."
+              onClick={() => steer((v) => clampView({ ...v, hour: NIGHT_HOUR, sun: undefined }))}
+            >
+              Night
+            </button>
+          </span>
+        </div>
+      </div>
     </>
   );
 }
@@ -456,7 +464,10 @@ export const ground: CameraModel<GroundView> = {
   withFov: (view, fovDeg) => clampView({ ...view, fovDeg }),
   presets: presetsFor,
   openingNote: groundOpeningNote,
-  controls: (props) => <CameraControls {...props} />,
-  sceneControls: (props) => <SceneControls {...props} />,
+  presetsLabel: 'View',
+  leadControls: (props) => <BubblePresets {...props} />,
+  leadNote: (props) => <FlowNote {...props} />,
+  leadLegend: 'Warp bubble presets and views',
+  sceneControls: (props) => <GroundPanels {...props} />,
   sceneLegend: 'The site, the craft and its warp bubble',
 };

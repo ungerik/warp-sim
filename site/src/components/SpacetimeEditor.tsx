@@ -3,11 +3,12 @@
 //
 // Layout (`docs/designs/warp-sim.md`, Editor and explanation views):
 // - Top: navigation + preset picker + validation badge
-// - Left: Scene tree, Entity library, Selected entity sliders, Camera sliders
+// - Left: Scene tree with the entity library, Selected entity sliders
 // - Centre: View tabs (Camera, Oracle, Diff, Curvature, Tree cells, Geodesics,
-//           Clocks) with single / 2-up layout
-// - Right: Revision & validation diagnostics + "What this metric costs" (Mode A)
-// - Bottom: Always-visible time scrubber + scene mode + revision ID
+//           Clocks) with single / 2-up layout; right under the viewport the
+//           always-visible time scrubber + scene mode + revision ID
+// - Right: Camera sliders, Revision & validation diagnostics + "What this
+//          metric costs" (Mode A)
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -23,6 +24,7 @@ import { getSharedOraclePool } from '../workers/pool';
 import { BoundsGridPlot } from './diagnostics/BoundsGridPlot';
 import { CostPanel } from './diagnostics/CostPanel';
 import './diagnostics/diagnostics.css';
+import { Dial, fillStyle } from './widgets';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
@@ -84,25 +86,8 @@ function Slider({
   unit?: string;
   onChange: (v: number) => void;
 }) {
-  return (
-    <label className="ed-slider">
-      <span className="ed-slider-row">
-        <span>{label}</span>
-        <code>
-          {value.toFixed(step < 0.05 ? 3 : step < 0.5 ? 2 : 1)}
-          {unit}
-        </code>
-      </span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
-    </label>
-  );
+  const text = `${value.toFixed(step < 0.05 ? 3 : step < 0.5 ? 2 : 1)}${unit}`;
+  return <Dial label={label} value={value} min={min} max={max} step={step} text={text} onChange={onChange} />;
 }
 
 function LiveCameraPanel({
@@ -659,8 +644,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       case 'oracle':
         return (
           <div>
-            <div className="ed-view-controls" style={{ marginBottom: '0.45rem' }}>
-              <label>
+            <div className="ed-view-controls ui-row">
+              <label className="ui-field">
                 Output:{' '}
                 <select
                   value={oracleOverlay}
@@ -672,7 +657,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                   <option value="frequency_shift">GR Frequency Shift (ν_cam / ν_sky)</option>
                 </select>
               </label>
-              <label>
+              <label className="ui-field">
                 Resolution:{' '}
                 <select
                   aria-label="Oracle resolution"
@@ -705,8 +690,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       case 'diff':
         return (
           <div>
-            <div className="ed-view-controls" style={{ marginBottom: '0.45rem' }}>
-              <label>
+            <div className="ed-view-controls ui-row">
+              <label className="ui-field">
                 Resolution:{' '}
                 <select
                   aria-label="Diff resolution"
@@ -739,8 +724,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       case 'curvature':
         return (
           <div>
-            <div className="ed-view-controls" style={{ marginBottom: '0.45rem' }}>
-              <label>
+            <div className="ed-view-controls ui-row">
+              <label className="ui-field">
                 Field:{' '}
                 <select
                   value={curvatureField}
@@ -753,7 +738,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                   ))}
                 </select>
               </label>
-              <label>
+              <label className="ui-field">
                 Plane:{' '}
                 <select
                   value={slicePlane}
@@ -807,10 +792,10 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         geodesics, and compare the live WebGPU camera tile by tile against the double-precision (
         <code>f64</code>) WASM oracle.
       </p>
-      <div className="ed-shell">
+      <div className="ed-shell ui">
         <div className="ed-topbar">
           <div className="ed-preset-bar">
-            <label htmlFor="preset-select">Preset:</label>
+            <label htmlFor="preset-select">Preset</label>
             <select
               id="preset-select"
               value={preset.id}
@@ -822,7 +807,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 </option>
               ))}
             </select>
-            <span className={preset.badge === 'validated' ? 'ed-badge-valid' : 'ed-badge-preview'}>
+            <span className={preset.badge === 'validated' ? 'ui-badge ui-badge-ok' : 'ui-badge'}>
               {preset.badge === 'validated' ? 'Validated' : 'Preview'}
             </span>
           </div>
@@ -830,7 +815,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         </div>
 
       <div className="ed-body">
-        {/* Left: Scene tree, Entity library, Selected entity parameters, Camera */}
+        {/* Left: Scene tree with the entity library, Selected entity parameters */}
         <aside className="ed-panel" aria-label="Scene tree and parameters">
           <h2>Scene Tree</h2>
           <ul className="ed-tree">
@@ -855,18 +840,17 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
             ))}
           </ul>
 
-          <h2>Entity Library</h2>
-          <div className="ed-library">
-            <button type="button" onClick={() => addEntity('black_hole')}>
+          <div className="ed-library" role="group" aria-label="Entity library">
+            <button type="button" className="ui-btn" onClick={() => addEntity('black_hole')}>
               + Black Hole
             </button>
-            <button type="button" onClick={() => addEntity('shift_lobe')}>
+            <button type="button" className="ui-btn" onClick={() => addEntity('shift_lobe')}>
               + Shift Lobe
             </button>
-            <button type="button" onClick={() => addEntity('lapse_lobe')}>
+            <button type="button" className="ui-btn" onClick={() => addEntity('lapse_lobe')}>
               + Lapse Lobe
             </button>
-            <button type="button" onClick={() => addEntity('test_particle_set')}>
+            <button type="button" className="ui-btn" onClick={() => addEntity('test_particle_set')}>
               + Test Particles
             </button>
           </div>
@@ -1029,6 +1013,95 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
             </>
           )}
 
+        </aside>
+
+        {/* Centre: View tabs & single / 2-up viewport */}
+        <main className="ed-panel" aria-label="Viewport">
+          <div className="ed-tabs">
+            <div className="ui-seg" role="tablist" aria-label="View tabs">
+              {TAB_LABELS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="ed-view-controls ui-row">
+              <label className="ui-switch">
+                <input
+                  type="checkbox"
+                  checked={twoUp}
+                  onChange={(e) => setTwoUp(e.target.checked)}
+                />
+                2-up
+              </label>
+              {twoUp && (
+                <select
+                  aria-label="Second pane view"
+                  value={secondaryTab}
+                  onChange={(e) => setSecondaryTab(e.target.value as EditorTab)}
+                >
+                  {TAB_LABELS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          <div className={`ed-viewport-grid ${twoUp ? 'two-up' : ''}`}>
+            {renderView(tab)}
+            {twoUp && renderView(secondaryTab)}
+          </div>
+          {/* Right under the viewport: play and the time scrubber, always visible. */}
+          <div className="ed-scrubber">
+            <button
+              type="button"
+              className="ui-btn ui-btn-main ui-btn-round"
+              aria-label={playing ? 'Pause' : 'Play'}
+              title={playing ? 'Pause' : 'Play'}
+              onClick={() => setPlaying((p) => !p)}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d={playing ? 'M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z' : 'M4 2.5v11l9-5.5z'} />
+              </svg>
+            </button>
+            <input
+              id="time-scrubber"
+              type="range"
+              min={0}
+              max={40}
+              step={0.5}
+              value={scene.camera.time}
+              style={fillStyle(scene.camera.time, 0, 40)}
+              onChange={(e) =>
+                setScene((prev) => ({
+                  ...prev,
+                  camera: { ...prev.camera, time: Number(e.target.value) },
+                }))
+              }
+            />
+            <label htmlFor="time-scrubber">
+              t = <code>{scene.camera.time.toFixed(1)}</code>
+            </label>
+          </div>
+          <p className="ed-status-note ed-scrubber-note">
+            <span>Mode: Quasi-static (direct evaluation)</span>
+            <span>
+              Rev: <code>{revisionId ? revisionId.slice(0, 12) : '—'}</code>
+            </span>
+          </p>
+        </main>
+
+        {/* Right: Camera, Honesty diagnostics & Mode A Cost Panel */}
+        <aside className="ed-panel" aria-label="Camera, diagnostics and cost">
           <h2>Camera</h2>
           <Slider
             label="Distance |y|"
@@ -1054,10 +1127,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               setScene((prev) => ({ ...prev, camera: { ...prev.camera, vertical_fov_deg } }))
             }
           />
-          <label className="ed-slider">
-            <span className="ed-slider-row">
-              <span>Sky background</span>
-            </span>
+          <label className="ed-stacked">
+            <span>Sky background</span>
             <select
               aria-label="Sky background"
               value={scene.sky.pattern}
@@ -1072,58 +1143,6 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               <option value="stars">Starry sky + Milky Way</option>
             </select>
           </label>
-        </aside>
-
-        {/* Centre: View tabs & single / 2-up viewport */}
-        <main className="ed-panel" aria-label="Viewport">
-          <div className="ed-tabs">
-            <div className="ed-tab-group" role="tablist" aria-label="View tabs">
-              {TAB_LABELS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t.id}
-                  className={`ed-tab ${tab === t.id ? 'active' : ''}`}
-                  onClick={() => setTab(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <div className="ed-view-controls">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={twoUp}
-                  onChange={(e) => setTwoUp(e.target.checked)}
-                />{' '}
-                2-up
-              </label>
-              {twoUp && (
-                <select
-                  aria-label="Second pane view"
-                  value={secondaryTab}
-                  onChange={(e) => setSecondaryTab(e.target.value as EditorTab)}
-                >
-                  {TAB_LABELS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          <div className={`ed-viewport-grid ${twoUp ? 'two-up' : ''}`}>
-            {renderView(tab)}
-            {twoUp && renderView(secondaryTab)}
-          </div>
-        </main>
-
-        {/* Right: Honesty diagnostics & Mode A Cost Panel */}
-        <aside className="ed-panel" aria-label="Diagnostics and cost">
           <h2>Diagnostics &amp; Honesty</h2>
           <div className="ed-rev-box">
             <div>
@@ -1141,33 +1160,6 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         </aside>
       </div>
 
-      {/* Bottom: Always-visible time scrubber */}
-      <footer className="ed-scrubber">
-        <button type="button" onClick={() => setPlaying((p) => !p)}>
-          {playing ? 'Pause' : 'Play'}
-        </button>
-        <label htmlFor="time-scrubber">
-          t = <code>{scene.camera.time.toFixed(1)}</code>
-        </label>
-        <input
-          id="time-scrubber"
-          type="range"
-          min={0}
-          max={40}
-          step={0.5}
-          value={scene.camera.time}
-          onChange={(e) =>
-            setScene((prev) => ({
-              ...prev,
-              camera: { ...prev.camera, time: Number(e.target.value) },
-            }))
-          }
-        />
-        <span>Mode: Quasi-static (direct evaluation)</span>
-        <span>
-          Rev: <code>{revisionId ? revisionId.slice(0, 12) : '—'}</code>
-        </span>
-      </footer>
       </div>
     </main>
   );
