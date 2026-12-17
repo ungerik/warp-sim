@@ -210,11 +210,11 @@ picture reports which is shown.
 The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
-until opened: **Show FPS**, **Min FPS**, **Numbered grid sky**, the scene's
-revision id and the key legend.
+until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
+4), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demo 6 at 30). The page
+  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demos 4 and 6 at 30). The page
   automatically enlarges the preview while your GPU keeps up and shrinks it when
   previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
