@@ -212,17 +212,14 @@ cargo run --release -p cli -- render site/public/demo/interstellar-physics.json 
 cp target/demo/interstellar-physics.gpu.png site/public/demo/interstellar-physics.png
 ```
 
-The site's favicon is that same black hole, framed square:
-[`site/icons/favicon.json`](../site/icons/favicon.json) is
-`interstellar-physics.json` at 512 × 512 (`cargo test -p web --test
-demo_files` checks that they keep the same physics and camera, and that
-`site/icons/favicon.png` is its GPU still). After editing either, render it
-again; the script also scales the still to `favicon.ico`, `icon-192.png` and
-`apple-touch-icon.png` in `site/public/` (needs ImageMagick 7, `brew install
-imagemagick`):
+The site's favicon is cut from that last still: a square of it, left of
+centre so the disk's bright side shows. After rendering the still again,
+cut the icons again too (`favicon.ico`, `icon-192.png` and
+`apple-touch-icon.png` in `site/public/`; needs ImageMagick 7, `brew
+install imagemagick`):
 
 ```sh
-scripts/render_favicon.sh
+scripts/favicon.sh
 ```
 
 What crawlers read without running the pages' JavaScript lives beside the
