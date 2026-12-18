@@ -48,6 +48,9 @@ try {
     const html = renderToString(element);
     const file = join(dist, page);
     const built = readFileSync(file, 'utf8');
+    if (!built.includes(EMPTY_ROOT) && built.includes('<div id="root"><')) {
+      throw new Error(`${page}: already prerendered (run vite build first)`);
+    }
     if (built.split(EMPTY_ROOT).length !== 2) throw new Error(`${page}: no single empty ${EMPTY_ROOT} in the build`);
     // A function, so a `$` in the page's text is not read as a pattern.
     writeFileSync(file, built.replace(EMPTY_ROOT, () => `<div id="root">${html}</div>`));

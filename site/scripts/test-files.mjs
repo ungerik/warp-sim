@@ -139,14 +139,24 @@ if (unit.length) {
 }
 
 if (runnable.length) {
-  // As npm run build: the pages' first render written into them.
+  // As npm run build: the pages' first render written into them. A build
+  // that fails is one failed test, and the browser tests do not run on
+  // what an earlier build left.
+  const before = exit;
+  exit = 0;
   await tool('vite', ['build']);
-  await run('node', ['scripts/prerender.mjs']);
-  const out = await tool('playwright', ['test', '--reporter=list', ...runnable]);
-  const passed = count(out, /(\d+)\s+passed/);
-  const bad = count(out, /(\d+)\s+failed/);
-  ran += passed + bad;
-  failed += bad;
+  if (exit === 0) await run('node', ['scripts/prerender.mjs']);
+  if (exit !== 0) {
+    ran += 1;
+    failed += 1;
+  } else {
+    const out = await tool('playwright', ['test', '--reporter=list', ...runnable]);
+    const passed = count(out, /(\d+)\s+passed/);
+    const bad = count(out, /(\d+)\s+failed/);
+    ran += passed + bad;
+    failed += bad;
+  }
+  if (exit === 0) exit = before;
 }
 if (runnable.length < browser.length) {
   // Not run is not passed: with nothing else selected the summary says 0 tests.
