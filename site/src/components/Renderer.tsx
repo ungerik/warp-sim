@@ -135,10 +135,8 @@ export function slowLabel(slow: Slowness): string {
       const name = slow.adapter.replace(/\s*\([^()]*\)\s*$/, '').trim();
       return `Your browser draws WebGPU on the CPU${name ? ` (${name})` : ''}, not on a graphics card, so the live picture is very slow. Turning on hardware acceleration in the browser's settings makes it smooth.`;
     }
-    case 'page':
-      return `Your GPU is too slow for this live picture: the page manages only ${Math.max(1, Math.round(slow.fps))} frames a second while you steer it, so the picture reacts late. A faster graphics card renders it smoothly.`;
-    case 'previews':
-      return `Your GPU is too slow to steer this view smoothly: even the smallest preview arrives only ${Math.max(1, Math.round(slow.picturesPerSecond))} times a second. The full picture still completes once you stop.`;
+    case 'probe':
+      return `Your GPU is too slow for this live picture: it draws only ${Math.max(1, Math.round(slow.fps))} frames a second while it renders, so the page lags and the picture reacts late. A faster graphics card renders it smoothly.`;
   }
 }
 

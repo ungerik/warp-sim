@@ -133,10 +133,7 @@ describe('Renderer', () => {
 
   it('warns below the picture when the GPU is too slow', async () => {
     const engine = new FakeEngine();
-    const steered = new FakeHandle(1_000_000);
-    // The reader steers: the view keeps changing.
-    steered.changing = true;
-    engine.next = steered;
+    engine.next = new FakeHandle(1_000_000);
     const scheduler = new ManualScheduler();
     const { figure } = mount(engine, scheduler);
     await act(async () => {
@@ -144,16 +141,19 @@ describe('Renderer', () => {
       await settle();
     });
     expect(figure.querySelector('.warp-slow')).toBeNull();
-    scheduler.frameMs = 125;
+    // The full image's trace at 5 frames a second: the probe's few frames.
+    scheduler.frameMs = 200;
     await act(async () => {
-      for (let i = 0; i < 40; i++) scheduler.tick();
+      for (let i = 0; i < 6; i++) scheduler.tick();
     });
     const warning = figure.querySelector('.warp-slow')!;
     expect(warning.closest('.warp-frame')).toBeNull();
-    expect(warning.textContent).toMatch(/^Slow GPU: Your GPU is too slow for this live picture: the page manages only 8 frames a second while you steer it/);
+    expect(warning.textContent).toMatch(
+      /^Slow GPU: Your GPU is too slow for this live picture: it draws only 5 frames a second while it renders, so/,
+    );
   });
 
-  // Value: protects=the reader-facing sentence for a CPU adapter (its name alone, none when the browser gives none) and for slow previews, each rate floored at 1; fails_when=a case is swapped or returns undefined (an empty warning), trim() or Math.max is dropped ('0 times a second'); why_new=only the 'page' sentence is reached through the component; seam=none; no_claim=the wording's quality
+  // Value: protects=the reader-facing sentence for a CPU adapter (its name alone, none when the browser gives none) and for a slow probe, its rate floored at 1; fails_when=a case is swapped or returns undefined (an empty warning), trim() or Math.max is dropped ('0 frames a second'); why_new=the component reaches only rates of at least 1; seam=none; no_claim=the wording's quality
   it('words each cause of a slow GPU, with its measurement', () => {
     expect(slowLabel({ cause: 'software', adapter: '  SwiftShader Device (BrowserWebGpu, Cpu) ' })).toMatch(
       /^Your browser draws WebGPU on the CPU \(SwiftShader Device\), not on a graphics card/,
@@ -166,17 +166,15 @@ describe('Renderer', () => {
     expect(slowLabel({ cause: 'software', adapter: ' (BrowserWebGpu, Cpu)' })).toMatch(
       /^Your browser draws WebGPU on the CPU, not on a graphics card/,
     );
-    expect(slowLabel({ cause: 'previews', picturesPerSecond: 0.2 })).toMatch(
-      /^Your GPU is too slow to steer this view smoothly: even the smallest preview arrives only 1 times a second\./,
+    expect(slowLabel({ cause: 'probe', fps: 0.4 })).toMatch(
+      /^Your GPU is too slow for this live picture: it draws only 1 frames a second while it renders, so the page lags/,
     );
-    expect(slowLabel({ cause: 'page', fps: 0.4 })).toContain('only 1 frames a second');
   });
 
   // Value: protects=once the figure fails, the red failure label is the only one: the amber slow-GPU warning leaves; fails_when=the state guard on the warning in FigureStatus is dropped or inverted; why_new=no test combines a slow GPU with a failure; seam=none (FakeHandle.lost); no_claim=the CSS colours
   it('drops the slow-GPU warning once the figure fails', async () => {
     const engine = new FakeEngine();
     const handle = new FakeHandle(1_000_000);
-    handle.changing = true;
     engine.next = handle;
     const scheduler = new ManualScheduler();
     const { figure } = mount(engine, scheduler);
@@ -184,9 +182,9 @@ describe('Renderer', () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
-    scheduler.frameMs = 125;
+    scheduler.frameMs = 200;
     await act(async () => {
-      for (let i = 0; i < 40; i++) scheduler.tick();
+      for (let i = 0; i < 6; i++) scheduler.tick();
     });
     expect(figure.querySelector('.warp-slow')).not.toBeNull();
     handle.lost = true;

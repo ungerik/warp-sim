@@ -39,11 +39,10 @@
 // (everything else).
 //
 // Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
-// GPU that keeps the page under 15 frames a second while the reader steers,
-// or the previews under 10 a second at their smallest, or a browser that
-// draws WebGPU on the CPU, is too slow, and the snapshot says why
-// (`slow`), so the figure can warn the reader instead of leaving them to
-// wonder why the picture lags.
+// browser that draws WebGPU on the CPU, or a GPU whose frames of the full
+// image's trace, timed once after a short warm-up, come under 8 a second, is
+// too slow, and the snapshot says why (`slow`), so the figure can warn the
+// reader at once instead of leaving them to wonder why the picture lags.
 
 import {
   type Engine,
@@ -233,7 +232,7 @@ export class FigureController {
   /** The newest update that arrived while starting. */
   private pending: string | undefined;
   /** The live loop's frames over the last STATS_WINDOW_MS: time and pictures completed. */
-  private samples: { time: number; pictures: number; stalls: number }[] = [];
+  private samples: { time: number; pictures: number }[] = [];
   /** The page's hides the samples have seen. */
   private hides = pageHides;
   /** When the statistics last reached the snapshot. */
@@ -243,7 +242,7 @@ export class FigureController {
   /** New previews per second the budget aims for. */
   private target: number = DEFAULT_TARGET;
   /** Whether the GPU is too slow for the figure. */
-  private readonly slow = new SlowGpu(STATS_WINDOW_MS);
+  private readonly slow = new SlowGpu();
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -553,17 +552,10 @@ export class FigureController {
           return;
         }
         const pictures = this.handle.pictures;
-        const stalls = this.handle.stalls;
-        const stats = this.measure(pictures, stalls, time);
+        const stats = this.measure(pictures, time);
         const { previewing, changing } = this.handle;
-        const slow = this.slow.frame({
-          time,
-          stats,
-          previewing,
-          steering: previewing || changing,
-          previewPixels: this.budget?.pixels,
-          stalled: stalls > this.samples[0].stalls,
-        });
+        // The probe times the frames that trace the full image.
+        const slow = this.slow.frame(time, !previewing && !changing);
         const pixels = this.budget?.frame(
           time,
           pictures,
@@ -599,7 +591,7 @@ export class FigureController {
   }
 
   /** Records a frame at `time` and returns the statistics of the last STATS_WINDOW_MS. */
-  private measure(pictures: number, stalls: number, time: number): FrameStats {
+  private measure(pictures: number, time: number): FrameStats {
     // The time the page was hidden (a hidden tab, a locked phone) is no
     // frame it drew: the statistics start again after it. A frame that
     // froze the page is one, however long.
@@ -608,7 +600,7 @@ export class FigureController {
       this.samples = [];
       this.slow.pause();
     }
-    this.samples.push({ time, pictures, stalls });
+    this.samples.push({ time, pictures });
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
       this.samples.shift();
     }
@@ -629,7 +621,6 @@ export class FigureController {
   /** Releases the device, the canvas and the slot, even when freeing the device throws. */
   private end(): void {
     this.run += 1;
-    this.slow.pause();
     this.cancel?.();
     this.cancel = undefined;
     this.cancelTimeout?.();

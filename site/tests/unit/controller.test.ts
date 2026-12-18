@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { MIN_PREVIEW_PIXELS, START_PREVIEW_PIXELS } from '../../src/live/budget';
+import { START_PREVIEW_PIXELS } from '../../src/live/budget';
 import { FigureController, type FigureState, type Snapshot } from '../../src/live/controller';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
 import { LiveSlot } from '../../src/live/slot';
@@ -1473,48 +1473,47 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     run(1);
     expect(controller.current.stats!.longestFrameMs).toBe(1500);
   });
-  // Value: protects=a GPU that keeps the page under SLOW_PAGE_FPS, or a software adapter, reaches the snapshot as `slow`, and the verdict stays over a stop and a new start; fails_when=the loop stops feeding the detector, the verdict is dropped from the snapshot (no warning ever shows), or a restart clears it so the warning comes and goes; why_new=the slow-GPU warning is new; seam=ManualScheduler.frameMs and a FakeHandle with a CPU adapter; no_claim=the thresholds' fit to real GPUs (slow.test.ts covers the rules)
-  it('says when the GPU is too slow, and keeps saying it', async () => {
-    const engine = new FakeEngine();
-    const steered = new FakeHandle(1_000_000);
-    // The reader steers: the view keeps changing.
-    steered.changing = true;
-    engine.next = steered;
-    const { controller, scheduler } = figure('a', engine);
-    controller.setVisible(true);
-    await settle();
-    // 8 frames a second: the first second is not judged, then 3 s are.
-    scheduler.frameMs = 125;
-    for (let i = 0; i < 30; i++) scheduler.tick();
-    expect(controller.current.slow).toBeUndefined();
-    for (let i = 0; i < 10; i++) scheduler.tick();
-    expect(controller.current.slow).toEqual({ cause: 'page', fps: expect.closeTo(8, 0) });
-    controller.setVisible(false);
-    controller.setVisible(true);
-    await settle();
-    expect(controller.current.state).toBe('live');
-    expect(controller.current.slow?.cause).toBe('page');
-
-    const software = new FakeEngine();
-    const cpu = new FakeHandle();
-    Object.defineProperty(cpu, 'adapter', { get: () => 'SwiftShader Device (WebGPU, Cpu)' });
-    software.next = cpu;
-    const other = figure('b', software);
-    other.controller.setVisible(true);
-    await settle();
-    expect(other.controller.current.slow).toEqual({ cause: 'software', adapter: 'SwiftShader Device (WebGPU, Cpu)' });
-  });
-
-  // Value: protects=a figure whose view rests while its full image traces at 8 frames a second gets no slow verdict: only steering is judged; fails_when=the controller stops passing steering (previewing || changing), or passes true; why_new=adversarial review (a mid-range GPU's full trace near 10 fps); seam=none; no_claim=real trace frame rates
-  it('does not find a GPU slow from the frames of a resting view\'s full image', async () => {
+  // Value: protects=a GPU whose full-image frames, timed after the warm-up, come under 8 a second, or a software adapter, reaches the snapshot as `slow` within a few frames of going live, and the verdict stays over a stop and a new start; fails_when=the loop stops feeding the probe, the verdict is dropped from the snapshot (no warning ever shows), or a restart clears it; why_new=the slow-GPU warning is new; seam=ManualScheduler.frameMs and a FakeHandle with a CPU adapter; no_claim=the threshold's fit to real GPUs (slow.test.ts covers the rules)
+  it('says within a few frames when the GPU is too slow, and keeps saying it', async () => {
     const engine = new FakeEngine();
     engine.next = new FakeHandle(1_000_000);
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
-    scheduler.frameMs = 125;
-    for (let i = 0; i < 80; i++) scheduler.tick();
+    // 5 frames a second: two warm-up frames, then three intervals.
+    scheduler.frameMs = 200;
+    for (let i = 0; i < 5; i++) scheduler.tick();
+    expect(controller.current.slow).toBeUndefined();
+    scheduler.tick();
+    expect(controller.current.slow?.cause).toBe('probe');
+    expect(controller.current.slow?.cause === 'probe' && controller.current.slow.fps).toBeCloseTo(5, 6);
+    controller.setVisible(false);
+    controller.setVisible(true);
+    await settle();
     expect(controller.current.state).toBe('live');
+    expect(controller.current.slow?.cause).toBe('probe');
+
+    const software = new FakeEngine();
+    const cpu = new FakeHandle();
+    Object.defineProperty(cpu, 'adapter', { get: () => ' (BrowserWebGpu, Cpu)' });
+    software.next = cpu;
+    const other = figure('b', software);
+    other.controller.setVisible(true);
+    await settle();
+    expect(other.controller.current.slow).toEqual({ cause: 'software', adapter: ' (BrowserWebGpu, Cpu)' });
+  });
+
+  // Value: protects=the probe times only frames that trace the full image: slow preview frames are no verdict; fails_when=the controller passes tracing=true while the view previews or changes; why_new=the probe must not judge previews; seam=FakeHandle.previewing; no_claim=none beyond protects
+  it('does not probe the frames of a preview', async () => {
+    const engine = new FakeEngine();
+    const handle = new FakeHandle(1_000_000);
+    handle.previewing = true;
+    engine.next = handle;
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    scheduler.frameMs = 300;
+    for (let i = 0; i < 20; i++) scheduler.tick();
     expect(controller.current.slow).toBeUndefined();
   });
 
@@ -1528,33 +1527,29 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     expect(controller.current.state).toBe('live');
     expect(controller.current.slow).toBeUndefined();
   });
-  // Value: protects=the controller tells the detector an edit waited (the stall count grew across the window) and passes the budget's preview size, so steering at the smallest preview at under 10 pictures a second warns; fails_when=stalled is computed against the wrong sample or never true, or previewPixels is not passed: the previews warning never fires; why_new=slow.test.ts feeds stalled directly, and the controller tests reach only 'page'; seam=none; no_claim=real GPU thresholds
-  it('says the GPU is too slow when previews lag at their smallest while the reader steers', async () => {
+
+  // Value: protects=each start probes its new device: a figure scrolled away after a fast probe and back again is judged anew; fails_when=start() stops calling slow.pause(); why_new=untested; seam=none; no_claim=none beyond protects
+  it('probes again when the figure starts again', async () => {
     const engine = new FakeEngine();
-    const handle = new FakeHandle(1_000_000);
-    engine.next = handle;
-    const { controller, scheduler } = figure('a', engine, new LiveSlot(), undefined, true);
+    engine.next = new FakeHandle(1_000_000);
+    const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
-    // The reader drags at 60 frames a second; every edit waits, and a new
-    // preview arrives five times a second.
-    handle.previewing = true;
-    for (let i = 1; i <= 60 * 8 && !controller.current.slow; i++) {
-      handle.update(`{"camera": ${i}}`);
-      handle.stalls += 1;
-      if (i % 12 === 0) handle.pictures += 1;
-      scheduler.tick();
-    }
-    expect(handle.previewBudgets.at(-1)).toBe(MIN_PREVIEW_PIXELS);
-    expect(controller.current.slow).toEqual({ cause: 'previews', picturesPerSecond: expect.closeTo(5, 0) });
+    for (let i = 0; i < 10; i++) scheduler.tick();
+    controller.setVisible(false);
+    engine.next = new FakeHandle(1_000_000);
+    controller.setVisible(true);
+    await settle();
+    expect(controller.current.state).toBe('live');
+    scheduler.frameMs = 200;
+    for (let i = 0; i < 6; i++) scheduler.tick();
+    expect(controller.current.slow?.cause).toBe('probe');
   });
 
-  // Value: protects=time the page spent hidden, and the slow frames before it, do not add up to a slow verdict: the count starts again; fails_when=slow.pause() is dropped from measure()'s hidden-page reset; why_new=no test hides the page with slow frames on both sides; seam=none (the document's visibilitychange); no_claim=browsers that throttle a visible page
-  it('starts the slow count again after the page was hidden', async () => {
+  // Value: protects=a page shown again after it was hidden probes again; fails_when=slow.pause() is dropped from measure()'s hidden-page reset; why_new=no test hides the page around a probe; seam=the document's visibilitychange; no_claim=browsers that throttle a visible page
+  it('probes again after the page was hidden', async () => {
     const engine = new FakeEngine();
-    const steered = new FakeHandle(1_000_000);
-    steered.changing = true;
-    engine.next = steered;
+    engine.next = new FakeHandle(1_000_000);
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
@@ -1562,37 +1557,36 @@ describe('FigureController frame statistics (the FPS readout)', () => {
       Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
     };
-    scheduler.frameMs = 125;
-    // 1 s unjudged, then 2.5 s of slow frames: under the 3 s hold.
-    for (let i = 0; i < 28; i++) scheduler.tick();
-    visibility('hidden');
-    scheduler.time += 10_000;
-    visibility('visible');
-    for (let i = 0; i < 28; i++) scheduler.tick();
-    expect(controller.current.slow).toBeUndefined();
-    // A whole new stretch reaches the hold.
-    for (let i = 0; i < 10; i++) scheduler.tick();
-    expect(controller.current.slow?.cause).toBe('page');
+    try {
+      // A fast probe: later slow frames of this stretch are not judged.
+      for (let i = 0; i < 10; i++) scheduler.tick();
+      scheduler.frameMs = 200;
+      for (let i = 0; i < 10; i++) scheduler.tick();
+      expect(controller.current.slow).toBeUndefined();
+      visibility('hidden');
+      scheduler.tick();
+      visibility('visible');
+      for (let i = 0; i < 7; i++) scheduler.tick();
+      expect(controller.current.slow?.cause).toBe('probe');
+    } finally {
+      visibility('visible');
+    }
   });
 
-  // Value: protects=the time a finished figure sits idle, and its slow frames before, do not add up to a slow verdict once a new revision makes it live again; fails_when=apply() stops calling slow.pause() when a complete figure takes a new revision; why_new=untested; seam=none; no_claim=none beyond protects
-  it('starts the slow count again after the picture was complete', async () => {
+  // Value: protects=a complete figure that takes a new revision probes its new full image; fails_when=apply() stops calling slow.pause() when a complete figure takes a new revision; why_new=untested; seam=FakeHandle(length); no_claim=none beyond protects
+  it('probes again when a complete picture takes a new revision', async () => {
     const engine = new FakeEngine();
-    const handle = new FakeHandle(28);
-    engine.next = handle;
-    // Interactive: each revision changes the view until done.
-    const { controller, scheduler } = figure('a', engine, new LiveSlot(), undefined, true);
+    engine.next = new FakeHandle(10);
+    const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
-    handle.changing = true;
-    scheduler.frameMs = 125;
-    for (let i = 0; i < 28; i++) scheduler.tick();
-    expect(controller.current.state).toBe('done');
-    scheduler.time += 5000;
-    controller.update('{"camera": 1}');
-    for (let i = 0; i < 28; i++) scheduler.tick();
+    // A fast probe, then the picture completes.
+    for (let i = 0; i < 12; i++) scheduler.tick();
     expect(controller.current.state).toBe('done');
     expect(controller.current.slow).toBeUndefined();
+    scheduler.frameMs = 200;
+    controller.update('{"camera": 1}');
+    for (let i = 0; i < 6; i++) scheduler.tick();
+    expect(controller.current.slow?.cause).toBe('probe');
   });
 });
-
