@@ -1,8 +1,8 @@
 # warp-sim
 
-> warp-sim is a General Relativity ray tracer and spacetime laboratory that runs live on the GPU in the browser (WebGPU). Every pixel is a light ray traced backwards through curved spacetime: warp bubbles, black holes and custom metrics. Each picture is checked against an offline double-precision (f64) CPU reference oracle and symbolic SymPy checks, so the site shows both what bent space looks like and how we know the picture is right.
+> warp-sim is a General Relativity ray tracer and spacetime laboratory that runs live on the GPU in the browser (WebGPU). Every pixel is a light ray traced backwards through curved spacetime: warp bubbles, black holes and custom metrics. The validation scenes are checked pixel by pixel against an offline double-precision (f64) CPU reference oracle, and the metrics by symbolic SymPy checks, so the site shows both what bent space looks like and how we know the picture is right. Pictures the oracle has not checked yet (the warp voyage, the Interstellar disk, the S4 bubble) are labelled as previews.
 
-The [landing page](https://warp-sim.unger.software/) introduces the pages below. They render their content with JavaScript and WebGPU; browsers without WebGPU see stills rendered by the project itself. The demo scenes are plain JSON files beside the pages (for example `/demo/interstellar-physics.json`), and each demo's poster is the GPU renderer's still of that very file (`/demo/interstellar-physics.png`).
+The [landing page](https://warp-sim.unger.software/) introduces the pages below. Each page's text is in its HTML, written at build time (the editor's is not); its figures render live with WebGPU, and browsers without WebGPU see stills rendered by the project itself. The demo scenes are plain JSON files beside the pages (for example `/demo/interstellar-physics.json`), and each demo's poster is the GPU renderer's still of that very file (`/demo/interstellar-physics.png`).
 
 ## Interactive demos
 

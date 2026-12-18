@@ -155,7 +155,7 @@ npm run wasm                # build crates/web for wasm32 into src/wasm/
 npm run typecheck
 npm test                    # Vitest unit tests
 npm run dev                 # dev server at http://localhost:5173/
-npm run build               # static site into dist/
+npm run build               # static site into dist/, then the pages' prerender
 npx playwright install chromium
 npx playwright test         # browser tests without a GPU
 ```
@@ -164,10 +164,13 @@ npx playwright test         # browser tests without a GPU
   slider of the widget kit, Demo 1 controls
   and preview budget, Demo 2's spin and look dials and the disk's inner edge
   (the prograde ISCO), Demo 6 walking camera, bubble dials, Lazar's lobes,
-  corona and night mode, terrain fetch, and Rust/WASM revision-id parity.
+  corona and night mode, terrain fetch, Rust/WASM revision-id parity, the
+  pages' head tags, `sitemap.xml` and `llms.txt`, and the prerender's mount
+  and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
-  poster, and the missing-terrain fallback.
+  poster, the missing-terrain fallback, and each prerendered page's text and
+  hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
   `npm run check-release` tests it served by Caddy (Docker); CI runs both in
@@ -291,6 +294,8 @@ What they verify:
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
   as distinct revisions (with Omicron's horizon black under the craft) with no
   frame longer than 50 ms.
+- **Prerendered pages:** each page but the editor hydrates its prerendered
+  HTML without a mismatch while WebGPU is present.
 
 ## Releases
 
