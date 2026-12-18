@@ -4,7 +4,9 @@
 // image is drawn over the poster as its rays finish, so the reader never
 // sees an empty frame, and a source line below the image says which of the
 // two is shown. Without WebGPU, or when the GPU fails, the poster
-// stays with a label saying so, and a Retry unless the renderer crashed. The
+// stays with a label saying so, and a Retry unless the renderer crashed. A
+// GPU too slow for the live picture (slow.ts) gets a warning there too, so
+// a reader whose picture lags knows why. The
 // figure goes live once a quarter of its picture is in view and the page's
 // one live slot is free (another figure in view keeps it), and returns to
 // its poster once the picture is out of view, or once under a quarter in
@@ -34,6 +36,7 @@ import { useBrowserValue } from '../hydration';
 import { FigureController, type Scheduler, type Snapshot } from '../live/controller';
 import { type Engine, SceneError, type StartOptions, wasmEngine } from '../live/engine';
 import { type LiveSlot, liveSlot } from '../live/slot';
+import type { Slowness } from '../live/slow';
 import './renderer.css';
 
 /** Which renderer drew the poster: the f64 oracle, or the f32 GPU column (`warp-sim render`'s `.gpu.png`, for scenes whose shading only the GPU does). */
@@ -118,6 +121,29 @@ function failureLabel(s: Snapshot, scene: string, poster: boolean, source: Poste
       return `GPU unavailable (${s.error}), ${instead}.`;
   }
 }
+
+/**
+ * The slow-GPU warning's sentence for `slow`: what was measured, what the
+ * reader notices, and what helps.
+ */
+export function slowLabel(slow: Slowness): string {
+  switch (slow.cause) {
+    case 'software': {
+      // The adapter is "name (backend, device type)"; a browser often gives
+      // no name (wgpu's BrowserWebGpu backend takes GPUAdapterInfo.description),
+      // and the backend means nothing to the reader.
+      const name = slow.adapter.replace(/\s*\([^()]*\)\s*$/, '').trim();
+      return `Your browser draws WebGPU on the CPU${name ? ` (${name})` : ''}, not on a graphics card, so the live picture is very slow. Turning on hardware acceleration in the browser's settings makes it smooth.`;
+    }
+    case 'page':
+      return `Your GPU is too slow for this live picture: the page manages only ${Math.max(1, Math.round(slow.fps))} frames a second while it renders, so the picture reacts late. A faster graphics card renders it smoothly.`;
+    case 'previews':
+      return `Your GPU is too slow to steer this view smoothly: even the smallest preview arrives only ${Math.max(1, Math.round(slow.picturesPerSecond))} times a second. The full picture still completes once you stop.`;
+  }
+}
+
+/** What a browser without WebGPU misses, when the figure does not say it itself. */
+export const DEFAULT_UNSUPPORTED_NOTE = 'A recent Chrome, Edge or Safari renders it live on your GPU.';
 
 /** The share of a figure's picture in view that makes it go live. */
 export const VISIBLE_RATIO = 0.25;
@@ -354,8 +380,9 @@ export function FigureStatus({
   startingNote?: string;
 }) {
   const { snapshot, controller, figure } = live;
-  const { state } = snapshot;
+  const { state, slow } = snapshot;
   const hasPoster = Boolean(poster);
+  const note = unsupportedNote ?? DEFAULT_UNSUPPORTED_NOTE;
   return (
     <>
       {/* Below the image, not over it: every pixel is evidence. */}
@@ -363,9 +390,18 @@ export function FigureStatus({
         {sourceLabel(snapshot, hasPoster, posterSource, startingNote)}
       </p>
       {state === 'unsupported' && (
-        <p className="warp-label" role="status">
-          WebGPU is not available in this browser, {shown(hasPoster, posterSource)}, not the live
-          GPU render.{unsupportedNote && ` ${unsupportedNote}`}
+        <p className="warp-label" data-tone="error" role="status">
+          <span>
+            <strong>No live rendering:</strong> WebGPU is not available in this browser,{' '}
+            {shown(hasPoster, posterSource)}, not the live GPU render.{note && ` ${note}`}
+          </span>
+        </p>
+      )}
+      {slow && state !== 'unsupported' && state !== 'failed' && (
+        <p className="warp-label warp-slow" data-tone="warning" data-cause={slow.cause} role="status">
+          <span>
+            <strong>Slow GPU:</strong> {slowLabel(slow)}
+          </span>
         </p>
       )}
       {state === 'failed' && (

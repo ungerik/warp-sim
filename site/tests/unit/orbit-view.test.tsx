@@ -23,6 +23,7 @@ import {
   PENDING_NOTE,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
+import { DEFAULT_UNSUPPORTED_NOTE } from '../../src/components/Renderer';
 import { GROUND_LEGEND, ground } from '../../src/components/ground';
 import { CockpitHud, voyage, wavelengthColor } from '../../src/components/voyage';
 import { RendererLoadError, SceneError, type StartOptions } from '../../src/live/engine';
@@ -201,7 +202,11 @@ describe('OrbitView', () => {
     expect(screen.queryByRole('group')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
     expect(screen.getByText('f32 GPU still')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toContain('a still the f32 GPU column rendered');
+    // Value: protects=a figure's own unsupportedNote replaces the default note, not joined to it; fails_when=the ?? fallback is reversed or both notes are joined; why_new=renderer.test.tsx asserts only the default note; seam=none; no_claim=the label's colour
+    const label = screen.getByRole('status').textContent!;
+    expect(label).toContain('a still the f32 GPU column rendered');
+    expect(label.endsWith('In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it.')).toBe(true);
+    expect(label).not.toContain(DEFAULT_UNSUPPORTED_NOTE);
     cleanup();
 
     const { engine: live, figure, scheduler } = await mount();
