@@ -28,6 +28,7 @@ import { Dial, fillStyle } from './widgets';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
+import { SiteFooter } from './SiteFooter';
 import { SiteNav } from './SiteNav';
 import type {
   BoundsSliceOverlay,
@@ -1161,6 +1162,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       </div>
 
       </div>
+      <SiteFooter />
     </main>
   );
 }

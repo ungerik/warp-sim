@@ -13,6 +13,7 @@ import { mount } from './mount';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
 import { Dial } from './components/widgets';
 import type {
@@ -594,6 +595,7 @@ function EnginePage() {
           <a href="https://arxiv.org/abs/2309.10072">arXiv:2309.10072</a>
         </li>
       </ol>
+      <SiteFooter />
     </main>
   );
 }

@@ -8,6 +8,7 @@
 import { StrictMode } from 'react';
 
 import { OrbitView } from './components/OrbitView';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
 import { voyage } from './components/voyage';
 import { mount } from './mount';
@@ -118,6 +119,7 @@ function Page() {
         sub-pixel R2 jitter accumulation refines stars cleanly at rest without changing brightness
         between preview and full resolution.
       </p>
+      <SiteFooter />
     </main>
   );
 }
