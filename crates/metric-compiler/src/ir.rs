@@ -62,8 +62,6 @@ pub enum Rhs {
 #[derive(Clone, Debug)]
 pub struct Stmt {
     pub dst: Reg,
-    /// Optional human-readable hint (from `LetBinding::name`).
-    pub hint: Option<String>,
     pub rhs: Rhs,
 }
 
@@ -112,18 +110,7 @@ impl Program {
             collect_eval_order(graph, out, &mut visited, &mut topo);
         }
 
-        // 2. Count uses of each node across reachable nodes and outputs.
-        let mut use_count: HashMap<ExprId, usize> = HashMap::with_capacity(topo.len());
-        for &out in outputs {
-            *use_count.entry(out).or_default() += 1;
-        }
-        for &id in &topo {
-            for child in eval_children(graph, id) {
-                *use_count.entry(child).or_default() += 1;
-            }
-        }
-
-        // 3. Assign each node to the deepest Select branch region that dominates
+        // 2. Assign each node to the deepest Select branch region that dominates
         //    all of its uses (top-down in reverse topological order).
         let mut region_parent: Vec<Option<usize>> = vec![None]; // 0 = Root
         let mut select_regions: HashMap<ExprId, (usize, usize)> = HashMap::new();
@@ -179,7 +166,6 @@ impl Program {
 
         let mut builder = Lowerer {
             graph,
-            use_count: &use_count,
             select_regions: &select_regions,
             region_nodes: &region_nodes,
             atoms: HashMap::with_capacity(topo.len()),
@@ -218,7 +204,6 @@ impl Program {
 
 struct Lowerer<'a> {
     graph: &'a ExprGraph,
-    use_count: &'a HashMap<ExprId, usize>,
     select_regions: &'a HashMap<ExprId, (usize, usize)>,
     region_nodes: &'a [Vec<ExprId>],
     atoms: HashMap<ExprId, Atom>,
@@ -274,7 +259,6 @@ impl<'a> Lowerer<'a> {
                             let dst = self.alloc_reg();
                             stmts.push(Stmt {
                                 dst,
-                                hint: Some(binding.name.clone()),
                                 rhs: Rhs::Atom(val_atom),
                             });
                             self.atoms.insert(id, Atom::Reg(dst));
@@ -286,7 +270,6 @@ impl<'a> Lowerer<'a> {
                     let aa = self.atom_of(a);
                     stmts.push(Stmt {
                         dst,
-                        hint: None,
                         rhs: Rhs::Unary(op, aa),
                     });
                     self.atoms.insert(id, Atom::Reg(dst));
@@ -297,7 +280,6 @@ impl<'a> Lowerer<'a> {
                     let bb = self.atom_of(b);
                     stmts.push(Stmt {
                         dst,
-                        hint: None,
                         rhs: Rhs::Binary(op, aa, bb),
                     });
                     self.atoms.insert(id, Atom::Reg(dst));
@@ -307,7 +289,6 @@ impl<'a> Lowerer<'a> {
                     let aa = self.atom_of(a);
                     stmts.push(Stmt {
                         dst,
-                        hint: None,
                         rhs: Rhs::PowI(aa, n),
                     });
                     self.atoms.insert(id, Atom::Reg(dst));
@@ -346,16 +327,10 @@ impl<'a> Lowerer<'a> {
                             else_val,
                         }
                     };
-                    stmts.push(Stmt {
-                        dst,
-                        hint: None,
-                        rhs: stmt_rhs,
-                    });
+                    stmts.push(Stmt { dst, rhs: stmt_rhs });
                     self.atoms.insert(id, Atom::Reg(dst));
                 }
             }
-            // Touch use_count to keep compiler happy & ready for future single-use inlining.
-            let _ = self.use_count.get(&id);
         }
         Block { stmts }
     }

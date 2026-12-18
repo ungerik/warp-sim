@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 
+import { DiagCard } from './DiagCard';
 import type { SliceOverlay } from './types';
 
 function colorSigned(v: number, scale: number): [number, number, number] {
@@ -102,14 +103,7 @@ export function SliceCanvas({ data, loading, error, displaySize = 320 }: SliceCa
   }
 
   return (
-    <div className="diag-card">
-      <div className="diag-header">
-        <div>
-          <strong>{data ? data.title : 'Curvature slice'}</strong>
-          {data && <span className="diag-formula"> · {data.formula}</span>}
-        </div>
-        <span className="diag-badge diag-badge-gr">GR · Tier-2 AD</span>
-      </div>
+    <DiagCard title={data ? data.title : 'Curvature slice'} formula={data?.formula} badge="GR · Tier-2 AD">
       <div className="diag-canvas-wrap">
         <canvas
           ref={canvasRef}
@@ -139,6 +133,6 @@ export function SliceCanvas({ data, loading, error, displaySize = 320 }: SliceCa
           </span>
         </div>
       )}
-    </div>
+    </DiagCard>
   );
 }

@@ -1,0 +1,16 @@
+// The figures both browser suites look at, and the wait for a live figure's
+// newest revision.
+
+import { expect, type Locator, type Page } from '@playwright/test';
+
+export const figures = (page: Page) => page.locator('figure.warp-figure');
+/** Demo 1, the page's first steerable figure (the Interstellar view follows it). */
+export const demo = (page: Page) => page.locator('figure.warp-orbit').first();
+/** The figures of oracle stills, below Demo 1. */
+export const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
+
+/** A figure's revision once its newest revision is traced and shown. */
+export async function settledRevision(figure: Locator, timeout = 30_000): Promise<string> {
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout });
+  return (await figure.getAttribute('data-revision')) ?? '';
+}

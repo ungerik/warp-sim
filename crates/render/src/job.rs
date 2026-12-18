@@ -5,7 +5,10 @@ use metric::wgsl::SceneParams;
 use metric::{Analytic, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
 
 use crate::environment::Desert;
-use crate::layout::RenderParams;
+use crate::layout::{
+    RenderParams, VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
+    VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
+};
 
 /// The camera's backward pixel rays: the event and the orthonormal tetrad of
 /// its static observer, computed in f64 on the CPU (the oracle's camera
@@ -451,13 +454,15 @@ impl GpuJob {
             null_tolerance: self.settings.null_tolerance as f32,
             length_unit: self.length_unit as f32,
             voyage_flags: self.voyage.map_or(0, |v| {
-                1 | (u32::from(v.doppler) << 1)
-                    | (u32::from(v.galaxy) << 2)
-                    | (u32::from(v.starfield) << 3)
-                    | (u32::from(v.hdr) << 4)
-                    | (u32::from(v.bloom) << 5)
-                    | (u32::from(v.auto_exposure) << 6)
-                    | (u32::from(v.vignette) << 7)
+                let on = |set: bool, flag: u32| if set { flag } else { 0 };
+                VOYAGE_ACTIVE
+                    | on(v.doppler, VOYAGE_DOPPLER)
+                    | on(v.galaxy, VOYAGE_GALAXY)
+                    | on(v.starfield, VOYAGE_STARFIELD)
+                    | on(v.hdr, VOYAGE_HDR)
+                    | on(v.bloom, VOYAGE_BLOOM)
+                    | on(v.auto_exposure, VOYAGE_AUTO_EXPOSURE)
+                    | on(v.vignette, VOYAGE_VIGNETTE)
             }),
             disk_look: self.disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {

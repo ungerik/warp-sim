@@ -13,7 +13,6 @@ import { useId } from 'react';
 
 import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
-  applyDiskPreset,
   DISK_FOV_RANGE,
   type DiskView,
   diskLimits,
@@ -25,7 +24,7 @@ import {
   viewOfDiskScene,
   withSpin,
 } from '../live/disk';
-import { clampView, look, orbit, poseOf, withFov, zoom } from '../live/view';
+import { applyPreset, clampView, look, orbit, poseOf, withFov, zoom } from '../live/view';
 import { blackHole, formatDistance, OrbitView, READOUT_WIDEST } from './OrbitView';
 import { Dial } from './widgets';
 
@@ -121,14 +120,14 @@ export const interstellar: CameraModel<DiskView> = {
     diskPresetsFor(start).map((p) => ({
       name: p.name,
       description: p.description,
-      apply: (view, file) => applyDiskPreset(view, p, diskLimits(file, view.spin)),
+      apply: (view, file) => applyPreset(view, p, diskLimits(file, view.spin)),
     })),
   openingNote: (start) =>
     start
       ? `The film’s camera: ${formatDistance(start.distance)} M from the hole, ${start.elevationDeg.toFixed(2)}° above the disk.`
       : 'The view the figure opens with.',
   readout: ({ view, file }: ControlProps<DiskView>) => (
-    <span className="warp-readout" data-widest={READOUT_WIDEST}>
+    <span className="ui-keep warp-readout" data-keep={READOUT_WIDEST}>
       <span>{file ? `r = ${formatDistance(view.distance)} M` : 'r = … M'}</span>
     </span>
   ),

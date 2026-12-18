@@ -28,7 +28,8 @@
 // the ground under the craft. Headings are degrees clockwise from north.
 
 import type { CameraPreset, World } from './camera';
-import type { CameraPose, SceneFile } from './view';
+import { clamp, deg, dot, rad, type Vec3 } from './math';
+import { type CameraPose, entitiesOf, entityOf, type SceneFile } from './view';
 
 /** The eye's height above the ground while walking, metres. */
 export const EYE_HEIGHT = 1.7;
@@ -282,11 +283,6 @@ export interface GroundView {
   bubble?: Bubble;
 }
 
-type Vec3 = [number, number, number];
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const rad = (deg: number) => (deg * Math.PI) / 180;
-const deg = (r: number) => (r * 180) / Math.PI;
 /** Wraps an angle into [0, 360). */
 const wrap360 = (d: number) => ((d % 360) + 360) % 360;
 /** Rounded to `digits` decimals, without −0. */
@@ -401,13 +397,14 @@ export function walk(view: GroundView, forward: number, right = 0): GroundView {
   return clampView({ ...view, x, y, grounded: true, aim: undefined });
 }
 
+/** The scene file's hull: the craft, its lowest point at `position`. */
+function hullOf(scene: SceneFile) {
+  return entityOf<{ kind: 'hull'; position: Vec3; tilt_deg?: number; scale?: number }>(scene, 'hull');
+}
+
 /** The craft's lowest point, from the scene file. */
 export function craftOf(scene: SceneFile): Vec3 | undefined {
-  const hull = scene.entities.find(
-    (e): e is { kind: string; position: Vec3 } =>
-      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'hull',
-  );
-  return hull?.position;
+  return hullOf(scene)?.position;
 }
 
 /**
@@ -474,9 +471,7 @@ interface BubbleEntity {
 
 /** The scene file's warp bubbles. */
 function bubblesOf(scene: SceneFile): BubbleEntity[] {
-  return scene.entities.filter(
-    (e): e is BubbleEntity => typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'warp_bubble',
-  );
+  return entitiesOf<BubbleEntity>(scene, 'warp_bubble');
 }
 
 /** The dials of a bubble entity; its flow's direction as tilted from straight down towards the west. */
@@ -505,7 +500,7 @@ function dialsOfScene(bubbles: BubbleEntity[], tiltDeg: number): Bubble | undefi
   if (!first) return undefined;
   const t = rad(tiltDeg);
   const down: Vec3 = [0, Math.sin(t), -Math.cos(t)];
-  const fromDown = (v: Vec3) => deg(Math.acos(clamp(dotOf(v, down) / (Math.hypot(...v) || 1), -1, 1)));
+  const fromDown = (v: Vec3) => deg(Math.acos(clamp(dot(v, down) / (Math.hypot(...v) || 1), -1, 1)));
   // A lobe is a sphere.
   const { radius, wall, speed, clockRate } = dialsOf(first);
   const dials = { radius, wall, speed, clockRate };
@@ -519,14 +514,13 @@ function dialsOfScene(bubbles: BubbleEntity[], tiltDeg: number): Bubble | undefi
   return dialsOf(first);
 }
 
-const dotOf = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const minus = (a: Vec3, b: Vec3) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]] as Vec3;
 
 /** Where the lines of two bubbles' flows come nearest each other (midway between them). */
 function nearestMeeting(a: BubbleEntity, b: BubbleEntity): Vec3 {
   const w = minus(a.centre, b.centre);
   const [u, v] = [a.direction, b.direction];
-  const [uu, uv, vv, uw, vw] = [dotOf(u, u), dotOf(u, v), dotOf(v, v), dotOf(u, w), dotOf(v, w)];
+  const [uu, uv, vv, uw, vw] = [dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w)];
   const det = uu * vv - uv * uv;
   const s = det > 1e-12 ? (uv * vw - vv * uw) / det : 0;
   const r = det > 1e-12 ? (uu * vw - uv * uw) / det : 0;
@@ -671,18 +665,13 @@ export function viewOfScene(scene: SceneFile): GroundView {
   if (!(length > 0) || ![...c.position, ...c.look_at].every(Number.isFinite)) {
     throw new Error('the camera has no position or look_at to steer from');
   }
-  const environment = scene.entities.find(
-    (
-      e,
-    ): e is { kind: string; site?: string; doors?: string; sun?: { elevation_deg: number; azimuth_deg: number } } =>
-      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'environment',
+  const environment = entityOf<{ site?: string; doors?: string; sun?: { elevation_deg: number; azimuth_deg: number } }>(
+    scene,
+    'environment',
   );
   const sun = environment?.sun;
-  const craft = craftOf(scene) ?? [0, 0, 3];
-  const hull = scene.entities.find(
-    (e): e is { kind: string; tilt_deg?: number; scale?: number } =>
-      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'hull',
-  );
+  const hull = hullOf(scene);
+  const craft = hull?.position ?? [0, 0, 3];
   const tiltDeg = hull?.tilt_deg ?? 0;
   const scale = hull?.scale ?? 1;
   const middle = craftMiddle(craft, tiltDeg, scale);
@@ -721,26 +710,25 @@ interface Placed {
 }
 
 /**
- * An orbiting camera at `position` out of the flow of `bubbles` past 0.9 of
- * light's speed, never under a metre above the ground where it is put and
- * then `clear` of the hull (a few times, as lifting it may put it back in
- * the flow); whether it moved out.
+ * A camera at `position` out of the flow of `bubbles` past 0.9 of light's
+ * speed (moved along the ground when `level`), then `settle`d where it is
+ * put (a few times, as settling it may put it back in the flow); whether it
+ * moved out.
  */
-function orbitOutOfFlow(
+function settleOutOfFlow(
   position: Vec3,
   bubbles: BubbleEntity[],
   world: World,
-  clear: (p: Vec3) => Vec3,
+  level: boolean,
+  settle: (p: Vec3) => Vec3,
 ): { at: Vec3; moved: boolean } {
-  const floored = (p: Vec3): Vec3 =>
-    clear([p[0], p[1], Math.max(p[2], groundAt(world, p[0], p[1], 0) + 1)]);
   let at = position;
   let moved = false;
   for (let k = 0; k < 3; k++) {
-    const out = outOfFlow(at, bubbles, world, false);
+    const out = outOfFlow(at, bubbles, world, level);
     if (!out) break;
     moved = true;
-    at = floored(out);
+    at = settle(out);
   }
   return { at, moved };
 }
@@ -754,9 +742,13 @@ function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbl
     // Out of the hull at the camera's own height: an orbit far down, or
     // lifted onto the ground, may pass under a low craft.
     const clear = (p: Vec3): Vec3 => [...outsideHull(p[0], p[1], p[2], craft, view.tiltDeg, scale), p[2]];
+    // Moved out of the flow: never under a metre above the ground where it
+    // is put, then clear of the hull.
+    const floored = (p: Vec3): Vec3 => clear([p[0], p[1], Math.max(p[2], groundAt(world, p[0], p[1], 0) + 1)]);
     // The scene file's own camera (the poster's), until the reader moves.
     if (view.aim) {
-      const { at, moved } = orbitOutOfFlow(clear([view.x, view.y, view.z].map(tidy) as Vec3), bubbles, world, clear);
+      const start = clear([view.x, view.y, view.z].map(tidy) as Vec3);
+      const { at, moved } = settleOutOfFlow(start, bubbles, world, false, floored);
       return { pose: { position: at.map(tidy) as Vec3, look_at: view.aim, up: [0, 0, 1] }, outOfFlow: moved };
     }
     const middle = craftMiddle(craft, view.tiltDeg, scale);
@@ -769,24 +761,19 @@ function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbl
     // Never below the ground (the ground at the origin, z = 0, until the
     // renderer knows it), nor in the hull.
     position[2] = Math.max(position[2], groundAt(world, position[0], position[1], 0) + 1);
-    const { at, moved } = orbitOutOfFlow(clear(position), bubbles, world, clear);
+    const { at, moved } = settleOutOfFlow(clear(position), bubbles, world, false, floored);
     return { pose: { position: at.map(tidy) as Vec3, look_at: middle.map(tidy) as Vec3, up: [0, 0, 1] }, outOfFlow: moved };
   }
   const eyeAt = (x: number, y: number) =>
     view.grounded ? groundAt(world, x, y, view.z - EYE_HEIGHT) + EYE_HEIGHT : view.z;
   // Kept out of the hull, then stood on the ground where it is put.
-  let [x, y] = outsideHull(view.x, view.y, eyeAt(view.x, view.y), craft, view.tiltDeg, scale);
-  let position: Vec3 = [x, y, eyeAt(x, y)];
+  const stand = (p: Vec3): Vec3 => {
+    const [x, y] = outsideHull(p[0], p[1], eyeAt(p[0], p[1]), craft, view.tiltDeg, scale);
+    return [x, y, eyeAt(x, y)];
+  };
   // Out of the flow along the ground, standing on it again where it is put
-  // (a few times, as the ground's height there may move the eye back in).
-  let wasMoved = false;
-  for (let k = 0; k < 3; k++) {
-    const moved = outOfFlow(position, bubbles, world, true);
-    if (!moved) break;
-    wasMoved = true;
-    [x, y] = outsideHull(moved[0], moved[1], eyeAt(moved[0], moved[1]), craft, view.tiltDeg, scale);
-    position = [x, y, eyeAt(x, y)];
-  }
+  // (the ground's height there may move the eye back in).
+  const { at: position, moved: wasMoved } = settleOutOfFlow(stand([view.x, view.y, view.z]), bubbles, world, true, stand);
   const d = direction(view.headingDeg, view.pitchDeg);
   return {
     pose: {
@@ -805,10 +792,8 @@ function place(view: GroundView, craft: Vec3, world: World, scale: number, bubbl
  * its middle; and whether it stands where the file put it.
  */
 function craftIn(base: SceneFile, view: GroundView): { craft: Vec3; scale: number; middle: Vec3; asFiled: boolean } {
-  const craftBase = craftOf(base) ?? [0, 0, 3];
-  const baseHull = base.entities.find((e) => (e as { kind?: unknown }).kind === 'hull') as
-    | { scale?: number; tilt_deg?: number }
-    | undefined;
+  const baseHull = hullOf(base);
+  const craftBase = baseHull?.position ?? [0, 0, 3];
   const scale = baseHull?.scale ?? 1;
   const craft: Vec3 = [craftBase[0], craftBase[1], tidy(view.hover + scale * tiltDrop(view.tiltDeg))];
   const asFiled = craft[2] === tidy(craftBase[2]) && round(view.tiltDeg, 2) === round(baseHull?.tilt_deg ?? 0, 2);

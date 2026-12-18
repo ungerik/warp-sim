@@ -92,11 +92,7 @@ impl Default for Settings {
     }
 }
 
-/// `Settings::null_tolerance` must be at least this multiple of the step
-/// tolerance.
-pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
-
-pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
+pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
 
 /// Why a [`Job`] could not be built.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]

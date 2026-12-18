@@ -16,13 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 
 import { TYPES } from '../../scripts/release-checks.mjs';
-
-const figures = (page: Page) => page.locator('figure.warp-figure');
-/** Demo 1, the page's first figure. */
-// Demo 1, the page's first steerable figure (the Interstellar view follows it).
-const demo = (page: Page) => page.locator('figure.warp-orbit').first();
-/** The figures of oracle stills, below Demo 1. */
-const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
+import { demo, figures, stills } from './figures';
 
 /**
  * A WebGPU that exists but offers no adapter, as on a machine with no usable
@@ -378,7 +372,7 @@ test("Demo 1: the field of view's label stays on one line, without WebGPU too", 
       await expect(fov.locator('input')).toBeVisible();
       const layout = await fov.evaluate((group) => {
         const box = (selector: string) => group.querySelector(selector)!.getBoundingClientRect();
-        const [dial, label, slider, value] = [group.getBoundingClientRect(), box('label'), box('input'), box('.warp-fov-value')];
+        const [dial, label, slider, value] = [group.getBoundingClientRect(), box('label'), box('input'), box('.ui-dial-value')];
         const middle = (r: DOMRect) => r.y + r.height / 2;
         return {
           label: label.height,

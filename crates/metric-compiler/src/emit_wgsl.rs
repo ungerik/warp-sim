@@ -275,10 +275,7 @@ fn {prefix}_metric_at(x: vec4f) -> Metric {{
     let fp = &compiled.entity_fields.params;
     let fo = &compiled.entity_fields.outputs;
     let f = |i: usize| fmt_atom(fo[i], fp);
-    let is_zero = |a: Atom| matches!(a, Atom::Const(c) if c == 0.0);
-    let is_static = is_zero(fo[1]) && is_zero(fo[6]) && is_zero(fo[11]) && is_zero(fo[16]);
-
-    if is_static {
+    if compiled.is_static {
         let _ = write!(
             out,
             r#"

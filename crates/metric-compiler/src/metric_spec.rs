@@ -1,7 +1,7 @@
 //! High-level metric specifications and compilation to SSA [`Program`]s.
 //!
 //! Supports:
-//! - Single-source metrics via [`MetricForm`] (`KerrSchild`, `Adm`, `General`),
+//! - Single-source metrics via [`MetricForm`] (`KerrSchild`, `General`),
 //!   emitting `metric`, `inverse_metric`, `metric_and_inverse`, contracted
 //!   `geodesic_accel` (via single-pass JVP + VJP), and the full 40-component
 //!   `christoffel` tensor.
@@ -35,15 +35,6 @@ pub enum MetricForm {
     /// (`η^μν l_μ l_ν = 0`), so `g^μν = η^μν - f l^μ l^ν` with
     /// `l^μ = (-l_0, l_1, l_2, l_3)`.
     KerrSchild { f: ExprId, l: [ExprId; 4] },
-    /// ADM form in warp-sim's Alcubierre sign convention:
-    /// `ds² = -α² dt² + γ_ij (dx^i - β^i dt)(dx^j - β^j dt)`,
-    /// so `g_00 = -α² + γ_ij β^i β^j`, `g_0i = -γ_ij β^j`, `g_ij = γ_ij`.
-    /// `gamma: None` denotes a flat spatial slice `γ_ij = δ_ij`.
-    Adm {
-        alpha: ExprId,
-        beta: [ExprId; 3],
-        gamma: Option<[[ExprId; 3]; 3]>,
-    },
     /// General symmetric 4×4 metric tensor `g[μ][ν]`. If `g_inv` is `None`,
     /// the symbolic inverse is derived via 2×2 sub-determinant Laplace expansion.
     General {
@@ -119,12 +110,7 @@ impl CompiledMetric {
         let (g, g_inv, accel_exprs) = match &spec.form {
             MetricForm::KerrSchild { f, l } => {
                 let (g, g_inv) = build_kerr_schild(graph, *f, *l);
-                let accel = build_kerr_schild_accel(graph, &mut ad, *f, *l, &g_inv)?;
-                (g, g_inv, accel)
-            }
-            MetricForm::Adm { alpha, beta, gamma } => {
-                let (g, g_inv) = build_adm(graph, *alpha, *beta, gamma.as_ref());
-                let accel = build_general_accel(graph, &mut ad, &g, &g_inv)?;
+                let accel = build_kerr_schild_accel(graph, &mut ad, *f, *l)?;
                 (g, g_inv, accel)
             }
             MetricForm::General { g, g_inv } => {
@@ -513,17 +499,12 @@ impl CompiledComposedAdm {
     pub fn eval_metric(&self, x: &[f64; 4], entities: &[Vec<f64>]) -> [[f64; 4]; 4] {
         let (alpha, beta) = self.accumulate_values(x, entities);
         let b2 = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
-        let mut g = [
+        [
             [-alpha * alpha + b2, -beta[0], -beta[1], -beta[2]],
             [-beta[0], 1.0, 0.0, 0.0],
             [-beta[1], 0.0, 1.0, 0.0],
             [-beta[2], 0.0, 0.0, 1.0],
-        ];
-        // Explicitly preserve symmetry.
-        for i in 1..4 {
-            g[i][0] = g[0][i];
-        }
-        g
+        ]
     }
 
     pub fn eval_inverse_metric(&self, x: &[f64; 4], entities: &[Vec<f64>]) -> [[f64; 4]; 4] {
@@ -698,7 +679,6 @@ fn build_kerr_schild_accel(
     ad: &mut DiffCache,
     f: ExprId,
     l: [ExprId; 4],
-    g_inv: &[[ExprId; 4]; 4],
 ) -> Result<[ExprId; 4], CompileError> {
     let k = graph.momenta();
     let lk_raw = graph.dot4(l, k);
@@ -722,7 +702,6 @@ fn build_kerr_schild_accel(
 
     // Contract a^μ = g^μν B_ν = η^μν B_ν - f (l^ν B_ν) l^μ!
     // Using the rank-1 inverse avoids 16 scalar multiplications.
-    let _ = g_inv;
     let l_up = [graph.neg(l[0]), l[1], l[2], l[3]];
     let lb_raw = graph.dot4(l_up, b);
     let flb_raw = graph.mul(f, lb_raw);
@@ -733,83 +712,6 @@ fn build_kerr_schild_accel(
         let term = graph.mul(flb, l_up[mu]);
         graph.sub(eta_b[mu], term)
     }))
-}
-
-fn build_adm(
-    graph: &mut ExprGraph,
-    alpha: ExprId,
-    beta: [ExprId; 3],
-    gamma: Option<&[[ExprId; 3]; 3]>,
-) -> ([[ExprId; 4]; 4], [[ExprId; 4]; 4]) {
-    let zero = graph.zero();
-    let one = graph.one();
-    let a2_raw = graph.sqr(alpha);
-    let a2 = graph.let_explicit("alpha2", a2_raw);
-    let inv_a2_raw = graph.div(one, a2);
-    let inv_a2 = graph.let_explicit("inv_alpha2", inv_a2_raw);
-
-    let mut g = [[zero; 4]; 4];
-    let mut g_inv = [[zero; 4]; 4];
-
-    match gamma {
-        None => {
-            let b2 = graph.dot3(beta, beta);
-            g[0][0] = graph.sub(b2, a2);
-            for i in 0..3 {
-                let nb = graph.neg(beta[i]);
-                g[0][i + 1] = nb;
-                g[i + 1][0] = nb;
-                g[i + 1][i + 1] = one;
-            }
-            g_inv[0][0] = graph.neg(inv_a2);
-            for i in 0..3 {
-                let bi_inv = graph.mul(beta[i], inv_a2);
-                let nbi = graph.neg(bi_inv);
-                g_inv[0][i + 1] = nbi;
-                g_inv[i + 1][0] = nbi;
-                for j in i..3 {
-                    let bibj = graph.mul(bi_inv, beta[j]);
-                    let entry = if i == j {
-                        graph.sub(one, bibj)
-                    } else {
-                        graph.neg(bibj)
-                    };
-                    g_inv[i + 1][j + 1] = entry;
-                    g_inv[j + 1][i + 1] = entry;
-                }
-            }
-        }
-        Some(gam) => {
-            // β_i = γ_ij β^j
-            let beta_low: [ExprId; 3] = std::array::from_fn(|i| graph.dot3(gam[i], beta));
-            let b2 = graph.dot3(beta, beta_low);
-            g[0][0] = graph.sub(b2, a2);
-            for i in 0..3 {
-                let nb = graph.neg(beta_low[i]);
-                g[0][i + 1] = nb;
-                g[i + 1][0] = nb;
-                for j in 0..3 {
-                    g[i + 1][j + 1] = gam[i][j];
-                }
-            }
-            let gam_inv = invert_sym3(graph, gam);
-            g_inv[0][0] = graph.neg(inv_a2);
-            for i in 0..3 {
-                let bi_inv = graph.mul(beta[i], inv_a2);
-                let nbi = graph.neg(bi_inv);
-                g_inv[0][i + 1] = nbi;
-                g_inv[i + 1][0] = nbi;
-                for j in i..3 {
-                    let bibj = graph.mul(bi_inv, beta[j]);
-                    let entry = graph.sub(gam_inv[i][j], bibj);
-                    g_inv[i + 1][j + 1] = entry;
-                    g_inv[j + 1][i + 1] = entry;
-                }
-            }
-        }
-    }
-
-    (g, g_inv)
 }
 
 /// General contracted geodesic acceleration via single-pass VJP + JVP:
@@ -869,29 +771,6 @@ fn build_christoffel(
         }
     }
     Ok(out)
-}
-
-/// Symbolic inverse of a symmetric 3×3 matrix via cofactors.
-fn invert_sym3(graph: &mut ExprGraph, m: &[[ExprId; 3]; 3]) -> [[ExprId; 3]; 3] {
-    let c00 = det2(graph, m[1][1], m[1][2], m[2][1], m[2][2]);
-    let c01 = det2(graph, m[1][2], m[1][0], m[2][2], m[2][0]);
-    let c02 = det2(graph, m[1][0], m[1][1], m[2][0], m[2][1]);
-    let c11 = det2(graph, m[0][0], m[0][2], m[2][0], m[2][2]);
-    let c12 = det2(graph, m[0][1], m[0][0], m[2][1], m[2][0]);
-    let c22 = det2(graph, m[0][0], m[0][1], m[1][0], m[1][1]);
-
-    let det_raw = graph.dot3([m[0][0], m[0][1], m[0][2]], [c00, c01, c02]);
-    let one = graph.one();
-    let inv_det_raw = graph.div(one, det_raw);
-    let inv_det = graph.let_explicit("inv_det3", inv_det_raw);
-
-    let i00 = graph.mul(c00, inv_det);
-    let i01 = graph.mul(c01, inv_det);
-    let i02 = graph.mul(c02, inv_det);
-    let i11 = graph.mul(c11, inv_det);
-    let i12 = graph.mul(c12, inv_det);
-    let i22 = graph.mul(c22, inv_det);
-    [[i00, i01, i02], [i01, i11, i12], [i02, i12, i22]]
 }
 
 /// Symbolic inverse of a symmetric 4×4 matrix via 2×2 sub-determinant Laplace

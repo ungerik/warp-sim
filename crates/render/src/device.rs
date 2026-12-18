@@ -1,10 +1,10 @@
 //! The GPU device, its pipelines and its error reporting.
 
-use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use metric::wgsl::{METRIC_WGSL, SceneParams};
 
+use crate::binding::{array_view, storage, storage_texture, texture, uniform};
 use crate::environment::{
     Atmosphere, Desert, GpuPlants, GpuTerrain, PlantBaker, PlantKey, Terrain, desert_layout,
     plant_origin_covers, snap_plant_origin,
@@ -113,9 +113,9 @@ pub(crate) struct Pipelines {
     pub frame_layout: wgpu::BindGroupLayout,
     /// `@group(1)` of the integrator: one revision's parameters.
     pub revision_layout: wgpu::BindGroupLayout,
-    /// The integrator over the stars environment and the density map its
-    /// sky reads.
-    pub stars: Arc<OnceLock<Stars>>,
+    /// The integrator over the stars environment (its sky reads the
+    /// density map).
+    pub stars: Arc<OnceLock<Integrator>>,
     /// The integrator over the stars environment with the voyage sky
     /// (`shader::voyage_environment`), for voyage jobs only.
     pub voyage: Arc<OnceLock<Integrator>>,
@@ -136,15 +136,6 @@ pub(crate) struct Pipelines {
     pub probe_io_layout: wgpu::BindGroupLayout,
     pub probe_scene_layout: wgpu::BindGroupLayout,
     pub probe: Arc<OnceLock<wgpu::ComputePipeline>>,
-}
-
-/// The stars environment's integrator and the Milky Way's faint-star
-/// density on a cube map, filled by the GPU when they are built
-/// ([`DENSITY_MAP_SIZE`]).
-#[derive(Clone)]
-pub(crate) struct Stars {
-    pub integrator: Integrator,
-    pub density_map: wgpu::TextureView,
 }
 
 /// A GPU device whose pipelines are built when a scene first needs them:
@@ -185,61 +176,9 @@ pub struct Renderer {
     stray: Arc<Mutex<Option<String>>>,
 }
 
-fn storage(binding: u32, read_only: bool, min_size: usize) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: NonZeroU64::new(min_size as u64),
-        },
-        count: None,
-    }
-}
-
-fn uniform(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: NonZeroU64::new(size as u64),
-        },
-        count: None,
-    }
-}
-
-fn storage_texture(
-    binding: u32,
-    format: wgpu::TextureFormat,
-    view_dimension: wgpu::TextureViewDimension,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format,
-            view_dimension,
-        },
-        count: None,
-    }
-}
-
 /// The density map as the integrator reads it: texels loaded, not sampled.
 fn density_map_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    }
+    texture(binding, false, wgpu::TextureViewDimension::D2Array)
 }
 
 /// A terrain's GPU textures, kept while the terrain lives.
@@ -264,7 +203,7 @@ const DENSITY_MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float
 impl Pipelines {
     fn new(device: &wgpu::Device) -> Self {
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("warp-sim frame"),
+            label: Some(shader::FRAME_LAYOUT),
             entries: &[
                 storage(0, false, size_of::<GpuRay>()),
                 storage_texture(1, IMAGE_FORMAT, wgpu::TextureViewDimension::D2),
@@ -282,7 +221,7 @@ impl Pipelines {
         // The fill pass binds the map it writes alone.
         let fill_density_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("warp-sim density map"),
+                label: Some(shader::DENSITY_MAP_LAYOUT),
                 entries: &[storage_texture(
                     8,
                     DENSITY_MAP_FORMAT,
@@ -290,7 +229,7 @@ impl Pipelines {
                 )],
             });
         let revision_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("warp-sim revision"),
+            label: Some(shader::REVISION_LAYOUT),
             entries: &[
                 uniform(0, size_of::<SceneParams>()),
                 uniform(1, size_of::<RenderParams>()),
@@ -394,11 +333,7 @@ impl Renderer {
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = Pipelines::new(&device);
-        let no_density_map =
-            density_map_texture(&device, 1).create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            });
+        let no_density_map = array_view(&density_map_texture(&device, 1));
         let no_shades = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("warp-sim no shades"),
             size: crate::environment::SHADE_BYTES,
@@ -428,50 +363,43 @@ impl Renderer {
         })
     }
 
-    /// The integrator over the stars environment and its density map,
-    /// built on first use.
-    pub(crate) fn stars(&self) -> &Stars {
-        let p = &self.pipelines;
-        p.stars.get_or_init(|| {
-            let label = "warp-sim integrator";
-            let module = integrator_module(
-                &self.device,
-                label,
-                METRIC_WGSL,
-                &shader::stars_environment(),
-            );
-            let integrator = Integrator::new(
-                &self.device,
-                label,
-                &module,
-                &[&p.frame_layout, &p.revision_layout],
-            );
-            Stars {
-                integrator,
-                density_map: self.density_map().clone(),
-            }
+    /// The integrator in `slot` over the environment `environment` builds,
+    /// built on first use and bound with `layouts`.
+    fn integrator<'a>(
+        &self,
+        slot: &'a OnceLock<Integrator>,
+        label: &str,
+        environment: fn() -> String,
+        layouts: &[&wgpu::BindGroupLayout],
+    ) -> &'a Integrator {
+        slot.get_or_init(|| {
+            let module = integrator_module(&self.device, label, METRIC_WGSL, &environment());
+            Integrator::new(&self.device, label, &module, layouts)
         })
+    }
+
+    /// The integrator over the stars environment, built on first use. Its
+    /// sky reads [`Renderer::density_map`].
+    pub(crate) fn stars_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.stars,
+            "warp-sim integrator",
+            shader::stars_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
     }
 
     /// The integrator over the stars environment with the voyage sky, built
     /// on first use. Voyage jobs bind the same density map as the stars.
     pub(crate) fn voyage_integrator(&self) -> &Integrator {
         let p = &self.pipelines;
-        p.voyage.get_or_init(|| {
-            let label = "warp-sim integrator (voyage)";
-            let module = integrator_module(
-                &self.device,
-                label,
-                METRIC_WGSL,
-                &shader::voyage_environment(),
-            );
-            Integrator::new(
-                &self.device,
-                label,
-                &module,
-                &[&p.frame_layout, &p.revision_layout],
-            )
-        })
+        self.integrator(
+            &p.voyage,
+            "warp-sim integrator (voyage)",
+            shader::voyage_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
     }
 
     /// Linear-HDR post-processing pipelines for voyage star-sky scenes, built
@@ -530,21 +458,12 @@ impl Renderer {
     /// The integrator over the desert environment, built on first use.
     pub(crate) fn desert_integrator(&self) -> &Integrator {
         let p = &self.pipelines;
-        p.desert.get_or_init(|| {
-            let label = "warp-sim integrator (desert)";
-            let module = integrator_module(
-                &self.device,
-                label,
-                METRIC_WGSL,
-                &shader::desert_environment(),
-            );
-            Integrator::new(
-                &self.device,
-                label,
-                &module,
-                &[&p.frame_layout, &p.revision_layout, &p.desert_layout],
-            )
-        })
+        self.integrator(
+            &p.desert,
+            "warp-sim integrator (desert)",
+            shader::desert_environment,
+            &[&p.frame_layout, &p.revision_layout, &p.desert_layout],
+        )
     }
 
     /// The sky's fixed tables, filled the first time a desert renders.
@@ -585,31 +504,14 @@ impl Renderer {
         terrain: &GpuTerrain,
         camera: [f64; 3],
     ) -> (Arc<GpuPlants>, [i32; 4]) {
-        let params_base = desert.params();
-        let door_bits = [
-            params_base.door_start[0].to_bits(),
-            params_base.door_start[1].to_bits(),
-            params_base.door_start[2].to_bits(),
-            params_base.door_start[3].to_bits(),
-            params_base.door_axes[0].to_bits(),
-            params_base.door_axes[1].to_bits(),
-            params_base.door_axes[2].to_bits(),
-            params_base.door_axes[3].to_bits(),
-            params_base.door_size[0].to_bits(),
-            params_base.door_size[1].to_bits(),
-            params_base.door_size[2].to_bits(),
-            params_base.door_size[3].to_bits(),
-        ];
-        let doors_flags = params_base.flags & crate::environment::FLAG_DOORS;
         {
             let guard = self.plants.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((key, gpu)) = guard.as_ref()
                 && key.terrain.strong_count() > 0
                 && std::ptr::eq(key.terrain.as_ptr(), Arc::as_ptr(&desert.terrain))
-                && key.site == params_base.site
-                && key.seed == params_base.seed
-                && key.doors_flags == doors_flags
-                && key.door_bits == door_bits
+                && key.site == desert.site
+                && key.seed == desert.seed
+                && key.doors == desert.doors
                 && plant_origin_covers(key.origin, camera[0], camera[1])
             {
                 return (gpu.clone(), key.origin);
@@ -631,10 +533,9 @@ impl Renderer {
         let gpu = Arc::new(baker.bake(&self.device, &self.queue, &params, terrain));
         let key = PlantKey {
             terrain: Arc::downgrade(&desert.terrain),
-            site: params.site,
-            seed: params.seed,
-            doors_flags,
-            door_bits,
+            site: desert.site,
+            seed: desert.seed,
+            doors: desert.doors.clone(),
             origin,
         };
         *self.plants.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, gpu.clone()));
@@ -890,10 +791,7 @@ fn fill_density_map(
         cache: None,
     });
     let texture = density_map_texture(device, DENSITY_MAP_SIZE);
-    let view = texture.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
+    let view = array_view(&texture);
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("warp-sim density map"),
         layout: &pipelines.fill_density_layout,
@@ -1058,7 +956,7 @@ mod tests {
         };
         let n = DENSITY_MAP_SIZE as usize;
         let row = 16 * DENSITY_MAP_SIZE;
-        let texture = r.stars().density_map.texture();
+        let texture = r.density_map().texture();
         let map: Vec<[f32; 4]> = r
             .read_via_staging(
                 u64::from(row) * u64::from(DENSITY_MAP_SIZE) * 6,
@@ -1156,7 +1054,7 @@ mod tests {
                 map[j * n + i][0] = 3.0;
             }
         }
-        let texture = r.stars().density_map.texture();
+        let texture = r.density_map().texture();
         r.queue.write_texture(
             texture.as_image_copy(),
             bytemuck::cast_slice(&map),

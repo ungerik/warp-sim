@@ -285,11 +285,11 @@ describe('OrbitView', () => {
   });
 
   // Value: protects=the distance readout keeps its promise (no exponent, four digits below 10 M) where rounding carries it over a boundary; fails_when=formatDistance picks its branch on the raw distance (999.6 M reads 1.00e+3, 9.9996 M reads 10.00); why_new=red team, T14 eighth pass; seam=none; no_claim=none
-  // Value: protects=the distance readout keeps the place of its widest text, so it never moves to a line of its own (and everything below with it) as the distance or Flat space changes; fails_when=the readout loses its data-widest place, or a reading grows longer than it; why_new=design review, T14 ninth pass (the legend below jumped 28 px at 340, 390 and 680 px); seam=the text's length, its digits of one width (tabular-nums); no_claim=the pixels (webgpu.spec.ts measures the readout's width)
+  // Value: protects=the distance readout keeps the place of its widest text, so it never moves to a line of its own (and everything below with it) as the distance or Flat space changes; fails_when=the readout loses its data-keep place, or a reading grows longer than it; why_new=design review, T14 ninth pass (the legend below jumped 28 px at 340, 390 and 680 px); seam=the text's length, its digits of one width (tabular-nums); no_claim=the pixels (webgpu.spec.ts measures the readout's width)
   it('keeps the distance readout the width of its widest text', async () => {
     const { figure } = await mount();
     const readout = figure.querySelector<HTMLElement>('.warp-readout')!;
-    expect(readout.dataset.widest).toBe(READOUT_WIDEST);
+    expect(readout.dataset.keep).toBe(READOUT_WIDEST);
     for (const d of [2.001, 2.05, 9.9996, 20, 999.6, 5000]) {
       expect(`flat space, r = ${formatDistance(d)} M`.length, String(d)).toBeLessThanOrEqual(READOUT_WIDEST.length);
     }
@@ -664,7 +664,7 @@ describe('OrbitView', () => {
   it('keeps the view readouts out of the live regions', async () => {
     const { figure } = await mount();
     expect(figure.querySelectorAll('output')).toHaveLength(0);
-    const readouts = figure.querySelectorAll('.warp-readout, .warp-fov-value');
+    const readouts = figure.querySelectorAll('.warp-readout, .ui-dial-value');
     expect(readouts).toHaveLength(2);
     for (const readout of readouts) {
       expect(readout.closest('[aria-live], [role="status"]'), readout.className).toBeNull();
@@ -721,14 +721,14 @@ describe('OrbitView', () => {
     }
   });
 
-  // Value: protects=the preset note reserves the height of its longest text (the CSS draws data-longest, invisible, under the note shown), so choosing a preset or steering never moves the controls below, and the opening note without a scene says so plainly; fails_when=data-longest is empty or not the longest of OWN_VIEW, the opening note and the preset descriptions, or openingNote() without a view changes; why_new=testing review, T14 fourth pass (either mutation passed every test); seam=none; no_claim=the layout's heights (jsdom lays nothing out)
+  // Value: protects=the preset note reserves the height of its longest text (the CSS draws data-keep, invisible, under the note shown), so choosing a preset or steering never moves the controls below, and the opening note without a scene says so plainly; fails_when=data-keep is empty or not the longest of OWN_VIEW, the opening note and the preset descriptions, or openingNote() without a view changes; why_new=testing review, T14 fourth pass (either mutation passed every test); seam=none; no_claim=the layout's heights (jsdom lays nothing out)
   it('reserves the longest preset note, and names the opening view without a scene', async () => {
     expect(openingNote()).toBe('The view the figure opens with.');
     const { figure } = await mount();
     const start = viewOfScene(demo);
     const notes = [OWN_VIEW, openingNote(start), ...presetsFor(start).map((p) => p.description)];
     const longest = notes.reduce((x, y) => (y.length > x.length ? y : x));
-    expect(figure.querySelector<HTMLElement>('.warp-preset-note')!.dataset.longest).toBe(longest);
+    expect(figure.querySelector<HTMLElement>('.warp-preset-note')!.dataset.keep).toBe(longest);
   });
 
   // Value: protects=the reader's target rate reaches the controller's preview budget, and the switches below the picture do not steer it (a click on them neither orbits nor zooms); fails_when=the select is not wired to setPreviewTarget, or the switches move back into the frame, whose handlers take their events and steer; why_new=the target rate and its switches are new (the owner's request, T14 second review pass), and moved below the picture; seam=FakeHandle.previewBudgets via the controller; no_claim=the budget's policy (budget.test.ts)
@@ -1048,10 +1048,10 @@ describe('OrbitView with the desert model', () => {
     expect(pressed()).toEqual(['Time distortion']);
     const bubbleNote = figure.querySelector('.warp-bubble-note')!;
     const longest = [...BUBBLE_PRESETS, ...LAZAR_PRESETS].map((p) => p.description).reduce((a, b) => (b.length > a.length ? b : a));
-    expect(bubbleNote.getAttribute('data-longest')).toBe(longest);
+    expect(bubbleNote.getAttribute('data-keep')).toBe(longest);
     expect(bubbleNote.querySelector('[aria-live="polite"]')!.textContent).toMatch(/clocks inside run at 30 %/);
     const flowNote = figure.querySelector('.warp-flow-note')!;
-    expect(flowNote.getAttribute('data-longest')).toContain(note);
+    expect(flowNote.getAttribute('data-keep')).toContain(note);
     expect(flowNote.textContent).toBe('');
     expect(presets.getByRole('link', { name: 'preview' }).getAttribute('href')).toBe('#bubble-preview');
 

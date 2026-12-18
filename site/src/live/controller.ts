@@ -552,7 +552,7 @@ export class FigureController {
           return;
         }
         const pictures = this.handle.pictures;
-        const stats = this.measure(pictures, time);
+        this.record(pictures, time);
         const { previewing, changing } = this.handle;
         // The probe times the frames that trace the full image.
         const slow = this.slow.frame(time, !previewing && !changing);
@@ -579,7 +579,7 @@ export class FigureController {
             changing,
             ...(slow ? { slow } : {}),
             // The preview's size follows the budget.
-            ...(statsDue ? { stats, sizes: sizesOf(this.handle) } : {}),
+            ...(statsDue ? { stats: this.frameStats(pictures, time), sizes: sizesOf(this.handle) } : {}),
           });
           if (statsDue) this.statsAt = time;
         }
@@ -590,8 +590,8 @@ export class FigureController {
     });
   }
 
-  /** Records a frame at `time` and returns the statistics of the last STATS_WINDOW_MS. */
-  private measure(pictures: number, time: number): FrameStats {
+  /** Records a frame at `time`, keeping the last STATS_WINDOW_MS. */
+  private record(pictures: number, time: number): void {
     // The time the page was hidden (a hidden tab, a locked phone) is no
     // frame it drew: the statistics start again after it. A frame that
     // froze the page is one, however long.
@@ -604,6 +604,10 @@ export class FigureController {
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {
       this.samples.shift();
     }
+  }
+
+  /** The statistics of the frames recorded, the last at `time` with `pictures` drawn. */
+  private frameStats(pictures: number, time: number): FrameStats {
     const first = this.samples[0];
     const span = time - first.time;
     let longestFrameMs = 0;

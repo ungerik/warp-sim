@@ -12,6 +12,8 @@
 //!                   show (the preview, or the poster under the canvas)
 //! ```
 
+use std::sync::Mutex;
+
 use crate::live::LiveRender;
 use crate::{RenderError, Renderer};
 
@@ -39,6 +41,10 @@ pub struct Presenter {
     pipeline: wgpu::RenderPipeline,
     nearest: wgpu::Sampler,
     smooth: wgpu::Sampler,
+    /// The bind groups of the layers last presented: a live canvas presents
+    /// the same textures every frame until a session or preview replaces
+    /// one.
+    groups: Mutex<Vec<(wgpu::Texture, Filter, wgpu::BindGroup)>>,
 }
 
 impl Presenter {
@@ -124,6 +130,7 @@ impl Presenter {
                 pipeline,
                 nearest: sampler("warp-sim present nearest", wgpu::FilterMode::Nearest),
                 smooth: sampler("warp-sim present smooth", wgpu::FilterMode::Linear),
+                groups: Default::default(),
             })
         })
     }
@@ -156,30 +163,39 @@ impl Presenter {
         target: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
         self.renderer.scoped(|| {
-            let groups: Vec<wgpu::BindGroup> = layers
+            let mut kept = self.groups.lock().unwrap_or_else(|e| e.into_inner());
+            let groups: Vec<_> = layers
                 .iter()
-                .map(|(texture, filter)| {
+                .map(|&(texture, filter)| {
+                    if let Some(i) = kept
+                        .iter()
+                        .position(|(t, f, _)| t == texture && *f == filter)
+                    {
+                        return kept.swap_remove(i);
+                    }
                     let view = texture.create_view(&Default::default());
                     let sampler = match filter {
                         Filter::Nearest => &self.nearest,
                         Filter::Smooth => &self.smooth,
                     };
-                    self.renderer
-                        .device
-                        .create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("warp-sim present"),
-                            layout: &self.layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::TextureView(&view),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::Sampler(sampler),
-                                },
-                            ],
-                        })
+                    let group =
+                        self.renderer
+                            .device
+                            .create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("warp-sim present"),
+                                layout: &self.layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(&view),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::Sampler(sampler),
+                                    },
+                                ],
+                            });
+                    (texture.clone(), filter, group)
                 })
                 .collect();
             let mut encoder = self.renderer.encoder();
@@ -201,12 +217,13 @@ impl Presenter {
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.pipeline);
-                for group in &groups {
+                for (_, _, group) in &groups {
                     pass.set_bind_group(0, group, &[]);
                     pass.draw(0..3, 0..1);
                 }
             }
             self.renderer.queue.submit([encoder.finish()]);
+            *kept = groups;
             Ok(())
         })
     }

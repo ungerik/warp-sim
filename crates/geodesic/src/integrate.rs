@@ -229,7 +229,12 @@ pub fn complete_time_component<M: MetricProvider + ?Sized>(
     time_sign: f64,
 ) -> Option<f64> {
     let (roots, len) = time_component_roots(metric, x, k, kind, time_sign);
-    roots[..len]
+    smallest_abs(&roots[..len])
+}
+
+/// The root of least magnitude.
+fn smallest_abs(roots: &[f64]) -> Option<f64> {
+    roots
         .iter()
         .copied()
         .min_by(|p, q| p.abs().total_cmp(&q.abs()))
@@ -252,10 +257,7 @@ pub fn reproject_time_component<M: MetricProvider + ?Sized>(
             .copied()
             .min_by(|p, q| (p - k[0]).abs().total_cmp(&(q - k[0]).abs()))
     } else {
-        roots[..len]
-            .iter()
-            .copied()
-            .min_by(|p, q| p.abs().total_cmp(&q.abs()))
+        smallest_abs(&roots[..len])
     }
 }
 
@@ -409,15 +411,12 @@ where
     let trap_budget = metric.trap_budget();
     let mut trapped_time = 0.0;
     let energy = killing_energy(metric, &start);
-
-    loop {
-        if trace.steps >= limits.max_steps {
-            trace.class = TerminationClass::MaxSteps;
-            break;
-        }
-        let pos0 = position(&absolute(&y));
+    // The brick a step starts in and the largest step from (y, f): they
+    // change only with y and f, so a rejected step keeps them.
+    let step_limits = |y: &State, f: &State| {
+        let pos0 = position(&absolute(y));
         let brick0 = metric.brick_id(&pos0);
-        let mut h_cap_step = h_cap(&y, &f);
+        let mut h_cap_step = h_cap(y, f);
         if brick0.is_some() {
             let motion = [f[1] * direction, f[2] * direction, f[3] * direction];
             let face_floor = 1e-9 * unit;
@@ -431,6 +430,21 @@ where
                 let face_step = t_face + (1e-11 * t_face).max(1e-12 * unit);
                 h_cap_step = h_cap_step.min(face_step);
             }
+        }
+        (brick0, h_cap_step)
+    };
+    let (mut brick0, mut h_cap_step) = step_limits(&y, &f);
+    // Whether a step's start lies in the trap region (only with a budget);
+    // its end is the next step's start (a brick face's reprojection moves
+    // only k).
+    let in_trap =
+        |y: &State| trap_budget.is_some() && metric.in_trap_region(&position(&absolute(y)));
+    let mut trapped0 = in_trap(&y);
+
+    loop {
+        if trace.steps >= limits.max_steps {
+            trace.class = TerminationClass::MaxSteps;
+            break;
         }
         let mut h_try = h.abs().min(h_cap_step) * direction;
         // (t_end, tau_end) when this step is clipped to end on t_end.
@@ -497,12 +511,11 @@ where
             r0.min(r1)
         };
         trace.min_radius = trace.min_radius.min(segment_min);
-        if trap_budget.is_some()
-            && metric.in_trap_region(&position(&absolute(&y)))
-            && metric.in_trap_region(&position(&absolute(&y1)))
-        {
+        let trapped1 = in_trap(&y1);
+        if trapped0 && trapped1 {
             trapped_time += h_taken.abs();
         }
+        trapped0 = trapped1;
 
         y = y1;
         f = f1;
@@ -561,6 +574,7 @@ where
         if landing.is_some() {
             break;
         }
+        (brick0, h_cap_step) = step_limits(&y, &f);
     }
     trace.rhs_evaluations = evaluations;
     trace

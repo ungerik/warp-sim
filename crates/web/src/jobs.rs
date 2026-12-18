@@ -117,10 +117,7 @@ impl Grounds {
             desert.terrain = built.terrain.clone();
             return Ok(());
         }
-        diff::columns::load_terrain(inputs, &self.assets).map_err(|issues| {
-            let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
-            lines.join("\n")
-        })
+        diff::columns::load_terrain(inputs, &self.assets).map_err(|issues| issue_lines(&issues))
     }
 
     /// The canvas renders `jobs`' revision now: its ground is the walker's,
@@ -204,11 +201,15 @@ pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<
 
 /// The GPU column's job at the step tolerance its pixel size calls for.
 fn job(inputs: &diff::columns::JobInputs, revision: RevisionId) -> Result<GpuJob, String> {
-    let settings = diff::tolerance::choose(&diff::columns::geometry(inputs)).settings();
-    diff::columns::gpu_job(inputs, revision, settings).map_err(|issues| {
-        let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
-        lines.join("\n")
-    })
+    diff::columns::chosen_gpu_job(inputs, revision)
+        .map(|(job, _)| job)
+        .map_err(|issues| issue_lines(&issues))
+}
+
+/// The scene's issues, one per line.
+fn issue_lines(issues: &[scene::Issue]) -> String {
+    let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
+    lines.join("\n")
 }
 
 /// What the live canvas refuses although the scene validator accepts it.

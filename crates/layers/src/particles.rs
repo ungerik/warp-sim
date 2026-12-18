@@ -14,7 +14,7 @@
 //! use outgoing Kerr-Schild coordinates.
 
 use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
-use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, inner};
+use metric::{AnalyticProvider, MetricProvider, TracingDirection, inner};
 use scene::{ParticleMedium, Scene, TestParticleSet};
 use serde::{Deserialize, Serialize};
 
@@ -143,21 +143,7 @@ pub fn timelike_state<M: MetricProvider + ?Sized>(
 /// geodesics on a [`Scene`]: ingoing Kerr-Schild for black holes (regular
 /// across the future horizon), `FlatSlice` for bubbles/lobes, or `Minkowski`.
 pub fn forward_metric_for_scene(scene: &Scene) -> AnalyticProvider {
-    let analytic = if let Some(bh) = scene.black_hole() {
-        if bh.spin == 0.0 {
-            Analytic::Schwarzschild { mass: bh.mass }
-        } else {
-            Analytic::Kerr {
-                mass: bh.mass,
-                spin: bh.spin * bh.mass,
-            }
-        }
-    } else if let Some(slice) = scene.flat_slice() {
-        Analytic::FlatSlice(slice)
-    } else {
-        Analytic::Minkowski
-    };
-    analytic.provider(TracingDirection::ForwardTimelike)
+    scene.analytic().provider(TracingDirection::ForwardTimelike)
 }
 
 /// Integrates a single timelike test particle forward from `x` with coordinate

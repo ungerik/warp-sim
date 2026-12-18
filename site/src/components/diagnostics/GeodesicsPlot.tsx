@@ -1,6 +1,7 @@
 // Embeddable Geodesics & Timelike Test-Particles plot showing null rays with
 // adaptive RK45 step dots and timelike particle streamlines colored by dτ/dt.
 
+import { DiagCard } from './DiagCard';
 import type { GeodesicsPayload } from './types';
 
 export interface GeodesicsPlotProps {
@@ -31,20 +32,17 @@ export function GeodesicsPlot({
   const firstSet = data?.particle_sets[0] ?? null;
 
   return (
-    <div className="diag-card">
-      <div className="diag-header">
-        <div>
-          <strong>
-            {mode === 'particles'
-              ? 'Timelike Test Particles & Clocks'
-              : mode === 'null'
-                ? 'Null Geodesic Bundle (RK45 steps)'
-                : 'Null Geodesics & Test Particles'}
-          </strong>
-          {data && <span className="diag-formula"> · {data.metric_kind}</span>}
-        </div>
-        <span className="diag-badge diag-badge-gr">GR · f64 RK45</span>
-      </div>
+    <DiagCard
+      title={
+        mode === 'particles'
+          ? 'Timelike Test Particles & Clocks'
+          : mode === 'null'
+            ? 'Null Geodesic Bundle (RK45 steps)'
+            : 'Null Geodesics & Test Particles'
+      }
+      formula={data?.metric_kind}
+      badge="GR · f64 RK45"
+    >
       <div className="diag-canvas-wrap">
         <svg
           width={size}
@@ -153,6 +151,6 @@ export function GeodesicsPlot({
           )}
         </div>
       )}
-    </div>
+    </DiagCard>
   );
 }

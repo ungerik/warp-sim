@@ -61,7 +61,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
 import { type CameraModel, type CameraPreset, type ControlProps, WHEEL_ZOOM, type World } from '../live/camera';
-import type { FrameStats, Scheduler, Snapshot } from '../live/controller';
+import type { FigureState, FrameStats, Scheduler, Snapshot } from '../live/controller';
 import { type Engine, SceneError, type StartOptions } from '../live/engine';
 import type { LiveSlot } from '../live/slot';
 import {
@@ -81,7 +81,7 @@ import {
   zoom,
 } from '../live/view';
 import { FigureFrame, FigureStatus, SceneText, useLiveFigure } from './Renderer';
-import { Dial, ValuesPending } from './widgets';
+import { Dial, Switch, ValuesPending } from './widgets';
 import './orbit.css';
 
 export interface OrbitViewProps<V extends { fovDeg: number } = View> {
@@ -134,6 +134,9 @@ export function canvasSize(
 
 /** Degrees of orbit per CSS pixel dragged across a frame `width` wide: the full width turns half a circle. */
 const orbitPerPixel = (width: number) => 180 / Math.max(width, 1);
+
+/** Whether the picture shows the scene: live, or done rendering it. */
+const isRendered = (state: FigureState) => state === 'live' || state === 'done';
 
 /** Steps of the keyboard controls. */
 const KEY_ORBIT_DEG = 5;
@@ -292,38 +295,30 @@ export const blackHole: CameraModel<View> = {
     })),
   openingNote,
   controls: ({ view, file, steer }: ControlProps<View>) => (
-    <label className="ui-switch">
-      <input
-        type="checkbox"
-        checked={view.flat}
-        onChange={(e) =>
-          file && steer((v) => clampView({ ...v, flat: e.target.checked }, limitsForScene(file)))
-        }
-      />
+    <Switch
+      checked={view.flat}
+      onChange={(flat) => file && steer((v) => clampView({ ...v, flat }, limitsForScene(file)))}
+    >
       Flat space (no black hole)
-    </label>
+    </Switch>
   ),
   // Not a live region: a wheel or a drag changes it many times a second.
   // It keeps the width of its widest text, so it never moves to a line of
   // its own as the distance changes.
   readout: ({ view, file }: ControlProps<View>) => (
-    <span className="warp-readout" data-widest={READOUT_WIDEST}>
+    <span className="ui-keep warp-readout" data-keep={READOUT_WIDEST}>
       <span>
         {file ? `${view.flat ? 'flat space, ' : ''}r = ${formatDistance(view.distance)} M` : 'r = … M'}
       </span>
     </span>
   ),
   diagnostics: ({ view, file, steer }: ControlProps<View>) => (
-    <label className="ui-switch">
-      <input
-        type="checkbox"
-        checked={view.gridSky}
-        onChange={(e) =>
-          file && steer((v) => clampView({ ...v, gridSky: e.target.checked }, limitsForScene(file)))
-        }
-      />
+    <Switch
+      checked={view.gridSky}
+      onChange={(gridSky) => file && steer((v) => clampView({ ...v, gridSky }, limitsForScene(file)))}
+    >
       Numbered grid sky (as in the validation figures)
-    </label>
+    </Switch>
   ),
 };
 
@@ -466,7 +461,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     terrainHeight: (x, y) => controller.terrainHeight(x, y),
     staticPoint: (bubbles, point, direction) => controller.staticPoint(bubbles, point, direction),
   };
-  const active = snapshot.state === 'live' || snapshot.state === 'done';
+  const active = isRendered(snapshot.state);
   useEffect(() => {
     if (active) setPending(false);
   }, [active]);
@@ -500,20 +495,48 @@ export function OrbitView<V extends { fovDeg: number } = View>({
    * of site, whose ground the renderer takes with the edit). Nothing is
    * sent when the scene stays the same.
    */
+  /**
+   * Sends a scene to the renderer. One it refuses while on screen (its
+   * notice says why) is not kept as the one sent: false.
+   */
+  const sendScene = useCallback(
+    (json: string): boolean => {
+      const before = { json: sent.current, revision: controller.current.revision };
+      const rendered = isRendered(controller.current.state);
+      sent.current = json;
+      controller.update(json);
+      if (rendered && controller.current.notice && controller.current.revision === before.revision) {
+        sent.current = before.json;
+        return false;
+      }
+      return true;
+    },
+    [controller],
+  );
+  /**
+   * Sends the scene of a move from `current`. A view the renderer refuses
+   * does not stay: the controls and the next start keep `current` (false).
+   */
+  const sendMove = useCallback(
+    (current: V, json: string): boolean => {
+      const wasEdited = edited.current;
+      edited.current = true;
+      // Off the screen the move waits for the next start, which renders it.
+      if (!isRendered(controller.current.state)) setPending(true);
+      if (sendScene(json)) return true;
+      viewRef.current = current;
+      setView(current);
+      edited.current = wasEdited;
+      return false;
+    },
+    [controller, sendScene],
+  );
   const reground = useCallback(() => {
     const current = viewRef.current;
     if (!current || !base.current) return;
     const json = model.sceneFor(base.current, current, ...size.current, world.current);
-    if (json === sent.current) return;
-    const before = { json: sent.current, revision: controller.current.revision };
-    const rendered = controller.current.state === 'live' || controller.current.state === 'done';
-    sent.current = json;
-    controller.update(json);
-    // Refused (its notice says why): the scene shown stays the one sent.
-    if (rendered && controller.current.notice && controller.current.revision === before.revision) {
-      sent.current = before.json;
-    }
-  }, [controller, model]);
+    if (json !== sent.current) sendScene(json);
+  }, [model, sendScene]);
   // Live on a new start: its ground is known now.
   useEffect(() => {
     if (snapshot.state === 'live') reground();
@@ -537,31 +560,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       setView(moved);
       setPreset(chosen);
       setSteered(true);
-      if (json === sent.current) return;
-      const before = {
-        view: current,
-        json: sent.current,
-        edited: edited.current,
-        revision: controller.current.revision,
-      };
-      sent.current = json;
-      edited.current = true;
-      // Off the screen the move waits for the next start, which renders it.
-      const rendered = controller.current.state === 'live' || controller.current.state === 'done';
-      if (!rendered) setPending(true);
-      controller.update(json);
-      // A view the renderer refused (its notice says why) does not stay:
-      // the controls and the next start keep the view shown.
-      if (rendered && controller.current.notice && controller.current.revision === before.revision) {
-        viewRef.current = before.view;
-        setView(before.view);
-        sent.current = before.json;
-        edited.current = before.edited;
-        return;
-      }
-      reground();
+      if (json !== sent.current && sendMove(current, json)) reground();
     },
-    [controller, model, reground],
+    [model, sendMove, reground],
   );
   /**
    * Advances an animated view (playback tick) without clearing the active
@@ -577,32 +578,12 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       if (json === sent.current && JSON.stringify(moved) === JSON.stringify(current)) return true;
       viewRef.current = moved;
       setView(moved);
-      if (json === sent.current) return true;
-      const before = {
-        view: current,
-        json: sent.current,
-        edited: edited.current,
-        revision: controller.current.revision,
-      };
-      sent.current = json;
-      edited.current = true;
-      const rendered = controller.current.state === 'live' || controller.current.state === 'done';
-      if (!rendered) setPending(true);
-      controller.update(json);
-      if (rendered && controller.current.notice && controller.current.revision === before.revision) {
-        viewRef.current = before.view;
-        setView(before.view);
-        sent.current = before.json;
-        edited.current = before.edited;
-        return false;
-      }
-      return true;
+      return json === sent.current || sendMove(current, json);
     },
-    [controller, model],
+    [model, sendMove],
   );
   /** The scene file the moves are bounded by. */
   const fileOf = () => start?.file ?? base.current;
-
 
   // Dragging: one pointer orbits (Shift or the right button looks around),
   // two pinch to zoom. The middle button keeps the browser's autoscroll.
@@ -812,14 +793,14 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               {/* Kept in the row, hidden once the reader steers, so nothing
                   moves when it comes or goes; the frame's accessible name says
                   it already. */}
-              <span className="warp-hint ui-push" aria-hidden="true" data-shown={active && !steered}>
+              <span className="ui-note warp-hint ui-push" aria-hidden="true" data-shown={active && !steered}>
                 {model.hint}
               </span>
             </div>
             <div className="ui-row warp-lead-foot">
               {/* The longest note, invisible under the one shown, keeps the
                   line's height at every width. */}
-              <p className="warp-preset-note ui-note" data-longest={longestNote}>
+              <p className="ui-note ui-keep warp-preset-note" data-keep={longestNote}>
                 <span aria-live="polite">
                   {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
                 </span>
@@ -867,10 +848,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                 figure's end: the readout shows once the picture is live again. */}
             <fieldset className="warp-fps-bar ui-row" disabled={!usable}>
               <legend className="warp-visually-hidden">Frame rate</legend>
-              <label className="ui-switch">
-                <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} />
+              <Switch checked={showFps} onChange={setShowFps}>
                 Show FPS
-              </label>
+              </Switch>
               <label className="ui-field">
                 Min FPS
                 <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>

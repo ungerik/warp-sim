@@ -8,11 +8,10 @@
 //! base size is a power of two, so every mip holds its level's texels, which
 //! round up.
 
-use std::num::NonZeroU64;
-
 use wgpu::util::DeviceExt;
 
 use super::terrain::{self, Terrain};
+use crate::binding::{array_view, sampler, storage, storage_texture, texture, uniform};
 use crate::layout::DesertParams;
 use crate::shader;
 
@@ -29,75 +28,24 @@ pub(crate) const TREE_CELL_M: f64 = 14.0;
 /// anti-aliasing samples, and the sky's tables (transmittance,
 /// multi-scattering, the revision's sky view) with their sampler.
 pub(crate) fn desert_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    // The sky's tables, filtered.
-    let table = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    };
-    let texture = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    };
+    use wgpu::TextureViewDimension::{D2, D2Array};
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("warp-sim desert"),
+        label: Some(shader::DESERT_LAYOUT),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZeroU64::new(size_of::<DesertParams>() as u64),
-                },
-                count: None,
-            },
-            texture(1),
-            texture(2),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZeroU64::new(8),
-                },
-                count: None,
-            },
-            table(4),
-            table(5),
-            table(6),
-            wgpu::BindGroupLayoutEntry {
-                binding: 7,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            uniform(0, size_of::<DesertParams>()),
+            texture(1, false, D2Array),
+            texture(2, false, D2Array),
+            storage(3, false, 8),
+            // The sky's tables, filtered.
+            texture(4, true, D2),
+            texture(5, true, D2),
+            texture(6, true, D2),
+            sampler(7),
             // The resumable shadings, one Shade per ray slot.
-            wgpu::BindGroupLayoutEntry {
-                binding: 8,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: NonZeroU64::new(super::SHADE_BYTES),
-                },
-                count: None,
-            },
+            storage(8, false, super::SHADE_BYTES as usize),
             // Baked 320×320 plant cells and 80×80 coarse 4×4 blocks (two layers: shrubs, trees).
-            texture(9),
-            texture(10),
+            texture(9, false, D2Array),
+            texture(10, false, D2Array),
         ],
     })
 }
@@ -187,15 +135,9 @@ impl GpuTerrain {
                 );
             }
         }
-        let view = |texture: &wgpu::Texture| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
         Self {
-            heights: view(&heights),
-            pyramid: view(&pyramid),
+            heights: array_view(&heights),
+            pyramid: array_view(&pyramid),
             textures: [heights, pyramid],
         }
     }
@@ -214,10 +156,10 @@ pub(crate) struct PlantKey {
     /// address, so a new terrain that the allocator places where a dropped
     /// one was is not mistaken for it: a dead `Weak` never matches.
     pub terrain: std::sync::Weak<Terrain>,
-    pub site: u32,
+    pub site: super::Site,
     pub seed: u32,
-    pub doors_flags: u32,
-    pub door_bits: [u32; 12],
+    /// The door row, whose area grows no plants.
+    pub doors: Option<super::doors::DoorRow>,
     pub origin: [i32; 4],
 }
 
@@ -229,46 +171,26 @@ pub(crate) struct PlantBaker {
 
 impl PlantBaker {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let storage_tex = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::StorageTexture {
-                access: wgpu::StorageTextureAccess::WriteOnly,
-                format: wgpu::TextureFormat::Rgba32Float,
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-            },
-            count: None,
-        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim plant bake"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(size_of::<DesertParams>() as u64),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                storage_tex(2),
-                storage_tex(3),
+                uniform(0, size_of::<DesertParams>()),
+                texture(1, false, wgpu::TextureViewDimension::D2Array),
+                storage_texture(
+                    2,
+                    wgpu::TextureFormat::Rgba32Float,
+                    wgpu::TextureViewDimension::D2Array,
+                ),
+                storage_texture(
+                    3,
+                    wgpu::TextureFormat::Rgba32Float,
+                    wgpu::TextureViewDimension::D2Array,
+                ),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("warp-sim plant bake"),
-            source: wgpu::ShaderSource::Wgsl(shader::PLANT_BAKE_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(shader::plant_bake_source().into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("warp-sim plant bake"),
@@ -311,14 +233,8 @@ impl PlantBaker {
         };
         let cells_tex = make_tex("warp-sim plant cells", PLANT_GRID_CELLS);
         let blocks_tex = make_tex("warp-sim plant blocks", PLANT_GRID_BLOCKS);
-        let view = |tex: &wgpu::Texture| {
-            tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
-        let cells = view(&cells_tex);
-        let blocks = view(&blocks_tex);
+        let cells = array_view(&cells_tex);
+        let blocks = array_view(&blocks_tex);
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("warp-sim plant bake params"),
             contents: bytemuck::bytes_of(params),
@@ -395,14 +311,8 @@ impl GpuPlants {
         };
         let cells_tex = make("warp-sim plant cells (empty)");
         let blocks_tex = make("warp-sim plant blocks (empty)");
-        let view = |tex: &wgpu::Texture| {
-            tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
-        let cells = view(&cells_tex);
-        let blocks = view(&blocks_tex);
+        let cells = array_view(&cells_tex);
+        let blocks = array_view(&blocks_tex);
         Self {
             cells,
             blocks,

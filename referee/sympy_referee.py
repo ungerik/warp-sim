@@ -160,26 +160,13 @@ def check_kerr_schild(defn: dict, coords, params, g, namespace) -> None:
     for sv in (1, -1):
         subs = {M: sp.Integer(1), a: sp.Rational(7, 10), s: sp.Integer(sv)}
         gs = g.subs(subs)
-        dg = [[[sp.diff(gs[i, j], coords[k]) for k in range(4)] for j in range(4)] for i in range(4)]
+        dg = [[[sp.diff(gs[a, b], coords[c]) for b in range(4)] for a in range(4)] for c in range(4)]
         g_fn = sp.lambdify(coords, gs, modules="mpmath")
         dg_fn = sp.lambdify(coords, dg, modules="mpmath")
 
         def eval_gamma(px, py, pz):
             gm = mpmath.matrix(g_fn(mpmath.mpf(0), px, py, pz))
-            gi = gm**-1
-            d = dg_fn(mpmath.mpf(0), px, py, pz)
-            G = [[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)]
-            for mu in range(4):
-                for al in range(4):
-                    for be in range(4):
-                        G[mu][al][be] = (
-                            mpmath.fsum(
-                                gi[mu, nu] * (d[nu][be][al] + d[nu][al][be] - d[al][be][nu])
-                                for nu in range(4)
-                            )
-                            / 2
-                        )
-            return gm, G
+            return gm, christoffel_mp(gm**-1, dg_fn(mpmath.mpf(0), px, py, pz))
 
         gm0, G0 = eval_gamma(*pt_vals)
         # Frame dragging g_tphi = -y g_tx + x g_ty must be strictly negative for a > 0.
@@ -317,6 +304,20 @@ def fmt(v) -> str:
     return mpmath.nstr(v, DIGITS, min_fixed=0, max_fixed=0)
 
 
+def christoffel_mp(ginv, d):
+    """Γ^μ_αβ = ½ g^μν (∂_α g_νβ + ∂_β g_να − ∂_ν g_αβ) from the inverse metric
+    and d[c][a][b] = ∂_c g_ab, in mpmath, summed in the fixtures' order."""
+    gamma = [[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)]
+    for mu in range(4):
+        for al in range(4):
+            for be in range(4):
+                s = mpmath.mpf(0)
+                for nu in range(4):
+                    s += ginv[mu, nu] * (d[al][nu][be] + d[be][nu][al] - d[nu][al][be])
+                gamma[mu][al][be] = s / 2
+    return gamma
+
+
 def evaluate(defn: dict, coords, params, g) -> dict:
     mpmath.mp.dps = defn.get("precision_digits", DPS)
     out_sets = []
@@ -337,15 +338,7 @@ def evaluate(defn: dict, coords, params, g) -> dict:
             km = [mp(c) for c in k]
             gm = mpmath.matrix(g_fn(*xm))
             ginv = gm**-1
-            d = dg_fn(*xm)  # d[c][a][b] = ∂_c g_ab
-            gamma = [[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)]
-            for mu in range(4):
-                for al in range(4):
-                    for be in range(4):
-                        s = mpmath.mpf(0)
-                        for nu in range(4):
-                            s += ginv[mu, nu] * (d[al][nu][be] + d[be][nu][al] - d[nu][al][be])
-                        gamma[mu][al][be] = s / 2
+            gamma = christoffel_mp(ginv, dg_fn(*xm))
             accel = [
                 -mpmath.fsum(gamma[mu][al][be] * km[al] * km[be] for al in range(4) for be in range(4))
                 for mu in range(4)

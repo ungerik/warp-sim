@@ -122,13 +122,27 @@ impl Scene {
     /// already, so it cannot fail here.
     pub fn flat_slice(&self) -> Option<metric::FlatSlice> {
         let bubbles = self.flat_slice_lobes();
-        let bg = self.voyage().map_or([0.0; 3], |v| {
-            [-v.velocity[0], -v.velocity[1], -v.velocity[2]]
-        });
+        let bg = self.voyage().map_or([0.0; 3], Voyage::background_shift);
         (!bubbles.is_empty() || bg != [0.0; 3]).then(|| {
             metric::FlatSlice::with_background_shift(&bubbles, bg)
                 .expect("the validator built this flat slice")
         })
+    }
+
+    /// The scene's analytic spacetime: a black hole is Schwarzschild at
+    /// spin 0 and Kerr (physical spin `spin × mass`) otherwise, warp bubbles
+    /// and lobes (or a voyage's comoving frame) a flat slice, and nothing
+    /// Minkowski.
+    pub fn analytic(&self) -> metric::Analytic {
+        match (self.black_hole(), self.flat_slice()) {
+            (Some(bh), _) if bh.spin == 0.0 => metric::Analytic::Schwarzschild { mass: bh.mass },
+            (Some(bh), _) => metric::Analytic::Kerr {
+                mass: bh.mass,
+                spin: bh.spin * bh.mass,
+            },
+            (None, Some(slice)) => metric::Analytic::FlatSlice(slice),
+            (None, None) => metric::Analytic::Minkowski,
+        }
     }
 }
 
@@ -255,6 +269,14 @@ pub struct Voyage {
     /// lens vignette (`cos⁴` corner falloff), off by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub vignette: bool,
+}
+
+impl Voyage {
+    /// The asymptotic background shift β_∞ = −v⃗ of the ship's comoving
+    /// frame.
+    pub fn background_shift(&self) -> [f64; 3] {
+        [-self.velocity[0], -self.velocity[1], -self.velocity[2]]
+    }
 }
 
 /// A warp bubble on flat spacetime: Alcubierre's top hat of radius R and

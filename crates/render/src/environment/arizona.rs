@@ -15,6 +15,7 @@
 //!                  the flat towards the horizon
 //! ```
 
+use super::smoothstep;
 use super::terrain::{GridSpec, Layer, Terrain};
 
 /// The grids the site fills: cell size and samples a side, finest first
@@ -76,11 +77,6 @@ pub fn height(seed: u32, x: f64, y: f64) -> f64 {
         h += near * (700.0 * ridges * ridges + 60.0 * fbm(seed ^ 0x11, x / 800.0, y / 800.0, 3));
     }
     h
-}
-
-fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn hash(seed: u32, i: i64, j: i64) -> f64 {

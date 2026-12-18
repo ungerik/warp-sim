@@ -16,12 +16,12 @@
 // Doppler and gravitational shifts left out.
 
 import {
-  applyPreset,
   CAMERA_DISTANCE_RANGE,
   clampView,
   type Limits,
   limitsForScene,
   type Preset,
+  entityOf,
   type SceneFile,
   sceneFor,
   type View,
@@ -55,10 +55,7 @@ interface HoleEntity {
 }
 
 function holeOf(scene: SceneFile): HoleEntity | undefined {
-  return scene.entities.find(
-    (e): e is HoleEntity =>
-      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'black_hole',
-  );
+  return entityOf<HoleEntity>(scene, 'black_hole');
 }
 
 /**
@@ -106,8 +103,9 @@ export function viewOfDiskScene(scene: SceneFile): DiskView {
  * as the canonical form does).
  */
 export function diskSceneFor(base: SceneFile, view: DiskView, width: number, height: number): string {
+  const baseHole = holeOf(base);
   const entities = base.entities.map((e) => {
-    if (e !== holeOf(base)) return e;
+    if (e !== baseHole) return e;
     const hole = e as HoleEntity;
     const disk = hole.disk ? { ...hole.disk } : undefined;
     if (disk) {
@@ -157,11 +155,6 @@ export function diskPresetsFor(start: DiskView): Preset[] {
       camera: { distance: 25, azimuthDeg: -110, elevationDeg: 6, yawDeg: 0, pitchDeg: 4, fovDeg: 60 },
     },
   ];
-}
-
-/** `view` moved to `preset`'s camera, keeping the spin and the look. */
-export function applyDiskPreset(view: DiskView, preset: Preset, limits: Limits): DiskView {
-  return applyPreset(view, preset, limits);
 }
 
 /**

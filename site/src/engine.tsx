@@ -4,12 +4,11 @@
 // quasi-static cubic B-spline sampled backend + direct-vs-sampled benchmark,
 // counterexamples avoided, and linked scientific references.
 
-import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
+import { StrictMode, useMemo, useState } from 'react';
 
 import { BoundsGridPlot } from './components/diagnostics/BoundsGridPlot';
 import { CostPanel } from './components/diagnostics/CostPanel';
-import { useBrowserValue } from './hydration';
-import { mount } from './mount';
+import { DiagCard } from './components/diagnostics/DiagCard';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
 import { SliceCanvas } from './components/diagnostics/SliceCanvas';
@@ -24,9 +23,11 @@ import type {
   SliceOverlay,
 } from './components/diagnostics/types';
 import { EDITOR_PRESETS, serializeEditorScene } from './editorPresets';
-import { loadWasm } from './live/engine';
+import { useBrowserValue } from './hydration';
+import { mount } from './mount';
 import './page.css';
 import './engine.css';
+import { useWasmModule, useWorkerTask } from './workers/hooks';
 import { getSharedOraclePool } from './workers/pool';
 
 /** What the curvature figure's slice can show. */
@@ -66,14 +67,11 @@ function SampledConvergenceChart() {
     .join(' ');
 
   return (
-    <div className="diag-card">
-      <div className="diag-header">
-        <div>
-          <strong>Static Reconstruction Proof: Cubic B-Spline Convergence</strong>
-          <span className="diag-formula"> · observed order 3.56 (angle, time, frequency)</span>
-        </div>
-        <span className="diag-badge diag-badge-gr">crates/diff/tests/sampled_proof.rs</span>
-      </div>
+    <DiagCard
+      title="Static Reconstruction Proof: Cubic B-Spline Convergence"
+      formula="observed order 3.56 (angle, time, frequency)"
+      badge="crates/diff/tests/sampled_proof.rs"
+    >
       <svg
         viewBox="0 0 380 215"
         width="100%"
@@ -127,15 +125,22 @@ function SampledConvergenceChart() {
           <i style={{ background: '#94a3b8' }} /> O(h⁴) slope reference
         </span>
       </div>
-    </div>
+    </DiagCard>
   );
 }
 
+/** A scene's revision id, or '' before the module loads or for a scene it refuses. */
+function revisionIdOf(wasmMod: ReturnType<typeof useWasmModule>, json: string): string {
+  if (!wasmMod) return '';
+  try {
+    return wasmMod.scene_revision_id(json);
+  } catch {
+    return '';
+  }
+}
+
 function EnginePage() {
-  const [wasmMod, setWasmMod] = useState<typeof import('./wasm/warp_sim.js') | null>(null);
-  const kerrMountedRef = useRef(false);
-  const lobeMountedRef = useRef(false);
-  const lobeSliceMountedRef = useRef(false);
+  const wasmMod = useWasmModule();
 
   // Interactive Figure 1: Kerr spin slider -> live geodesic bundle
   // The controls in the prerendered HTML take input only once React has
@@ -143,7 +148,6 @@ function EnginePage() {
   const live = useBrowserValue(() => true, false);
   const [kerrSpin, setKerrSpin] = useState(0.9);
   const [kerrGeo, setKerrGeo] = useState<GeodesicsPayload | null>(null);
-  const [kerrRev, setKerrRev] = useState('');
 
   // Interactive Figure 2: Sculpted shift + lapse lobe -> live curvature slice + Mode A cost + Bounds
   const [lobeStrength, setLobeStrength] = useState(0.5);
@@ -152,21 +156,6 @@ function EnginePage() {
   const [lobeSlice, setLobeSlice] = useState<SliceOverlay | null>(null);
   const [lobeCost, setLobeCost] = useState<ModeAReport | null>(null);
   const [lobeBounds, setLobeBounds] = useState<BoundsSliceOverlay | null>(null);
-  const [lobeRev, setLobeRev] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    loadWasm()
-      .then((mod) => {
-        if (!cancelled) setWasmMod(mod);
-      })
-      .catch(() => {
-        if (!cancelled) setWasmMod(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const kerrJson = useMemo(() => {
     const preset = EDITOR_PRESETS.find((p) => p.id === 'kerr') ?? EDITOR_PRESETS[0];
@@ -187,90 +176,49 @@ function EnginePage() {
     return serializeEditorScene(base);
   }, [lobeStrength, lobeClock]);
 
-  useEffect(() => {
-    if (!wasmMod) return;
-    try {
-      setKerrRev(wasmMod.scene_revision_id(kerrJson));
-    } catch {
-      setKerrRev('');
-    }
-    try {
-      setLobeRev(wasmMod.scene_revision_id(lobeJson));
-    } catch {
-      setLobeRev('');
-    }
-  }, [wasmMod, kerrJson, lobeJson]);
+  const kerrRev = useMemo(() => revisionIdOf(wasmMod, kerrJson), [wasmMod, kerrJson]);
+  const lobeRev = useMemo(() => revisionIdOf(wasmMod, lobeJson), [wasmMod, lobeJson]);
 
-  useEffect(() => {
-    if (typeof Worker === 'undefined') return;
-    const abort = new AbortController();
-    const delayMs = kerrMountedRef.current ? 150 : 0;
-    kerrMountedRef.current = true;
-    const run = () => {
-      if (abort.signal.aborted) return;
+  useWorkerTask(
+    (signal) => {
       getSharedOraclePool()
-        .computeGeodesics(kerrJson, 10, 15, 0, abort.signal)
+        .computeGeodesics(kerrJson, 10, 15, 0, signal)
         .then((g) => {
-          if (!abort.signal.aborted) setKerrGeo(g);
+          if (!signal.aborted) setKerrGeo(g);
         })
         .catch(() => {});
-    };
-    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
-    if (delayMs === 0) run();
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-      abort.abort();
-    };
-  }, [kerrJson]);
+    },
+    [kerrJson],
+  );
 
-  useEffect(() => {
-    if (typeof Worker === 'undefined') return;
-    const abort = new AbortController();
-    const delayMs = lobeMountedRef.current ? 150 : 0;
-    lobeMountedRef.current = true;
-    const run = () => {
-      if (abort.signal.aborted) return;
+  useWorkerTask(
+    (signal) => {
       const pool = getSharedOraclePool();
       Promise.all([
-        pool.computeCostDiagnostics(lobeJson, 14, 9, abort.signal),
-        pool.computeBoundsSlice(lobeJson, 'xy', 0, 24, 12, abort.signal),
+        pool.computeCostDiagnostics(lobeJson, 14, 9, signal),
+        pool.computeBoundsSlice(lobeJson, 'xy', 0, 24, 12, signal),
       ])
         .then(([cost, bounds]) => {
-          if (abort.signal.aborted) return;
+          if (signal.aborted) return;
           setLobeCost(cost);
           setLobeBounds(bounds);
         })
         .catch(() => {});
-    };
-    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
-    if (delayMs === 0) run();
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-      abort.abort();
-    };
-  }, [lobeJson]);
+    },
+    [lobeJson],
+  );
 
-  useEffect(() => {
-    if (typeof Worker === 'undefined') return;
-    const abort = new AbortController();
-    const delayMs = lobeSliceMountedRef.current ? 150 : 0;
-    lobeSliceMountedRef.current = true;
-    const run = () => {
-      if (abort.signal.aborted) return;
+  useWorkerTask(
+    (signal) => {
       getSharedOraclePool()
-        .computeCurvatureSlice(lobeJson, lobeField, 'xy', 0, 14, 48, abort.signal)
+        .computeCurvatureSlice(lobeJson, lobeField, 'xy', 0, 14, 48, signal)
         .then((slice) => {
-          if (!abort.signal.aborted) setLobeSlice(slice);
+          if (!signal.aborted) setLobeSlice(slice);
         })
         .catch(() => {});
-    };
-    const timer = delayMs > 0 ? window.setTimeout(run, delayMs) : null;
-    if (delayMs === 0) run();
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-      abort.abort();
-    };
-  }, [lobeJson, lobeField]);
+    },
+    [lobeJson, lobeField],
+  );
 
   return (
     <main className="engine-page">
@@ -435,7 +383,7 @@ function EnginePage() {
         drift, re-projects <code>k^t</code> onto the light cone, and discards stale FSAL slopes.
       </p>
 
-      <figure className="engine-figure ui">
+      <figure className="engine-figure">
         <SampledConvergenceChart />
       </figure>
 

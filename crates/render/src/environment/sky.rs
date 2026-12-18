@@ -14,7 +14,7 @@
 
 use std::sync::Mutex;
 
-use super::PLANET_RADIUS;
+use super::{PLANET_RADIUS, smoothstep};
 
 const ATMOSPHERE_TOP: f64 = 6_460_000.0;
 const RAYLEIGH_SCATTERING: [f64; 3] = [5.802e-6, 13.558e-6, 33.1e-6];
@@ -110,12 +110,6 @@ fn compute(sun: [f64; 3], altitude: f64) -> Light {
         sky,
         exposure,
     }
-}
-
-/// Hermite interpolation from 0 at `edge0` to 1 at `edge1`, as WGSL's.
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {

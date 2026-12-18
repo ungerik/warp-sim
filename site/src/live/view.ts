@@ -17,6 +17,8 @@
 // wheel slows down near r = 2M and never crosses it. The field of view
 // takes whole degrees.
 
+import { clamp, deg, dot, rad, type Vec3 } from './math';
+
 /** The camera distances the live canvas renders, in M: `render::CAMERA_DISTANCE_RANGE`, checked against the WASM build by tests/unit/revision-id.test.ts. */
 export const CAMERA_DISTANCE_RANGE = [2.001, 30000] as const;
 
@@ -88,8 +90,6 @@ export function limitsFor(rSky: number): Limits {
   };
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
 /** Wraps an angle into [−180, 180). */
 const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
@@ -143,9 +143,6 @@ export function withFov<T extends View>(view: T, fovDeg: number, limits: Limits)
   return clampView({ ...view, fovDeg: Math.round(fovDeg) }, limits);
 }
 
-type Vec3 = [number, number, number];
-
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const cross = (a: Vec3, b: Vec3): Vec3 => [
@@ -154,8 +151,6 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[0] * b[1] - a[1] * b[0],
 ];
 const normalize = (a: Vec3): Vec3 => scale(a, 1 / Math.sqrt(dot(a, a)));
-const rad = (deg: number) => (deg * Math.PI) / 180;
-const deg = (r: number) => (r * 180) / Math.PI;
 
 /**
  * The camera's frame at its position: `inward` points at the hole, `up` is
@@ -223,16 +218,25 @@ export interface SceneFile {
   [key: string]: unknown;
 }
 
+const isKind = (e: unknown, kind: string) =>
+  typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === kind;
+
+/** The scene file's first entity of `kind`, if it has one. */
+export function entityOf<T>(scene: SceneFile, kind: string): T | undefined {
+  return scene.entities.find((e) => isKind(e, kind)) as T | undefined;
+}
+
+/** The scene file's entities of `kind`. */
+export function entitiesOf<T>(scene: SceneFile, kind: string): T[] {
+  return scene.entities.filter((e) => isKind(e, kind)) as T[];
+}
+
 /**
  * The mass M of the scene's black hole, the view's unit of length: 1 for a
  * scene without one (flat space), or whose mass the renderer will refuse.
  */
 export function massOf(scene: SceneFile): number {
-  const hole = scene.entities.find(
-    (e): e is { kind: string; mass: number } =>
-      typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'black_hole',
-  );
-  const mass = hole?.mass;
+  const mass = entityOf<{ mass?: unknown }>(scene, 'black_hole')?.mass;
   return typeof mass === 'number' && Number.isFinite(mass) && mass > 0 ? mass : 1;
 }
 

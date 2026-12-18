@@ -20,6 +20,7 @@
 
 import type { ReactNode } from 'react';
 
+import type { Vec3 } from './math';
 import type { SceneFile } from './view';
 
 /** What a model may ask of the live figure. */
@@ -35,13 +36,12 @@ export interface World {
    * unit vector `direction` away from the bubble's centre
    * (`web::static_point`; decision R14): `point` itself when it is out
    * already, undefined before the renderer has loaded. `bubbles`
-   * holds ten numbers per bubble, the scene file's fields: centre, radius,
-   * wall, speed, direction and clock rate.
+   * holds eleven numbers per bubble, the scene file's fields: centre, radius,
+   * wall, speed, direction and clock rate, and its shape (0 a sphere, 1
+   * Lazar's heart).
    */
   staticPoint?(bubbles: readonly number[], point: Vec3, direction: Vec3): Vec3 | undefined;
 }
-
-type Vec3 = [number, number, number];
 
 /** A world with no ground. */
 export const NO_WORLD: World = { terrainHeight: () => Number.NaN };
@@ -68,10 +68,9 @@ export interface ControlProps<V> {
   /**
    * Advances an animated view without clearing the reader's active camera
    * preset or drag hint; returns `false` if the renderer refused the frame so
-   * playback can stop instead of retrying. Falls back to `steer` in minimal
-   * test harnesses.
+   * playback can stop instead of retrying.
    */
-  tick?(next: (view: V) => V): boolean | void;
+  tick(next: (view: V) => V): boolean;
   /** Whether the WebGPU canvas is currently live in view (active or done). */
   live?: boolean;
   /** The live figure's world, as the scene the view makes sees it. */

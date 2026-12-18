@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyDiskPreset,
   clampSpin,
   DISK_FOV_RANGE,
   diskLimits,
@@ -26,7 +25,7 @@ import {
   viewOfDiskScene,
   withSpin,
 } from '../../src/live/disk';
-import { CAMERA_DISTANCE_RANGE, type SceneFile, withFov, zoom } from '../../src/live/view';
+import { applyPreset, CAMERA_DISTANCE_RANGE, type SceneFile, withFov, zoom } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const demo: SceneFile = JSON.parse(readFileSync(join(site, 'public/demo/interstellar.json'), 'utf8'));
@@ -91,11 +90,11 @@ describe('the disk dials', () => {
     expect(withFov(view, 179, limits).fovDeg).toBe(DISK_FOV_RANGE[1]);
   });
 
-  // Value: protects=presets move the camera, not the reader's spin and look; fails_when=a preset resets the dials; why_new=new presets; seam=applyDiskPreset; no_claim=-
+  // Value: protects=presets move the camera, not the reader's spin and look; fails_when=a preset resets the dials; why_new=new presets; seam=applyPreset; no_claim=-
   it('keep the spin and look across presets', () => {
     const view = { ...withSpin(viewOfDiskScene(demo), 0.95, demo), filmLook: false };
     for (const preset of diskPresetsFor(view)) {
-      const moved = applyDiskPreset(view, preset, limits);
+      const moved = applyPreset(view, preset, limits);
       expect([moved.spin, moved.filmLook]).toEqual([0.95, false]);
       expect(moved.distance).toBeGreaterThan(2);
     }
@@ -136,7 +135,7 @@ describe('every disk view', () => {
     for (const preset of diskPresetsFor(start)) {
       for (const spin of [SPIN_RANGE[0], FILM_SPIN, SPIN_RANGE[1]]) {
         for (const filmLook of [true, false]) {
-          const view = { ...withSpin(applyDiskPreset(start, preset, limits), spin, demo), filmLook };
+          const view = { ...withSpin(applyPreset(start, preset, limits), spin, demo), filmLook };
           const json = diskSceneFor(demo, view, 640, 360);
           expect(() => bindings.scene_revision_id(json), `${preset.name} ${spin} ${filmLook}`).not.toThrow();
         }

@@ -21,6 +21,7 @@ import {
   hudShift,
   look,
   MANUAL_SPEED_PRESETS,
+  mediaMatches,
   MODE_OPTIONS,
   presetsFor,
   RADIUS_RANGE,
@@ -42,7 +43,7 @@ import {
   warpTimeForSpeed,
   withFov,
 } from '../live/voyage';
-import { Dial, fillStyle } from './widgets';
+import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 
 export const VOYAGE_LEGEND =
   'Drag to look 360° around the spaceship cockpit, scroll or pinch to change the field of view. Keys, once you click the picture: Space plays or pauses the flight, arrows look around, [ and ] change the field of view, Home resets.';
@@ -372,17 +373,13 @@ function formatShift(g: number): string {
   return `${g.toFixed(2)}×`;
 }
 
-/** The transport's icons. */
-const PlayIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 2.5v11l9-5.5z" />
-  </svg>
-);
-const PauseIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z" />
-  </svg>
-);
+/** A typed cruise speed, or undefined where the text is no number. */
+function typedPeak(raw: string | undefined): number | undefined {
+  const typed = Number(raw);
+  return raw !== undefined && raw.trim() !== '' && Number.isFinite(typed) ? typed : undefined;
+}
+
+/** The transport's restart icon (widgets.tsx has Play and Pause). */
 const RestartIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true">
     <path d="M8 3a5 5 0 1 1-4.6 3H1.8A6.5 6.5 0 1 0 8 1.5V0L4.5 2.4 8 4.8z" />
@@ -403,8 +400,8 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
 
   // Animation loop: advances the flight smoothly while live and playing,
   // automatically pausing when the figure scrolls out of view.
-  const tickRef = useRef<(next: (v: VoyageView) => VoyageView) => boolean | void>(tick ?? steer);
-  tickRef.current = tick ?? steer;
+  const tickRef = useRef(tick);
+  tickRef.current = tick;
   const steerRef = useRef(steer);
   steerRef.current = steer;
   const playing = Boolean(live && file && view.playing);
@@ -418,7 +415,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
       // A refused frame (the renderer's notice says why) pauses playback,
       // so the button offers Play again instead of showing Pause over a
       // frozen picture; pausing changes no scene, so it is never refused.
-      if (tickRef.current((v) => advanceVoyage(v, dt)) === false) {
+      if (!tickRef.current((v) => advanceVoyage(v, dt))) {
         steerRef.current((v) => ({ ...v, playing: false }));
         return;
       }
@@ -451,7 +448,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
           title={view.playing ? 'Pause' : 'Play'}
           onClick={() => steer((v) => ({ ...v, playing: !v.playing }))}
         >
-          {view.playing ? <PauseIcon /> : <PlayIcon />}
+          <PlayPauseIcon playing={view.playing} />
         </button>
         <button
           type="button"
@@ -487,7 +484,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
               style={fillStyle(time, 0, VOYAGE_DURATION)}
               onChange={(e) => steer((v) => clampView({ ...v, timeSec: Number(e.target.value) }))}
             />
-            <span className="warp-readout warp-voyage-time" data-widest="36.0 s" aria-hidden="true">
+            <span className="ui-keep warp-readout warp-voyage-time" data-keep="36.0 s" aria-hidden="true">
               <span>{view.timeSec.toFixed(1)} s</span>
             </span>
           </>
@@ -570,16 +567,10 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   const skyId = useId();
   const cameraId = useId();
   const opticsId = useId();
-  const displayHdr = useBrowserValue(
-    () => typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches,
-    false,
-  );
-  const [peakDraft, setPeakDraft] = useState<string>(() => formatC(view.warpPeak));
-  const [editingPeak, setEditingPeak] = useState(false);
-
-  useEffect(() => {
-    if (!editingPeak) setPeakDraft(formatC(view.warpPeak));
-  }, [view.warpPeak, editingPeak]);
+  const displayHdr = useBrowserValue(() => mediaMatches('(dynamic-range: high)'), false);
+  // What the reader types, while the field has the focus; else the field
+  // shows the view's cruise speed.
+  const [peakDraft, setPeakDraft] = useState<string | undefined>(undefined);
 
   const hasBubble = telemetryOf(view).hasBubble;
   const peakText = formatC(view.warpPeak);
@@ -589,13 +580,17 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
       ? `Smoothly accelerates from rest to ${peakText} c in an Alcubierre warp bubble, then brakes to a stop right before the spiral galaxy.`
       : modeInfo.description;
 
-  const commitPeak = (raw: string) => {
-    const parsed = Number(raw);
-    if (raw.trim() === '' || !Number.isFinite(parsed)) {
+  /**
+   * Takes the typed speed, brought into range, and shows it; text that is no
+   * number gives way to the view's speed.
+   */
+  const commitPeak = (raw: string | undefined) => {
+    const typed = typedPeak(raw);
+    if (typed === undefined) {
       setPeakDraft(formatC(view.warpPeak));
       return;
     }
-    const clamped = Math.min(Math.max(parsed, WARP_PEAK_RANGE[0]), WARP_PEAK_RANGE[1]);
+    const clamped = Math.min(Math.max(typed, WARP_PEAK_RANGE[0]), WARP_PEAK_RANGE[1]);
     setPeakDraft(formatC(clamped));
     steer((v) => clampView({ ...v, warpPeak: clamped }));
   };
@@ -620,10 +615,9 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   };
 
   const toggle = (key: 'hdr' | 'doppler' | 'galaxy' | 'starfield' | 'bloom' | 'autoExposure' | 'vignette', label: ReactNode) => (
-    <label className="ui-switch">
-      <input type="checkbox" checked={view[key]} onChange={(e) => steer((v) => ({ ...v, [key]: e.target.checked }))} />
+    <Switch checked={view[key]} onChange={(on) => steer((v) => ({ ...v, [key]: on }))}>
       {label}
-    </label>
+    </Switch>
   );
 
   return (
@@ -657,25 +651,20 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
               min={WARP_PEAK_RANGE[0]}
               max={WARP_PEAK_RANGE[1]}
               step="any"
-              value={peakDraft}
+              value={peakDraft ?? formatC(view.warpPeak)}
               aria-label="Warp voyage cruise speed in c"
-              onFocus={() => setEditingPeak(true)}
+              onFocus={() => setPeakDraft(formatC(view.warpPeak))}
               onChange={(e) => {
-                const raw = e.target.value;
-                setPeakDraft(raw);
-                const parsed = Number(raw);
-                if (
-                  raw.trim() !== '' &&
-                  Number.isFinite(parsed) &&
-                  parsed >= WARP_PEAK_RANGE[0] &&
-                  parsed <= WARP_PEAK_RANGE[1]
-                ) {
-                  steer((v) => clampView({ ...v, warpPeak: parsed }));
+                setPeakDraft(e.target.value);
+                // A speed in range shows at once; the rest waits for the commit.
+                const typed = typedPeak(e.target.value);
+                if (typed !== undefined && typed >= WARP_PEAK_RANGE[0] && typed <= WARP_PEAK_RANGE[1]) {
+                  steer((v) => clampView({ ...v, warpPeak: typed }));
                 }
               }}
               onBlur={() => {
-                setEditingPeak(false);
                 commitPeak(peakDraft);
+                setPeakDraft(undefined);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -690,7 +679,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
             </span>
           )}
         </div>
-        <p className="ui-note warp-bubble-note">{modeDescription}</p>
+        <p className="ui-note">{modeDescription}</p>
       </div>
 
       {/* The bubble's dials show their values, dimmed, while there is no bubble. */}
@@ -698,7 +687,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
         <span className="ui-title" id={bubbleId}>
           Warp bubble
         </span>
-        <div className="ui-dials warp-bubble-dials" data-off={!hasBubble}>
+        <div className="ui-dials warp-bubble-dials">
           <Dial
             label="Bubble radius"
             value={Number(view.radius.toFixed(1))}
@@ -799,7 +788,7 @@ export const voyage: CameraModel<VoyageView> = {
             ? `${yaw}° port`
             : `${-yaw}° starboard`;
     return (
-      <span className="warp-readout" data-widest="180° starboard · v = 100.00 c">
+      <span className="ui-keep warp-readout" data-keep="180° starboard · v = 100.00 c">
         <span>
           {aim} · v = {t.speed.toFixed(2)} c
         </span>
@@ -813,13 +802,8 @@ export const voyage: CameraModel<VoyageView> = {
   sceneControls: (props) => <VoyagePanels {...props} />,
   sceneLegend: 'Warp flight controls and telemetry',
   diagnostics: ({ view, steer }) => (
-    <label className="ui-switch">
-      <input
-        type="checkbox"
-        checked={view.gridSky}
-        onChange={(e) => steer((v) => ({ ...v, gridSky: e.target.checked }))}
-      />
+    <Switch checked={view.gridSky} onChange={(gridSky) => steer((v) => ({ ...v, gridSky }))}>
       Numbered grid sky (10° cells, as in the validation figures)
-    </label>
+    </Switch>
   ),
 };

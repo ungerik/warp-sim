@@ -22,6 +22,7 @@
 //!   extrinsic curvature `K_{ij} = −(1 / 2α)(∂_t γ_{ij} + D_i β_j + D_j β_i)`.
 
 use std::f64::consts::PI;
+use std::sync::LazyLock;
 
 use metric::{ChristoffelSymbols, Mat4, MetricDerivatives, MetricJet2, Vec4, inner};
 use serde::{Deserialize, Serialize};
@@ -78,14 +79,8 @@ pub struct CurvaturePoint {
     pub jet: MetricJet2,
     /// `Γ^μ_{αβ}` indexed `[mu][alpha][beta]`.
     pub christoffel: ChristoffelSymbols,
-    /// `∂_ρ Γ^μ_{αβ}` indexed `[rho][mu][alpha][beta]`.
-    pub d_christoffel: Tensor4,
-    /// Mixed Riemann tensor `R^μ_{νρσ}` indexed `[mu][nu][rho][sigma]`.
-    pub riemann_mixed: Tensor4,
     /// Fully covariant Riemann tensor `R_{μνρσ}`.
     pub riemann_down: Tensor4,
-    /// Fully covariant Weyl conformal tensor `C_{μνρσ}`.
-    pub weyl_down: Tensor4,
     /// Ricci tensor `R_{μν}`.
     pub ricci: Mat4,
     /// Ricci scalar `R = g^{μν} R_{μν}`.
@@ -94,18 +89,9 @@ pub struct CurvaturePoint {
     pub ricci_squared: f64,
     /// Kretschmann invariant `K = R_{αβγδ} R^{αβγδ}`.
     pub kretschmann: f64,
-    /// Weyl invariant `C² = C_{αβγδ} C^{αβγδ}`.
-    pub weyl_squared: f64,
+    /// Implied stress-energy tensor `T_{μν} = G_{μν} / (8π)`, from the
     /// Einstein tensor `G_{μν} = R_{μν} − ½ g_{μν} R`.
-    pub einstein: Mat4,
-    /// Implied stress-energy tensor `T_{μν} = G_{μν} / (8π)`.
     pub stress_energy: Mat4,
-    /// Mixed stress-energy `T^μ_ν = g^{μα} T_{αν}`.
-    pub stress_energy_mixed: Mat4,
-    /// Contravariant stress-energy `T^{μν} = g^{μα} g^{νβ} T_{αβ}`.
-    pub stress_energy_up: Mat4,
-    /// Stress-energy trace `T = g^{μν} T_{μν} = −R / (8π)`.
-    pub stress_energy_trace: f64,
     /// ADM split on the `t = const` foliation if the slice is spacelike (`g^{00} < 0`).
     pub adm: Option<AdmDecomposition>,
 }
@@ -336,7 +322,35 @@ impl CurvaturePoint {
         // Kretschmann invariant K = R_{αβγδ} R^{αβγδ}
         let kretschmann = contract_tensor4_sq(&riemann_down, g_inv);
 
-        // Weyl conformal tensor C_{αβγδ} in 4D
+        // Einstein tensor G_{μν} = R_{μν} − ½ g_{μν} R and T_{μν} = G_{μν} / (8π)
+        let inv_8pi = 1.0 / (8.0 * PI);
+        let mut stress_energy = [[0.0_f64; 4]; 4];
+        for mu in 0..4 {
+            for nu in 0..4 {
+                stress_energy[mu][nu] = (ricci[mu][nu] - 0.5 * g[mu][nu] * ricci_scalar) * inv_8pi;
+            }
+        }
+
+        let adm = adm_decomposition(jet);
+
+        Self {
+            jet: *jet,
+            christoffel,
+            riemann_down,
+            ricci,
+            ricci_scalar,
+            ricci_squared,
+            kretschmann,
+            stress_energy,
+            adm,
+        }
+    }
+
+    /// Weyl invariant `C² = C_{αβγδ} C^{αβγδ}`, from the 4D Weyl conformal
+    /// tensor `C_{αβγδ}`.
+    pub fn weyl_squared(&self) -> f64 {
+        let g = &self.jet.g;
+        let ricci = &self.ricci;
         let mut weyl_down = [[[[0.0_f64; 4]; 4]; 4]; 4];
         for a in 0..4 {
             for b in 0..4 {
@@ -346,72 +360,13 @@ impl CurvaturePoint {
                             g[a][c] * ricci[b][d] - g[a][d] * ricci[b][c] - g[b][c] * ricci[a][d]
                                 + g[b][d] * ricci[a][c];
                         let scalar_part = g[a][c] * g[b][d] - g[a][d] * g[b][c];
-                        weyl_down[a][b][c][d] = riemann_down[a][b][c][d] - 0.5 * ricci_part
-                            + (ricci_scalar / 6.0) * scalar_part;
+                        weyl_down[a][b][c][d] = self.riemann_down[a][b][c][d] - 0.5 * ricci_part
+                            + (self.ricci_scalar / 6.0) * scalar_part;
                     }
                 }
             }
         }
-        let weyl_squared = contract_tensor4_sq(&weyl_down, g_inv);
-
-        // Einstein tensor G_{μν} = R_{μν} − ½ g_{μν} R and T_{μν} = G_{μν} / (8π)
-        let inv_8pi = 1.0 / (8.0 * PI);
-        let mut einstein = [[0.0_f64; 4]; 4];
-        let mut stress_energy = [[0.0_f64; 4]; 4];
-        for mu in 0..4 {
-            for nu in 0..4 {
-                let val = ricci[mu][nu] - 0.5 * g[mu][nu] * ricci_scalar;
-                einstein[mu][nu] = val;
-                stress_energy[mu][nu] = val * inv_8pi;
-            }
-        }
-
-        let mut stress_energy_mixed = [[0.0_f64; 4]; 4];
-        for mu in 0..4 {
-            for nu in 0..4 {
-                let mut s = 0.0;
-                for a in 0..4 {
-                    s += g_inv[mu][a] * stress_energy[a][nu];
-                }
-                stress_energy_mixed[mu][nu] = s;
-            }
-        }
-        let mut stress_energy_up = [[0.0_f64; 4]; 4];
-        for mu in 0..4 {
-            for nu in 0..4 {
-                let mut s = 0.0;
-                for b in 0..4 {
-                    s += stress_energy_mixed[mu][b] * g_inv[nu][b];
-                }
-                stress_energy_up[mu][nu] = s;
-            }
-        }
-        let mut stress_energy_trace = 0.0;
-        for mu in 0..4 {
-            stress_energy_trace += stress_energy_mixed[mu][mu];
-        }
-
-        let adm = adm_decomposition(jet);
-
-        Self {
-            jet: *jet,
-            christoffel,
-            d_christoffel,
-            riemann_mixed,
-            riemann_down,
-            weyl_down,
-            ricci,
-            ricci_scalar,
-            ricci_squared,
-            kretschmann,
-            weyl_squared,
-            einstein,
-            stress_energy,
-            stress_energy_mixed,
-            stress_energy_up,
-            stress_energy_trace,
-            adm,
-        }
+        contract_tensor4_sq(&weyl_down, &self.jet.g_inv)
     }
 
     /// Minimum local curvature radius `r_curv` in geometric length units:
@@ -460,7 +415,12 @@ impl CurvaturePoint {
     /// Electric tidal tensor `E_{(a)(b)} = R_{αμβν} e_{(a)}^α u^μ e_{(b)}^β u^ν`
     /// measured by an observer with timelike 4-velocity `observer`.
     pub fn tidal_tensor(&self, observer: &Vec4) -> Option<TidalTensor> {
-        let tetrad = self.orthonormal_tetrad(observer)?;
+        Some(self.tidal_tensor_in_tetrad(&self.orthonormal_tetrad(observer)?))
+    }
+
+    /// Electric tidal tensor measured by the observer whose orthonormal
+    /// tetrad is `tetrad` (its time leg the observer's 4-velocity).
+    pub fn tidal_tensor_in_tetrad(&self, tetrad: &OrthonormalTetrad) -> TidalTensor {
         let u = tetrad.basis[0];
         let mut matrix = [[0.0_f64; 3]; 3];
         for a in 0..3 {
@@ -488,12 +448,12 @@ impl CurvaturePoint {
         let eigenvalues = sym3_eigenvalues(matrix);
         let trace = matrix[0][0] + matrix[1][1] + matrix[2][2];
         let max_gradient = eigenvalues.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        Some(TidalTensor {
+        TidalTensor {
             matrix,
             eigenvalues,
             trace,
             max_gradient,
-        })
+        }
     }
 
     /// Evaluates WEC, NEC, SEC, DEC and energy-flux causality over a sampled
@@ -576,10 +536,10 @@ impl CurvaturePoint {
         let mut nec_min = f64::INFINITY;
         let mut max_flux_norm_sq = eulerian_flux_norm_sq;
 
-        let dirs = sample_unit_directions();
+        let dirs: &[Vec3; 70] = &SAMPLE_UNIT_DIRECTIONS;
         const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 0.9, 0.98, 0.995];
 
-        for d in &dirs {
+        for d in dirs {
             // Null vector k = (1, d̂)
             let k = [1.0, d[0], d[1], d[2]];
             let t_kk = eval_t_uu(k);
@@ -935,10 +895,11 @@ pub fn sym3_eigenvalues(mut a: Mat3) -> Vec3 {
 }
 
 /// Deterministic set of 70 unit spatial directions (6 cardinal axes + 64
-/// golden-angle Fibonacci sphere points) for observer-sampled energy conditions.
-fn sample_unit_directions() -> Vec<Vec3> {
-    let mut dirs = Vec::with_capacity(70);
-    dirs.extend_from_slice(&[
+/// golden-angle Fibonacci sphere points) for observer-sampled energy
+/// conditions, computed once.
+static SAMPLE_UNIT_DIRECTIONS: LazyLock<[Vec3; 70]> = LazyLock::new(|| {
+    let mut dirs = [[0.0; 3]; 70];
+    dirs[..6].copy_from_slice(&[
         [1.0, 0.0, 0.0],
         [-1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],
@@ -952,7 +913,7 @@ fn sample_unit_directions() -> Vec<Vec3> {
         let z = 1.0 - 2.0 * (i as f64 + 0.5) / (n as f64);
         let r = (1.0 - z * z).max(0.0).sqrt();
         let phi = golden_angle * (i as f64);
-        dirs.push([r * phi.cos(), r * phi.sin(), z]);
+        dirs[6 + i] = [r * phi.cos(), r * phi.sin(), z];
     }
     dirs
-}
+});
