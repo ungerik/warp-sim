@@ -5,8 +5,9 @@ afterEach(cleanup);
 
 import { SpacetimeEditor } from '../../src/components/SpacetimeEditor';
 import { EDITOR_PRESETS, serializeEditorScene } from '../../src/editorPresets';
-import { type LiveHandle, loadWasm, wasmEngine } from '../../src/live/engine';
+import { loadWasm, wasmEngine } from '../../src/live/engine';
 import type { WorkerRequest, WorkerResponse } from '../../src/workers/oracle.worker';
+import { FakeEngine, FakeHandle } from './fakes';
 import {
   getSharedOraclePool,
   OracleWorkerPool,
@@ -259,51 +260,33 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     expect(scrubber.value).toBe('12.5');
   });
 
-  it('does not wedge WebGPU startup when scene edits occur while wasmEngine.start is in flight', async () => {
-    const availSpy = vi.spyOn(wasmEngine, 'available').mockReturnValue(true);
-    let resolveStart!: (handle: LiveHandle) => void;
-    const updates: string[] = [];
-    const freeSpy = vi.fn();
-    const startSpy = vi.spyOn(wasmEngine, 'start').mockImplementation(
-      () =>
-        new Promise<LiveHandle>((resolve) => {
-          resolveStart = resolve;
-        }),
-    );
+  it('does not wedge WebGPU startup when scene edits occur while the engine start is in flight', async () => {
+    const engine = new FakeEngine();
+    engine.hold = true;
+    const handle = new FakeHandle();
+    const freeSpy = vi.spyOn(handle, 'free');
+    engine.next = handle;
 
-    const { unmount } = render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
-    expect(startSpy).toHaveBeenCalledTimes(1);
+    const { unmount } = render(<SpacetimeEditor initialPresetKey="composed-lobes" engine={engine} />);
+    expect(engine.starts).toBe(1);
 
-    // Edit the scene while wasmEngine.start() is still in flight.
+    // Edit the scene while the engine's start() is still in flight.
     fireEvent.click(screen.getByRole('button', { name: '+ Shift Lobe' }));
-    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(engine.starts).toBe(1);
 
     await act(async () => {
-      resolveStart({
-        adapter: 'MockGPU',
-        done: true,
-        previewing: false,
-        frame: () => 1,
-        update: (json: string) => {
-          updates.push(json);
-          return 'mock-revision';
-        },
-        free: freeSpy,
-      } as unknown as LiveHandle);
+      engine.resolve();
     });
 
     // Startup must not wedge: the latest edited scene is pushed via update().
-    expect(updates.length).toBe(1);
-    expect(updates[0]).toContain('shift_lobe-4');
+    expect(handle.updates.length).toBe(1);
+    expect(handle.updates[0]).toContain('shift_lobe-4');
 
     unmount();
     expect(freeSpy).toHaveBeenCalledTimes(1);
-    startSpy.mockRestore();
-    availSpy.mockRestore();
   });
 
   it('falls back cleanly to the f64 oracle even if both frame() and free() throw', async () => {
-    const availSpy = vi.spyOn(wasmEngine, 'available').mockReturnValue(true);
     let rafCb: FrameRequestCallback | null = null;
     const rafSpy = vi
       .spyOn(window, 'requestAnimationFrame')
@@ -312,20 +295,12 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
         return 1;
       });
     const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
-    const startSpy = vi.spyOn(wasmEngine, 'start').mockResolvedValue({
-      adapter: 'MockGPU',
-      done: false,
-      previewing: false,
-      frame: () => {
-        throw new Error('simulated WASM trap');
-      },
-      update: () => 'rev',
-      free: () => {
-        throw new Error('secondary trap on free');
-      },
-    } as unknown as LiveHandle);
+    const engine = new FakeEngine();
+    // A trapped WASM instance: frame() and free() both throw.
+    engine.next = new FakeHandle();
+    engine.next.trapped = true;
 
-    render(<SpacetimeEditor initialPresetKey="composed-lobes" />);
+    render(<SpacetimeEditor initialPresetKey="composed-lobes" engine={engine} />);
     await act(async () => {
       await Promise.resolve();
     });
@@ -335,8 +310,6 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     });
     expect(screen.getByText(/falling back to f64 WASM oracle/i)).toBeTruthy();
 
-    startSpy.mockRestore();
-    availSpy.mockRestore();
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
   });

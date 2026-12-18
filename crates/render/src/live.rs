@@ -221,6 +221,12 @@ impl LiveRender {
         })
     }
 
+    /// The newest edit's jobs: the full image's, and the preview's when
+    /// there is a preview tier.
+    pub fn jobs(&self) -> (&GpuJob, Option<&GpuJob>) {
+        (&self.job, self.preview.as_ref().map(|p| &p.job))
+    }
+
     /// The newest edit's number (0 for the first revision).
     pub fn edit_number(&self) -> u64 {
         self.latest
@@ -434,27 +440,23 @@ impl Previews {
             .iter()
             .position(|p| p.traced || shown.is_some_and(|shown| p.edit < shown));
         let size = (self.job.camera.width, self.job.camera.height);
+        let new_session = || -> Result<Session, RenderError> {
+            let mut session = renderer.session_with_exposure(
+                &self.job,
+                self.options.clone(),
+                self.exposure.clone(),
+            )?;
+            session.set_post_dt(dt_sec);
+            Ok(session)
+        };
         match free {
             Some(i) if self.sessions[i].session.size() == size => {
                 self.sessions[i].session.retrace(&self.job)?;
                 self.sessions[i].session.set_post_dt(dt_sec);
             }
-            Some(i) => {
-                let mut session = renderer.session_with_exposure(
-                    &self.job,
-                    self.options.clone(),
-                    self.exposure.clone(),
-                )?;
-                session.set_post_dt(dt_sec);
-                self.sessions[i].session = session;
-            }
+            Some(i) => self.sessions[i].session = new_session()?,
             None if self.sessions.len() < PREVIEW_SESSIONS => {
-                let mut session = renderer.session_with_exposure(
-                    &self.job,
-                    self.options.clone(),
-                    self.exposure.clone(),
-                )?;
-                session.set_post_dt(dt_sec);
+                let session = new_session()?;
                 self.sessions.push(Preview {
                     session,
                     edit,

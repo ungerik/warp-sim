@@ -6,6 +6,8 @@
 //! Local only (decision D7 B): `WARP_GPU_TESTS=1 cargo test -p cli --test
 //! bubble_scenes`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use geodesic::TerminationClass;
@@ -60,19 +62,10 @@ fn trace(renderer: &Renderer, json: &str) -> Frame {
 fn trace_samples(renderer: &Renderer, json: &str, samples: u32) -> Frame {
     let (scene, revision) = scene::parse_with_revision(json).unwrap_or_else(|err| panic!("{err}"));
     let mut inputs = diff::columns::inputs(&scene);
-    let assets = std::fs::read_dir(s4_dir().join("assets"))
-        .expect("the assets")
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|e| e == "png"))
-        .map(|path| {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-            (name, std::fs::read(&path).unwrap())
-        })
-        .collect();
+    let assets = common::assets_beside(&s4_dir().join("papoose.json"));
     diff::columns::load_terrain(&mut inputs, &assets).unwrap_or_else(|i| panic!("{i:?}"));
-    let settings = diff::tolerance::choose(&diff::columns::geometry(&inputs)).settings();
-    let mut job =
-        diff::columns::gpu_job(&inputs, revision, settings).unwrap_or_else(|i| panic!("{i:?}"));
+    let (mut job, _) =
+        diff::columns::chosen_gpu_job(&inputs, revision).unwrap_or_else(|i| panic!("{i:?}"));
     job.desert.as_mut().expect("a desert").samples = samples;
     renderer
         .render(&job, SessionOptions::default(), |_| {})

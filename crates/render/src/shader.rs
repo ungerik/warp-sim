@@ -40,6 +40,10 @@ pub const ENV_STARS_WGSL: &str = include_str!("../shaders/env_stars.wgsl");
 /// [`desert_environment`].
 pub const ENV_DESERT_WGSL: &str = include_str!("../shaders/env_desert.wgsl");
 
+/// The desert's ground as the desert environment and the plant bake both
+/// compute it: its parameters, its hashes and its height rule.
+pub const DESERT_GROUND_WGSL: &str = include_str!("../shaders/desert_ground.wgsl");
+
 /// Hillaire's sky model, the part the desert and the table passes share.
 pub const ATMOSPHERE_WGSL: &str = include_str!("../shaders/atmosphere.wgsl");
 
@@ -55,9 +59,15 @@ pub const SKY_VIEW_LUT: &str = "sky_view_lut";
 /// [`FILL_DENSITY_MAP`] ([`density_map_source`]).
 pub const DENSITY_MAP_WGSL: &str = include_str!("../shaders/density_map.wgsl");
 
-/// The desert's plant-grid baking pass: entry point [`BAKE_PLANTS`].
+/// The desert's plant-grid baking pass, after the desert's ground: entry
+/// point [`BAKE_PLANTS`] ([`plant_bake_source`]).
 pub const PLANT_BAKE_WGSL: &str = include_str!("../shaders/plant_bake.wgsl");
 pub const BAKE_PLANTS: &str = "bake_plants";
+
+/// The plant bake's module: the desert's ground and the bake.
+pub fn plant_bake_source() -> String {
+    format!("{DESERT_GROUND_WGSL}\n{PLANT_BAKE_WGSL}")
+}
 
 /// The density map's own small module: the star-sky piece and its fill
 /// pass, so that filling the map compiles no integrator.
@@ -108,9 +118,9 @@ pub fn voyage_environment() -> String {
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky
-/// piece (its night sky) and the desert's own.
+/// piece (its night sky), the desert's ground and the desert's own.
 pub fn desert_environment() -> String {
-    format!("{ATMOSPHERE_WGSL}\n{SKY_STARS_WGSL}\n{ENV_DESERT_WGSL}")
+    format!("{ATMOSPHERE_WGSL}\n{SKY_STARS_WGSL}\n{DESERT_GROUND_WGSL}\n{ENV_DESERT_WGSL}")
 }
 
 /// The module of the sky's table passes.
@@ -157,6 +167,17 @@ pub fn probe_source(metric: &str) -> String {
     format!("{metric}\n{PROBE_WGSL}")
 }
 
+// The labels of the bind group layouts `Renderer::create` builds: a browser
+// prewarm names a module's layouts by them ([`PipelineModule::layouts`]).
+/// `@group(0)` of the integrator: per-frame resources.
+pub const FRAME_LAYOUT: &str = "warp-sim frame";
+/// `@group(1)` of the integrator: one revision's parameters.
+pub const REVISION_LAYOUT: &str = "warp-sim revision";
+/// `@group(2)` of the desert's integrator.
+pub const DESERT_LAYOUT: &str = "warp-sim desert";
+/// The density map's fill pass.
+pub const DENSITY_MAP_LAYOUT: &str = "warp-sim density map";
+
 /// One WGSL module, its bind-group layout labels (matching `Pipelines::new` so
 /// Dawn generates identical MSL bindings and hits the exact same cache entry
 /// as `wgpu::Device::create_compute_pipeline`), and its compute entry points,
@@ -185,7 +206,7 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
             "desert",
             vec![PipelineModule {
                 source: integrator_source(metric::wgsl::METRIC_WGSL, &desert_environment()),
-                layouts: &["warp-sim frame", "warp-sim revision", "warp-sim desert"],
+                layouts: &[FRAME_LAYOUT, REVISION_LAYOUT, DESERT_LAYOUT],
                 entries: &INTEGRATOR_ENTRIES,
             }],
         )
@@ -200,12 +221,12 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
             vec![
                 PipelineModule {
                     source: integrator_source(metric::wgsl::METRIC_WGSL, &environment),
-                    layouts: &["warp-sim frame", "warp-sim revision"],
+                    layouts: &[FRAME_LAYOUT, REVISION_LAYOUT],
                     entries: &INTEGRATOR_ENTRIES,
                 },
                 PipelineModule {
                     source: density_map_source(),
-                    layouts: &["warp-sim density map"],
+                    layouts: &[DENSITY_MAP_LAYOUT],
                     entries: &[FILL_DENSITY_MAP],
                 },
             ],

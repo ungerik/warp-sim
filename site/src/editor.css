@@ -2,7 +2,8 @@
    three columns of soft cards. The viewport is in the middle, with the view
    tabs over it and play and the time scrubber right under it; the scene and
    the selected entity's dials are to its left, the camera and the
-   diagnostics to its right. The widgets are the site's (widgets.css). */
+   diagnostics to its right. The widgets, the cards (`ui-card`) and their
+   headings (`ui-title`) are the site's (widgets.css). */
 .ed-shell,
 .ed-shell * {
   box-sizing: border-box;
@@ -17,26 +18,16 @@
   font: 400 0.9rem/1.45 system-ui, -apple-system, sans-serif;
 }
 
-.ed-topbar,
-.ed-panel {
-  min-width: 0;
-  border-radius: var(--ui-radius);
-  background: var(--ui-soft);
-}
-
 .ed-topbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+  min-width: 0;
   padding: 0.65rem 0.85rem;
-}
-
-.ed-preset-summary {
-  margin: 0;
-  color: var(--ui-dim);
-  font-size: 0.86rem;
+  border-radius: var(--ui-radius);
+  background: var(--ui-soft);
 }
 
 .ed-preset-bar {
@@ -44,12 +35,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-}
-
-.ed-preset-bar label {
-  color: var(--ui-dim);
-  font-weight: 600;
-  font-size: 0.78rem;
 }
 
 .ed-body {
@@ -70,17 +55,11 @@
   }
 }
 
-.ed-panel {
-  display: flex;
-  flex-direction: column;
+/* The editor's panels keep the shell's text and a little more room than the
+   site's cards. */
+.ui-card.ed-panel {
   gap: 0.7rem;
-  padding: 0.75rem 0.85rem;
-}
-
-.ed-panel h2 {
-  margin: 0;
-  color: var(--ui-dim);
-  font: 600 0.78rem/1.2 system-ui, -apple-system, sans-serif;
+  font: inherit;
 }
 
 /* A second heading in a panel starts a new group. */
@@ -175,12 +154,9 @@
   gap: 0.4rem 0.8rem;
 }
 
+/* A view's own controls, over it. */
 .ed-view-controls {
   margin-bottom: 0.45rem;
-}
-
-.ed-tabs .ed-view-controls {
-  margin-bottom: 0;
 }
 
 .ed-viewport-grid {

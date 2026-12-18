@@ -11,8 +11,10 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
+use crate::binding::{sampler, storage, storage_texture, texture, uniform};
 use crate::device::IMAGE_FORMAT;
 use crate::dispatch::clear_texture;
+use crate::layout::VOYAGE_BLOOM;
 use crate::shader::{
     ACCUM_SAMPLE, BLOOM_DOWNSAMPLE, BLOOM_PREFILTER, BLOOM_UPSAMPLE, DIFFRACTION_SPIKES,
     EXPOSURE_REDUCE, POST_COMPOSITE, POST_VOYAGE_WGSL,
@@ -31,8 +33,6 @@ pub const DEFAULT_SPIKE_WEIGHT: f32 = 0.14;
 
 /// Subtle `cos⁴` photographic lens vignette strength (when `vignette: true`).
 pub const DEFAULT_VIGNETTE_STRENGTH: f32 = 0.42;
-
-const VOYAGE_BLOOM: u32 = 32;
 
 /// Per-run post-process uniforms, mirrored by WGSL `PostParams` (32 bytes).
 #[repr(C)]
@@ -97,56 +97,12 @@ pub(crate) struct VoyagePostPipelines {
     pub linear_sampler: wgpu::Sampler,
 }
 
-fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    }
+    texture(binding, true, wgpu::TextureViewDimension::D2)
 }
 
 fn storage_tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: IMAGE_FORMAT,
-            view_dimension: wgpu::TextureViewDimension::D2,
-        },
-        count: None,
-    }
-}
-
-fn storage_buf_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+    storage_texture(binding, IMAGE_FORMAT, wgpu::TextureViewDimension::D2)
 }
 
 impl VoyagePostPipelines {
@@ -154,34 +110,25 @@ impl VoyagePostPipelines {
         let accum_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim voyage post accum layout"),
             entries: &[
-                uniform_entry(0),
+                uniform(0, 0),
                 texture_entry(1),
                 storage_tex_entry(6),
-                storage_buf_entry(7, false),
+                storage(7, false, 0),
             ],
         });
         let exposure_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim voyage post exposure layout"),
-            entries: &[
-                uniform_entry(0),
-                texture_entry(1),
-                storage_buf_entry(8, false),
-            ],
+            entries: &[uniform(0, 0), texture_entry(1), storage(8, false, 0)],
         });
         let filter_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim voyage post filter layout"),
             entries: &[
-                uniform_entry(0),
+                uniform(0, 0),
                 texture_entry(1),
                 texture_entry(2),
                 texture_entry(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                storage_buf_entry(5, true),
+                sampler(4),
+                storage(5, true, 0),
                 storage_tex_entry(6),
             ],
         });

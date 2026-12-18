@@ -25,6 +25,7 @@
 //! documented; these are the scene's. The face's 60° follows Huff and Good's
 //! "about 60°".
 
+use super::smoothstep;
 use super::terrain::{AssetBytes, AssetError, GridSpec, Layer, Terrain, TerrainError};
 
 /// The Papoose site's ground: the scene's measured grids with the door
@@ -230,11 +231,6 @@ impl DoorRow {
             heights,
         }
     }
-}
-
-fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { getSharedOraclePool, splitTiles } from '../../workers/pool';
+import { DiagCard } from './DiagCard';
 import type { DiffTileDiagnostics, OracleTileDiagnostics } from './types';
 
 export interface OracleCanvasProps {
@@ -151,21 +152,16 @@ export function OracleCanvas({
     summary.totalTiles > 0 ? Math.round((summary.doneTiles / summary.totalTiles) * 100) : 0;
 
   return (
-    <div className="diag-card">
-      <div className="diag-header">
-        <div>
-          <strong>
-            {mode === 'diff'
-              ? 'Diff Heatmap (f64 Oracle vs f32-tol)'
-              : mode === 'frequency_shift'
-                ? 'GR Frequency Shift Overlay (ν_cam / ν_sky)'
-                : 'f64 CPU Oracle (WASM Web Workers)'}
-          </strong>
-        </div>
-        <span className="diag-badge diag-badge-gr">
-          {pct < 100 ? `Tracing ${pct}%` : 'GR · f64 verified'}
-        </span>
-      </div>
+    <DiagCard
+      title={
+        mode === 'diff'
+          ? 'Diff Heatmap (f64 Oracle vs f32-tol)'
+          : mode === 'frequency_shift'
+            ? 'GR Frequency Shift Overlay (ν_cam / ν_sky)'
+            : 'f64 CPU Oracle (WASM Web Workers)'
+      }
+      badge={pct < 100 ? `Tracing ${pct}%` : 'GR · f64 verified'}
+    >
       {error && <div className="diag-error">{error}</div>}
       <div className="diag-canvas-wrap">
         <canvas
@@ -197,6 +193,6 @@ export function OracleCanvas({
           </>
         )}
       </div>
-    </div>
+    </DiagCard>
   );
 }

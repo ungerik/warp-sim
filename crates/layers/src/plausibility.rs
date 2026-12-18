@@ -401,28 +401,13 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
 
     let mut valid_cells = 0usize;
     let mut invalid_cells = 0usize;
-    let mut wec_violating_cells = 0usize;
-    let mut nec_violating_cells = 0usize;
-    let mut sec_violating_cells = 0usize;
-    let mut dec_violating_cells = 0usize;
-    let mut spacelike_flux_cells = 0usize;
-
-    let mut min_eulerian_density = f64::INFINITY;
-    let mut max_eulerian_density = f64::NEG_INFINITY;
-    let mut min_wec = f64::INFINITY;
-    let mut min_nec = f64::INFINITY;
-    let mut min_sec = f64::INFINITY;
-    let mut min_dec = f64::INFINITY;
-
-    let mut negative_energy_geom = 0.0_f64;
-    let mut positive_energy_geom = 0.0_f64;
+    let mut ec_totals = EcTotals::default();
     let mut ssv_vorticity_energy_geom = 0.0_f64;
 
     let mut max_gamma_flat_err = 0.0_f64;
     let mut max_lapse_unit_err = 0.0_f64;
     let mut max_kretschmann = 0.0_f64;
     let mut min_curvature_radius_geom = f64::INFINITY;
-    let mut peak_density_geom = 0.0_f64;
     let mut max_tidal_geom = 0.0_f64;
 
     let mut stable_causality_on_slice = true;
@@ -481,42 +466,36 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
                     + adm.shift_vorticity[2] * adm.shift_vorticity[2];
                 ssv_vorticity_energy_geom -= omega_sq * dv / (32.0 * PI);
 
-                if let Some(ec) = cp.energy_conditions() {
-                    accumulate_ec(
-                        &ec,
-                        sqrt_gamma * dv,
-                        &mut min_eulerian_density,
-                        &mut max_eulerian_density,
-                        &mut min_wec,
-                        &mut min_nec,
-                        &mut min_sec,
-                        &mut min_dec,
-                        &mut peak_density_geom,
-                        &mut negative_energy_geom,
-                        &mut positive_energy_geom,
-                        &mut wec_violating_cells,
-                        &mut nec_violating_cells,
-                        &mut sec_violating_cells,
-                        &mut dec_violating_cells,
-                        &mut spacelike_flux_cells,
-                    );
-                }
-
-                if let Some(tidal) = cp.tidal_tensor(&adm.eulerian_normal) {
-                    max_tidal_geom = max_tidal_geom.max(tidal.max_gradient);
+                // The Eulerian observer's tetrad serves both the energy
+                // conditions and the tidal tensor.
+                if let Some(tetrad) = cp.eulerian_tetrad() {
+                    ec_totals.add(&cp.energy_conditions_in_tetrad(&tetrad), sqrt_gamma * dv);
+                    max_tidal_geom =
+                        max_tidal_geom.max(cp.tidal_tensor_in_tetrad(&tetrad).max_gradient);
                 }
             }
         }
     }
 
     if valid_cells == 0 {
-        min_eulerian_density = 0.0;
-        max_eulerian_density = 0.0;
-        min_wec = 0.0;
-        min_nec = 0.0;
-        min_sec = 0.0;
-        min_dec = 0.0;
+        ec_totals.zero_extremes();
     }
+    let EcTotals {
+        min_eulerian_density,
+        max_eulerian_density,
+        min_wec,
+        min_nec,
+        min_sec,
+        min_dec,
+        peak_density_geom,
+        negative_energy_geom,
+        positive_energy_geom,
+        wec_violating_cells,
+        nec_violating_cells,
+        sec_violating_cells,
+        dec_violating_cells,
+        spacelike_flux_cells,
+    } = ec_totals;
 
     let adm_energy_geom = boundary_adm_energy(metric, &grid);
     let spatially_flat_slice = max_gamma_flat_err < 1e-10;
@@ -643,52 +622,77 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn accumulate_ec(
-    ec: &EnergyConditions,
-    proper_dv: f64,
-    min_eulerian_density: &mut f64,
-    max_eulerian_density: &mut f64,
-    min_wec: &mut f64,
-    min_nec: &mut f64,
-    min_sec: &mut f64,
-    min_dec: &mut f64,
-    peak_density_geom: &mut f64,
-    negative_energy_geom: &mut f64,
-    positive_energy_geom: &mut f64,
-    wec_violating_cells: &mut usize,
-    nec_violating_cells: &mut usize,
-    sec_violating_cells: &mut usize,
-    dec_violating_cells: &mut usize,
-    spacelike_flux_cells: &mut usize,
-) {
-    *min_eulerian_density = min_eulerian_density.min(ec.eulerian_density);
-    *max_eulerian_density = max_eulerian_density.max(ec.eulerian_density);
-    *min_wec = min_wec.min(ec.wec_min);
-    *min_nec = min_nec.min(ec.nec_min);
-    *min_sec = min_sec.min(ec.sec_min);
-    *min_dec = min_dec.min(ec.dec_min);
-    *peak_density_geom = peak_density_geom.max(ec.eulerian_density.abs());
+/// The energy conditions summed over Mode A's cells: their extremes, the
+/// energy on the slice by sign, and how many cells violate each.
+struct EcTotals {
+    min_eulerian_density: f64,
+    max_eulerian_density: f64,
+    min_wec: f64,
+    min_nec: f64,
+    min_sec: f64,
+    min_dec: f64,
+    peak_density_geom: f64,
+    negative_energy_geom: f64,
+    positive_energy_geom: f64,
+    wec_violating_cells: usize,
+    nec_violating_cells: usize,
+    sec_violating_cells: usize,
+    dec_violating_cells: usize,
+    spacelike_flux_cells: usize,
+}
 
-    if ec.eulerian_density < -ec.numerical_tolerance {
-        *negative_energy_geom += ec.eulerian_density * proper_dv;
-    } else if ec.eulerian_density > ec.numerical_tolerance {
-        *positive_energy_geom += ec.eulerian_density * proper_dv;
+impl Default for EcTotals {
+    fn default() -> Self {
+        Self {
+            min_eulerian_density: f64::INFINITY,
+            max_eulerian_density: f64::NEG_INFINITY,
+            min_wec: f64::INFINITY,
+            min_nec: f64::INFINITY,
+            min_sec: f64::INFINITY,
+            min_dec: f64::INFINITY,
+            peak_density_geom: 0.0,
+            negative_energy_geom: 0.0,
+            positive_energy_geom: 0.0,
+            wec_violating_cells: 0,
+            nec_violating_cells: 0,
+            sec_violating_cells: 0,
+            dec_violating_cells: 0,
+            spacelike_flux_cells: 0,
+        }
     }
-    if ec.wec_violated {
-        *wec_violating_cells += 1;
+}
+
+impl EcTotals {
+    /// Adds one cell of proper volume `proper_dv`.
+    fn add(&mut self, ec: &EnergyConditions, proper_dv: f64) {
+        self.min_eulerian_density = self.min_eulerian_density.min(ec.eulerian_density);
+        self.max_eulerian_density = self.max_eulerian_density.max(ec.eulerian_density);
+        self.min_wec = self.min_wec.min(ec.wec_min);
+        self.min_nec = self.min_nec.min(ec.nec_min);
+        self.min_sec = self.min_sec.min(ec.sec_min);
+        self.min_dec = self.min_dec.min(ec.dec_min);
+        self.peak_density_geom = self.peak_density_geom.max(ec.eulerian_density.abs());
+
+        if ec.eulerian_density < -ec.numerical_tolerance {
+            self.negative_energy_geom += ec.eulerian_density * proper_dv;
+        } else if ec.eulerian_density > ec.numerical_tolerance {
+            self.positive_energy_geom += ec.eulerian_density * proper_dv;
+        }
+        self.wec_violating_cells += usize::from(ec.wec_violated);
+        self.nec_violating_cells += usize::from(ec.nec_violated);
+        self.sec_violating_cells += usize::from(ec.sec_violated);
+        self.dec_violating_cells += usize::from(ec.dec_violated);
+        self.spacelike_flux_cells += usize::from(ec.spacelike_energy_flux);
     }
-    if ec.nec_violated {
-        *nec_violating_cells += 1;
-    }
-    if ec.sec_violated {
-        *sec_violating_cells += 1;
-    }
-    if ec.dec_violated {
-        *dec_violating_cells += 1;
-    }
-    if ec.spacelike_energy_flux {
-        *spacelike_flux_cells += 1;
+
+    /// Reports 0 for the extremes when no cell was valid (rather than ±∞).
+    fn zero_extremes(&mut self) {
+        self.min_eulerian_density = 0.0;
+        self.max_eulerian_density = 0.0;
+        self.min_wec = 0.0;
+        self.min_nec = 0.0;
+        self.min_sec = 0.0;
+        self.min_dec = 0.0;
     }
 }
 

@@ -37,6 +37,11 @@ pub use sampled::{
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
 
+/// A null tolerance (how far `g(k, k)` may drift from 0) must be at least
+/// this multiple of the step tolerance, max(rtol, atol): the scene validator
+/// and the oracle's `Job::new` enforce the same rule.
+pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
+
 /// A 4-vector (contravariant components unless stated otherwise).
 pub type Vec4 = [f64; 4];
 /// A 4×4 matrix, `m[μ][ν]`.
@@ -174,12 +179,7 @@ pub trait MetricProvider {
     /// part `k⃗ / |k⃗|`; a comoving metric with asymptotic shift β_∞ subtracts
     /// `β_∞ kᵗ` to transform back into the external star rest frame.
     fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
-        let n = spatial_norm(k);
-        if n > 0.0 && n.is_finite() {
-            [k[1] / n, k[2] / n, k[3] / n]
-        } else {
-            [0.0, 0.0, 0.0]
-        }
+        spatial_direction(k)
     }
 
     /// Frequency ratio ν_camera / ν_sky at sky event `x` for a backward ray
@@ -188,14 +188,7 @@ pub trait MetricProvider {
     /// external rest frame (1, β_∞), which stays timelike at superluminal
     /// speeds.
     fn sky_frequency_ratio(&self, x: &Vec4, k: &Vec4) -> f64 {
-        match self.stationarity_frame(x) {
-            Some(xi) => {
-                let g = self.metric(x);
-                let u_norm = (-inner(&g, &xi, &xi)).sqrt();
-                u_norm / inner(&g, k, &xi)
-            }
-            None => 0.0,
-        }
+        static_frequency_ratio(self, x, k)
     }
 
     /// Whether spacetime is exactly flat Minkowski (`g = η` in this chart)
@@ -387,6 +380,30 @@ pub const ETA: Mat4 = [
 /// the same value to the bit.
 pub fn spatial_norm(v: &Vec4) -> f64 {
     (v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt()
+}
+
+/// `k⃗ / |k⃗|`, or zero where that is not finite: the default
+/// [`MetricProvider::sky_direction`].
+pub(crate) fn spatial_direction(k: &Vec4) -> [f64; 3] {
+    let n = spatial_norm(k);
+    if n > 0.0 && n.is_finite() {
+        [k[1] / n, k[2] / n, k[3] / n]
+    } else {
+        [0.0, 0.0, 0.0]
+    }
+}
+
+/// ν_camera / ν_sky against the static observer at `x`, or zero where there
+/// is none: the default [`MetricProvider::sky_frequency_ratio`].
+pub(crate) fn static_frequency_ratio<P: MetricProvider + ?Sized>(p: &P, x: &Vec4, k: &Vec4) -> f64 {
+    match p.stationarity_frame(x) {
+        Some(xi) => {
+            let g = p.metric(x);
+            let u_norm = (-inner(&g, &xi, &xi)).sqrt();
+            u_norm / inner(&g, k, &xi)
+        }
+        None => 0.0,
+    }
 }
 
 /// g(a, b) = g_μν a^μ b^ν.

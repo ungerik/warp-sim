@@ -52,18 +52,24 @@ pub fn static_point(bubbles: &[f64], point: [f64; 3], direction: [f64; 3]) -> [f
         .as_chunks::<BUBBLE_FIELDS>()
         .0
         .iter()
-        .map(|b| WarpBubble {
-            centre: [b[0], b[1], b[2]],
-            radius: b[3],
-            sigma: 1.0 / b[4],
-            speed: b[5],
-            direction: [b[6], b[7], b[8]],
-            lapse: b[9],
-            shape: if b[10] == 1.0 {
-                metric::BubbleShape::Heart
-            } else {
-                metric::BubbleShape::Sphere
-            },
+        .map(|b| {
+            // The scene file's bubble, so its fields map onto the metric's
+            // as the scene's do.
+            scene::WarpBubble {
+                id: None,
+                centre: [b[0], b[1], b[2]],
+                radius: b[3],
+                wall: b[4],
+                speed: b[5],
+                direction: [b[6], b[7], b[8]],
+                clock_rate: b[9],
+                shape: if b[10] == 1.0 {
+                    scene::BubbleShape::Heart
+                } else {
+                    scene::BubbleShape::Sphere
+                },
+            }
+            .metric()
         })
         .collect();
     let Ok(slice) = FlatSlice::new(&list) else {

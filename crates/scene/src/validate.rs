@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 pub use metric::flat_slice::MAX_BUBBLES;
 use metric::{FlatSlice, MetricProvider};
-pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH};
+pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
 
 use crate::error::Issue;
 use crate::format_f64;
@@ -54,10 +54,6 @@ pub const MAX_TOLERANCE: f64 = 1e-3;
 /// between them is at most this.
 const PARALLEL_SINE: f64 = 1e-9;
 
-/// `oracle.null_tolerance` must be at least this multiple of the step
-/// tolerance (the oracle's `Job::new` enforces the same rule).
-pub const NULL_TOLERANCE_FACTOR: f64 = 1e3;
-
 /// Runs every rule.
 pub(crate) fn validate(draft: &Draft) -> Vec<Issue> {
     let mut issues = Vec::new();
@@ -93,15 +89,45 @@ fn entity_ids(draft: &Draft, issues: &mut Vec<Issue>) {
 
 /// Milestone 1 renders a single black hole or flat spacetime.
 fn black_hole_count(draft: &Draft, issues: &mut Vec<Issue>) {
-    let mut first: Option<String> = None;
-    for (located, _) in black_holes(draft) {
-        match &first {
-            None => first = Some(located.path()),
-            Some(first) => issues.push(Issue::new(
-                located.path(),
-                format!("at most one black_hole per scene in milestone 1, already have {first}"),
-            )),
-        }
+    at_most_one(
+        "black_hole per scene in milestone 1",
+        black_holes(draft).map(|(l, _)| l.path()),
+        issues,
+    );
+}
+
+/// Flags every one of `paths` after the first: "at most one {rule}".
+fn at_most_one(rule: &str, mut paths: impl Iterator<Item = String>, issues: &mut Vec<Issue>) {
+    let Some(first) = paths.next() else {
+        return;
+    };
+    for path in paths {
+        issues.push(Issue::new(
+            path,
+            format!("at most one {rule}, already have {first}"),
+        ));
+    }
+}
+
+/// Flags every one of `paths` when the scene has a black hole: `why` says
+/// what needs flat spacetime.
+fn not_beside_black_hole(
+    draft: &Draft,
+    why: &str,
+    paths: impl Iterator<Item = String>,
+    issues: &mut Vec<Issue>,
+) {
+    let Some((bh, _)) = black_holes(draft).next() else {
+        return;
+    };
+    for path in paths {
+        issues.push(Issue::new(
+            path,
+            format!(
+                "cannot share a scene with a black hole ({why}), have {}",
+                bh.path()
+            ),
+        ));
     }
 }
 
@@ -204,28 +230,16 @@ fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issu
 /// at most one of each, a hull only in an environment, and no black hole
 /// beside them.
 fn environment_entities(draft: &Draft, issues: &mut Vec<Issue>) {
-    for (kind, mut found) in [
-        (
-            "hull",
-            hulls(draft).map(|(l, _)| l.path()).collect::<Vec<_>>(),
-        ),
-        (
-            "environment",
-            environments(draft)
-                .map(|(l, _)| l.path())
-                .collect::<Vec<_>>(),
-        ),
-    ] {
-        if found.len() > 1 {
-            let first = found.remove(0);
-            for path in found {
-                issues.push(Issue::new(
-                    path,
-                    format!("at most one {kind} per scene, already have {first}"),
-                ));
-            }
-        }
-    }
+    at_most_one(
+        "hull per scene",
+        hulls(draft).map(|(l, _)| l.path()),
+        issues,
+    );
+    at_most_one(
+        "environment per scene",
+        environments(draft).map(|(l, _)| l.path()),
+        issues,
+    );
     if environments(draft).next().is_none() {
         for (located, _) in hulls(draft) {
             issues.push(Issue::new(
@@ -234,20 +248,14 @@ fn environment_entities(draft: &Draft, issues: &mut Vec<Issue>) {
             ));
         }
     }
-    if let Some((bh, _)) = black_holes(draft).next() {
-        for (located, _) in hulls(draft)
-            .map(|(l, _)| (l, ()))
-            .chain(environments(draft).map(|(l, _)| (l, ())))
-        {
-            issues.push(Issue::new(
-                located.path(),
-                format!(
-                    "cannot share a scene with a black hole (a hull and an environment need flat spacetime), have {}",
-                    bh.path()
-                ),
-            ));
-        }
-    }
+    not_beside_black_hole(
+        draft,
+        "a hull and an environment need flat spacetime",
+        hulls(draft)
+            .map(|(l, _)| l.path())
+            .chain(environments(draft).map(|(l, _)| l.path())),
+        issues,
+    );
 }
 
 /// Largest side of a terrain grid in samples: three grids and the door
@@ -511,17 +519,12 @@ impl LobeRef<'_> {
 /// step through at the speed light crosses them, where they lie.
 fn warp_bubbles(draft: &Draft, issues: &mut Vec<Issue>) {
     let lobes: Vec<_> = flat_slice_lobes_of(draft).collect();
-    if let Some((bh, _)) = black_holes(draft).next() {
-        for (located, _) in &lobes {
-            issues.push(Issue::new(
-                located.path(),
-                format!(
-                    "cannot share a scene with a black hole (warp bubbles and lobes live on flat spacetime), have {}",
-                    bh.path()
-                ),
-            ));
-        }
-    }
+    not_beside_black_hole(
+        draft,
+        "warp bubbles and lobes live on flat spacetime",
+        lobes.iter().map(|(l, _)| l.path()),
+        issues,
+    );
     for (located, _) in lobes.iter().skip(MAX_BUBBLES) {
         issues.push(Issue::new(
             located.path(),
@@ -654,26 +657,17 @@ fn bubble_issues(path: &str, b: &WarpBubble) -> Vec<Issue> {
 fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
     let found: Vec<_> = voyages(draft).collect();
     let bubbled = flat_slice_lobes_of(draft).next().is_some();
-    if found.len() > 1 {
-        let first = found[0].0.path();
-        for (located, _) in &found[1..] {
-            issues.push(Issue::new(
-                located.path(),
-                format!("at most one voyage per scene, already have {first}"),
-            ));
-        }
-    }
-    if let Some((bh, _)) = black_holes(draft).next() {
-        for (located, _) in &found {
-            issues.push(Issue::new(
-                located.path(),
-                format!(
-                    "cannot share a scene with a black hole (voyage lives on flat spacetime or warp bubbles), have {}",
-                    bh.path()
-                ),
-            ));
-        }
-    }
+    at_most_one(
+        "voyage per scene",
+        found.iter().map(|(l, _)| l.path()),
+        issues,
+    );
+    not_beside_black_hole(
+        draft,
+        "voyage lives on flat spacetime or warp bubbles",
+        found.iter().map(|(l, _)| l.path()),
+        issues,
+    );
     if let Some((env, _)) = environments(draft).next() {
         for (located, _) in &found {
             issues.push(Issue::new(
@@ -848,7 +842,7 @@ fn flat_slice(draft: &Draft) -> Option<Result<FlatSlice, metric::BubbleError>> {
             if !(speed.is_finite() && speed <= MAX_BUBBLE_SPEED) {
                 return None;
             }
-            [-v.velocity[0], -v.velocity[1], -v.velocity[2]]
+            v.background_shift()
         }
         None => [0.0; 3],
     };
@@ -1118,68 +1112,61 @@ fn oracle_settings(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
-fn black_holes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &BlackHole)> {
+/// The draft's entities that `pick` takes, each with its location.
+fn entities_of<'a, T>(
+    draft: &'a Draft,
+    pick: impl Fn(&'a Entity) -> Option<T>,
+) -> impl Iterator<Item = (&'a LocatedEntity, T)> {
     draft
         .entities
         .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::BlackHole(bh) => Some((located, bh)),
-            _ => None,
-        })
+        .filter_map(move |located| pick(&located.entity).map(|t| (located, t)))
+}
+
+fn black_holes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &BlackHole)> {
+    entities_of(draft, |e| match e {
+        Entity::BlackHole(bh) => Some(bh),
+        _ => None,
+    })
 }
 
 fn hulls(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Hull)> {
-    draft
-        .entities
-        .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::Hull(hull) => Some((located, hull)),
-            _ => None,
-        })
+    entities_of(draft, |e| match e {
+        Entity::Hull(hull) => Some(hull),
+        _ => None,
+    })
 }
 
 fn flat_slice_lobes_of(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, LobeRef<'_>)> {
-    draft
-        .entities
-        .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::WarpBubble(b) => Some((located, LobeRef::WarpBubble(b))),
-            Entity::ShiftLobe(s) => Some((located, LobeRef::ShiftLobe(s))),
-            Entity::LapseLobe(l) => Some((located, LobeRef::LapseLobe(l))),
-            _ => None,
-        })
+    entities_of(draft, |e| match e {
+        Entity::WarpBubble(b) => Some(LobeRef::WarpBubble(b)),
+        Entity::ShiftLobe(s) => Some(LobeRef::ShiftLobe(s)),
+        Entity::LapseLobe(l) => Some(LobeRef::LapseLobe(l)),
+        _ => None,
+    })
 }
 
 fn test_particle_sets_of(
     draft: &Draft,
 ) -> impl Iterator<Item = (&LocatedEntity, &TestParticleSet)> {
-    draft
-        .entities
-        .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::TestParticleSet(set) => Some((located, set)),
-            _ => None,
-        })
+    entities_of(draft, |e| match e {
+        Entity::TestParticleSet(set) => Some(set),
+        _ => None,
+    })
 }
 
 fn environments(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Environment)> {
-    draft
-        .entities
-        .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::Environment(environment) => Some((located, environment)),
-            _ => None,
-        })
+    entities_of(draft, |e| match e {
+        Entity::Environment(environment) => Some(environment),
+        _ => None,
+    })
 }
 
 fn voyages(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Voyage)> {
-    draft
-        .entities
-        .iter()
-        .filter_map(|located| match &located.entity {
-            Entity::Voyage(voyage) => Some((located, voyage)),
-            _ => None,
-        })
+    entities_of(draft, |e| match e {
+        Entity::Voyage(voyage) => Some(voyage),
+        _ => None,
+    })
 }
 
 /// The horizon radius 2M of the scene's black hole, 0 for flat spacetime;

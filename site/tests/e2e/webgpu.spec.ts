@@ -15,12 +15,8 @@ import { writeFileSync } from 'node:fs';
 
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
-const figures = (page: Page) => page.locator('figure.warp-figure');
-/** Demo 1, the page's first figure. */
-// Demo 1, the page's first steerable figure (the Interstellar view follows it).
-const demo = (page: Page) => page.locator('figure.warp-orbit').first();
-/** The figures of oracle stills, below Demo 1. */
-const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
+import { demo, figures, settledRevision, stills } from './figures';
+
 
 /**
  * The share of pixels where the canvas, as shown on screen, differs from the
@@ -187,11 +183,7 @@ for (const size of ['1920x1080', '3840x2160']) {
 }
 
 /** Demo 1's revision once its newest revision is traced and shown. */
-async function settled(page: Page): Promise<string> {
-  const figure = demo(page);
-  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
-  return (await figure.getAttribute('data-revision')) ?? '';
-}
+const settled = (page: Page) => settledRevision(demo(page));
 
 /**
  * The drag cue has played (OrbitView's DragCue): the hand that sweeps over a
@@ -365,11 +357,7 @@ test('Demo 1: the drag hint is on the first screen of a laptop window', async ({
 /** The Interstellar view, the black-hole page's second steerable figure. */
 const interstellar = (page: Page) => page.locator('figure.warp-orbit').nth(1);
 
-async function interstellarSettled(page: Page): Promise<string> {
-  const figure = interstellar(page);
-  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
-  return (await figure.getAttribute('data-revision')) ?? '';
-}
+const interstellarSettled = (page: Page) => settledRevision(interstellar(page));
 
 // Value: protects=the Interstellar view renders its disk live, its look switch sits first under the picture, and the look and the spin are revisions of their own that change the picture; fails_when=the leadControls slot stops rendering or steering, film_look or the spin drops out of the scene, or the disk stops reaching the shader; why_new=no browser test drove the figure (T15's "the disk scene runs live"); seam=none; no_claim=what the disk looks like (crates/render/tests/gpu.rs checks its shift)
 test('Interstellar view: the look switch and the spin are revisions that change the disk', async ({ page }) => {
@@ -421,8 +409,7 @@ async function desertSettled(page: Page): Promise<string> {
   // The site's dials are in the last card: reaching one can scroll the
   // picture out of view, where the figure rests. Look at it again.
   await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
-  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
-  return (await figure.getAttribute('data-revision')) ?? '';
+  return settledRevision(figure, 60_000);
 }
 
 // Value: protects=Demo 6 renders live on its terrain assets to done (every anti-aliasing sample), each dial and preset is a revision of its own, and the same view gives the same frame byte for byte (the deterministic anti-aliasing, decision R7's required proof); fails_when=the assets do not reach LiveView, a dial is not part of the scene, the walking camera's ground comes from elsewhere than the live view, or the samples land in another order; why_new=the page is new (T20); seam=none; no_claim=what the desert looks like

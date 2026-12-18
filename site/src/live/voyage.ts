@@ -9,7 +9,8 @@
 // time always yields the exact same scene JSON and revision id.
 
 import type { CameraPreset } from './camera';
-import type { SceneFile } from './view';
+import { clamp } from './math';
+import { entityOf, type SceneFile } from './view';
 
 export type VoyageMode = 'warp-voyage' | 'rocket-voyage' | 'manual-warp' | 'manual-rocket';
 
@@ -117,10 +118,6 @@ export interface Telemetry {
   horizonOpen: boolean;
   /** Distance remaining to the spiral galaxy centre (interstellar units). */
   galaxyRemaining: number;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.min(Math.max(v, lo), hi);
 }
 
 /** Formats a speed in units of c without trailing zeroes (e.g. 10, 4.5, 0.95). */
@@ -527,6 +524,11 @@ interface RawBubble {
   clock_rate?: number;
 }
 
+/** Whether the page's media match `query`: false where there is no `matchMedia` (outside a browser). */
+export function mediaMatches(query: string): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
+}
+
 /** Reads the opening view from `voyage.json` so the live render begins seamlessly from the poster. */
 export function viewOfScene(file: SceneFile): VoyageView {
   const c = file.camera;
@@ -545,9 +547,8 @@ export function viewOfScene(file: SceneFile): VoyageView {
   const yawDeg = horiz > 0 ? Math.atan2(dy, dx) * RAD : 0;
   const pitchDeg = Math.atan2(dz, horiz) * RAD;
 
-  const entities = file.entities as (RawVoyage & RawBubble)[];
-  const rawVoyage = entities.find((e) => e.kind === 'voyage');
-  const rawBubble = entities.find((e) => e.kind === 'warp_bubble');
+  const rawVoyage = entityOf<RawVoyage>(file, 'voyage');
+  const rawBubble = entityOf<RawBubble>(file, 'warp_bubble');
   const vx = rawVoyage?.velocity?.[0] ?? 2.0;
   const speed = Math.hypot(vx, rawVoyage?.velocity?.[1] ?? 0, rawVoyage?.velocity?.[2] ?? 0);
   const galaxyDistance = rawVoyage?.galaxy_distance ?? DEFAULT_GALAXY_DISTANCE;
@@ -565,14 +566,8 @@ export function viewOfScene(file: SceneFile): VoyageView {
 
   // Match the poster's speed (2.0 c) on the dynamic warp-voyage ramp unless
   // prefers-reduced-motion asks to open paused.
-  const reducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const displayHdr =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(dynamic-range: high)').matches;
+  const reducedMotion = mediaMatches('(prefers-reduced-motion: reduce)');
+  const displayHdr = mediaMatches('(dynamic-range: high)');
   const startTime = rawBubble ? warpTimeForSpeed(speed) : 0;
 
   return clampView({

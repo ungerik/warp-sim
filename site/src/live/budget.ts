@@ -34,6 +34,8 @@
 // interval over GAP_MS and GAP_FACTOR times the one before) says nothing about
 // the GPU and is dropped; a GPU whose every frame is slow is judged.
 
+import { clamp } from './math';
+
 /** The rates the reader can choose, new previews per second. */
 export const TARGET_OPTIONS = [30, 60, 120] as const;
 
@@ -76,8 +78,6 @@ export const CEILING_HOLD_WINDOWS = 8;
 
 /** The longest wait before the ceiling is lifted again (8 s). */
 export const MAX_HOLD_WINDOWS = 32;
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** The policy for one view. */
 export class PreviewBudget {

@@ -95,7 +95,8 @@ pub fn hangar_opening() -> Vec<f64> {
 }
 
 /// Output of one WASM oracle tile render, transferable to the main thread from
-/// a Web Worker.
+/// a Web Worker. Each getter hands its part over once (a second call returns
+/// it empty): the worker reads each, then frees the result.
 #[wasm_bindgen]
 pub struct OracleTileResult {
     diagnostics_json: String,
@@ -106,24 +107,25 @@ pub struct OracleTileResult {
 
 #[wasm_bindgen]
 impl OracleTileResult {
-    pub fn diagnostics_json(&self) -> String {
-        self.diagnostics_json.clone()
+    pub fn diagnostics_json(&mut self) -> String {
+        std::mem::take(&mut self.diagnostics_json)
     }
 
-    pub fn rgba(&self) -> Vec<u8> {
-        self.rgba.clone()
+    pub fn rgba(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.rgba)
     }
 
-    pub fn classes(&self) -> Vec<u8> {
-        self.classes.clone()
+    pub fn classes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.classes)
     }
 
-    pub fn frequency_ratios(&self) -> Vec<f32> {
-        self.frequency_ratios.clone()
+    pub fn frequency_ratios(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.frequency_ratios)
     }
 }
 
 /// Output of one WASM Diff tile render (heatmap RGBA + per-tile metrics JSON).
+/// Each getter hands its part over once, as [`OracleTileResult`]'s.
 #[wasm_bindgen]
 pub struct DiffTileResult {
     diagnostics_json: String,
@@ -132,12 +134,12 @@ pub struct DiffTileResult {
 
 #[wasm_bindgen]
 impl DiffTileResult {
-    pub fn diagnostics_json(&self) -> String {
-        self.diagnostics_json.clone()
+    pub fn diagnostics_json(&mut self) -> String {
+        std::mem::take(&mut self.diagnostics_json)
     }
 
-    pub fn heatmap_rgba(&self) -> Vec<u8> {
-        self.heatmap_rgba.clone()
+    pub fn heatmap_rgba(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.heatmap_rgba)
     }
 }
 

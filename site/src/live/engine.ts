@@ -96,8 +96,8 @@ export interface Engine {
    * past 0.9 of light's local speed (`web::STATIC_MARGIN`), moving along
    * the unit vector (dx, dy, dz): the point itself when it is out already
    * (`web::static_point`). `bubbles` holds
-   * ten numbers per bubble: centre, radius, wall, speed, direction, clock
-   * rate. Undefined until `prepare` has loaded the renderer; no live view
+   * eleven numbers per bubble: centre, radius, wall, speed, direction, clock
+   * rate, shape. Undefined until `prepare` has loaded the renderer; no live view
    * is needed, so a figure that starts again moves its camera out first.
    */
   staticPoint?(

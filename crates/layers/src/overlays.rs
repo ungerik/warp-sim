@@ -62,15 +62,6 @@ impl SlicePlane {
             Self::Yz => [time, offset, u, v],
         }
     }
-
-    /// Axis labels `(u_label, v_label, normal_label)`.
-    pub fn axis_labels(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Xy => ("x", "y", "z"),
-            Self::Xz => ("x", "z", "y"),
-            Self::Yz => ("y", "z", "x"),
-        }
-    }
 }
 
 /// Specification of a 2D diagnostic slice grid.
@@ -349,7 +340,7 @@ fn sample_field_at<M: MetricProvider + MetricDerivatives + ?Sized>(
             match field {
                 GrOverlayField::Kretschmann => Some(c.kretschmann),
                 GrOverlayField::RicciScalar => Some(c.ricci_scalar),
-                GrOverlayField::WeylScalar => Some(c.weyl_squared),
+                GrOverlayField::WeylScalar => Some(c.weyl_squared()),
                 GrOverlayField::EulerianEnergyDensity => {
                     let adm = c.adm.as_ref()?;
                     let n = adm.eulerian_normal;
@@ -441,7 +432,7 @@ pub fn compute_bounds_slice<M: MetricProvider + Christoffel + ?Sized>(
                 SlicePlane::Xz => [ix, normal_idx, iv],
                 SlicePlane::Yz => [normal_idx, ix, iv],
             };
-            let cell = all_cells[(gx * n + gy) * n + gz];
+            let cell = all_cells[grid.flat_index([gx, gy, gz])];
             let cx = domain.min[0] + (gx as f64 + 0.5) * cell_size[0];
             let cy = domain.min[1] + (gy as f64 + 0.5) * cell_size[1];
             let cz = domain.min[2] + (gz as f64 + 0.5) * cell_size[2];

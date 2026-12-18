@@ -27,6 +27,7 @@
 //! -p render`. Without a GPU, `tests/shader.rs` still validates the assembled
 //! shaders and their buffer layouts with naga.
 
+mod binding;
 mod device;
 mod dispatch;
 pub mod environment;
@@ -67,6 +68,14 @@ pub struct AdapterSummary {
     pub backend: String,
     /// Device type (integrated, discrete, CPU, ...).
     pub device_type: String,
+}
+
+/// "name (backend, device type)", as the posters' PNG chunk and the
+/// validation page name the adapter.
+impl std::fmt::Display for AdapterSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}, {})", self.name, self.backend, self.device_type)
+    }
 }
 
 impl AdapterSummary {

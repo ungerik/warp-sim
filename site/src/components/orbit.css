@@ -55,7 +55,7 @@
 }
 
 .warp-controls > .warp-label {
-  margin-top: 0.6rem;
+  margin: 0.6rem 0 0;
 }
 
 /* The note on the view and the view in numbers share the group's last
@@ -83,9 +83,9 @@
   grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
 }
 
-/* While the bubble is off its dials show Hover's values, dimmed; moving one
-   turns the bubble on. (The voyage's are disabled then, and dimmed as every
-   disabled dial.) */
+/* While Demo 6's bubble is off its dials show Hover's values, dimmed; moving
+   one turns the bubble on. (Until the scene loads they are disabled, and
+   dimmed as every disabled dial.) */
 .warp-bubble-dials[data-off='true'] .ui-dial:not(:has(:disabled)) {
   opacity: 0.55;
 }
@@ -98,78 +98,26 @@
   gap: 0.75rem;
 }
 
+/* Numbers that change while the reader steers, their digits of one width
+   (each keeps its widest text's place: `ui-keep`). */
 .warp-readout {
   font-variant-numeric: tabular-nums;
 }
 
-/* The distance readout keeps the place of its widest text. */
-.warp-readout {
-  display: inline-grid;
-}
-
-.warp-readout::before {
-  content: attr(data-widest);
-  visibility: hidden;
-}
-
-.warp-readout::before,
-.warp-readout > span {
-  grid-area: 1 / 1;
-}
-
-/* Beside the presets: at the row's end, its text against the edge. */
-.warp-view-readout > .warp-readout {
+/* Beside the presets and the voyage's slider: at the row's end, its text
+   against the edge. */
+.warp-view-readout > .warp-readout,
+.warp-voyage-time {
   justify-items: end;
   font-weight: 600;
 }
 
-/* The preset note (the preset chosen, the view the figure opens with, or
-   the reader's own view) over the longest of them, invisible: the line
-   keeps that height at every width, so the controls below stay put. */
-.warp-preset-note {
-  display: grid;
-}
-
-.warp-lead-foot > :is(.warp-preset-note, .ui-note) {
+.warp-lead-foot > .ui-note {
   flex: 1 1 18rem;
-}
-
-.warp-preset-note::before {
-  content: attr(data-longest);
-  visibility: hidden;
-}
-
-.warp-preset-note::before,
-.warp-preset-note > span {
-  grid-area: 1 / 1;
-}
-
-/* The bubble's notes the same way: the chosen bubble's over the longest,
-   and the out-of-flow note over itself, its place kept while it is empty. */
-.warp-bubble-note[data-longest],
-.warp-flow-note {
-  display: grid;
-}
-
-.warp-bubble-note[data-longest]::before,
-.warp-flow-note::before {
-  content: attr(data-longest);
-  visibility: hidden;
-}
-
-.warp-bubble-note[data-longest]::before,
-.warp-bubble-note[data-longest] > span,
-.warp-flow-note::before,
-.warp-flow-note > span {
-  grid-area: 1 / 1;
 }
 
 .warp-keys {
   margin: 0;
-}
-
-.warp-controls .warp-label {
-  margin-bottom: 0;
 }
 
 .warp-visually-hidden {
@@ -292,11 +240,6 @@
 
 /* Until the reader first steers: at the far end of the presets' line (on a
    narrow screen on a line of its own). It keeps its place once hidden, so nothing below moves. */
-.warp-hint {
-  color: var(--ui-dim);
-  font-size: 0.86rem;
-}
-
 .warp-hint[data-shown='false'] {
   visibility: hidden;
 }
@@ -499,13 +442,8 @@
   flex: none;
   align-content: center;
   white-space: nowrap;
-  justify-items: end;
-  font-weight: 600;
 }
 
-/* What the instruments read, a tile each. Three to a row, so the longest
-   reading ("accelerating forward") fits its tile and no tile grows while
-   the ship flies. */
 /* Six readings: the phase across the row (its texts are the long ones, and
    on a line of their own they wrap at no width a desktop has), then three,
    then two. No reading changes the height: what is below stays in place

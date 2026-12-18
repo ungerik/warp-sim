@@ -15,10 +15,9 @@
 //!   in front of a surface through the transmittance and multi-scattering
 //! ```
 
-use std::num::NonZeroU64;
-
 use wgpu::util::DeviceExt;
 
+use crate::binding::{sampler, storage_texture, texture, uniform};
 use crate::shader;
 
 /// Texels of the tables (WGSL `TRANSMITTANCE_SIZE`, `MULTI_SCATTERING_SIZE`,
@@ -71,42 +70,14 @@ impl Atmosphere {
     /// Builds the passes and fills the transmittance and multi-scattering
     /// tables (submitted now, ahead of any work that reads them).
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty,
-            count: None,
-        };
-        let sampled = wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("warp-sim atmosphere tables"),
             entries: &[
-                entry(
-                    0,
-                    wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: FORMAT,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                ),
-                entry(1, sampled),
-                entry(2, sampled),
-                entry(
-                    3,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-                entry(
-                    4,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(size_of::<SkyViewParams>() as u64),
-                    },
-                ),
+                storage_texture(0, FORMAT, wgpu::TextureViewDimension::D2),
+                texture(1, true, wgpu::TextureViewDimension::D2),
+                texture(2, true, wgpu::TextureViewDimension::D2),
+                sampler(3),
+                uniform(4, size_of::<SkyViewParams>()),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
