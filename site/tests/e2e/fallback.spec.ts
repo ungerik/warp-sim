@@ -603,7 +603,7 @@ test('every page shares the same header, column width, and first-paragraph layou
       await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
     }
     const footer = page.locator('main > footer.site-footer:last-child');
-    await expect(footer, `${entry.url} footer`).toContainText('© Erik Unger');
+    await expect(footer, `${entry.url} footer`).toContainText(`© ${new Date().getFullYear()} Erik Unger`);
     await expect(footer.getByRole('link', { name: 'unger.software' }), `${entry.url} footer link`).toHaveAttribute(
       'href',
       'https://unger.software',

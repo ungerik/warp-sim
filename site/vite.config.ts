@@ -65,6 +65,9 @@ function secondPublicDir(dir: string): Plugin {
 // scenes and their GPU-column posters are the site's (public/demo).
 export default defineConfig({
   base: './',
+  // The year SiteFooter's copyright note has in the prerendered HTML: one
+  // value for the browser bundle and the prerender, so hydration matches.
+  define: { __BUILD_YEAR__: JSON.stringify(new Date().getFullYear()) },
   plugins: [react(), secondPublicDir(fileURLToPath(new URL('./public', import.meta.url)))],
   publicDir: '../docs/validation',
   // Landing page, demos (black-hole, voyage, s4), engine explainer, and editor.
