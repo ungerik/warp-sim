@@ -39,8 +39,8 @@
 // (everything else).
 //
 // Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
-// GPU that keeps the page under 15 frames a second, or the previews under
-// 10 a second at their smallest while the reader steers, or a browser that
+// GPU that keeps the page under 15 frames a second while the reader steers,
+// or the previews under 10 a second at their smallest, or a browser that
 // draws WebGPU on the CPU, is too slow, and the snapshot says why
 // (`slow`), so the figure can warn the reader instead of leaving them to
 // wonder why the picture lags.
@@ -560,6 +560,7 @@ export class FigureController {
           time,
           stats,
           previewing,
+          steering: previewing || changing,
           previewPixels: this.budget?.pixels,
           stalled: stalls > this.samples[0].stalls,
         });

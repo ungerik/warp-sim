@@ -8,14 +8,20 @@
 //   WARP, llvmpipe), the browser drawing WebGPU on the CPU
 //
 //   the page drawn under SLOW_PAGE_FPS times a second      ─┐
-//                                                           ├─ for SLOW_HOLD_MS
+//   while the reader steers                                 ├─ for SLOW_HOLD_MS
 //   the reader steering at the smallest preview, an edit    │  of such frames
 //   waiting for a free preview session, and under           │  ──► slow
 //   SLOW_PICTURES_PER_SECOND new pictures a second          ─┘
 //
-//   a frame that shows the opposite (the page at SLOW_PAGE_FPS or more; the
-//   previews at SLOW_PICTURES_PER_SECOND or more)  ──► that rule's count
-//   starts again
+//   a frame that shows the opposite (the page at SLOW_PAGE_FPS or more while
+//   the reader steers; the previews at SLOW_PICTURES_PER_SECOND or more)
+//   ──► that rule's count starts again
+//
+// Only steering counts: the full image traced once the view rests holds the
+// page near 20 frames a second on a fast GPU with a large canvas
+// (docs/performance.md), so a GPU half as fast would be called slow for a
+// picture that steers smoothly. The lag that confuses a reader is the lag of
+// a drag.
 //
 // The first window of the frame statistics (the controller's
 // STATS_WINDOW_MS) of a stretch of the loop (after a start, after
@@ -58,8 +64,13 @@ export interface SlowFrame {
   time: number;
   /** The frame statistics of the last window. */
   stats: FrameStats;
-  /** Whether the canvas shows a preview whose full image has not started (the reader steers). */
+  /** Whether the canvas shows a preview whose full image has not started. */
   previewing: boolean;
+  /**
+   * Whether the reader steers: the view is changing or shows a preview
+   * (LiveHandle.changing or previewing), not tracing its full image.
+   */
+  steering: boolean;
   /** The previews' pixel budget (an interactive view), undefined without one. */
   previewPixels?: number;
   /** Whether an edit waited for a free preview session within the statistics' window. */
@@ -88,14 +99,15 @@ export class SlowGpu {
   }
 
   /** Judges one frame. Returns the verdict when it is new. */
-  frame({ time, stats, previewing, previewPixels, stalled }: SlowFrame): Slowness | undefined {
+  frame({ time, stats, previewing, steering, previewPixels, stalled }: SlowFrame): Slowness | undefined {
     if (this.verdict) return undefined;
     const elapsed = this.last === undefined ? 0 : Math.min(time - this.last, MAX_FRAME_MS);
     this.last = time;
     this.since ??= time;
     if (time - this.since < this.windowMs) return undefined;
 
-    this.page = stats.pageFps < SLOW_PAGE_FPS ? this.page + elapsed : 0;
+    // Frames while the view rests (its full image tracing) say nothing either way.
+    if (steering) this.page = stats.pageFps < SLOW_PAGE_FPS ? this.page + elapsed : 0;
 
     const smallest = previewPixels !== undefined && previewPixels <= MIN_PREVIEW_PIXELS;
     const slowPreviews = stats.picturesPerSecond < SLOW_PICTURES_PER_SECOND;

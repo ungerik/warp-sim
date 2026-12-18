@@ -32,6 +32,8 @@ function run(
       time: t,
       stats: { pageFps: 60, longestFrameMs: 17, picturesPerSecond: 60, ...stats },
       previewing: false,
+      // The reader steers (the page rule judges only then).
+      steering: true,
       stalled: false,
       ...frame,
     });
@@ -63,6 +65,17 @@ describe('SlowGpu', () => {
     expect(slow.verdict).toEqual({ cause: 'page', fps });
   });
 
+  // Value: protects=the full image traced once the view rests (about 20 frames a second on a fast GPU with a large canvas) never makes a GPU slow, and does not clear a count either; fails_when=the page rule judges frames without the reader steering again (a mid-range laptop's sticky false warning); why_new=adversarial review: docs/performance.md's 50 ms trace frames; seam=none; no_claim=real trace frame rates
+  it('does not judge the page while the view rests and its full image traces', () => {
+    const slow = new SlowGpu(WINDOW);
+    expect(run(slow, 0, 20_000, 100, { pageFps: 10 }, { steering: false })).toBeUndefined();
+    // Slow steering on both sides of a resting trace adds up: the trace is no frame at the full rate.
+    const steered = new SlowGpu(WINDOW);
+    run(steered, 0, WINDOW + SLOW_HOLD_MS / 2, 100, { pageFps: 10 });
+    run(steered, WINDOW + SLOW_HOLD_MS / 2 + 100, 5000, 100, { pageFps: 60 }, { steering: false });
+    expect(run(steered, 10_000, SLOW_HOLD_MS / 2 + 200, 100, { pageFps: 10 })?.cause).toBe('page');
+  });
+
   it('starts the count again after a frame at the full rate, and after a pause', () => {
     const slow = new SlowGpu(WINDOW);
     const fps = SLOW_PAGE_FPS - 1;
@@ -79,7 +92,7 @@ describe('SlowGpu', () => {
     const slow = new SlowGpu(WINDOW);
     run(slow, 0, WINDOW, 100, {});
     // One frame frozen for longer than the hold is not slow on its own.
-    expect(slow.frame({ time: WINDOW + 10_000, stats: { pageFps: 1, longestFrameMs: 10_000, picturesPerSecond: 1 }, previewing: false, stalled: false })).toBeUndefined();
+    expect(slow.frame({ time: WINDOW + 10_000, stats: { pageFps: 1, longestFrameMs: 10_000, picturesPerSecond: 1 }, previewing: false, steering: true, stalled: false })).toBeUndefined();
     expect(MAX_FRAME_MS).toBeLessThan(SLOW_HOLD_MS);
   });
 

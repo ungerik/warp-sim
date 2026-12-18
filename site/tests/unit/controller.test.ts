@@ -1476,7 +1476,10 @@ describe('FigureController frame statistics (the FPS readout)', () => {
   // Value: protects=a GPU that keeps the page under SLOW_PAGE_FPS, or a software adapter, reaches the snapshot as `slow`, and the verdict stays over a stop and a new start; fails_when=the loop stops feeding the detector, the verdict is dropped from the snapshot (no warning ever shows), or a restart clears it so the warning comes and goes; why_new=the slow-GPU warning is new; seam=ManualScheduler.frameMs and a FakeHandle with a CPU adapter; no_claim=the thresholds' fit to real GPUs (slow.test.ts covers the rules)
   it('says when the GPU is too slow, and keeps saying it', async () => {
     const engine = new FakeEngine();
-    engine.next = new FakeHandle(1_000_000);
+    const steered = new FakeHandle(1_000_000);
+    // The reader steers: the view keeps changing.
+    steered.changing = true;
+    engine.next = steered;
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
@@ -1500,6 +1503,19 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     other.controller.setVisible(true);
     await settle();
     expect(other.controller.current.slow).toEqual({ cause: 'software', adapter: 'SwiftShader Device (WebGPU, Cpu)' });
+  });
+
+  // Value: protects=a figure whose view rests while its full image traces at 8 frames a second gets no slow verdict: only steering is judged; fails_when=the controller stops passing steering (previewing || changing), or passes true; why_new=adversarial review (a mid-range GPU's full trace near 10 fps); seam=none; no_claim=real trace frame rates
+  it('does not find a GPU slow from the frames of a resting view\'s full image', async () => {
+    const engine = new FakeEngine();
+    engine.next = new FakeHandle(1_000_000);
+    const { controller, scheduler } = figure('a', engine);
+    controller.setVisible(true);
+    await settle();
+    scheduler.frameMs = 125;
+    for (let i = 0; i < 80; i++) scheduler.tick();
+    expect(controller.current.state).toBe('live');
+    expect(controller.current.slow).toBeUndefined();
   });
 
   it('never finds a GPU slow that keeps the page at 60 frames a second', async () => {
@@ -1536,7 +1552,9 @@ describe('FigureController frame statistics (the FPS readout)', () => {
   // Value: protects=time the page spent hidden, and the slow frames before it, do not add up to a slow verdict: the count starts again; fails_when=slow.pause() is dropped from measure()'s hidden-page reset; why_new=no test hides the page with slow frames on both sides; seam=none (the document's visibilitychange); no_claim=browsers that throttle a visible page
   it('starts the slow count again after the page was hidden', async () => {
     const engine = new FakeEngine();
-    engine.next = new FakeHandle(1_000_000);
+    const steered = new FakeHandle(1_000_000);
+    steered.changing = true;
+    engine.next = steered;
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
@@ -1562,9 +1580,11 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     const engine = new FakeEngine();
     const handle = new FakeHandle(28);
     engine.next = handle;
-    const { controller, scheduler } = figure('a', engine);
+    // Interactive: each revision changes the view until done.
+    const { controller, scheduler } = figure('a', engine, new LiveSlot(), undefined, true);
     controller.setVisible(true);
     await settle();
+    handle.changing = true;
     scheduler.frameMs = 125;
     for (let i = 0; i < 28; i++) scheduler.tick();
     expect(controller.current.state).toBe('done');
