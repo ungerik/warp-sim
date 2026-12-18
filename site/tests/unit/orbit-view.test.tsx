@@ -1670,6 +1670,54 @@ describe('OrbitView with the voyage model', () => {
     expect(peakAgain.value).toBe('50');
   });
 
+  // Value: protects=the HDR switch's label follows the display the window is on (matchMedia's change event), not the display the page opened on; fails_when=useMedia reads the query once, or never subscribes to change; why_new=jsdom has no matchMedia, so every other voyage test sees the SDR fallback only; seam=none; no_claim=whether a browser fires change when a window moves between displays
+  it('relabels the HDR switch when the window moves to a display with another dynamic range', async () => {
+    let hdr = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === '(dynamic-range: high)' && hdr;
+      },
+      media: query,
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }));
+    const voyageText = readFileSync(join(site, 'public/demo/voyage.json'), 'utf8');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(voyageText, { status: 200 })),
+    );
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    const view = render(
+      <OrbitView
+        scene="demo/voyage.json"
+        model={voyage}
+        poster="demo/voyage.png"
+        width={1280}
+        height={720}
+        alt="Warp voyage"
+        engine={new FakeEngine()}
+        slot={new LiveSlot()}
+        scheduler={new ManualScheduler()}
+      />,
+    );
+    const figure = view.container.querySelector('figure')!;
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(screen.getByLabelText(/HDR output/).closest('label')!.textContent).toContain('SDR display');
+    expect(listeners.size).toBeGreaterThan(0);
+
+    await act(async () => {
+      hdr = true;
+      for (const listener of listeners) listener();
+    });
+    expect(screen.getByLabelText(/HDR output/).closest('label')!.textContent).toContain('HDR display');
+  });
+
   type ParsedVoyageScene = {
     camera: {
       position: [number, number, number];

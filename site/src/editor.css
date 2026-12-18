@@ -55,6 +55,13 @@
   }
 }
 
+/* The editor's panels keep the shell's text and a little more room than the
+   site's cards. */
+.ui-card.ed-panel {
+  gap: 0.7rem;
+  font: inherit;
+}
+
 /* A second heading in a panel starts a new group. */
 .ed-panel h2:not(:first-child) {
   margin-top: 0.5rem;
