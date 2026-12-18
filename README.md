@@ -133,7 +133,11 @@ provenance file beside the assets).
 
 The demos require a browser with WebGPU: Google Chrome or Microsoft Edge; Safari
 and Firefox only where WebGPU is enabled. Without WebGPU, each figure shows its
-still image with a note and no controls.
+still image with a red "No live rendering" label and no controls. A browser
+that draws WebGPU on the CPU (a software adapter such as SwiftShader), or a GPU
+that traces a figure's full image at under 4 frames a second, gets an amber
+"Slow GPU" warning under the figure, which stays for that figure
+([`site/src/live/slow.ts`](site/src/live/slow.ts)).
 
 From a checkout, with the Rust toolchain, `wasm-bindgen-cli`, and Node 24
 installed ([`docs/dev-setup.md`](docs/dev-setup.md#wasm)):

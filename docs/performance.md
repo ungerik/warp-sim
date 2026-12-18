@@ -693,7 +693,12 @@ plant `hit_eps` — landed in the third round above.)
   hole's the pair was qualified on. A smaller batch for a desert with a
   bubble, or the budget scaled down for a large one as it is scaled up for
   a small one, would bound it; the picture's rate while steering does not
-  depend on it.
+  depend on it. The site's slow-GPU warning times such frames
+  ([`site/src/live/slow.ts`](../site/src/live/slow.ts)): it skips a full
+  image's first two frames, takes the median of the next three frame
+  intervals and warns over 250 ms (under 4 frames a second), about four
+  times these 50 to 67 ms. A change that lengthens these frames brings
+  every GPU closer to that warning.
 - **Trees on steep ground.** The trees' reach is a fixed 16.5 m
   (`PLANT_REACH`), which assumes ground under about 63° beside a Joshua
   tree of 7 m and 4.9 m in radius; Papoose reaches 72°. A tree on a cliff's

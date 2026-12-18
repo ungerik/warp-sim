@@ -116,8 +116,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A browser without WebGPU is the normal case for some readers: a neutral
-   note. A failure is tinted red. */
+/* A browser without WebGPU is an error (red), as a failure is: the site is
+   about live rendering, and the reader gets none. A GPU too slow for the
+   live picture is a warning (amber): the picture still comes, slowly. */
 .warp-label {
   display: flex;
   flex-wrap: wrap;
@@ -133,9 +134,15 @@
   font-size: 1rem;
 }
 
-.warp-label[role='alert'] {
+.warp-label[role='alert'],
+.warp-label[data-tone='error'] {
   border-color: #efb8b8;
   background: #fdf2f2;
+}
+
+.warp-label[data-tone='warning'] {
+  border-color: #e3c068;
+  background: #fff8e1;
 }
 
 .warp-label button {

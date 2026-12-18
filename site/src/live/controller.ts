@@ -37,6 +37,12 @@
 // missing or invalid), a crash (the WASM instance trapped: no Retry, the
 // page must be reloaded), the renderer's download's, or the GPU's
 // (everything else).
+//
+// Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
+// browser that draws WebGPU on the CPU, or a GPU whose frames of the full
+// image's trace, timed once after a short warm-up, come under 4 a second, is
+// too slow, and the snapshot says why (`slow`), so the figure can warn the
+// reader at once instead of leaving them to wonder why the picture lags.
 
 import {
   type Engine,
@@ -50,6 +56,7 @@ import {
 } from './engine';
 import { DEFAULT_TARGET, PreviewBudget } from './budget';
 import type { LiveSlot } from './slot';
+import { SlowGpu, type Slowness } from './slow';
 
 export type FigureState = 'poster' | 'unsupported' | 'starting' | 'live' | 'done' | 'failed';
 
@@ -93,6 +100,11 @@ export interface Snapshot {
   notice?: string;
   /** How the live loop ran over the last second (the FPS readout). */
   stats?: FrameStats;
+  /**
+   * Why the GPU is too slow for this figure, once it is (slow.ts): it stays
+   * for the figure, over its later starts.
+   */
+  slow?: Slowness;
   /** The live canvas's image size and its preview's (0 without one), in pixels. */
   sizes?: { width: number; height: number; previewWidth: number; previewHeight: number };
 }
@@ -229,6 +241,8 @@ export class FigureController {
   private budget: PreviewBudget | undefined;
   /** New previews per second the budget aims for. */
   private target: number = DEFAULT_TARGET;
+  /** Whether the GPU is too slow for the figure. */
+  private readonly slow = new SlowGpu();
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
   private run = 0;
   private readonly scheduler: Scheduler;
@@ -381,6 +395,7 @@ export class FigureController {
       this.cancel?.();
       this.samples = [];
       this.statsAt = -Infinity;
+      this.slow.pause();
       this.loop(this.run);
     }
   }
@@ -479,6 +494,7 @@ export class FigureController {
     this.handle = handle;
     this.samples = [];
     this.statsAt = -Infinity;
+    this.slow.pause();
     // Calls into the renderer, which can throw (a trapped instance): the
     // figure fails instead of staying 'starting' with the slot.
     try {
@@ -488,8 +504,10 @@ export class FigureController {
         this.budget = new PreviewBudget(max, this.budget?.pixels, this.target);
         handle.setPreviewPixels(this.budget.pixels);
       }
+      const slow = this.slow.adapter(handle.adapter);
       this.set({
         state: 'live',
+        ...(slow ? { slow } : {}),
         adapter: handle.adapter,
         revision: handle.revision,
         previewing: handle.previewing,
@@ -536,6 +554,8 @@ export class FigureController {
         const pictures = this.handle.pictures;
         const stats = this.measure(pictures, time);
         const { previewing, changing } = this.handle;
+        // The probe times the frames that trace the full image.
+        const slow = this.slow.frame(time, !previewing && !changing);
         const pixels = this.budget?.frame(
           time,
           pictures,
@@ -547,6 +567,7 @@ export class FigureController {
         const statsDue = time - this.statsAt >= STATS_PUBLISH_MS;
         // A new snapshot only when something shown changed.
         if (
+          slow ||
           statsDue ||
           Math.abs(progress - this.snapshot.progress) >= 0.001 ||
           previewing !== this.snapshot.previewing ||
@@ -556,6 +577,7 @@ export class FigureController {
             progress,
             previewing,
             changing,
+            ...(slow ? { slow } : {}),
             // The preview's size follows the budget.
             ...(statsDue ? { stats, sizes: sizesOf(this.handle) } : {}),
           });
@@ -576,6 +598,7 @@ export class FigureController {
     if (this.hides !== pageHides) {
       this.hides = pageHides;
       this.samples = [];
+      this.slow.pause();
     }
     this.samples.push({ time, pictures });
     while (this.samples.length > 2 && time - this.samples[0].time > STATS_WINDOW_MS) {

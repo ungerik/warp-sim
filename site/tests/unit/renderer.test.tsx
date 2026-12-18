@@ -7,9 +7,9 @@ import { hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FigureFrame, Renderer, sourceLabel } from '../../src/components/Renderer';
+import { FigureFrame, Renderer, slowLabel, sourceLabel } from '../../src/components/Renderer';
 import { LiveSlot } from '../../src/live/slot';
-import { FakeEngine, ManualScheduler, settle } from './fakes';
+import { FakeEngine, FakeHandle, ManualScheduler, settle } from './fakes';
 import { intersect, pictureOf } from './setup';
 
 beforeEach(() => {
@@ -76,7 +76,9 @@ describe('Renderer', () => {
   it('labels the poster when WebGPU is absent', () => {
     const { figure } = mount(new FakeEngine(false));
     expect(figure.dataset.state).toBe('unsupported');
-    expect(screen.getByRole('status').textContent).toMatch(/WebGPU is not available/);
+    expect(screen.getByRole('status').textContent).toMatch(
+      /^No live rendering: WebGPU is not available in this browser, so this is the f64 oracle's still, not the live GPU render\. A recent Chrome, Edge or Safari renders it live on your GPU\.$/,
+    );
     expect(screen.getByAltText('the black hole')).toBeTruthy();
   });
 
@@ -127,6 +129,71 @@ describe('Renderer', () => {
       await act(async () => roots.forEach((root) => root.unmount()));
       document.body.replaceChildren();
     }
+  });
+
+  it('warns below the picture when the GPU is too slow', async () => {
+    const engine = new FakeEngine();
+    engine.next = new FakeHandle(1_000_000);
+    const scheduler = new ManualScheduler();
+    const { figure } = mount(engine, scheduler);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.querySelector('.warp-slow')).toBeNull();
+    // The full image's trace at 2 frames a second: the probe's few frames.
+    scheduler.frameMs = 500;
+    await act(async () => {
+      for (let i = 0; i < 6; i++) scheduler.tick();
+    });
+    const warning = figure.querySelector('.warp-slow')!;
+    expect(warning.closest('.warp-frame')).toBeNull();
+    expect(warning.textContent).toMatch(
+      /^Slow GPU: Your GPU is too slow for this live picture: it draws only 2 frames a second while it renders, so/,
+    );
+  });
+
+  // Value: protects=the reader-facing sentence for a CPU adapter (its name alone, none when the browser gives none) and for a slow probe, its rate floored at 1; fails_when=a case is swapped or returns undefined (an empty warning), trim() or Math.max is dropped ('0 frames a second') or one frame takes the plural; why_new=the component reaches only rates of at least 1; seam=none; no_claim=the wording's quality
+  it('words each cause of a slow GPU, with its measurement', () => {
+    expect(slowLabel({ cause: 'software', adapter: '  SwiftShader Device (BrowserWebGpu, Cpu) ' })).toMatch(
+      /^Your browser draws WebGPU on the CPU \(SwiftShader Device\), not on a graphics card/,
+    );
+    // Only the last bracket is the backend's: a name's own brackets stay.
+    expect(slowLabel({ cause: 'software', adapter: 'ANGLE (Apple, M2) (BrowserWebGpu, Cpu)' })).toMatch(
+      /^Your browser draws WebGPU on the CPU \(ANGLE \(Apple, M2\)\), not on a graphics card/,
+    );
+    // As a browser reports it (an empty GPUAdapterInfo.description): no name, no backend.
+    expect(slowLabel({ cause: 'software', adapter: ' (BrowserWebGpu, Cpu)' })).toMatch(
+      /^Your browser draws WebGPU on the CPU, not on a graphics card/,
+    );
+    // Rounded down: just under 4 a second is 3, never the bound itself.
+    expect(slowLabel({ cause: 'probe', fps: 3.9 })).toContain('only 3 frames a second');
+    expect(slowLabel({ cause: 'probe', fps: 0.4 })).toMatch(
+      /^Your GPU is too slow for this live picture: it draws only one frame a second while it renders, so the page lags/,
+    );
+  });
+
+  // Value: protects=once the figure fails, the red failure label is the only one: the amber slow-GPU warning leaves; fails_when=the state guard on the warning in FigureStatus is dropped or inverted; why_new=no test combines a slow GPU with a failure; seam=none (FakeHandle.lost); no_claim=the CSS colours
+  it('drops the slow-GPU warning once the figure fails', async () => {
+    const engine = new FakeEngine();
+    const handle = new FakeHandle(1_000_000);
+    engine.next = handle;
+    const scheduler = new ManualScheduler();
+    const { figure } = mount(engine, scheduler);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    scheduler.frameMs = 500;
+    await act(async () => {
+      for (let i = 0; i < 6; i++) scheduler.tick();
+    });
+    expect(figure.querySelector('.warp-slow')).not.toBeNull();
+    handle.lost = true;
+    await act(async () => scheduler.tick());
+    expect(figure.dataset.state).toBe('failed');
+    expect(figure.querySelector('.warp-slow')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toMatch(/GPU unavailable/);
   });
 
   it('labels a GPU failure and retries', async () => {
