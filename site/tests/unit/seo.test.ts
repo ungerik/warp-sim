@@ -1,6 +1,6 @@
 // @vitest-environment node
 // What search engines and AI crawlers get from the site without running it
-// (the pages draw their content with JavaScript): every page carries the
+// (the pages' text is prerendered: prerender.spec.ts): every page carries the
 // icons and the head tags a link preview and a search result read, and
 // sitemap.xml and llms.txt list every page.
 import { readdirSync, readFileSync } from 'node:fs';
