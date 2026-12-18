@@ -74,10 +74,6 @@
   min-width: 0;
 }
 
-.ui-push {
-  margin-left: auto;
-}
-
 /* A text that keeps the place of its longest (`data-keep`, drawn invisible
    under it), so a change of text moves nothing beside or below it. A note
    keeps a whole line. Its own text is the `span` inside. */
@@ -103,6 +99,11 @@
   margin: 0;
   color: var(--ui-dim);
   font-size: 0.86rem;
+}
+
+/* After the note's `margin: 0`, so a note can be pushed too. */
+.ui-push {
+  margin-left: auto;
 }
 
 /* ---- Segmented buttons: one of several (buttons with aria-pressed, tabs
