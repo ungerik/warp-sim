@@ -5,7 +5,7 @@
 //! Compiled both natively (for fast unit tests without a browser) and to
 //! `wasm32-unknown-unknown` (loaded by both the main thread and Web Workers).
 
-use diff::acceptance::{angle_between, quantile, settled};
+use diff::acceptance::{angle_between, quantile};
 use geodesic::{Limits, TerminationClass, Tolerances};
 use layers::{
     BoundsSliceOverlay, GrOverlayField, ModeAReport, NullBundleSpec, NullGeodesicTrace,
@@ -123,7 +123,7 @@ pub fn render_oracle_tile_core(
             TerminationClass::Sky => sky_count += 1,
             TerminationClass::Captured => captured_count += 1,
             TerminationClass::Trapped => trapped_count += 1,
-            c if !settled(c) => failure_count += 1,
+            c if is_failure(c) => failure_count += 1,
             _ => {}
         }
     });
@@ -209,7 +209,7 @@ pub fn render_diff_tile_core(
     let mut failures = 0u32;
 
     for (a, b) in ref_tile.pixels.iter().zip(&cmp_tile.pixels) {
-        if !settled(a.class) || !settled(b.class) {
+        if is_failure(a.class) || is_failure(b.class) {
             failures += 1;
             heatmap.extend_from_slice(&[255, 0, 128, 255]);
             continue;
@@ -450,6 +450,20 @@ fn clamp_tile(scene: &Scene, x: u32, y: u32, width: u32, height: u32) -> Result<
         ));
     }
     Ok(tile)
+}
+
+/// A ray the oracle gave up on. `Active` and `Cancelled` are render-only
+/// states, not failures: a ray stopped at a job's `t_end` ends `Active` and is
+/// compared like any other.
+fn is_failure(class: TerminationClass) -> bool {
+    matches!(
+        class,
+        TerminationClass::MaxSteps
+            | TerminationClass::StepUnderflow
+            | TerminationClass::NullDriftExceeded
+            | TerminationClass::OutOfDomain
+            | TerminationClass::InvalidMetric
+    )
 }
 
 fn backward_provider_for_scene(scene: &Scene) -> AnalyticProvider {

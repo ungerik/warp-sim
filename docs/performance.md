@@ -680,6 +680,17 @@ spikes + auto-exposure active:
 All six S4 desert views (`64.6 ms` previews, `287 ms` full) and non-voyage
 black-hole scenes remain unaffected.
 
+### Present bind groups kept (2026-12-18)
+
+The live canvas's present pass (`crates/render/src/present.rs`) built a
+bind group for each layer it draws, every frame, although a canvas shows
+the same textures frame after frame until a session or a preview replaces
+one. `Presenter` now keeps the last frame's bind groups, keyed by texture
+and filter, and builds one only for a layer that changed. This removes a
+texture view and a bind group a layer from each frame's CPU work; the GPU
+does the same draw. It was not timed on its own. It keeps every pixel:
+the GPU tests and the live WebGPU browser tests pass unchanged.
+
 ## What would help next
 
 (Two items from the second round's list — a GPU-baked plant grid with a coarse

@@ -490,12 +490,6 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     snapshot.state !== 'unsupported' && (view !== undefined || snapshot.state !== 'failed');
 
   /**
-   * Sends the view again where the ground the renderer stands on now puts
-   * it: a walker placed before that ground was known (a start, or a switch
-   * of site, whose ground the renderer takes with the edit). Nothing is
-   * sent when the scene stays the same.
-   */
-  /**
    * Sends a scene to the renderer. One it refuses while on screen (its
    * notice says why) is not kept as the one sent: false.
    */
@@ -531,6 +525,12 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     },
     [controller, sendScene],
   );
+  /**
+   * Sends the view again where the ground the renderer stands on now puts
+   * it: a walker placed before that ground was known (a start, or a switch
+   * of site, whose ground the renderer takes with the edit). Nothing is
+   * sent when the scene stays the same.
+   */
   const reground = useCallback(() => {
     const current = viewRef.current;
     if (!current || !base.current) return;

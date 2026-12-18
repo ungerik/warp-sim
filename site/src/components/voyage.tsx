@@ -4,9 +4,8 @@
 // accelerate -> cruise -> decelerate -> stop playback, deterministic timeline
 // scrubbing, and analytical GR/SR telemetry.
 
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 
-import { useBrowserValue } from '../hydration';
 import { type CameraModel, type ControlProps, type PanelProps } from '../live/camera';
 import {
   advanceVoyage,
@@ -373,6 +372,23 @@ function formatShift(g: number): string {
   return `${g.toFixed(2)}×`;
 }
 
+/**
+ * Whether the page's media match `query`, following changes: a window moved
+ * to a display with another dynamic range relabels the HDR switch.
+ */
+function useMedia(query: string): boolean {
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+      const list = window.matchMedia(query);
+      list.addEventListener('change', changed);
+      return () => list.removeEventListener('change', changed);
+    },
+    [query],
+  );
+  return useSyncExternalStore(subscribe, () => mediaMatches(query), () => false);
+}
+
 /** A typed cruise speed, or undefined where the text is no number. */
 function typedPeak(raw: string | undefined): number | undefined {
   const typed = Number(raw);
@@ -567,7 +583,8 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   const skyId = useId();
   const cameraId = useId();
   const opticsId = useId();
-  const displayHdr = useBrowserValue(() => mediaMatches('(dynamic-range: high)'), false);
+  // Follows the display the window is on.
+  const displayHdr = useMedia('(dynamic-range: high)');
   // What the reader types, while the field has the focus; else the field
   // shows the view's cruise speed.
   const [peakDraft, setPeakDraft] = useState<string | undefined>(undefined);
