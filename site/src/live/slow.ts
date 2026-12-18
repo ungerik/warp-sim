@@ -8,8 +8,8 @@
 //   WARP, llvmpipe), the browser drawing WebGPU on the CPU
 //
 //   the probe: the full image the figure traces anyway,
-//   PROBE_WARMUP_FRAMES frames skipped, then the mean of the
-//   next PROBE_FRAMES frame intervals
+//   PROBE_WARMUP_FRAMES frames skipped, then the median of
+//   the next PROBE_FRAMES frame intervals
 //        over SLOW_FRAME_MS (under 8 frames a second)    ──► slow
 //        otherwise                                         ──► fast: no more
 //                                                              probes this stretch
@@ -22,7 +22,9 @@
 // faster GPU would not fix (caches, the first dispatches). On the developer's
 // GPU the slowest of these frames take 50 to 67 ms (a million-ray canvas at
 // device scale factor 2, docs/performance.md), so SLOW_FRAME_MS leaves twice
-// that before a GPU is called slow.
+// that before a GPU is called slow. The median, not the mean: one hitch of
+// the page (a garbage collection, a driver compiling a pipeline) is no slow
+// GPU, and the verdict cannot be taken back.
 //
 // A stretch of the loop (from a start, from the page shown again after it
 // was hidden, from a complete figure taking a new revision) probes once: a
@@ -34,7 +36,7 @@
 /** The frames of a full image's trace skipped before the probe times any. */
 export const PROBE_WARMUP_FRAMES = 2;
 
-/** The frame intervals the probe averages. */
+/** The frame intervals the probe takes the median of. */
 export const PROBE_FRAMES = 3;
 
 /** Over this mean frame interval, in milliseconds, the GPU is too slow: under 8 frames a second. */
@@ -80,9 +82,10 @@ export class SlowGpu {
     const timed = this.frames.slice(PROBE_WARMUP_FRAMES);
     if (timed.length < PROBE_FRAMES + 1) return undefined;
     this.probed = true;
-    const meanMs = (timed[timed.length - 1] - timed[0]) / PROBE_FRAMES;
-    if (meanMs <= SLOW_FRAME_MS) return undefined;
-    this.verdict = { cause: 'probe', fps: 1000 / meanMs };
+    const intervals = timed.slice(1).map((t, i) => t - timed[i]);
+    const ms = intervals.sort((a, b) => a - b)[Math.floor(PROBE_FRAMES / 2)];
+    if (ms <= SLOW_FRAME_MS) return undefined;
+    this.verdict = { cause: 'probe', fps: 1000 / ms };
     return this.verdict;
   }
 

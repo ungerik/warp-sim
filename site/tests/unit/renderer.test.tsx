@@ -153,7 +153,7 @@ describe('Renderer', () => {
     );
   });
 
-  // Value: protects=the reader-facing sentence for a CPU adapter (its name alone, none when the browser gives none) and for a slow probe, its rate floored at 1; fails_when=a case is swapped or returns undefined (an empty warning), trim() or Math.max is dropped ('0 frames a second'); why_new=the component reaches only rates of at least 1; seam=none; no_claim=the wording's quality
+  // Value: protects=the reader-facing sentence for a CPU adapter (its name alone, none when the browser gives none) and for a slow probe, its rate floored at 1; fails_when=a case is swapped or returns undefined (an empty warning), trim() or Math.max is dropped ('0 frames a second') or one frame takes the plural; why_new=the component reaches only rates of at least 1; seam=none; no_claim=the wording's quality
   it('words each cause of a slow GPU, with its measurement', () => {
     expect(slowLabel({ cause: 'software', adapter: '  SwiftShader Device (BrowserWebGpu, Cpu) ' })).toMatch(
       /^Your browser draws WebGPU on the CPU \(SwiftShader Device\), not on a graphics card/,
@@ -167,7 +167,7 @@ describe('Renderer', () => {
       /^Your browser draws WebGPU on the CPU, not on a graphics card/,
     );
     expect(slowLabel({ cause: 'probe', fps: 0.4 })).toMatch(
-      /^Your GPU is too slow for this live picture: it draws only 1 frames a second while it renders, so the page lags/,
+      /^Your GPU is too slow for this live picture: it draws only one frame a second while it renders, so the page lags/,
     );
   });
 

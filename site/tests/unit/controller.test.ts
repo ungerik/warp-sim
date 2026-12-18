@@ -1488,9 +1488,13 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     expect(controller.current.slow?.cause).toBe('probe');
     expect(controller.current.slow?.cause === 'probe' && controller.current.slow.fps).toBeCloseTo(5, 6);
     controller.setVisible(false);
+    engine.next = new FakeHandle(1_000_000);
     controller.setVisible(true);
     await settle();
     expect(controller.current.state).toBe('live');
+    // A fast probe of the new start does not take the warning back.
+    scheduler.frameMs = 16;
+    for (let i = 0; i < 10; i++) scheduler.tick();
     expect(controller.current.slow?.cause).toBe('probe');
 
     const software = new FakeEngine();

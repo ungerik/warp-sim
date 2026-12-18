@@ -57,6 +57,19 @@ describe('SlowGpu', () => {
     expect(frames(warmUp, t, 20, 500).found).toBeUndefined();
   });
 
+  // Value: protects=one hitch of the page during the probe (a garbage collection, a pipeline compile) is no slow GPU, while a GPU slow in most of the probe's frames is; fails_when=the probe takes the mean or the longest interval instead of the median; why_new=review finding: the verdict is sticky, so one 375 ms stall in three intervals called a fast GPU slow for good; seam=none; no_claim=a page that hitches in most frames
+  it('does not take one hitch for a slow GPU', () => {
+    const hitch = new SlowGpu();
+    let t = frames(hitch, 0, PROBE_WARMUP_FRAMES + 2, 16).next;
+    frames(hitch, t + 400, 2, 16);
+    expect(hitch.verdict).toBeUndefined();
+    // Two slow intervals of three: slow, at the median's rate.
+    const slow = new SlowGpu();
+    t = frames(slow, 0, PROBE_WARMUP_FRAMES + 2, 16).next;
+    frames(slow, t + 234, 2, 250);
+    expect(slow.verdict).toEqual({ cause: 'probe', fps: 4 });
+  });
+
   // Value: protects=a preview or an edit during the probe restarts it, warm-up included, so frames of different work are never averaged; fails_when=frames before the interruption stay in the probe; why_new=the probe only times full-image frames; seam=none; no_claim=none beyond protects
   it('starts the probe again, warm-up included, after a preview or an edit', () => {
     const slow = new SlowGpu();
