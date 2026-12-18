@@ -1,7 +1,7 @@
 // The slider every page uses (widgets.css has its look and the other
 // widgets, which are plain elements with a `ui-*` class).
 
-import { type CSSProperties, type ReactNode, useId } from 'react';
+import { createContext, type CSSProperties, type ReactNode, useContext, useId } from 'react';
 
 import './widgets.css';
 
@@ -10,6 +10,13 @@ export function fillStyle(value: number, min: number, max: number): CSSPropertie
   const share = max > min && Number.isFinite(value) ? (value - min) / (max - min) : 0;
   return { '--ui-fill': `${(Math.min(Math.max(share, 0), 1) * 100).toFixed(2)}%` } as CSSProperties;
 }
+
+/**
+ * True while the values a figure's controls would show are not known yet
+ * (its scene file is not read): its dials show "…" then, as the prerendered
+ * HTML does, instead of numbers the scene does not have.
+ */
+export const ValuesPending = createContext(false);
 
 /**
  * A labelled slider: the label and the value on one line, the slider under
@@ -43,6 +50,7 @@ export function Dial({
   onChange: (value: number) => void;
 }) {
   const id = useId();
+  const pending = useContext(ValuesPending);
   return (
     <span className="ui-dial">
       <label htmlFor={id}>{label}</label>
@@ -55,7 +63,7 @@ export function Dial({
           step={step}
           value={value}
           disabled={disabled}
-          aria-valuetext={announce ?? text}
+          aria-valuetext={pending ? '…' : (announce ?? text)}
           style={fillStyle(value, min, max)}
           onChange={(e) => onChange(Number(e.target.value))}
         />
@@ -64,7 +72,7 @@ export function Dial({
           data-widest={widest}
           aria-hidden="true"
         >
-          <span>{text}</span>
+          <span>{pending ? '…' : text}</span>
         </span>
       </span>
     </span>

@@ -30,6 +30,22 @@ test('s4.html names no bubble before its scene file is read', async ({ request }
   expect(html).not.toMatch(/aria-pressed="true"/);
 });
 
+// Value: protects=the prerendered figures show no number their scene does not have (the dials say "…" until the scene file is read, the voyage's telemetry is its poster's 2.0c), and the engine page's controls take no input before React has the page; fails_when=OrbitView stops marking its values pending, a dial ignores it, the voyage placeholder leaves the poster's speed, or an engine control is enabled in the HTML (a move before hydration was lost); why_new=review found the S4 dials at Hover's numbers, 2.02c on the voyage and engine input lost before hydration; seam=the built pages as the server sends them; no_claim=the values once the scene is read (orbit-view.test.tsx)
+test('the prerendered controls show no number the scene lacks and take no input early', async ({ request }) => {
+  for (const path of ['s4.html', 'voyage.html', 'black-hole.html']) {
+    const html = await (await request.get(path)).text();
+    const dials = [...html.matchAll(/<span class="ui-dial">[\s\S]*?aria-valuetext="([^"]*)"/g)].map((m) => m[1]);
+    expect(dials.length, path).toBeGreaterThan(0);
+    expect(new Set(dials), path).toEqual(new Set(['…']));
+  }
+  const voyage = (await (await request.get('voyage.html')).text()).replace(/<[^>]+>/g, ' ');
+  expect(voyage).toMatch(/Speed\s+2\.00\s+c/);
+  const engine = await (await request.get('engine.html')).text();
+  const controls = [...engine.matchAll(/<(?:input|button)\b[^>]*>/g)].map((m) => m[0]);
+  expect(controls.length).toBeGreaterThan(0);
+  for (const control of controls) expect(control).toMatch(/\sdisabled=""/);
+});
+
 for (const { path, heading } of PAGES) {
   // Value: protects=crawlers that run no JavaScript read each page's heading and text in its HTML; fails_when=the build skips scripts/prerender.mjs or a page leaves it; why_new=the prerender is new; seam=the built page as the server sends it; no_claim=how a crawler ranks it
   test(`${path} sends its text in the HTML`, async ({ request }) => {
@@ -39,8 +55,16 @@ for (const { path, heading } of PAGES) {
     expect(root.replace(/<[^>]+>/g, '').length).toBeGreaterThan(1000);
   });
 
-  // Value: protects=React adopts the prerendered HTML instead of throwing it away and rendering again, so the page neither flashes nor logs errors; fails_when=a component's first render reads the browser (navigator.gpu, matchMedia, location) without useBrowserValue, or the page never hydrates (no script, a throw before mount); why_new=hydration is new; seam=Chrome with and without WebGPU; no_claim=the live figures after the start (webgpu.spec.ts)
-  test(`${path} hydrates without a mismatch`, async ({ page }) => {
+  // Value: protects=React adopts the prerendered HTML instead of throwing it away and rendering again, so the page neither flashes nor logs errors; fails_when=a component's first render reads the browser (navigator.gpu, matchMedia, location) without useBrowserValue, the page never hydrates (no script, a throw before mount), or a figure keeps the prerendered state after it; why_new=hydration is new; seam=Chrome with and without WebGPU; no_claim=the live figures after the start (webgpu.spec.ts)
+  test(`${path} hydrates without a mismatch`, async ({ page }, testInfo) => {
+    // The no-gpu project is a browser without WebGPU (as fallback.spec.ts
+    // makes it), whatever the machine has.
+    const gpu = testInfo.project.name !== 'no-gpu';
+    if (!gpu) {
+      await page.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+      });
+    }
     const errors: string[] = [];
     const thrown: string[] = [];
     page.on('console', (m) => {
@@ -69,6 +93,13 @@ for (const { path, heading } of PAGES) {
     // heading then is a new element.
     expect(errors.filter((e) => /#4(18|23|25)\b|hydrat/i.test(e))).toEqual([]);
     expect(thrown).toEqual([]);
+    // Each figure shows this browser's state after hydration: unsupported
+    // without WebGPU, the poster or a live picture with it.
+    const states = await page.locator('figure[data-state]').evaluateAll((fs) => fs.map((f) => f.getAttribute('data-state')));
+    for (const state of states) {
+      if (gpu) expect(state).not.toBe('unsupported');
+      else expect(state).toBe('unsupported');
+    }
     expect(
       await page.evaluate(() => document.querySelector('h1') === (window as unknown as { prerendered: Element | null }).prerendered),
     ).toBe(true);

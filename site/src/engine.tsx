@@ -8,6 +8,7 @@ import { StrictMode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BoundsGridPlot } from './components/diagnostics/BoundsGridPlot';
 import { CostPanel } from './components/diagnostics/CostPanel';
+import { useBrowserValue } from './hydration';
 import { mount } from './mount';
 import './components/diagnostics/diagnostics.css';
 import { GeodesicsPlot } from './components/diagnostics/GeodesicsPlot';
@@ -136,6 +137,9 @@ function EnginePage() {
   const lobeSliceMountedRef = useRef(false);
 
   // Interactive Figure 1: Kerr spin slider -> live geodesic bundle
+  // The controls in the prerendered HTML take input only once React has
+  // taken over the page: a move before that would be lost.
+  const live = useBrowserValue(() => true, false);
   const [kerrSpin, setKerrSpin] = useState(0.9);
   const [kerrGeo, setKerrGeo] = useState<GeodesicsPayload | null>(null);
   const [kerrRev, setKerrRev] = useState('');
@@ -332,6 +336,7 @@ function EnginePage() {
             max={0.98}
             step={0.02}
             text={kerrSpin.toFixed(2)}
+            disabled={!live}
             onChange={setKerrSpin}
           />
         </div>
@@ -364,7 +369,13 @@ function EnginePage() {
             </span>
             <div className="ui-seg" role="group" aria-labelledby="engine-slice-field">
               {SLICE_FIELDS.map((f) => (
-                <button key={f.id} type="button" aria-pressed={lobeField === f.id} onClick={() => setLobeField(f.id)}>
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={lobeField === f.id}
+                  disabled={!live}
+                  onClick={() => setLobeField(f.id)}
+                >
                   {f.label}
                 </button>
               ))}
@@ -384,6 +395,7 @@ function EnginePage() {
               max={1.2}
               step={0.05}
               text={`${lobeStrength.toFixed(2)}c`}
+              disabled={!live}
               onChange={setLobeStrength}
             />
             <Dial
@@ -393,6 +405,7 @@ function EnginePage() {
               max={1.5}
               step={0.05}
               text={lobeClock.toFixed(2)}
+              disabled={!live}
               onChange={setLobeClock}
             />
           </div>
