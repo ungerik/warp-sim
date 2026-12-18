@@ -40,7 +40,7 @@
 //
 // Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
 // browser that draws WebGPU on the CPU, or a GPU whose frames of the full
-// image's trace, timed once after a short warm-up, come under 8 a second, is
+// image's trace, timed once after a short warm-up, come under 4 a second, is
 // too slow, and the snapshot says why (`slow`), so the figure can warn the
 // reader at once instead of leaving them to wonder why the picture lags.
 

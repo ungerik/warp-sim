@@ -136,7 +136,8 @@ export function slowLabel(slow: Slowness): string {
       return `Your browser draws WebGPU on the CPU${name ? ` (${name})` : ''}, not on a graphics card, so the live picture is very slow. Turning on hardware acceleration in the browser's settings makes it smooth.`;
     }
     case 'probe': {
-      const fps = Math.max(1, Math.round(slow.fps));
+      // Rounded down: a rate just under the bound never reads as the bound.
+      const fps = Math.max(1, Math.floor(slow.fps));
       return `Your GPU is too slow for this live picture: it draws only ${fps === 1 ? 'one frame' : `${fps} frames`} a second while it renders, so the page lags and the picture reacts late. A faster graphics card renders it smoothly.`;
     }
   }

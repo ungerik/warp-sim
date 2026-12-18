@@ -141,15 +141,15 @@ describe('Renderer', () => {
       await settle();
     });
     expect(figure.querySelector('.warp-slow')).toBeNull();
-    // The full image's trace at 5 frames a second: the probe's few frames.
-    scheduler.frameMs = 200;
+    // The full image's trace at 2 frames a second: the probe's few frames.
+    scheduler.frameMs = 500;
     await act(async () => {
       for (let i = 0; i < 6; i++) scheduler.tick();
     });
     const warning = figure.querySelector('.warp-slow')!;
     expect(warning.closest('.warp-frame')).toBeNull();
     expect(warning.textContent).toMatch(
-      /^Slow GPU: Your GPU is too slow for this live picture: it draws only 5 frames a second while it renders, so/,
+      /^Slow GPU: Your GPU is too slow for this live picture: it draws only 2 frames a second while it renders, so/,
     );
   });
 
@@ -166,6 +166,8 @@ describe('Renderer', () => {
     expect(slowLabel({ cause: 'software', adapter: ' (BrowserWebGpu, Cpu)' })).toMatch(
       /^Your browser draws WebGPU on the CPU, not on a graphics card/,
     );
+    // Rounded down: just under 4 a second is 3, never the bound itself.
+    expect(slowLabel({ cause: 'probe', fps: 3.9 })).toContain('only 3 frames a second');
     expect(slowLabel({ cause: 'probe', fps: 0.4 })).toMatch(
       /^Your GPU is too slow for this live picture: it draws only one frame a second while it renders, so the page lags/,
     );
@@ -182,7 +184,7 @@ describe('Renderer', () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
-    scheduler.frameMs = 200;
+    scheduler.frameMs = 500;
     await act(async () => {
       for (let i = 0; i < 6; i++) scheduler.tick();
     });

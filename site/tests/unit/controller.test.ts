@@ -1473,20 +1473,20 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     run(1);
     expect(controller.current.stats!.longestFrameMs).toBe(1500);
   });
-  // Value: protects=a GPU whose full-image frames, timed after the warm-up, come under 8 a second, or a software adapter, reaches the snapshot as `slow` within a few frames of going live, and the verdict stays over a stop and a new start; fails_when=the loop stops feeding the probe, the verdict is dropped from the snapshot (no warning ever shows), or a restart clears it; why_new=the slow-GPU warning is new; seam=ManualScheduler.frameMs and a FakeHandle with a CPU adapter; no_claim=the threshold's fit to real GPUs (slow.test.ts covers the rules)
+  // Value: protects=a GPU whose full-image frames, timed after the warm-up, come under 4 a second, or a software adapter, reaches the snapshot as `slow` within a few frames of going live, and the verdict stays over a stop and a new start; fails_when=the loop stops feeding the probe, the verdict is dropped from the snapshot (no warning ever shows), or a restart clears it; why_new=the slow-GPU warning is new; seam=ManualScheduler.frameMs and a FakeHandle with a CPU adapter; no_claim=the threshold's fit to real GPUs (slow.test.ts covers the rules)
   it('says within a few frames when the GPU is too slow, and keeps saying it', async () => {
     const engine = new FakeEngine();
     engine.next = new FakeHandle(1_000_000);
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
-    // 5 frames a second: two warm-up frames, then three intervals.
-    scheduler.frameMs = 200;
+    // 2 frames a second: two warm-up frames, then three intervals.
+    scheduler.frameMs = 500;
     for (let i = 0; i < 5; i++) scheduler.tick();
     expect(controller.current.slow).toBeUndefined();
     scheduler.tick();
     expect(controller.current.slow?.cause).toBe('probe');
-    expect(controller.current.slow?.cause === 'probe' && controller.current.slow.fps).toBeCloseTo(5, 6);
+    expect(controller.current.slow?.cause === 'probe' && controller.current.slow.fps).toBeCloseTo(2, 6);
     controller.setVisible(false);
     engine.next = new FakeHandle(1_000_000);
     controller.setVisible(true);
@@ -1516,7 +1516,7 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     const { controller, scheduler } = figure('a', engine);
     controller.setVisible(true);
     await settle();
-    scheduler.frameMs = 300;
+    scheduler.frameMs = 600;
     for (let i = 0; i < 20; i++) scheduler.tick();
     expect(controller.current.slow).toBeUndefined();
   });
@@ -1545,7 +1545,7 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     controller.setVisible(true);
     await settle();
     expect(controller.current.state).toBe('live');
-    scheduler.frameMs = 200;
+    scheduler.frameMs = 500;
     for (let i = 0; i < 6; i++) scheduler.tick();
     expect(controller.current.slow?.cause).toBe('probe');
   });
@@ -1564,7 +1564,7 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     try {
       // A fast probe: later slow frames of this stretch are not judged.
       for (let i = 0; i < 10; i++) scheduler.tick();
-      scheduler.frameMs = 200;
+      scheduler.frameMs = 500;
       for (let i = 0; i < 10; i++) scheduler.tick();
       expect(controller.current.slow).toBeUndefined();
       visibility('hidden');
@@ -1588,7 +1588,7 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     for (let i = 0; i < 12; i++) scheduler.tick();
     expect(controller.current.state).toBe('done');
     expect(controller.current.slow).toBeUndefined();
-    scheduler.frameMs = 200;
+    scheduler.frameMs = 500;
     controller.update('{"camera": 1}');
     for (let i = 0; i < 6; i++) scheduler.tick();
     expect(controller.current.slow?.cause).toBe('probe');

@@ -34,11 +34,11 @@ describe('SlowGpu', () => {
     expect(slow.adapter(' (BrowserWebGpu, Cpu)')).toEqual({ cause: 'software', adapter: ' (BrowserWebGpu, Cpu)' });
   });
 
-  // Value: protects=a trace whose frames, after the warm-up, come under 8 a second makes the GPU slow within those few frames, and not one frame sooner; fails_when=the probe times too few or too many frames, or compares against the wrong bound; why_new=the probe replaces the 3 s frame-rate rules; seam=none; no_claim=real GPUs' frame times
+  // Value: protects=a trace whose frames, after the warm-up, come under 4 a second makes the GPU slow within those few frames, and not one frame sooner; fails_when=the probe times too few or too many frames, or compares against the wrong bound; why_new=the probe replaces the 3 s frame-rate rules; seam=none; no_claim=real GPUs' frame times
   it('finds a GPU slow from a few trace frames after the warm-up', () => {
     const slow = new SlowGpu();
-    expect(frames(slow, 0, PROBE - 1, 200).found).toBeUndefined();
-    expect(slow.frame(200 * (PROBE - 1), true)).toEqual({ cause: 'probe', fps: 5 });
+    expect(frames(slow, 0, PROBE - 1, 500).found).toBeUndefined();
+    expect(slow.frame(500 * (PROBE - 1), true)).toEqual({ cause: 'probe', fps: 2 });
     // The verdict stays, whatever comes after.
     slow.pause();
     expect(frames(slow, 10_000, 20, 16).found).toBeUndefined();
@@ -48,6 +48,11 @@ describe('SlowGpu', () => {
   it('finds a GPU fast at SLOW_FRAME_MS a frame, and does not judge slow warm-up frames', () => {
     const atBound = new SlowGpu();
     expect(frames(atBound, 0, PROBE, SLOW_FRAME_MS).found).toBeUndefined();
+    // A mid-range laptop on a high-DPI screen: about three times the
+    // developer GPU's 50 to 67 ms full-image frames, and it steers well on its
+    // previews. No warning (a review found 125 ms would give it one for good).
+    const midRange = new SlowGpu();
+    expect(frames(midRange, 0, PROBE, 200).found).toBeUndefined();
     const warmUp = new SlowGpu();
     // Two slow first frames (caches, the first dispatches), then 60 a second.
     let t = frames(warmUp, 0, PROBE_WARMUP_FRAMES, 2000).next;
@@ -66,21 +71,21 @@ describe('SlowGpu', () => {
     // Two slow intervals of three: slow, at the median's rate.
     const slow = new SlowGpu();
     t = frames(slow, 0, PROBE_WARMUP_FRAMES + 2, 16).next;
-    frames(slow, t + 234, 2, 250);
-    expect(slow.verdict).toEqual({ cause: 'probe', fps: 4 });
+    frames(slow, t + 384, 2, 400);
+    expect(slow.verdict).toEqual({ cause: 'probe', fps: 2.5 });
   });
 
   // Value: protects=a preview or an edit during the probe restarts it, warm-up included, so frames of different work are never averaged; fails_when=frames before the interruption stay in the probe; why_new=the probe only times full-image frames; seam=none; no_claim=none beyond protects
   it('starts the probe again, warm-up included, after a preview or an edit', () => {
     const slow = new SlowGpu();
     // Slow frames, then a preview before the probe has them all.
-    let t = frames(slow, 0, PROBE - 1, 300).next;
+    let t = frames(slow, 0, PROBE - 1, 500).next;
     t = frames(slow, t, 1, 16, false).next;
     // Fast frames after it: only they are timed.
     t = frames(slow, t, PROBE, 16).next;
     expect(slow.verdict).toBeUndefined();
     // A new stretch probes again.
     slow.pause();
-    expect(frames(slow, t, PROBE, 300).found?.cause).toBe('probe');
+    expect(frames(slow, t, PROBE, 500).found?.cause).toBe('probe');
   });
 });
