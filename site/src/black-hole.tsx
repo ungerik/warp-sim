@@ -7,6 +7,7 @@ import { StrictMode } from 'react';
 import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
 import { Renderer } from './components/Renderer';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
 import { mount } from './mount';
 import './page.css';
@@ -86,6 +87,7 @@ function Page() {
         alt="The left half of the image is black, the right half holds the whole sky, smeared into stripes near the dividing line."
         caption="The camera on the photon sphere, r = 3M, looking along the orbit light could circle: the shadow fills half the sky."
       />
+      <SiteFooter />
     </main>
   );
 }

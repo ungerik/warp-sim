@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 
 import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
 import { fetchAssets } from './live/assets';
 import { mount } from './mount';
@@ -148,6 +149,7 @@ function Page() {
         </a>
         ).
       </p>
+      <SiteFooter />
     </main>
   );
 }

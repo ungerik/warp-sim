@@ -543,7 +543,7 @@ test('landing page presents the project and the three demos in order with loaded
   await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
 });
 
-// Value: protects=every page uses the same SiteNav (.product) header, identical main column width, h1 typography/position, and first-paragraph layout/measure across all 6 pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
+// Value: protects=every page uses the same SiteNav (.product) header and closes its main column with the SiteFooter copyright note linking unger.software, identical main column width, h1 typography/position, and first-paragraph layout/measure across all 6 pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link or the footer, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
 test('every page shares the same header, column width, and first-paragraph layout', async ({
   page,
 }) => {
@@ -602,6 +602,12 @@ test('every page shares the same header, column width, and first-paragraph layou
       await expect(link, `${entry.url} -> ${target.label}`).toBeVisible();
       await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
     }
+    const footer = page.locator('main > footer.site-footer:last-child');
+    await expect(footer, `${entry.url} footer`).toContainText(`© ${new Date().getFullYear()} Erik Unger`);
+    await expect(footer.getByRole('link', { name: 'unger.software' }), `${entry.url} footer link`).toHaveAttribute(
+      'href',
+      'https://unger.software',
+    );
 
     const metrics = await page.evaluate(({ url, contentSelector }) => {
       const main = document.querySelector('main')!;

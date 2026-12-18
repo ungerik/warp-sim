@@ -9,6 +9,7 @@
 import { type ReactNode, StrictMode } from 'react';
 
 import { Renderer } from './components/Renderer';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
 import { mount } from './mount';
 import './page.css';
@@ -185,6 +186,7 @@ function LandingPage() {
           </article>
         </div>
       </section>
+      <SiteFooter />
     </main>
   );
 }
