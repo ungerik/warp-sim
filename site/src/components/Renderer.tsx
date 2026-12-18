@@ -30,6 +30,7 @@ import {
   useState,
 } from 'react';
 
+import { useBrowserValue } from '../hydration';
 import { FigureController, type Scheduler, type Snapshot } from '../live/controller';
 import { type Engine, SceneError, type StartOptions, wasmEngine } from '../live/engine';
 import { type LiveSlot, liveSlot } from '../live/slot';
@@ -267,8 +268,15 @@ export function useLiveFigure({
     };
   }, [controller]);
 
-  return { controller, snapshot, figure, frame };
+  // The prerendered page shows the poster, as a browser with WebGPU does
+  // before the figure starts; whether this one has WebGPU counts from the
+  // render after hydration.
+  const inBrowser = useBrowserValue(() => true, false);
+  return { controller, snapshot: inBrowser ? snapshot : PRERENDERED, figure, frame };
 }
+
+/** A figure in the prerendered HTML: its poster. */
+const PRERENDERED: Snapshot = { state: 'poster', progress: 0 };
 
 /**
  * The image area: the poster, over it the live canvas the controller puts

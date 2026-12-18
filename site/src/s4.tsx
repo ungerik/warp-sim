@@ -6,12 +6,12 @@
 // presets, Lazar's configurations and five dials.
 
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
 import { SiteNav } from './components/SiteNav';
 import { fetchAssets } from './live/assets';
+import { mount } from './mount';
 import './page.css';
 
 /**
@@ -152,9 +152,8 @@ function Page() {
   );
 }
 
-const root = document.getElementById('root');
-if (!root) throw new Error('s4.html has no #root');
-createRoot(root).render(
+mount(
+  's4.html',
   <StrictMode>
     <Page />
   </StrictMode>,

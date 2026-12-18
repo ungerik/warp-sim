@@ -155,7 +155,7 @@ npm run wasm                # build crates/web for wasm32 into src/wasm/
 npm run typecheck
 npm test                    # Vitest unit tests
 npm run dev                 # dev server at http://localhost:5173/
-npm run build               # static site into dist/
+npm run build               # static site into dist/, then the pages' prerender
 npx playwright install chromium
 npx playwright test         # browser tests without a GPU
 ```
@@ -164,10 +164,13 @@ npx playwright test         # browser tests without a GPU
   slider of the widget kit, Demo 1 controls
   and preview budget, Demo 2's spin and look dials and the disk's inner edge
   (the prograde ISCO), Demo 6 walking camera, bubble dials, Lazar's lobes,
-  corona and night mode, terrain fetch, and Rust/WASM revision-id parity.
+  corona and night mode, terrain fetch, Rust/WASM revision-id parity, the
+  pages' head tags, `sitemap.xml` and `llms.txt`, and the prerender's mount
+  and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
-  poster, and the missing-terrain fallback.
+  poster, the missing-terrain fallback, and each prerendered page's text and
+  hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
   `npm run check-release` tests it served by Caddy (Docker); CI runs both in
@@ -211,6 +214,35 @@ cp target/demo/interstellar.gpu.png site/public/demo/interstellar.png
 cargo run --release -p cli -- render site/public/demo/interstellar-physics.json -o target/demo/interstellar-physics.png
 cp target/demo/interstellar-physics.gpu.png site/public/demo/interstellar-physics.png
 ```
+
+The site's favicon is cut from that last still: a square of it, left of
+centre so the disk's bright side shows. After rendering the still again,
+cut the icons again too (`favicon.ico`, `icon-192.png` and
+`apple-touch-icon.png` in `site/public/`; needs ImageMagick 7, `brew
+install imagemagick`):
+
+```sh
+scripts/favicon.sh
+```
+
+What crawlers read without running the pages' JavaScript lives beside the
+icons in `site/public/`: `robots.txt`, `sitemap.xml` and
+[`llms.txt`](https://llmstxt.org/) (the site summarised for language
+models), plus each page's description, canonical URL and link-preview tags
+in its `<head>`. A new page needs all of them;
+`site/tests/unit/seo.test.ts` fails until it has them.
+
+The build also writes each page's first render into its HTML
+([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by
+`npm run build` and the release), so its text is there without JavaScript,
+and React hydrates it in the browser
+([`site/src/mount.tsx`](../site/src/mount.tsx)). A component's first render
+must therefore not read the browser (`navigator.gpu`, `matchMedia`,
+`location`): read it with `useBrowserValue`
+([`site/src/hydration.ts`](../site/src/hydration.ts)), which gives
+hydration the prerendered value and the browser's from the next render.
+`site/tests/e2e/prerender.spec.ts` fails on a hydration mismatch, with and
+without WebGPU. The editor is not prerendered.
 
 After editing Demo 6's scene, its terrain, the desert shaders
 ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
@@ -262,6 +294,8 @@ What they verify:
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
   as distinct revisions (with Omicron's horizon black under the craft) with no
   frame longer than 50 ms.
+- **Prerendered pages:** each page but the editor hydrates its prerendered
+  HTML without a mismatch while WebGPU is present.
 
 ## Releases
 

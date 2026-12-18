@@ -40,14 +40,14 @@ export default defineConfig({
   projects: [
     {
       name: 'no-gpu',
-      testMatch: /(fallback|spine)\.spec\.ts/,
+      testMatch: /(fallback|spine|prerender)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
     },
     ...(gpu
       ? [
           {
             name: 'webgpu',
-            testMatch: /webgpu\.spec\.ts/,
+            testMatch: /(webgpu|prerender)\.spec\.ts/,
             use: {
               ...devices['Desktop Chrome'],
               deviceScaleFactor: 1,

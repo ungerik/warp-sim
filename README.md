@@ -261,7 +261,10 @@ own run deploys that one):
 
 1. **Build.** [`site/scripts/release.mjs`](site/scripts/release.mjs) turns the
    commit into one gzipped tar. Its `public/` holds every page (each
-   `site/*.html`), the WASM renderer, the scenes and the images. The same commit
+   `site/*.html`; all but the editor with their first render written in by
+   [`site/scripts/prerender.mjs`](site/scripts/prerender.mjs) after
+   `vite build`), the WASM renderer, the scenes, the images, the icons, and
+   `robots.txt`, `sitemap.xml` and `llms.txt`. The same commit
    built with the same toolchain gives the same bytes wherever the checkout
    is: the tar's entries are sorted and carry the commit's time, and the WASM
    build maps the machine's source paths to fixed ones. (The gzip stream comes

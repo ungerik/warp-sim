@@ -6,6 +6,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
+import { useBrowserValue } from '../hydration';
 import { type CameraModel, type ControlProps, type PanelProps } from '../live/camera';
 import {
   advanceVoyage,
@@ -38,6 +39,7 @@ import {
   WALL_RANGE,
   WARP_PEAK_RANGE,
   WARP_SPEED_RANGE,
+  warpTimeForSpeed,
   withFov,
 } from '../live/voyage';
 import { Dial, fillStyle } from './widgets';
@@ -50,7 +52,9 @@ const PLACEHOLDER: VoyageView = {
   pitchDeg: -3,
   fovDeg: 75,
   mode: 'warp-voyage',
-  timeSec: 6.3,
+  // Where the scene opens (viewOfScene): at the poster's 2.0c, so the
+  // telemetry in the prerendered HTML is the poster's.
+  timeSec: warpTimeForSpeed(2),
   warpPeak: DEFAULT_WARP_PEAK,
   manualSpeed: 2.0,
   manualDistance: 12.0,
@@ -566,10 +570,10 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   const skyId = useId();
   const cameraId = useId();
   const opticsId = useId();
-  const displayHdr =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(dynamic-range: high)').matches;
+  const displayHdr = useBrowserValue(
+    () => typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches,
+    false,
+  );
   const [peakDraft, setPeakDraft] = useState<string>(() => formatC(view.warpPeak));
   const [editingPeak, setEditingPeak] = useState(false);
 

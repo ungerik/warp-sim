@@ -1,0 +1,6 @@
+# warp-sim.unger.software: every page is open to every crawler, search
+# engines and AI crawlers alike. The site exists to be read and cited.
+User-agent: *
+Allow: /
+
+Sitemap: https://warp-sim.unger.software/sitemap.xml

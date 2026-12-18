@@ -1,14 +1,13 @@
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { SpacetimeEditor } from './components/SpacetimeEditor';
+import { mount } from './mount';
 import './page.css';
 import './editor.css';
 
 const preset = new URLSearchParams(location.search).get('preset') ?? 'kerr';
-const root = document.getElementById('root');
-if (!root) throw new Error('editor.html has no #root');
-createRoot(root).render(
+mount(
+  'editor.html',
   <StrictMode>
     <SpacetimeEditor initialPresetKey={preset} />
   </StrictMode>,

@@ -6,11 +6,11 @@
 // and direct comparison against Special Relativity (no bubble).
 
 import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 
 import { OrbitView } from './components/OrbitView';
 import { SiteNav } from './components/SiteNav';
 import { voyage } from './components/voyage';
+import { mount } from './mount';
 import './page.css';
 
 function Page() {
@@ -122,9 +122,8 @@ function Page() {
   );
 }
 
-const root = document.getElementById('root');
-if (!root) throw new Error('voyage.html has no #root');
-createRoot(root).render(
+mount(
+  'voyage.html',
   <StrictMode>
     <Page />
   </StrictMode>,

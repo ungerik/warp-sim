@@ -2142,8 +2142,8 @@ describe('the voyage cockpit HUD', () => {
     const hud = view.container.querySelector('.warp-frame')!;
     expect(hud.querySelectorAll(':scope > svg.warp-hud')).toHaveLength(2);
     expect(hud.querySelector('.warp-hud-value')!.textContent).toBe('2.0');
-    // The poster's 2.01 c: g = 1 + v = 3.01 straight ahead, so the source
-    // band is about a third of the visible one (405–789 THz).
-    expect(hud.querySelector('.warp-hud-window-value')!.textContent).toBe('134–262');
+    // The poster's 2.0 c: g = 1 + v = 3 straight ahead, so the source band
+    // is a third of the visible one (405–789 THz).
+    expect(hud.querySelector('.warp-hud-window-value')!.textContent).toBe('135–263');
   });
 });

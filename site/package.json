@@ -8,7 +8,7 @@
     "wasm": "node scripts/wasm.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "vite build",
+    "build": "vite build && node scripts/prerender.mjs",
     "release": "node scripts/release.mjs",
     "check-release": "node scripts/check-release.mjs",
     "preview": "vite preview",
