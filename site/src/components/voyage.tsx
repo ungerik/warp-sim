@@ -661,35 +661,35 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
           {view.mode === 'warp-voyage' && (
             <span className="ui-field warp-voyage-speed-input">
               <label htmlFor={peakId}>Cruise speed</label>
-            <input
-              id={peakId}
-              type="number"
-              inputMode="decimal"
-              min={WARP_PEAK_RANGE[0]}
-              max={WARP_PEAK_RANGE[1]}
-              step="any"
-              value={peakDraft ?? formatC(view.warpPeak)}
-              aria-label="Warp voyage cruise speed in c"
-              onFocus={() => setPeakDraft(formatC(view.warpPeak))}
-              onChange={(e) => {
-                setPeakDraft(e.target.value);
-                // A speed in range shows at once; the rest waits for the commit.
-                const typed = typedPeak(e.target.value);
-                if (typed !== undefined && typed >= WARP_PEAK_RANGE[0] && typed <= WARP_PEAK_RANGE[1]) {
-                  steer((v) => clampView({ ...v, warpPeak: typed }));
-                }
-              }}
-              onBlur={() => {
-                commitPeak(peakDraft);
-                setPeakDraft(undefined);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+              <input
+                id={peakId}
+                type="number"
+                inputMode="decimal"
+                min={WARP_PEAK_RANGE[0]}
+                max={WARP_PEAK_RANGE[1]}
+                step="any"
+                value={peakDraft ?? formatC(view.warpPeak)}
+                aria-label="Warp voyage cruise speed in c"
+                onFocus={() => setPeakDraft(formatC(view.warpPeak))}
+                onChange={(e) => {
+                  setPeakDraft(e.target.value);
+                  // A speed in range shows at once; the rest waits for the commit.
+                  const typed = typedPeak(e.target.value);
+                  if (typed !== undefined && typed >= WARP_PEAK_RANGE[0] && typed <= WARP_PEAK_RANGE[1]) {
+                    steer((v) => clampView({ ...v, warpPeak: typed }));
+                  }
+                }}
+                onBlur={() => {
                   commitPeak(peakDraft);
-                  (e.currentTarget as HTMLInputElement).blur();
-                }
-              }}
-            />
+                  setPeakDraft(undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitPeak(peakDraft);
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
+              />
               <span className="warp-unit" aria-hidden="true">
                 c
               </span>
