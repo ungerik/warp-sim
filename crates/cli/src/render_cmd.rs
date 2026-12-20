@@ -355,6 +355,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             "accretion disk: {look}, painted by the GPU column only; the oracle traces the same rays without it"
         ));
     }
+    if inputs.lattice.is_some() {
+        reporter.line(
+            "lattice: the dot-particle cube grid and its flow, painted by the GPU column only (a visual model of the river picture, not a geodesic result); the oracle traces the same rays without it",
+        );
+    }
     let gpu = adapter::detect(args.oracle_only, env.no_adapter, env.software_gpu, open_gpu);
     reporter.line(gpu.message());
 
@@ -1202,6 +1207,31 @@ mod tests {
         let grid = TempDir::new("cmd-no-disk");
         let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
         assert!(!log.contains("accretion disk"), "{log}");
+    }
+
+    /// A lattice scene says that only the GPU column paints the lattice; a
+    /// scene without one says nothing about a lattice.
+    // Value: protects=the honesty note that the oracle never checks the lattice's
+    // pixels; fails_when=a lattice scene renders without the note, or a scene without
+    // a lattice gets it; why_new=the lattice is new and render had no note for it
+    // (the agent CLI's note comes from server::scene_honesty); seam=render_cmd::run;
+    // no_claim=the lattice's pixels.
+    #[test]
+    fn a_lattice_is_noted_as_the_gpu_columns() {
+        let note =
+            "lattice: the dot-particle cube grid and its flow, painted by the GPU column only";
+        let dir = TempDir::new("cmd-lattice");
+        let lattice = tiny_scene(dir.path(), |v| {
+            v["entities"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"kind": "lattice", "spacing": 4.0, "extent": 12.0}));
+        });
+        let log = run(&args(dir.path(), lattice), &env());
+        assert!(log.contains(note), "{log}");
+        let grid = TempDir::new("cmd-no-lattice");
+        let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
+        assert!(!log.contains("lattice:"), "{log}");
     }
 
     /// A star-sky scene says that only the GPU column paints the stars; a

@@ -490,6 +490,15 @@ fn lattice_mode_codes_match_the_shader() {
     }
 }
 
+// Value: protects=the lattice's phase reduction on the CPU (Lattice::gpu_phase) uses the river period env_lattice.wgsl repeats with; fails_when=LATTICE_CYCLE_T changes on one side only, so a large river phase lands mid-cycle on another cube; why_new=gpu_phase is new; seam=naga's constants; no_claim=the edge period (job.rs tests)
+#[test]
+fn the_lattice_cycle_matches_the_shader() {
+    assert_eq!(
+        f64::from(f32_constant(&lattice(), "LATTICE_CYCLE_T")),
+        render::LATTICE_CYCLE_T
+    );
+}
+
 // Value: protects=the scene validator's thinnest warp-bubble wall rests on the GPU's own step floor: metric::flat_slice::GPU_STEP_FLOOR equals integrator.wgsl's STEP_FLOOR_ULPS · F32_EPSILON; fails_when=the shader's floor is raised without its mirror, so the validator lets through walls whose wall-shell steps end rays STEP_UNDERFLOW; why_new=the thinnest-wall rule is new (T21 review); seam=naga's constants; no_claim=that the floor is the right one (the GPU tests)
 #[test]
 fn the_step_floor_matches_the_thinnest_wall_rule() {

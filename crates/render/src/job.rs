@@ -202,6 +202,33 @@ pub struct Lattice {
     pub dots_per_edge: u32,
 }
 
+/// The river's period in units of M: `env_lattice.wgsl`'s `LATTICE_CYCLE_T`,
+/// after which a cube has fallen in and the next one takes its place.
+pub const LATTICE_CYCLE_T: f64 = 18.0;
+
+impl Lattice {
+    /// The flow phase the shader gets, reduced in f64 by the period after
+    /// which its mode repeats, so a large phase keeps its f32 precision. The
+    /// river repeats every `LATTICE_CYCLE_T · M` and the edge flow every dot
+    /// spacing travelled at twice the dot step (`2 · spacing / dots_per_edge`);
+    /// the fall happens once, so its phase is only held in `[0, cycle]`, as the
+    /// shader clamps it. Flat space (`mass` 0) has no flow and gets 0.
+    pub fn gpu_phase(&self, mass: f64) -> f32 {
+        if mass <= 0.0 {
+            return 0.0;
+        }
+        let cycle = LATTICE_CYCLE_T * mass;
+        let phase = match self.flow_mode {
+            LatticeFlowMode::River => self.phase.rem_euclid(cycle),
+            LatticeFlowMode::Fall => self.phase.clamp(0.0, cycle),
+            LatticeFlowMode::Edge => self
+                .phase
+                .rem_euclid(2.0 * self.spacing / f64::from(self.dots_per_edge)),
+        };
+        phase as f32
+    }
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -565,10 +592,14 @@ impl GpuJob {
                 _ => [0.0; 4],
             },
             lattice: self.lattice.map_or([0.0; 4], |l| {
+                let mass = match &self.metric {
+                    Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => *mass,
+                    _ => 0.0,
+                };
                 [
                     l.spacing as f32,
                     l.extent as f32,
-                    l.phase as f32,
+                    l.gpu_phase(mass),
                     l.dots_per_edge as f32,
                 ]
             }),
@@ -977,6 +1008,47 @@ pub(crate) mod tests {
         speed_color: true,
         dots_per_edge: 20,
     };
+
+    // Value: protects=a lattice's flow stays smooth at any phase the validator
+    // accepts (|phase| <= 1e6): the shader's f32 phase is reduced by the mode's own
+    // period in f64, so it lands on the same dots and the same river; fails_when=the
+    // raw phase reaches the GPU (at 1e6 an f32 resolves about a tenth of a dot step,
+    // so edge-mode dots stutter), or the reduction uses another period and shifts
+    // the pattern; why_new=render_params packed the raw phase; seam=none;
+    // no_claim=the shader's periods themselves (tests/shader.rs checks the cycle).
+    #[test]
+    fn a_large_lattice_phase_reaches_the_gpu_reduced_by_its_period() {
+        let at = |flow_mode, phase| Lattice {
+            flow_mode,
+            phase,
+            ..LATTICE
+        };
+        // Edge: 2 · 8 / 20 = 0.8 per dot step; 1e6 is 1 250 000 whole steps.
+        let edge = at(LatticeFlowMode::Edge, 1e6 + 0.3);
+        assert!(
+            (edge.gpu_phase(1.0) - 0.3).abs() < 1e-6,
+            "{}",
+            edge.gpu_phase(1.0)
+        );
+        assert!((at(LatticeFlowMode::Edge, -0.5).gpu_phase(1.0) - 0.3).abs() < 1e-6);
+        // River: 18 M at M = 2 is 36; 1e6 = 27 777 · 36 + 28.
+        let river = at(LatticeFlowMode::River, 1e6);
+        assert!(
+            (river.gpu_phase(2.0) - 28.0).abs() < 1e-4,
+            "{}",
+            river.gpu_phase(2.0)
+        );
+        // Fall: held in [0, 18 M], which the shader also clamps to.
+        assert_eq!(at(LatticeFlowMode::Fall, 1e6).gpu_phase(1.0), 18.0);
+        assert_eq!(at(LatticeFlowMode::Fall, -3.0).gpu_phase(1.0), 0.0);
+        assert_eq!(at(LatticeFlowMode::Fall, 9.0).gpu_phase(1.0), 9.0);
+        // Flat space has no flow.
+        assert_eq!(at(LatticeFlowMode::Edge, 1e6).gpu_phase(0.0), 0.0);
+        // And render_params packs it, with the hole's mass.
+        let mut j = job();
+        j.lattice = Some(at(LatticeFlowMode::Edge, 1e6 + 0.3));
+        assert!((j.render_params().lattice[2] - 0.3).abs() < 1e-6);
+    }
 
     /// The film's disk around the test job's hole: from the ISCO of a
     /// Schwarzschild hole out to 20 M, at 4500 K, in the physical look.

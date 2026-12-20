@@ -290,6 +290,19 @@ pub fn scene_schema_json() -> Value {
                     "count": "u32 in 1..=64",
                     "duration": "f64 > 0"
                 }
+            },
+            "lattice": {
+                "description": "3D cubic lattice of glowing dot particles that bends with the light rays and shows space flowing into the black hole at the Gullstrand-Painleve speed sqrt(2M/r) (GPU column only; a visual model of the river picture, not a geodesic result). At most one per scene; needs a black hole without a disk, or flat space; cannot share a scene with an environment, a voyage or flat-slice lobes.",
+                "fields": {
+                    "kind": "lattice",
+                    "id": "optional unique string",
+                    "spacing": "f64 in [1, 100], cube edge length (default 8.0)",
+                    "extent": format!("f64 > spacing, < min(r_sky, 10000) and <= {} * spacing, outer radius of the lattice sphere (default 36.0)", scene::MAX_LATTICE_CELLS_PER_RADIUS),
+                    "phase": "f64 with |phase| <= 1e6, flow time in units of M (default 0.0)",
+                    "flow_mode": "\"river\" (default; dots fall in at sqrt(2M/r)) | \"fall\" (grid nodes fall in from rest) | \"edge\" (dots stream along fixed edges)",
+                    "speed_color": "bool (default true; colour dots by inflow speed)",
+                    "dots_per_edge": "u32 in 4..=48 (default 20)"
+                }
             }
         },
         "camera": {
@@ -353,5 +366,22 @@ mod tests {
                 .contains("required")
         );
         assert!(schema["oracle"]["fields"]["null_tolerance"].is_string());
+    }
+
+    // Value: protects=agents reading get_scene_schema see every entity kind a scene
+    // file may hold; fails_when=a new Entity kind (as the lattice was) ships without
+    // a schema entry, or an entry's kind field names another kind; why_new=nothing
+    // tied the schema to Entity::KINDS; seam=none; no_claim=the field descriptions.
+    #[test]
+    fn the_schema_describes_every_entity_kind() {
+        let schema = scene_schema_json();
+        let entities = schema["entities"].as_object().unwrap();
+        for kind in scene::Entity::KINDS {
+            let entry = entities
+                .get(*kind)
+                .unwrap_or_else(|| panic!("schema has no entry for entity kind {kind:?}"));
+            assert_eq!(entry["fields"]["kind"], *kind);
+        }
+        assert_eq!(entities.len(), scene::Entity::KINDS.len());
     }
 }
