@@ -14,7 +14,9 @@ import {
   clampLatticeView,
   clampSpin,
   clockRateAt,
+  DEFAULT_FLOW_SPEED,
   DOTS_RANGE,
+  FLOW_SPEED_RANGE,
   LATTICE_CYCLE_T,
   latticeLimits,
   latticePresetsFor,
@@ -98,6 +100,22 @@ describe('clamping and scene serialization', () => {
     expect(clamped.spacing).toBe(SPACING_RANGE[0]);
     expect(clamped.dotsPerEdge).toBe(DOTS_RANGE[1]);
     expect(clampSpin(-0.2)).toBe(0);
+  });
+
+  // Value: protects=the phase, extent and flow speed sent to the scene validator stay in its ranges: fall holds the phase in [0, 18 M], river and edge wrap it into [0, 1e4) (negative too), extent stays at least 3 cubes, a NaN speed falls back to the default; fails_when=a clamp branch in clampLatticeView is dropped or inverted; why_new=only spin, cube size and dot count clamps were tested; seam=none; no_claim=the rendered picture
+  it('holds phase, extent and flow speed inside the ranges the scene validator accepts', () => {
+    const base = viewOfLatticeScene(demo);
+    const limits = latticeLimits(demo, 0, false);
+    const fall = clampLatticeView({ ...base, flowMode: 'fall', phase: 40 }, limits);
+    expect(fall.phase).toBe(LATTICE_CYCLE_T);
+    expect(clampLatticeView({ ...base, flowMode: 'fall', phase: -3 }, limits).phase).toBe(0);
+    expect(clampLatticeView({ ...base, flowMode: 'river', phase: -2.5 }, limits).phase).toBeCloseTo(9997.5, 4);
+    expect(clampLatticeView({ ...base, flowMode: 'edge', phase: 10003 }, limits).phase).toBeCloseTo(3, 4);
+    const tight = clampLatticeView({ ...base, spacing: 12, extent: 20 }, limits);
+    expect(tight.extent).toBe(36);
+    const speeds = clampLatticeView({ ...base, flowSpeed: Number.NaN }, limits);
+    expect(speeds.flowSpeed).toBe(DEFAULT_FLOW_SPEED);
+    expect(clampLatticeView({ ...base, flowSpeed: 9 }, limits).flowSpeed).toBe(FLOW_SPEED_RANGE[1]);
   });
 
   it('omits the black hole in flat space and keeps the lattice entity', () => {
