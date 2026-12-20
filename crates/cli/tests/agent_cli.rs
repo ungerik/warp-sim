@@ -542,12 +542,13 @@ fn fast_render_and_batch_never_overwrite_inputs_or_each_other() {
     ] {
         let path = dir.path().join("batch.json");
         std::fs::write(&path, spec.to_string()).unwrap();
-        let out = common::run(
-            warp_sim()
-                .arg("batch")
-                .arg(&path)
-                .args(["--oracle-only", "--width", "16", "--height", "9"]),
-        );
+        let out = common::run(warp_sim().arg("batch").arg(&path).args([
+            "--oracle-only",
+            "--width",
+            "16",
+            "--height",
+            "9",
+        ]));
         common::assert_exit(&out, 64);
         assert!(
             common::stderr(&out).contains(needle),

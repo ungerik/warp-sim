@@ -499,9 +499,15 @@ mod tests {
     // Value: protects=Origin look-alikes 403, CORS echoes the exact origin, bad Content-Length/chunk size 400, notification 202, unknown path 404; fails_when=origin check loosened or framing errors dispatched; why_new=only one evil origin and the happy chunked path were tested; seam=none; no_claim=DNS rebinding via Host header
     #[test]
     fn rejects_origin_lookalikes_and_malformed_framing() {
+        // `localhost@evil.example` is a URL whose host is evil.example. The
+        // look-alikes with a user part are built at run time, because a
+        // secret scanner reads a literal `scheme://user@host` as a URL with
+        // embedded credentials.
+        let user_at = |user: &str| format!("http://{user}@evil.example");
+        let (bare, with_port) = (user_at("localhost"), user_at("localhost:80"));
         for origin in [
-            "http://localhost@evil.example",
-            "http://localhost:80@evil.example",
+            bare.as_str(),
+            with_port.as_str(),
             "http://localhost/",
             "http://localhost:",
             "http://localhost:80x",
@@ -544,7 +550,8 @@ mod tests {
 
         let lookalike = send_raw_then_eof(
             addr,
-            b"OPTIONS /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost@evil.example\r\n\r\n",
+            format!("OPTIONS /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: {bare}\r\n\r\n")
+                .as_bytes(),
         );
         assert!(
             lookalike.starts_with("HTTP/1.1 403 Forbidden"),

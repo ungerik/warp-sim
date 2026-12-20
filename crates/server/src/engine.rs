@@ -382,6 +382,10 @@ pub struct Engine {
     config: EngineConfig,
     repo_root: Option<PathBuf>,
     gpu: Mutex<GpuState>,
+    /// Held for a whole GPU render, so renders run one at a time (each can
+    /// hold gigabytes of GPU memory and ray read-back) while `gpu` stays
+    /// free for `status()`.
+    render_lock: Mutex<()>,
     terrains: Mutex<TerrainCache>,
 }
 
@@ -392,6 +396,7 @@ impl Engine {
             config,
             repo_root,
             gpu: Mutex::new(GpuState::default()),
+            render_lock: Mutex::new(()),
             terrains: Mutex::new(TerrainCache::default()),
         }
     }
@@ -689,10 +694,12 @@ impl Engine {
                 "batch requires at least one variant".to_owned(),
             ));
         }
-        // Every variant's PNG path, checked up front: two labels that clean
-        // up to the same file name (`a b`, `a/b`) would otherwise overwrite
-        // each other's image without an error. Compared case-folded, as the
-        // default macOS and Windows file systems do.
+        // Every file the batch writes, checked up front: two labels that
+        // clean up to one name (`a b`, `a/b`), a label ending in `.gpu` next
+        // to its GPU sibling, or the contact sheet naming a variant's PNG
+        // would otherwise overwrite an image without an error. Paths are
+        // made absolute and case-folded, as the default macOS and Windows
+        // file systems ignore case.
         let out_paths: Vec<Option<PathBuf>> = req
             .variants
             .iter()
@@ -705,16 +712,31 @@ impl Engine {
                 })
             })
             .collect();
-        let mut claimed: HashMap<String, &str> = HashMap::new();
+        let mut writes: Vec<(String, PathBuf)> = Vec::new();
         for (variant, path) in req.variants.iter().zip(&out_paths) {
-            if let Some(path) = path
-                && let Some(earlier) =
-                    claimed.insert(path.to_string_lossy().to_lowercase(), &variant.label)
-            {
+            if let Some(path) = path {
+                writes.push((format!("variant {:?}", variant.label), path.clone()));
+                if req.mode == RenderMode::Both {
+                    writes.push((
+                        format!("the GPU column of variant {:?}", variant.label),
+                        sibling_with_suffix(path, ".gpu.png"),
+                    ));
+                }
+            }
+        }
+        if let Some(sheet) = &req.contact_sheet_path {
+            writes.push(("the contact sheet".to_owned(), sheet.clone()));
+        }
+        let mut claimed: HashMap<String, &str> = HashMap::new();
+        for (who, path) in &writes {
+            let key = std::path::absolute(path)
+                .unwrap_or_else(|_| path.clone())
+                .to_string_lossy()
+                .to_lowercase();
+            if let Some(earlier) = claimed.insert(key, who) {
                 return Err(EngineError::Usage(format!(
-                    "batch variants {earlier:?} and {:?} would both write {}; \
-                     give them distinct labels or `output` paths",
-                    variant.label,
+                    "{earlier} and {who} would both write {}; \
+                     give the variants distinct labels or `output` paths",
                     path.display()
                 )));
             }
@@ -1008,6 +1030,10 @@ impl Engine {
             ..Default::default()
         };
 
+        // Taken before the state lock and held until the render is booked:
+        // only one render runs, and only a render resets a lost device, so
+        // no other render can have reopened it in between.
+        let _rendering = self.render_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut guard = self.gpu.lock().unwrap_or_else(|e| e.into_inner());
         if guard.renderer.is_none() {
             guard.renderer = Some(self.open_renderer());
@@ -1022,8 +1048,8 @@ impl Engine {
         let was_warm = guard.warm_pipelines.contains(&target);
         let adapter = renderer.adapter().clone();
         // The renderer is a cheap clone of the shared device: render without
-        // the lock, so `status()` (`GET /health`, `server_status`) answers
-        // while a long render runs.
+        // the state lock, so `status()` (`GET /health`, `server_status`)
+        // answers while a long render runs.
         drop(guard);
 
         let t0 = Instant::now();
@@ -1489,6 +1515,63 @@ mod tests {
         let drift = diag.null_drift.expect("oracle null_drift stats");
         assert_eq!(drift.sample_count, 160);
         assert!(drift.max < 1e-12);
+    }
+
+    // A batch writes each variant's PNG, in both mode its `.gpu.png` sibling,
+    // and the contact sheet. Any two of them landing on one file would lose
+    // an image silently, so the batch is refused before anything renders.
+    // Value: protects=batch refuses GPU-sibling, contact-sheet and respelled-path collisions up front; fails_when=only main PNG names are compared; why_new=CLI test covers two labels cleaning to one name only; seam=none; no_claim=symlinked directories
+    #[test]
+    fn batch_refuses_every_output_collision_before_rendering() {
+        let engine = Engine::new(EngineConfig {
+            no_gpu: true,
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join(format!("warp-sim-batch-{}", std::process::id()));
+        let variant = |label: &str| BatchVariant {
+            label: label.to_owned(),
+            ..Default::default()
+        };
+        let base = BatchRequest {
+            base: SceneInput {
+                preset: Some("minkowski".to_owned()),
+                ..Default::default()
+            },
+            output_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let cases = [
+            BatchRequest {
+                mode: RenderMode::Both,
+                variants: vec![variant("x"), variant("x.gpu")],
+                ..base.clone()
+            },
+            BatchRequest {
+                mode: RenderMode::OracleOnly,
+                contact_sheet_path: Some(dir.join("a.png")),
+                variants: vec![variant("a")],
+                ..base.clone()
+            },
+            BatchRequest {
+                mode: RenderMode::OracleOnly,
+                variants: vec![
+                    variant("a"),
+                    BatchVariant {
+                        output: Some(dir.join(".").join("A.png")),
+                        ..variant("b")
+                    },
+                ],
+                ..base.clone()
+            },
+        ];
+        for req in &cases {
+            match engine.render_batch(req) {
+                Err(EngineError::Usage(msg)) => assert!(msg.contains("would both write"), "{msg}"),
+                Err(other) => panic!("expected a usage error, got {other:?}"),
+                Ok(_) => panic!("the colliding batch rendered"),
+            }
+        }
+        assert!(!dir.exists());
     }
 
     // The cache must stay bounded and evict the least recently *used* terrain,
