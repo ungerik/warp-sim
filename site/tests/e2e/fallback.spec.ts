@@ -406,6 +406,41 @@ test("Demo 1: the drag hint stands at the far end of the presets' line, without 
   expect(Math.abs(ends.row - ends.hint)).toBeLessThanOrEqual(1);
 });
 
+// Value: protects=hovering or pressing the chosen segment keeps its chosen look (the soft fill, and the accent fill on a lead row) while an unchosen one still answers the hover; fails_when=the hover or active rule outranks the pressed rule again; why_new=review found the restyled hover rule (0,3,1) beat the pressed rules (0,2,1); seam=none; no_claim=the look itself (widgets.css), only that hover leaves the chosen one alone
+test('segmented buttons: hovering the chosen one keeps it looking chosen', async ({ page }) => {
+  await page.goto('/lattice.html');
+  // The real stylesheet, on buttons made here: without a GPU the page's own
+  // segmented buttons are disabled and take no hover at all.
+  // No transitions: the hover look applies at once, so reading it right
+  // after the hover is the settled look, not the first frame of a fade.
+  await page.addStyleTag({ content: '.ui-seg > * { transition: none !important; }' });
+  await page.evaluate(() => {
+    const row = (lead: boolean) => {
+      const seg = document.createElement('div');
+      seg.className = lead ? 'ui-seg ui-seg-lead' : 'ui-seg';
+      seg.innerHTML =
+        `<button type="button" aria-pressed="true" data-test="${lead ? 'lead-' : ''}on">On</button>` +
+        `<button type="button" aria-pressed="false" data-test="${lead ? 'lead-' : ''}off">Off</button>`;
+      document.body.prepend(seg);
+    };
+    row(false);
+    row(true);
+  });
+  const look = (name: string) =>
+    page.locator(`[data-test="${name}"]`).evaluate((b) => {
+      const s = getComputedStyle(b);
+      return `${s.backgroundColor} ${s.borderColor} ${s.color}`;
+    });
+  for (const name of ['on', 'lead-on']) {
+    const before = await look(name);
+    await page.locator(`[data-test="${name}"]`).hover();
+    expect(await look(name)).toBe(before);
+  }
+  const off = await look('off');
+  await page.locator('[data-test="off"]').hover();
+  expect(await look('off')).not.toBe(off);
+});
+
 // Value: protects=voyage.html fallback contract without WebGPU, without a GPU adapter, and on a failed scene fetch (loaded 1280×720 poster, no canvas, absent/disabled controls, explicit status/alert labels, zero adapter calls on scene error); fails_when=voyage poster breaks or renders a canvas without WebGPU, controls remain enabled without an adapter, fallback/error copy disappears, or a missing voyage.json requests a GPU adapter; why_new=existing voyage fallback test only checked data-state, any img visibility, and a loose regex without checking naturalWidth, canvas absence, disabled controls, or adapterless/scene-error states; seam=none; no_claim=live WebGPU voyage rendering and rear horizon pixels (webgpu.spec.ts)
 test('Warp bubble voyage: without WebGPU, shows its poster with the fallback label', async ({
   page,

@@ -147,6 +147,9 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
             non_gr.push("black_hole.disk.film_look (no Doppler/gravitational shift)".to_owned());
         }
     }
+    if scene.lattice().is_some() {
+        gpu_only.push("lattice (dot-particle cube grid)".to_owned());
+    }
     if let Some(v) = scene.voyage() {
         gpu_only.push("voyage (starfield, spiral galaxy, Doppler)".to_owned());
         if v.bloom {
@@ -421,5 +424,24 @@ mod tests {
         let drift = summary.null_drift.expect("null_drift");
         assert_eq!(drift.sample_count, 2);
         assert!((drift.max - 3e-6).abs() < 1e-10);
+    }
+
+    // Value: protects=a lattice scene reports the lattice as a GPU-only layer, so agents and MCP clients learn the oracle never checked its pixels; fails_when=scene_honesty loses its lattice case; why_new=the lattice entity is new on this branch and scene_honesty only knew environment, stars, disk and voyage; seam=none; no_claim=the wording agents see in the CLI and MCP replies
+    #[test]
+    fn a_lattice_is_reported_as_a_gpu_only_layer() {
+        let scene = scene::parse(
+            r#"{"schema_version": 1, "name": "lattice",
+                "entities": [{"kind": "lattice", "id": "grid"}],
+                "camera": {"model": "pinhole", "time": 0.0, "position": [0.0, -40.0, 8.0],
+                           "look_at": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                           "vertical_fov_deg": 50.0, "width": 8, "height": 8},
+                "sky": {"r_sky": 1000.0, "pattern": "numbered_grid"}}"#,
+        )
+        .expect("lattice scene");
+        let honesty = scene_honesty(&scene);
+        assert_eq!(
+            honesty.gpu_only_layers,
+            ["lattice (dot-particle cube grid)"]
+        );
     }
 }

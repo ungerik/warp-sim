@@ -145,7 +145,8 @@
   overflow-wrap: anywhere;
 }
 
-.ui-seg > button:enabled:hover,
+/* Hover and press leave the chosen one alone: its look says it is chosen. */
+.ui-seg > button:enabled:not([aria-pressed='true'], [aria-selected='true']):hover,
 .ui-seg > label:hover {
   color: var(--ui-ink);
   background: #f2f5fe;
@@ -153,7 +154,7 @@
   box-shadow: 0 1px 3px rgb(47 91 216 / 0.14);
 }
 
-.ui-seg > button:enabled:active {
+.ui-seg > button:enabled:not([aria-pressed='true'], [aria-selected='true']):active {
   background: #e7effd;
 }
 
