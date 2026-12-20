@@ -476,6 +476,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   // The figure's controller aims its previews at the reader's rate.
   useEffect(() => controller.setPreviewTarget(target), [controller, target]);
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
+  // The opening scene starts on presets[0] once loaded, until the reader
+  // steers away (left unpressed before `start` arrives so prerendered HTML
+  // claims no active view before the scene file is read).
+  const activePresetName = preset?.name ?? (start && !steered ? presets[0]?.name : undefined);
   const longestNote = useMemo(
     () =>
       [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
@@ -780,7 +784,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                   <button
                     key={p.name}
                     type="button"
-                    aria-pressed={preset?.name === p.name}
+                    aria-pressed={activePresetName === p.name}
                     onClick={() => {
                       const file = fileOf();
                       if (file) steer((v) => p.apply(v, file), p);

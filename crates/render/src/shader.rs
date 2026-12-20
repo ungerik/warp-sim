@@ -94,6 +94,11 @@ pub const POST_COMPOSITE: &str = "post_composite";
 /// integrator's kernels.
 pub const ENV_VOYAGE_WGSL: &str = include_str!("../shaders/env_voyage.wgsl");
 
+/// The 3D cubic space-lattice environment ([`lattice_environment`]): glowing
+/// dot particles along cube edges flowing into gravity at the Gullstrand–Painlevé
+/// river speed, compiled only for lattice jobs.
+pub const ENV_LATTICE_WGSL: &str = include_str!("../shaders/env_lattice.wgsl");
+
 /// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
 /// the star sky runs inline in `advance`, using the coordinate-time integrator.
 const STILL_STARS_SKY_WGSL: &str = "\
@@ -115,6 +120,12 @@ pub fn stars_environment() -> String {
 /// sky ([`ENV_VOYAGE_WGSL`]) as its `stars_sky`.
 pub fn voyage_environment() -> String {
     format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}")
+}
+
+/// The 3D cubic space-lattice environment: the star-sky piece and the lattice
+/// module ([`ENV_LATTICE_WGSL`]).
+pub fn lattice_environment() -> String {
+    format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}")
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky
@@ -213,6 +224,8 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
     } else {
         let (key, environment) = if job.voyage.is_some() {
             ("voyage", voyage_environment())
+        } else if job.lattice.is_some() {
+            ("lattice", lattice_environment())
         } else {
             ("stars", stars_environment())
         };

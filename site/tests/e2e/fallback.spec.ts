@@ -468,7 +468,7 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
 });
 
 // Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
-test('landing page presents the project and the three demos in order with loaded stills', async ({
+test('landing page presents the project and the four demos in order with loaded stills', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -481,10 +481,11 @@ test('landing page presents the project and the three demos in order with loaded
   ).toBeVisible();
 
   const cards = page.locator('article.demo-card');
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(4);
   const expected = [
     { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
     { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
+    { href: 'lattice.html', img: 'demo/lattice.png', title: /Gravity as flowing space/ },
     { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
   ];
   for (let i = 0; i < expected.length; i += 1) {
@@ -504,7 +505,7 @@ test('landing page presents the project and the three demos in order with loaded
   expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
 
   // The S4 card links directly to the documentary website and IMDb listing above the stretched card link.
-  const s4Card = cards.nth(2);
+  const s4Card = cards.nth(3);
   await expect(s4Card.getByRole('link', { name: 'S4: The Bob Lazar Story' })).toHaveAttribute(
     'href',
     'https://projectgravitaur.com/',
@@ -560,6 +561,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { url: '/', current: 'warp-sim', contentSelector: 'section.landing-section' },
     { url: '/voyage.html', current: 'Warp voyage', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/lattice.html', current: 'Flowing space', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
     { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
@@ -568,6 +570,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { label: 'warp-sim', href: './' },
     { label: 'Warp voyage', href: 'voyage.html' },
     { label: 'Black hole', href: 'black-hole.html' },
+    { label: 'Flowing space', href: 'lattice.html' },
     { label: 'S4 hover', href: 's4.html' },
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },
@@ -690,7 +693,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scroll, `${url} 390px: no sideways scroll`).toBeLessThanOrEqual(390);
     const siteNavLinks = page.locator('nav.product a');
-    await expect(siteNavLinks).toHaveCount(5);
+    await expect(siteNavLinks).toHaveCount(navTargets.length - 1);
     const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
       els.map((el) => {
         const r = el.getBoundingClientRect();

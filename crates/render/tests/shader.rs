@@ -47,6 +47,13 @@ fn desert() -> Module {
     ))
 }
 
+fn lattice() -> Module {
+    validated(&shader::integrator_source(
+        METRIC_WGSL,
+        &shader::lattice_environment(),
+    ))
+}
+
 fn probe() -> Module {
     validated(&shader::probe_source(METRIC_WGSL))
 }
@@ -146,6 +153,8 @@ fn render_and_batch_params_layouts_match_rust() {
             ("voyage_gal", offset_of!(RenderParams, voyage_gal)),
             ("disk", offset_of!(RenderParams, disk)),
             ("disk_hole", offset_of!(RenderParams, disk_hole)),
+            ("lattice", offset_of!(RenderParams, lattice)),
+            ("lattice_meta", offset_of!(RenderParams, lattice_meta)),
         ],
     );
     assert_layout(
@@ -219,6 +228,10 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut voyage = entry_points(&voyage());
     voyage.sort();
     assert_eq!(voyage, want);
+    // The lattice's integrator compiles cleanly with the same entry points.
+    let mut lat = entry_points(&lattice());
+    lat.sort();
+    assert_eq!(lat, want);
     let mut desert = entry_points(&desert());
     desert.sort();
     let mut want: Vec<_> = [
@@ -919,6 +932,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         desert: None,
         voyage: None,
         disk: None,
+        lattice: None,
         revision: [0; 32],
     };
     let layer = Layer {

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "name": "gravity-lattice",
+  "entities": [
+    {
+      "kind": "black_hole",
+      "id": "bh",
+      "mass": 1.0,
+      "spin": 0.0,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "lattice",
+      "id": "grid",
+      "spacing": 8.0,
+      "extent": 36.0,
+      "phase": 9.0,
+      "flow_mode": "river",
+      "speed_color": true,
+      "dots_per_edge": 20
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      14.1696098928,
+      -19.5027948766,
+      9.7397714288
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 55.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

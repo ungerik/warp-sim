@@ -55,6 +55,25 @@ const DEMOS: readonly DemoCardSpec[] = [
     tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof', 'Interstellar disk'],
   },
   {
+    id: 'lattice',
+    href: 'lattice.html',
+    eyebrow: 'Preview · Gullstrand–Painlevé river model · Schwarzschild & Kerr',
+    title: 'Gravity as flowing space: cubes falling into a black hole',
+    description: (
+      <>
+        Subdivide 3D space into cubes whose edges are marked with glowing dot particles, inspired by{' '}
+        <a href="https://www.youtube.com/@ScienceClicEN">ScienceClic English</a>. Watch straight
+        cube lines bend dynamically inward as gravity pulls space into the event horizon at{' '}
+        <code>v = &radic;(2M/r)</code>&mdash;reaching light speed at 2&thinsp;M and exceeding it
+        inside&mdash;while every pixel is traced through curved spacetime.
+      </>
+    ),
+    cta: 'Watch space flow in →',
+    image: 'demo/lattice.png',
+    alt: 'A 3D cubic lattice of glowing dot particles bending and flowing into a pitch-black black hole against starry space.',
+    tags: ['3D dot lattice', 'v = c at horizon', 'Dynamic infall', 'Flat-space toggle'],
+  },
+  {
     id: 's4',
     href: 's4.html',
     eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',

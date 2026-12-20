@@ -160,6 +160,48 @@ impl Disk {
     }
 }
 
+/// How particles on the 3D cubic space lattice visualize gravitational inflow
+/// (`shaders/env_lattice.wgsl`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LatticeFlowMode {
+    /// Continuous 2-phase Gullstrand–Painlevé river of falling cubes.
+    #[default]
+    River,
+    /// Single-wave collapse from a starting straight cubic grid (`phase = 0`).
+    Fall,
+    /// Fixed straight cubic lattice with dot particles streaming along edges.
+    Edge,
+}
+
+impl LatticeFlowMode {
+    /// `RenderParams.lattice_meta.z`: WGSL `LATTICE_MODE_*`.
+    pub fn code(self) -> f32 {
+        match self {
+            Self::River => 0.0,
+            Self::Fall => 1.0,
+            Self::Edge => 2.0,
+        }
+    }
+}
+
+/// 3D cubic lattice of glowing dot particles around a black hole (or flat
+/// space for comparison), painted by `shaders/env_lattice.wgsl`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lattice {
+    /// Cube edge length L in scene units.
+    pub spacing: f64,
+    /// Outer spherical radius of the lattice volume in scene units.
+    pub extent: f64,
+    /// Flow time coordinate t (in units of M).
+    pub phase: f64,
+    /// Particle motion mode.
+    pub flow_mode: LatticeFlowMode,
+    /// Colour particles by local river speed `v/c = √(2M/r)`.
+    pub speed_color: bool,
+    /// Nominal dot count per cube edge.
+    pub dots_per_edge: u32,
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -177,6 +219,8 @@ pub struct GpuJob {
     pub voyage: Option<Voyage>,
     /// The black hole's accretion disk, if it has one.
     pub disk: Option<Disk>,
+    /// 3D cubic space-lattice overlay, if the scene has one.
+    pub lattice: Option<Lattice>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -424,6 +468,32 @@ impl GpuJob {
                 );
             }
         }
+        if let Some(lattice) = &self.lattice {
+            if matches!(self.metric, Analytic::FlatSlice(_)) {
+                return invalid(
+                    "lattice",
+                    "a lattice needs a black hole or flat Minkowski spacetime",
+                );
+            }
+            if self.desert.is_some() || self.voyage.is_some() || self.disk.is_some() {
+                return invalid(
+                    "lattice",
+                    "cannot share a job with a desert, voyage or accretion disk",
+                );
+            }
+            positive_f32("lattice.spacing", lattice.spacing)?;
+            positive_f32("lattice.extent", lattice.extent)?;
+            if !(lattice.extent > lattice.spacing && lattice.extent < self.r_sky) {
+                return invalid(
+                    "lattice.extent",
+                    "must be larger than spacing and inside the sky sphere",
+                );
+            }
+            finite_f32("lattice.phase", lattice.phase)?;
+            if !(4..=48).contains(&lattice.dots_per_edge) {
+                return invalid("lattice.dots_per_edge", "must be in 4..=48");
+            }
+        }
         Ok(())
     }
 
@@ -494,6 +564,35 @@ impl GpuJob {
                 (Some(_), Analytic::Kerr { mass, spin }) => [*mass as f32, *spin as f32, 0.0, 0.0],
                 _ => [0.0; 4],
             },
+            lattice: self.lattice.map_or([0.0; 4], |l| {
+                [
+                    l.spacing as f32,
+                    l.extent as f32,
+                    l.phase as f32,
+                    l.dots_per_edge as f32,
+                ]
+            }),
+            lattice_meta: match (self.lattice, &self.metric) {
+                (Some(l), Analytic::Schwarzschild { mass }) => [
+                    *mass as f32,
+                    0.0,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (Some(l), Analytic::Kerr { mass, spin }) => [
+                    *mass as f32,
+                    *spin as f32,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (Some(l), _) => [
+                    0.0,
+                    0.0,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (None, _) => [0.0; 4],
+            },
         }
     }
 
@@ -542,6 +641,7 @@ pub(crate) mod tests {
             desert: None,
             voyage: None,
             disk: None,
+            lattice: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),

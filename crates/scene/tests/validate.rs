@@ -1441,3 +1441,71 @@ fn test_particle_set_parses_and_validates_bounds() {
     assert_has_issue(&invalid, "entities[1] (bad).count", "must be in 1..=");
     assert_has_issue(&invalid, "entities[1] (bad).duration", "must be finite");
 }
+
+#[test]
+fn lattice_parses_and_validates_bounds() {
+    let valid = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "lattice",
+            "id": "grid",
+            "spacing": 8.0,
+            "extent": 36.0,
+            "phase": 9.0,
+            "flow_mode": "river",
+            "speed_color": true,
+            "dots_per_edge": 20
+        }));
+    });
+    let parsed = scene::parse(&valid).expect("valid lattice");
+    let lat = parsed.lattice().expect("lattice entity");
+    assert_eq!(lat.spacing, 8.0);
+    assert_eq!(lat.flow_mode, scene::LatticeFlowMode::River);
+
+    // Flat space with a lattice is also valid.
+    let flat = with(|v| {
+        v["entities"] = json!([{
+            "kind": "lattice",
+            "id": "flat-grid",
+            "flow_mode": "edge"
+        }]);
+    });
+    let parsed_flat = scene::parse(&flat).expect("valid flat lattice");
+    assert!(parsed_flat.black_hole().is_none());
+    assert_eq!(
+        parsed_flat.lattice().unwrap().flow_mode,
+        scene::LatticeFlowMode::Edge
+    );
+
+    let invalid = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "lattice",
+            "id": "bad",
+            "spacing": 0.2,
+            "extent": 0.1,
+            "dots_per_edge": 2
+        }));
+    });
+    assert_has_issue(&invalid, "entities[1] (bad).spacing", "must be finite");
+    assert_has_issue(&invalid, "entities[1] (bad).extent", "larger than spacing");
+    assert_has_issue(
+        &invalid,
+        "entities[1] (bad).dots_per_edge",
+        "must be in [4, 48]",
+    );
+
+    // A lattice with more than 32 cells per radius would overrun the
+    // shader's bounded grid walk, so its far side would go missing.
+    let too_fine = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(json!({
+            "kind": "lattice",
+            "id": "fine",
+            "spacing": 1.0,
+            "extent": 40.0
+        }));
+    });
+    assert_has_issue(
+        &too_fine,
+        "entities[1] (fine).extent",
+        "at most 32.0 times spacing",
+    );
+}

@@ -48,10 +48,12 @@ function Page() {
         painted on.
       </p>
       <p>
-        Next door: <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed
-        and beyond toward a spiral galaxy, and coming to a stop), and{' '}
-        <a href="s4.html">the S4 hover test</a>, a disc over the desert at Papoose Lake as Bob
-        Lazar describes it, inside a warp bubble you can tune live.
+        Next door: <a href="lattice.html">gravity as flowing space</a> (a 3D cubic lattice of dot
+        particles bending and streaming into the event horizon at light speed),{' '}
+        <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed and beyond
+        toward a spiral galaxy, and coming to a stop), and <a href="s4.html">the S4 hover test</a>,
+        a disc over the desert at Papoose Lake as Bob Lazar describes it, inside a warp bubble you
+        can tune live.
       </p>
       <InterstellarSection />
       <h2>How we know the picture is right</h2>

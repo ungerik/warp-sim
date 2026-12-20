@@ -71,6 +71,14 @@ impl Scene {
         })
     }
 
+    /// The scene's 3D space-lattice overlay, if it has one (at most one).
+    pub fn lattice(&self) -> Option<&Lattice> {
+        self.entities.iter().find_map(|entity| match entity {
+            Entity::Lattice(lattice) => Some(lattice),
+            _ => None,
+        })
+    }
+
     /// The scene's warp bubbles, in file order.
     pub fn warp_bubbles(&self) -> impl Iterator<Item = &WarpBubble> {
         self.entities.iter().filter_map(|entity| match entity {
@@ -177,6 +185,10 @@ pub enum Entity {
     /// `"kind": "test_particle_set"`: a rake of timelike test particles
     /// integrated forward in coordinate time (milestone 2).
     TestParticleSet(TestParticleSet),
+    /// `"kind": "lattice"`: a 3D cubic lattice of dot particles subdividing
+    /// space around a black hole (or flat space), with particles flowing into
+    /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`.
+    Lattice(Lattice),
 }
 
 impl Entity {
@@ -190,6 +202,7 @@ impl Entity {
         "shift_lobe",
         "lapse_lobe",
         "test_particle_set",
+        "lattice",
     ];
 
     /// The optional, scene-unique `id`.
@@ -203,6 +216,7 @@ impl Entity {
             Self::ShiftLobe(lobe) => lobe.id.as_deref(),
             Self::LapseLobe(lobe) => lobe.id.as_deref(),
             Self::TestParticleSet(set) => set.id.as_deref(),
+            Self::Lattice(lattice) => lattice.id.as_deref(),
         }
     }
 }
@@ -220,6 +234,67 @@ fn default_galaxy_distance() -> f64 {
 
 fn default_galaxy_radius() -> f64 {
     12.5
+}
+
+fn default_lattice_spacing() -> f64 {
+    8.0
+}
+
+fn default_lattice_extent() -> f64 {
+    36.0
+}
+
+fn default_lattice_dots_per_edge() -> u32 {
+    20
+}
+
+/// How particles on the 3D cubic lattice visualize gravitational inflow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LatticeFlowMode {
+    /// Continuous Gullstrand–Painlevé river of space: 3D cubes start straight
+    /// and bend dynamically inward into the black hole at `v = √(2M/r)` in a
+    /// seamless two-phase cycle so space flows endlessly into the horizon.
+    #[default]
+    River,
+    /// Single-wave dynamic fall from a starting cubic grid: one pure 3D cubic
+    /// lattice begins ruler-straight at `phase = 0` and dynamically bends
+    /// inward as gravity pulls every edge into the black hole.
+    Fall,
+    /// Fixed straight 3D cubic edges (bent purely by GR light-ray curvature),
+    /// with dot particles streaming along each edge toward the black hole at
+    /// the Gullstrand–Painlevé river speed `v = √(2M/r)`.
+    Edge,
+}
+
+/// 3D cubic lattice of glowing dot particles around a black hole (or flat
+/// space for comparison), painted by the GPU column only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lattice {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Cube edge length L in scene units (default 8.0).
+    #[serde(default = "default_lattice_spacing")]
+    pub spacing: f64,
+    /// Outer spherical radius of the cubic lattice in scene units (default 36.0).
+    #[serde(default = "default_lattice_extent")]
+    pub extent: f64,
+    /// Flow time coordinate t (in units of M) driving particle motion along
+    /// edges or radial river infall (default 0.0).
+    #[serde(default)]
+    pub phase: f64,
+    /// Particle motion mode: `river` (default), `fall` or `edge`.
+    #[serde(default)]
+    pub flow_mode: LatticeFlowMode,
+    /// Colour particles by local Gullstrand–Painlevé inflow speed
+    /// `v/c = √(2M/r)` (default true).
+    #[serde(default = "default_true")]
+    pub speed_color: bool,
+    /// Nominal dot particle count per cube edge (default 20, range 4..=48).
+    #[serde(default = "default_lattice_dots_per_edge")]
+    pub dots_per_edge: u32,
 }
 
 /// Interstellar voyage surroundings for the relativistic & superluminal

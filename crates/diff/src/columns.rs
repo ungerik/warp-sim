@@ -13,7 +13,9 @@ use render::environment::{
     AssetBytes, Desert, DoorRow, GridSpec, HullPose, Site, Terrain, TerrainError, arizona,
     papoose_terrain, sun_direction,
 };
-use render::{CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Sky, Voyage};
+use render::{
+    CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode, Sky, Voyage,
+};
 use scene::{Doors, RevisionId, Scene, SkyPattern};
 
 use crate::acceptance::Geometry;
@@ -37,6 +39,8 @@ pub struct JobInputs {
     /// The black hole's accretion disk (Showcase Demo 2), painted by the
     /// GPU column only: the oracle traces the same rays without it.
     pub disk: Option<Disk>,
+    /// 3D cubic space-lattice overlay, painted by the GPU column only.
+    pub lattice: Option<Lattice>,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -137,6 +141,18 @@ pub fn inputs(scene: &Scene) -> JobInputs {
             samples: render::VOYAGE_SAMPLES,
         }
     });
+    let lattice = scene.lattice().map(|l| Lattice {
+        spacing: l.spacing,
+        extent: l.extent,
+        phase: l.phase,
+        flow_mode: match l.flow_mode {
+            scene::LatticeFlowMode::River => LatticeFlowMode::River,
+            scene::LatticeFlowMode::Fall => LatticeFlowMode::Fall,
+            scene::LatticeFlowMode::Edge => LatticeFlowMode::Edge,
+        },
+        speed_color: l.speed_color,
+        dots_per_edge: l.dots_per_edge,
+    });
     JobInputs {
         metric,
         camera,
@@ -145,6 +161,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         desert: desert_inputs(scene),
         voyage,
         disk: disk_inputs(scene),
+        lattice,
     }
 }
 
@@ -285,6 +302,7 @@ pub fn gpu_job(
         desert,
         voyage: inputs.voyage,
         disk: inputs.disk,
+        lattice: inputs.lattice,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -312,6 +330,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         desert: None,
         voyage: None,
         disk: None,
+        lattice: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),

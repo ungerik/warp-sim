@@ -112,13 +112,13 @@
 .ui-seg {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 0.4rem;
   /* As wide as its buttons, in a column of stretched rows too. */
   align-self: flex-start;
   max-width: 100%;
-  padding: 3px;
-  border-radius: 0.6rem;
-  background: var(--ui-trough);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .ui-seg > button,
@@ -126,13 +126,19 @@
   display: inline-flex;
   align-items: center;
   min-height: 2.1rem;
-  padding: 0 0.75rem;
-  border: 0;
-  border-radius: 0.45rem;
-  color: #45433e;
-  background: transparent;
+  padding: 0 0.8rem;
+  border: 1px solid #d2cfc7;
+  border-radius: 0.5rem;
+  color: #2b2926;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
   font: inherit;
   cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    color 120ms ease;
   /* A segment narrower than its longest word ("gravitational" at large text
      on a phone) breaks the word instead of widening the page. */
   min-width: 0;
@@ -142,22 +148,31 @@
 .ui-seg > button:enabled:hover,
 .ui-seg > label:hover {
   color: var(--ui-ink);
+  background: #f2f5fe;
+  border-color: rgb(47 91 216 / 0.45);
+  box-shadow: 0 1px 3px rgb(47 91 216 / 0.14);
+}
+
+.ui-seg > button:enabled:active {
+  background: #e7effd;
 }
 
 /* The chosen one. The radio's rule stands alone: a browser without :has()
    drops a whole rule it is listed in, and the buttons must keep theirs. */
 .ui-seg > button:is([aria-pressed='true'], [aria-selected='true']) {
-  color: var(--ui-ink);
-  background: #fff;
-  box-shadow: var(--ui-raise);
+  color: #1b3fa8;
+  background: #e7effd;
+  border-color: var(--ui-accent);
+  box-shadow: 0 1px 2px rgb(47 91 216 / 0.18);
   /* Bold without a change of width: choosing one moves no button. */
   text-shadow: 0.5px 0 0 currentColor;
 }
 
 .ui-seg > label:has(input:checked) {
-  color: var(--ui-ink);
-  background: #fff;
-  box-shadow: var(--ui-raise);
+  color: #1b3fa8;
+  background: #e7effd;
+  border-color: var(--ui-accent);
+  box-shadow: 0 1px 2px rgb(47 91 216 / 0.18);
   text-shadow: 0.5px 0 0 currentColor;
 }
 
@@ -171,11 +186,13 @@
 .ui-seg-lead > button[aria-pressed='true'] {
   color: #fff;
   background: var(--ui-accent);
+  border-color: var(--ui-accent);
 }
 
 .ui-seg-lead > label:has(input:checked) {
   color: #fff;
   background: var(--ui-accent);
+  border-color: var(--ui-accent);
 }
 
 /* The radio button lies over its label, invisible: it takes the click, the

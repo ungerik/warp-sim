@@ -275,6 +275,7 @@ fn gpu_job_for(job: &oracle::Job) -> render::GpuJob {
         desert: None,
         voyage: None,
         disk: None,
+        lattice: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -671,6 +672,7 @@ fn voyage_hamiltonian_matches_exact_physics_and_is_budget_invariant() {
             sky: render::Sky::Stars,
             desert: None,
             disk: None,
+            lattice: None,
             voyage: Some(render::Voyage {
                 ship_position: [28.75, 0.0, 0.0],
                 speed,
@@ -843,6 +845,7 @@ fn voyage_visual_upgrades_cmb_bloom_exposure_vignette_and_star_stability() {
             sky: render::Sky::Stars,
             desert: None,
             disk: None,
+            lattice: None,
             voyage: Some(render::Voyage {
                 ship_position: [12.0, 0.0, 0.0],
                 speed,
