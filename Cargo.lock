@@ -277,6 +277,7 @@ dependencies = [
  "scene",
  "serde",
  "serde_json",
+ "server",
  "thiserror",
 ]
 
@@ -1517,6 +1518,20 @@ dependencies = [
 [[package]]
 name = "server"
 version = "0.1.0"
+dependencies = [
+ "diff",
+ "geodesic",
+ "layers",
+ "metric",
+ "oracle",
+ "png",
+ "rayon",
+ "render",
+ "scene",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "sha2"

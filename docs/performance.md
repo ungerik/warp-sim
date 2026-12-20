@@ -732,6 +732,22 @@ Prototypes of 2026-11-21 that did not earn their place:
 - **A lower reach for Papoose's trees**, 12.5 m for Joshua trees of 7 m
   instead of the 16.5 m a saguaro needs: 1%, within the noise.
 
+## Persistent warm engine (`warp-sim batch` and `warp-sim mcp`)
+
+Measured locally on Apple Silicon (Metal) via `WARP_GPU_TESTS=1 cargo test -p server --test warm_gpu -- --nocapture`
+([`crates/server/tests/warm_gpu.rs`](../crates/server/tests/warm_gpu.rs)) on `preset:papoose` at `160×90`, `samples=1`:
+
+| Phase | Measured time | What runs |
+|---|---:|---|
+| Cold desert warmup (`8×8`) | ~321 ms | wgpu device open + `env_desert` WGSL shader compilation + Hillaire atmosphere LUTs |
+| First `papoose` render (warm pipeline, cold terrain) | ~116 ms | Decode/hash 3 nested USGS 3DEP PNGs + GPU elevation upload + plant bake + trace |
+| Subsequent warm `papoose` render (warped + flat comparison pair) | ~28 ms (~14 ms/frame) | Warm `OnceLock` pipelines + cached `Arc<Terrain>` GPU textures + trace |
+
+Keeping one `render::Renderer` and bounded LRU `TerrainCache` (max 8 entries)
+alive in `crates/server` removes both the ~320 ms per-process shader compile
+and the ~90 ms Papoose terrain reload from iterative CLI batches and MCP tool
+calls.
+
 ## Sources
 
 - Aila, T., & Laine, S. (2009). Understanding the efficiency of ray

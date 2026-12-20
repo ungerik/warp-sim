@@ -1,0 +1,462 @@
+//! Dotted/bracketed JSON scene patching, ordered patch lists, and camera
+//! overrides.
+
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value, json};
+
+use crate::error::EngineError;
+
+/// Largest GPU image area (64 Mpx = 8192×8192), shared with `crates/cli`.
+pub const MAX_GPU_COLUMN_PIXELS: u64 = 1 << 26;
+
+/// Ordered list of `(path, value)` JSON patches.
+///
+/// Preserves exact application order (important when mutating or deleting array
+/// elements via `--set`) while accepting either a JSON object `{ "path": val }`
+/// or an array of `[path, val]` pairs during deserialization.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PatchList(pub Vec<(String, Value)>);
+
+impl PatchList {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn push(&mut self, path: impl Into<String>, value: Value) {
+        self.0.push((path.into(), value));
+    }
+
+    pub fn extend_from(&mut self, other: &Self) {
+        self.0.extend(other.0.iter().cloned());
+    }
+}
+
+impl FromIterator<(String, Value)> for PatchList {
+    fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Serialize for PatchList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = Map::with_capacity(self.0.len());
+        for (k, v) in &self.0 {
+            map.insert(k.clone(), v.clone());
+        }
+        map.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PatchList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PatchListVisitor;
+
+        impl<'de> Visitor<'de> for PatchListVisitor {
+            type Value = PatchList;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(
+                    "a JSON object of path->value patches or an array of [path, value] pairs",
+                )
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
+                let mut entries = Vec::new();
+                while let Some((k, v)) = access.next_entry::<String, Value>()? {
+                    entries.push((k, v));
+                }
+                Ok(PatchList(entries))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut entries = Vec::new();
+                while let Some((k, v)) = seq.next_element::<(String, Value)>()? {
+                    entries.push((k, v));
+                }
+                Ok(PatchList(entries))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(PatchList::new())
+            }
+        }
+
+        deserializer.deserialize_any(PatchListVisitor)
+    }
+}
+
+/// Camera overrides applied on top of a scene JSON before validation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_at: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_fov_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+impl CameraOverride {
+    pub fn is_empty(&self) -> bool {
+        self.time.is_none()
+            && self.position.is_none()
+            && self.look_at.is_none()
+            && self.up.is_none()
+            && self.vertical_fov_deg.is_none()
+            && self.width.is_none()
+            && self.height.is_none()
+    }
+
+    /// Applies any set fields from `other` on top of `self`.
+    pub fn merge(&mut self, other: &Self) {
+        if other.time.is_some() {
+            self.time = other.time;
+        }
+        if other.position.is_some() {
+            self.position = other.position;
+        }
+        if other.look_at.is_some() {
+            self.look_at = other.look_at;
+        }
+        if other.up.is_some() {
+            self.up = other.up;
+        }
+        if other.vertical_fov_deg.is_some() {
+            self.vertical_fov_deg = other.vertical_fov_deg;
+        }
+        if other.width.is_some() {
+            self.width = other.width;
+        }
+        if other.height.is_some() {
+            self.height = other.height;
+        }
+    }
+}
+
+/// A parsed path segment for scene JSON patching.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Segment {
+    Key(String),
+    Index(usize),
+    /// Match an array element whose object has `"id": "<name>"`.
+    EntityId(String),
+}
+
+fn parse_path(path: &str) -> Result<Vec<Segment>, EngineError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(EngineError::Usage(
+            "patch path must not be empty".to_owned(),
+        ));
+    }
+    let mut segments = Vec::new();
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '.' {
+            i += 1;
+            if i == chars.len() {
+                return Err(EngineError::Usage(format!(
+                    "trailing '.' in patch path {path:?}"
+                )));
+            }
+            continue;
+        }
+        if chars[i] == '[' {
+            i += 1;
+            let start = i;
+            while i < chars.len() && chars[i] != ']' {
+                i += 1;
+            }
+            if i == chars.len() {
+                return Err(EngineError::Usage(format!(
+                    "unclosed '[' in patch path {path:?}"
+                )));
+            }
+            let inner: String = chars[start..i].iter().collect();
+            let inner = inner.trim();
+            if inner.is_empty() {
+                return Err(EngineError::Usage(format!(
+                    "empty '[]' in patch path {path:?}"
+                )));
+            }
+            if let Ok(idx) = inner.parse::<usize>() {
+                segments.push(Segment::Index(idx));
+            } else {
+                let unquoted = inner
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .or_else(|| inner.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                    .unwrap_or(inner);
+                segments.push(Segment::EntityId(unquoted.to_owned()));
+            }
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] != '.' && chars[i] != '[' {
+            i += 1;
+        }
+        let token: String = chars[start..i].iter().collect();
+        if let Ok(idx) = token.parse::<usize>() {
+            segments.push(Segment::Index(idx));
+        } else {
+            segments.push(Segment::Key(token));
+        }
+    }
+    if segments.is_empty() {
+        return Err(EngineError::Usage(format!("empty patch path {path:?}")));
+    }
+    Ok(segments)
+}
+
+/// Applies one dotted/bracketed patch `path = value` onto a scene JSON tree.
+pub fn apply_patch(root: &mut Value, path: &str, value: Value) -> Result<(), EngineError> {
+    let segments = parse_path(path)?;
+    let (last, parents) = segments
+        .split_last()
+        .ok_or_else(|| EngineError::Usage(format!("empty patch path {path:?}")))?;
+
+    let mut cursor = root;
+    for (depth, seg) in parents.iter().enumerate() {
+        cursor = match seg {
+            Segment::Key(key) => {
+                let obj = cursor.as_object_mut().ok_or_else(|| {
+                    EngineError::Usage(format!(
+                        "at segment {depth} ({key:?}) of {path:?}: expected JSON object"
+                    ))
+                })?;
+                obj.entry(key.clone())
+                    .or_insert_with(|| Value::Object(Map::new()))
+            }
+            Segment::Index(idx) => {
+                let arr = cursor.as_array_mut().ok_or_else(|| {
+                    EngineError::Usage(format!(
+                        "at segment {depth} ([{idx}]) of {path:?}: expected JSON array"
+                    ))
+                })?;
+                let len = arr.len();
+                arr.get_mut(*idx).ok_or_else(|| {
+                    EngineError::Usage(format!(
+                        "at segment {depth} ([{idx}]) of {path:?}: index {idx} out of bounds (len {len})"
+                    ))
+                })?
+            }
+            Segment::EntityId(id) => {
+                let arr = cursor.as_array_mut().ok_or_else(|| {
+                    EngineError::Usage(format!(
+                        "at segment {depth} ([{id}]) of {path:?}: expected JSON array"
+                    ))
+                })?;
+                arr.iter_mut()
+                    .find(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .ok_or_else(|| {
+                        EngineError::Usage(format!(
+                            "at segment {depth} ([{id}]) of {path:?}: no element with id {id:?}"
+                        ))
+                    })?
+            }
+        };
+    }
+
+    match last {
+        Segment::Key(key) => {
+            let obj = cursor.as_object_mut().ok_or_else(|| {
+                EngineError::Usage(format!("target parent of {path:?} is not a JSON object"))
+            })?;
+            if value.is_null() {
+                obj.remove(key);
+            } else {
+                obj.insert(key.clone(), value);
+            }
+        }
+        Segment::Index(idx) => {
+            let arr = cursor.as_array_mut().ok_or_else(|| {
+                EngineError::Usage(format!("target parent of {path:?} is not a JSON array"))
+            })?;
+            let len = arr.len();
+            if value.is_null() {
+                if *idx >= len {
+                    return Err(EngineError::Usage(format!(
+                        "at {path:?}: index {idx} out of bounds (len {len})"
+                    )));
+                }
+                arr.remove(*idx);
+            } else if *idx == len {
+                arr.push(value);
+            } else if *idx < len {
+                arr[*idx] = value;
+            } else {
+                return Err(EngineError::Usage(format!(
+                    "at {path:?}: index {idx} out of bounds (len {len})"
+                )));
+            }
+        }
+        Segment::EntityId(id) => {
+            let arr = cursor.as_array_mut().ok_or_else(|| {
+                EngineError::Usage(format!("target parent of {path:?} is not a JSON array"))
+            })?;
+            let pos = arr
+                .iter()
+                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .ok_or_else(|| {
+                    EngineError::Usage(format!("at {path:?}: no element with id {id:?}"))
+                })?;
+            if value.is_null() {
+                arr.remove(pos);
+            } else {
+                arr[pos] = value;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Applies an ordered [`PatchList`] in exact order.
+pub fn apply_patches(root: &mut Value, patches: &PatchList) -> Result<(), EngineError> {
+    for (path, value) in &patches.0 {
+        apply_patch(root, path, value.clone())?;
+    }
+    Ok(())
+}
+
+/// Applies camera overrides to a scene JSON object.
+pub fn apply_camera_override(root: &mut Value, cam: &CameraOverride) -> Result<(), EngineError> {
+    if cam.is_empty() {
+        return Ok(());
+    }
+    if let Some(t) = cam.time {
+        apply_patch(root, "camera.time", json!(t))?;
+    }
+    if let Some(p) = cam.position {
+        apply_patch(root, "camera.position", json!(p))?;
+    }
+    if let Some(l) = cam.look_at {
+        apply_patch(root, "camera.look_at", json!(l))?;
+    }
+    if let Some(u) = cam.up {
+        apply_patch(root, "camera.up", json!(u))?;
+    }
+    if let Some(fov) = cam.vertical_fov_deg {
+        apply_patch(root, "camera.vertical_fov_deg", json!(fov))?;
+    }
+    if let Some(w) = cam.width {
+        apply_patch(root, "camera.width", json!(w))?;
+    }
+    if let Some(h) = cam.height {
+        apply_patch(root, "camera.height", json!(h))?;
+    }
+    Ok(())
+}
+
+/// Parses a CLI `--set key=value` assignment.
+pub fn parse_set_arg(spec: &str) -> Result<(String, Value), EngineError> {
+    let (key, raw) = spec
+        .split_once('=')
+        .ok_or_else(|| EngineError::Usage(format!("--set expects PATH=VALUE, got {spec:?}")))?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(EngineError::Usage(format!(
+            "--set path must not be empty in {spec:?}"
+        )));
+    }
+    let raw_trimmed = raw.trim();
+    let value = serde_json::from_str::<Value>(raw_trimmed)
+        .unwrap_or_else(|_| Value::String(raw_trimmed.to_owned()));
+    Ok((key.to_owned(), value))
+}
+
+/// Parses a comma-separated 3D vector like `"-55,-18,1.7"`.
+pub fn parse_vec3(raw: &str) -> Result<[f64; 3], String> {
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return Err(format!("expected 3 comma-separated numbers, got {raw:?}"));
+    }
+    let mut out = [0.0; 3];
+    for (i, part) in parts.iter().enumerate() {
+        let v: f64 = part
+            .parse()
+            .map_err(|e| format!("invalid number {part:?} in {raw:?}: {e}"))?;
+        if !v.is_finite() {
+            return Err(format!("non-finite number {part:?} in {raw:?}"));
+        }
+        out[i] = v;
+    }
+    Ok(out)
+}
+
+/// Removes all metric-curving entities (`warp_bubble`, `shift_lobe`,
+/// `lapse_lobe`, `black_hole`) from a scene JSON value to form the flat-space
+/// baseline.
+pub fn strip_warp_entities(root: &Value) -> Value {
+    let mut flat = root.clone();
+    if let Some(entities) = flat.get_mut("entities").and_then(Value::as_array_mut) {
+        entities.retain(|e| {
+            !matches!(
+                e.get("kind").and_then(Value::as_str),
+                Some("warp_bubble" | "shift_lobe" | "lapse_lobe" | "black_hole")
+            )
+        });
+    }
+    flat
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patches_preserve_order_and_support_entity_ids() {
+        let mut scene = json!({
+            "schema_version": 1,
+            "entities": [
+                { "kind": "hull", "id": "craft", "tilt_deg": 0.0 },
+                { "kind": "warp_bubble", "id": "bubble", "clock_rate": 0.3, "speed": 0.0 }
+            ],
+            "camera": { "width": 1280, "height": 720 }
+        });
+        let mut patches = PatchList::new();
+        patches.push(
+            "entities[2]",
+            json!({ "kind": "lapse_lobe", "id": "lobe2", "clock_rate": 0.8 }),
+        );
+        patches.push("entities[lobe2].clock_rate", json!(0.5));
+        patches.push("entities[bubble].clock_rate", json!(0.15));
+        apply_patches(&mut scene, &patches).unwrap();
+
+        assert_eq!(scene["entities"][2]["clock_rate"], 0.5);
+        assert_eq!(scene["entities"][1]["clock_rate"], 0.15);
+
+        apply_patch(&mut scene, "entities[lobe2]", Value::Null).unwrap();
+        assert_eq!(scene["entities"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn parse_set_arg_handles_json_and_bare_strings() {
+        let (k, v) = parse_set_arg("entities[bubble].speed=0.45").unwrap();
+        assert_eq!(k, "entities[bubble].speed");
+        assert_eq!(v, json!(0.45));
+
+        let (k, v) = parse_set_arg("entities[bubble].shape=heart").unwrap();
+        assert_eq!(k, "entities[bubble].shape");
+        assert_eq!(v, json!("heart"));
+
+        let (k, v) = parse_set_arg("camera.position=[1, 2, 3]").unwrap();
+        assert_eq!(k, "camera.position");
+        assert_eq!(v, json!([1, 2, 3]));
+    }
+}

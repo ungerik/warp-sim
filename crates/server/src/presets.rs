@@ -1,0 +1,357 @@
+//! Bundled starter/demo scene presets, repository root discovery, and the
+//! single-source-of-truth machine-readable scene schema JSON.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::analysis::OVERLAY_FIELD_NAMES;
+use crate::error::EngineError;
+use crate::io_util::read_scene_file;
+use crate::patch::MAX_GPU_COLUMN_PIXELS;
+
+/// Metadata for a bundled starter / demo preset scene.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresetInfo {
+    pub name: String,
+    pub path: String,
+    pub description: String,
+    pub has_terrain_assets: bool,
+}
+
+/// Single source of truth for built-in scene presets relative to the repo root.
+pub const PRESET_ENTRIES: &[(&str, &str, &str)] = &[
+    (
+        "papoose",
+        "site/public/demo/s4/papoose.json",
+        "Demo 6: Bob Lazar Sport Model hovering in a warp bubble over USGS 3DEP terrain at Papoose Lake (S4 hangar doors).",
+    ),
+    (
+        "arizona",
+        "fixtures/scenes/s4-arizona.json",
+        "Procedural Sonoran desert with Sport Model hull (fast, no external terrain PNG assets required).",
+    ),
+    (
+        "warp-bubble",
+        "fixtures/scenes/warp-bubble.json",
+        "Standalone Alcubierre/flat-slice warp bubble against the procedural star field.",
+    ),
+    (
+        "voyage",
+        "site/public/demo/voyage.json",
+        "Demo 4: Superluminal warp bubble cockpit view approaching a spiral galaxy with Doppler shift.",
+    ),
+    (
+        "black-hole",
+        "site/public/demo/black-hole.json",
+        "Demo 1: Schwarzschild black hole 20 M away in front of the Milky Way star field.",
+    ),
+    (
+        "interstellar",
+        "site/public/demo/interstellar.json",
+        "Demo 2: Spinning Kerr black hole (a/M=0.6) with Interstellar film-look accretion disk (labelled non-GR layer).",
+    ),
+    (
+        "interstellar-physics",
+        "site/public/demo/interstellar-physics.json",
+        "Demo 2: Spinning Kerr black hole (a/M=0.6) with physically Doppler/gravitationally shifted accretion disk.",
+    ),
+    (
+        "schwarzschild-default",
+        "fixtures/scenes/schwarzschild-default.json",
+        "Milestone-1 validation Schwarzschild black hole with numbered 10-degree grid sky.",
+    ),
+    (
+        "schwarzschild-tiny",
+        "fixtures/scenes/schwarzschild-tiny.json",
+        "Tiny 32x18 Schwarzschild test scene for rapid oracle/diff sanity checks.",
+    ),
+    (
+        "minkowski",
+        "fixtures/scenes/minkowski.json",
+        "Flat Minkowski spacetime baseline with numbered grid sky.",
+    ),
+];
+
+/// Comma-separated list of all preset names, built dynamically from [`PRESET_ENTRIES`].
+pub fn preset_names_csv() -> String {
+    PRESET_ENTRIES
+        .iter()
+        .map(|(n, _, _)| *n)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Locates the warp-sim repository root (contains `Cargo.toml` and
+/// `site/public/demo` or `fixtures/scenes`).
+pub fn find_repo_root(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = explicit
+        && dir.is_dir()
+    {
+        return Some(dir.to_path_buf());
+    }
+    if let Ok(env_dir) = std::env::var("WARP_SIM_REPO_ROOT") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    let is_root = |p: &Path| {
+        p.join("Cargo.toml").is_file()
+            && (p.join("site/public/demo").is_dir() || p.join("fixtures/scenes").is_dir())
+    };
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors() {
+            if is_root(ancestor) {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors() {
+            if is_root(ancestor) {
+                return Some(ancestor.to_path_buf());
+            }
+        }
+    }
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if is_root(&manifest) {
+        return manifest.canonicalize().ok().or(Some(manifest));
+    }
+    None
+}
+
+/// Lists available bundled presets found under `repo_root`.
+pub fn list_presets(repo_root: Option<&Path>) -> Vec<PresetInfo> {
+    let Some(root) = find_repo_root(repo_root) else {
+        return Vec::new();
+    };
+    PRESET_ENTRIES
+        .iter()
+        .filter_map(|(name, rel, desc)| {
+            let full = root.join(rel);
+            full.is_file().then(|| {
+                let has_assets = full.parent().is_some_and(|p| p.join("assets").is_dir());
+                PresetInfo {
+                    name: (*name).to_owned(),
+                    path: full.to_string_lossy().into_owned(),
+                    description: (*desc).to_owned(),
+                    has_terrain_assets: has_assets,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Resolves a preset name to `(scene_path, scene_json_text)`.
+pub fn load_preset(name: &str, repo_root: Option<&Path>) -> Result<(PathBuf, String), EngineError> {
+    let root = find_repo_root(repo_root).ok_or_else(|| {
+        EngineError::Runtime("could not locate warp-sim repository root for presets".to_owned())
+    })?;
+    let entry = PRESET_ENTRIES
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .ok_or_else(|| {
+            EngineError::Usage(format!(
+                "unknown preset {name:?}; available: {}",
+                preset_names_csv()
+            ))
+        })?;
+    let path = root.join(entry.1);
+    let text = read_scene_file(&path)?;
+    Ok((path, text))
+}
+
+/// Returns a machine-readable JSON description of the `warp-sim` scene schema,
+/// entity kinds, constraints, honesty labels, GR overlay fields, and patch syntax.
+pub fn scene_schema_json() -> Value {
+    json!({
+        "schema_version": scene::SCHEMA_VERSION,
+        "limits": {
+            "max_flat_slice_entities": scene::MAX_BUBBLES,
+            "max_image_side": scene::MAX_IMAGE_SIDE,
+            "max_gpu_pixels": MAX_GPU_COLUMN_PIXELS,
+            "max_sky_radius": scene::MAX_SKY_RADIUS,
+            "min_length": scene::MIN_LENGTH,
+            "max_tolerance": scene::MAX_TOLERANCE,
+        },
+        "top_level_fields": {
+            "schema_version": { "type": "integer", "const": scene::SCHEMA_VERSION, "required": true },
+            "name": { "type": "string", "required": false, "default": "" },
+            "entities": { "type": "array<Entity>", "required": true, "note": "Empty array = Minkowski flat space." },
+            "camera": { "type": "Camera", "required": true },
+            "sky": { "type": "Sky", "required": false, "default": { "r_sky": 10000.0, "pattern": "numbered_grid" } },
+            "oracle": { "type": "OracleSettings", "required": false }
+        },
+        "entities": {
+            "warp_bubble": {
+                "description": "Flat-slice ADM warp bubble (Alcubierre top-hat profile) with flow speed and local clock rate. Up to 8 flat-slice entities (warp_bubble + shift_lobe + lapse_lobe) compose additively in ADM form: alpha = 1 - sum((1 - clock_rate_b) f_b), beta = sum(speed_b f_b dir_hat_b). Summed lapse must stay strictly positive everywhere.",
+                "fields": {
+                    "kind": "warp_bubble",
+                    "id": "optional unique string",
+                    "centre": "[x, y, z] in scene units (metres in S4 desert)",
+                    "radius": "f64 > 0, bubble core radius R",
+                    "wall": "f64 > 0, wall thickness 1/sigma (too thin fails GPU step-floor check)",
+                    "speed": "f64 >= 0, space flow speed in units of c (0 = pure clock-rate lens)",
+                    "direction": "[dx, dy, dz] non-zero flow direction vector",
+                    "clock_rate": "f64 > 0, core clock rate alpha_0 relative to infinity (< 1 = slow clocks / magnifying lens, > 1 = fast clocks / demagnifying lens)",
+                    "shape": "\"sphere\" (default) | \"heart\" (Lazar heart-shaped limacon envelope)"
+                }
+            },
+            "shift_lobe": {
+                "description": "Pure ADM shift-vector lobe with unit lapse (clock_rate = 1). Composes additively with other flat-slice lobes.",
+                "fields": {
+                    "kind": "shift_lobe",
+                    "id": "optional unique string",
+                    "centre": "[x, y, z]",
+                    "radius": "f64 > 0",
+                    "wall": "f64 > 0",
+                    "strength": "f64 >= 0, peak shift magnitude in units of c",
+                    "aim": "[dx, dy, dz] non-zero aim vector",
+                    "shape": "\"sphere\" (default) | \"heart\""
+                }
+            },
+            "lapse_lobe": {
+                "description": "Pure ADM lapse lobe with zero shift (speed = 0). Composes additively while summed lapse > 0.",
+                "fields": {
+                    "kind": "lapse_lobe",
+                    "id": "optional unique string",
+                    "centre": "[x, y, z]",
+                    "radius": "f64 > 0",
+                    "wall": "f64 > 0",
+                    "clock_rate": "f64 > 0",
+                    "shape": "\"sphere\" (default) | \"heart\""
+                }
+            },
+            "environment": {
+                "description": "Ground terrain, sun, sky atmosphere, and hangar doors (GPU column only).",
+                "fields": {
+                    "kind": "environment",
+                    "id": "optional unique string",
+                    "site": "\"papoose\" (USGS 3DEP terrain + S4 doors, requires terrain assets) | \"arizona\" (procedural desert, no assets needed)",
+                    "terrain": "array<{asset: blake3_hex, cell: f64, samples: u32}> (empty for arizona)",
+                    "elevation_origin": "f64 metres subtracted from terrain",
+                    "seed": "u32",
+                    "sun": "{ elevation_deg: [-90, 90], azimuth_deg: [0, 360) }",
+                    "doors": "\"closed\" (default) | \"open\" (papoose only)"
+                }
+            },
+            "hull": {
+                "description": "Craft hull hit surface (requires an environment entity; GPU column only).",
+                "fields": {
+                    "kind": "hull",
+                    "id": "optional unique string",
+                    "shape": "\"sport_model\" (16.08m wide x 4.88m tall disc at scale 1)",
+                    "position": "[x, y, z] centre of hull lowest point",
+                    "tilt_deg": "f64 in [-90, 90]",
+                    "scale": "f64 in [0.01, 10]",
+                    "corona": "bool (default false; labelled non-GR layer: Lazar underside blue glow)"
+                }
+            },
+            "voyage": {
+                "description": "Interstellar cockpit surroundings: background shift -velocity, 3D starfield, approaching spiral galaxy, Doppler shift (GPU column only).",
+                "fields": {
+                    "kind": "voyage",
+                    "id": "optional unique string",
+                    "velocity": "[vx, vy, vz] in units of c",
+                    "distance": "f64 (default 0.0)",
+                    "doppler": "bool (default true)",
+                    "galaxy": "bool (default true)",
+                    "starfield": "bool (default true)",
+                    "galaxy_distance": "f64 (default 72.0)",
+                    "galaxy_radius": "f64 (default 12.5)",
+                    "hdr": "bool (default false; clamped to SDR for 8-bit PNG output)",
+                    "bloom": "bool (default false; labelled non-GR camera-optics layer)",
+                    "auto_exposure": "bool (default false; labelled non-GR camera-optics layer)",
+                    "vignette": "bool (default false; labelled non-GR camera-optics layer)"
+                }
+            },
+            "black_hole": {
+                "description": "Schwarzschild (spin=0) or Kerr (0 < |spin| < 1) black hole at the origin.",
+                "fields": {
+                    "kind": "black_hole",
+                    "id": "optional unique string",
+                    "mass": "f64 > 0",
+                    "spin": "f64 in (-1, 1)",
+                    "position": "[0, 0, 0]",
+                    "disk": "optional { inner_radius?: f64, outer_radius: f64, temperature: f64, film_look?: bool (default false; labelled non-GR layer: omits Doppler & gravitational shifts) }"
+                }
+            },
+            "test_particle_set": {
+                "description": "Rake of timelike free-fall test particles for geodesic analysis (used by inspect --geodesics / trace_geodesics).",
+                "fields": {
+                    "kind": "test_particle_set",
+                    "id": "optional unique string",
+                    "medium": "\"dust\" (default) | \"air\" | \"water\"",
+                    "origin": "[x, y, z]",
+                    "span": "[sx, sy, sz] >= 0",
+                    "velocity": "[vx, vy, vz] strictly subluminal",
+                    "count": "u32 in 1..=64",
+                    "duration": "f64 > 0"
+                }
+            }
+        },
+        "camera": {
+            "model": "\"pinhole\" (required)",
+            "time": "f64 (required; coordinate time t of the camera event)",
+            "position": "[x, y, z] (required)",
+            "look_at": "[x, y, z] (required)",
+            "up": "[x, y, z] (required)",
+            "vertical_fov_deg": "f64 in (0, 180) (required)",
+            "width": "u32 in 1..=16384 (required)",
+            "height": "u32 in 1..=16384 (required)"
+        },
+        "sky": {
+            "r_sky": "f64 > 0 (default 10000.0; 200000.0 for S4 desert)",
+            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only)"
+        },
+        "oracle": {
+            "description": "Optional CPU f64 Dormand-Prince integrator settings.",
+            "fields": {
+                "capture_delta": "f64 in (0, 1) (default 1e-3; horizon capture margin r < r_h(1 - delta))",
+                "rtol": "f64 in (0, 1e-3] (default 1e-12)",
+                "atol": "f64 in (0, 1e-3] (default 1e-12)",
+                "max_steps": "u32 >= 1 (default 100000)",
+                "null_tolerance": "f64 >= 1000 * max(rtol, atol) (default 1e-6)"
+            }
+        },
+        "gr_overlay_fields": OVERLAY_FIELD_NAMES,
+        "slice_planes": ["xy", "xz", "yz"],
+        "presets": PRESET_ENTRIES.iter().map(|(n, _, _)| *n).collect::<Vec<_>>(),
+        "patch_syntax": {
+            "description": "Dotted paths with numeric indices or entity id lookup in brackets; assigning null removes an object key or array element. Applied in order.",
+            "examples": [
+                "entities[bubble].clock_rate=0.25",
+                "entities[2].speed=0.6",
+                "entities[2].shape=heart",
+                "entities[craft].position=[0,0,6]",
+                "camera.position=[-30,-10,2]",
+                "entities[3]={\"kind\":\"shift_lobe\",\"id\":\"emitter1\",\"centre\":[0,0,2],\"radius\":8,\"wall\":1.5,\"strength\":0.4,\"aim\":[0,0,-1]}"
+            ]
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_repo_presets_and_schema_matches_constants() {
+        let presets = list_presets(None);
+        assert!(!presets.is_empty(), "expected presets in checkout");
+        assert!(presets.iter().any(|p| p.name == "papoose"));
+        assert!(presets.iter().any(|p| p.name == "schwarzschild-tiny"));
+
+        let schema = scene_schema_json();
+        assert_eq!(schema["top_level_fields"]["sky"]["required"], false);
+        assert!(
+            schema["camera"]["time"]
+                .as_str()
+                .unwrap()
+                .contains("required")
+        );
+        assert!(schema["oracle"]["fields"]["null_tolerance"].is_string());
+    }
+}

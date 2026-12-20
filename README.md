@@ -256,6 +256,34 @@ warp-sim validate scene.json            # check a scene and print its revision i
 warp-sim render scene.json -o out.png   # render the oracle still, plus the GPU column when a GPU is present
 ```
 
+### Agent CLI & local MCP server
+
+For fast iterative metric exploration (CLI or AI agents), see [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md):
+
+```sh
+# Fast GPU-only iteration with inline patches, flat-space visibility comparison, and JSON stats
+warp-sim render preset:papoose --gpu-only --width 320 --height 180 --samples 1 \
+  --set entities[bubble].clock_rate=0.25 --set entities[bubble].shape=heart \
+  --compare-flat --json -o out.png
+
+# Physics cost (Mode A), 2D curvature/clock slice PNG, and geodesic bundle plot
+warp-sim inspect preset:papoose --slice clock_rate --slice-png clock.png --geodesics --geodesics-png rays.png
+
+# Multi-view / parameter sweep on one warm GPU with a labelled contact sheet
+warp-sim batch sweep.json --contact-sheet sheet.png --output-dir frames/
+
+# Pixel-by-pixel GPU vs f64 oracle diff & displacement heatmap
+warp-sim diff preset:schwarzschild-tiny --heatmap diff.png
+
+# Scene schema and starter presets
+warp-sim schema
+warp-sim preset
+
+# Local unauthenticated MCP server (keeps GPU shader pipelines & USGS terrain warm across calls)
+warp-sim mcp --warmup desert,stars                    # stdio JSON-RPC 2.0
+warp-sim mcp --http 127.0.0.1:7337 --warmup all       # local Streamable HTTP (POST /mcp, GET /health)
+```
+
 ## Deploying the site
 
 The site is published at <https://warp-sim.unger.software> as static files:

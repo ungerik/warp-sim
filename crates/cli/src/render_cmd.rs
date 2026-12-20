@@ -10,6 +10,7 @@ use render::RenderError;
 use scene::RevisionId;
 
 use crate::adapter::{self, AdapterStatus, GpuColumn};
+use crate::agent_cmd::SceneOverrides;
 use crate::checkpoint::{self, CheckpointStore};
 use crate::error::CliError;
 use crate::files;
@@ -50,15 +51,32 @@ pub struct RenderArgs {
     /// as <stem>.gpu.png and <stem>.gpu.probes.json; a run without one
     /// removes the GPU column an earlier run left there (other files with
     /// those names are kept). Software adapters need WARP_SIM_SOFTWARE_GPU=1.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "gpu_only")]
     pub oracle_only: bool,
+    /// Render only the fast GPU f32 column (skip the CPU f64 oracle) and write
+    /// the PNG directly to `-o`. Ideal for rapid iterative exploration.
+    #[arg(long, conflicts_with = "oracle_only")]
+    pub gpu_only: bool,
+    /// Override anti-aliasing sample count on desert/voyage GPU scenes (1 for
+    /// fast previews, 16 for final stills).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
+    pub samples: Option<u32>,
+    /// Also measure the flat-space baseline (warp entities stripped) to report
+    /// `hull_visible_fraction_vs_flat` in JSON diagnostics.
+    #[arg(long)]
+    pub compare_flat: bool,
+    /// Emit a structured JSON render & optical-diagnostics report on stdout.
+    #[arg(long)]
+    pub json: bool,
+    #[command(flatten)]
+    pub overrides: SceneOverrides,
 }
 
 const DEFAULT_TILE_SIZE: u32 = 32;
 /// The largest image the GPU column renders, 64 Mpx (8192×8192): about
 /// 0.6 GiB of image texture and staging on the GPU and 0.25 GiB of colours
 /// in host memory; larger stills are rendered by the oracle only.
-pub const MAX_GPU_COLUMN_PIXELS: u64 = 1 << 26;
+pub use server::MAX_GPU_COLUMN_PIXELS;
 /// Every tile is its own checkpoint file: below 8 pixels the file system,
 /// not the oracle, sets the pace (about 6× slower at 2, and millions of files
 /// for a full-HD still at 1).
@@ -835,6 +853,11 @@ mod tests {
             threads: Some(2),
             no_resume: false,
             oracle_only: false,
+            gpu_only: false,
+            samples: None,
+            compare_flat: false,
+            json: false,
+            overrides: SceneOverrides::default(),
         }
     }
 

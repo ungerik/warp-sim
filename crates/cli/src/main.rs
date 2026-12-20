@@ -1,10 +1,20 @@
-//! `warp-sim`: native command-line renderer over `oracle` and `render`.
+//! `warp-sim`: native command-line renderer, physics inspector, and local MCP
+//! server over `oracle`, `render`, `layers`, `diff`, and `server`.
 //!
 //! ```text
-//! warp-sim render <scene.json> [-o out.png] [--probes out.probes.json]
+//! warp-sim render <scene.json|-|preset:NAME> [-o out.png] [--probes out.probes.json]
 //!                 [--tile-size 32] [--checkpoint-dir DIR] [--threads N]
-//!                 [--no-resume] [--oracle-only]
-//! warp-sim validate <scene.json>
+//!                 [--no-resume] [--oracle-only | --gpu-only]
+//!                 [--width W] [--height H] [--samples N] [--set PATH=VALUE]...
+//!                 [--camera-pos X,Y,Z] [--camera-look-at X,Y,Z] [--fov DEG]
+//!                 [--compare-flat] [--json]
+//! warp-sim validate <scene.json|-|preset:NAME> [--set PATH=VALUE]... [--json]
+//! warp-sim batch <spec.json|-> [--output-dir DIR] [--contact-sheet PNG] [--compare-flat]
+//! warp-sim inspect <scene.json|-|preset:NAME> [--slice FIELD] [--geodesics] [--bounds]
+//! warp-sim diff <scene.json|-|preset:NAME> [--heatmap PNG]
+//! warp-sim schema
+//! warp-sim preset [NAME] [--set PATH=VALUE]...
+//! warp-sim mcp [--http 127.0.0.1:7337] [--warmup stars,desert,voyage]
 //! ```
 //!
 //! With a GPU adapter (and without `--oracle-only`), `render` first renders
@@ -30,6 +40,7 @@
 //! were checkpointed (simulates a kill, for the resume tests).
 
 mod adapter;
+mod agent_cmd;
 mod checkpoint;
 mod error;
 mod files;
@@ -42,12 +53,15 @@ mod report;
 mod test_support;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
+use crate::agent_cmd::{
+    BatchArgs, DiffArgs, InspectArgs, McpArgs, PresetArgs, SceneSource, ValidateArgs,
+};
 use crate::error::{CliError, EXIT_OK, EXIT_USAGE};
 use crate::render_cmd::{Env, RenderArgs};
 use crate::report::Reporter;
@@ -64,14 +78,28 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Render a still with the CPU oracle (PNG, probe-ray dump, resumable
-    /// tile checkpoints) and, with a GPU adapter, the GPU column next to it.
+    /// tile checkpoints) and, with a GPU adapter, the GPU column next to it;
+    /// pass `--gpu-only` for fast GPU-only iteration.
     Render(RenderArgs),
     /// Validate a scene file (the same checks `render` runs before tracing)
-    /// and print its revision id.
-    Validate {
-        /// Scene file (JSON, schema_version 1).
-        scene: PathBuf,
-    },
+    /// and print its revision id (or `--json` report).
+    Validate(ValidateArgs),
+    /// Render a multi-view or parameter-sweep batch using one warm GPU device
+    /// and terrain cache, with optional labelled contact sheet and JSON stats.
+    Batch(BatchArgs),
+    /// Inspect pure-GR physics: Mode A exotic energy budget, energy conditions,
+    /// 2D scalar curvature/clock slices, coarse bounds, and geodesic bundles.
+    Inspect(InspectArgs),
+    /// Compare the GPU f32 column pixel-by-pixel against the CPU f64 oracle
+    /// and emit acceptance stats plus an optional displacement heatmap PNG.
+    Diff(DiffArgs),
+    /// Print the machine-readable scene JSON schema, constraints, and patch syntax.
+    Schema,
+    /// List bundled starter/demo presets or print a preset's scene JSON.
+    Preset(PresetArgs),
+    /// Run a local, unauthenticated MCP server (stdio or `--http HOST:PORT`)
+    /// wrapping all warp-sim operations & resources over one warm GPU renderer.
+    Mcp(McpArgs),
 }
 
 fn main() -> ExitCode {
@@ -88,10 +116,33 @@ fn main() -> ExitCode {
     };
     let reporter = Reporter::stderr();
     let result = match &cli.command {
-        Command::Render(args) => {
-            Env::from_process().and_then(|env| render_cmd::run(args, &env, &reporter))
+        Command::Render(args) => Env::from_process().and_then(|env| {
+            if agent_cmd::uses_fast_render_path(args) {
+                agent_cmd::run_fast_render(args, &env, &reporter)
+            } else {
+                render_cmd::run(args, &env, &reporter)
+            }
+        }),
+        Command::Validate(args) => {
+            if args.json
+                || !args.overrides.is_empty()
+                || SceneSource::classify(&args.scene).is_virtual()
+            {
+                agent_cmd::run_validate_extended(args)
+            } else {
+                validate(&args.scene)
+            }
         }
-        Command::Validate { scene } => validate(scene),
+        Command::Batch(args) => {
+            Env::from_process().and_then(|env| agent_cmd::run_batch(args, &env))
+        }
+        Command::Inspect(args) => agent_cmd::run_inspect(args),
+        Command::Diff(args) => Env::from_process().and_then(|env| agent_cmd::run_diff(args, &env)),
+        Command::Schema => agent_cmd::run_schema(),
+        Command::Preset(args) => agent_cmd::run_preset(args),
+        Command::Mcp(args) => {
+            Env::from_process().and_then(|env| agent_cmd::run_mcp(args, &env, &reporter))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -115,6 +166,8 @@ fn validate(path: &Path) -> Result<(), CliError> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use clap::CommandFactory;
 
     use super::*;
