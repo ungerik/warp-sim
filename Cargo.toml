@@ -34,6 +34,7 @@ diff = { path = "crates/diff" }
 layers = { path = "crates/layers" }
 fit = { path = "crates/fit" }
 metric-compiler = { path = "crates/metric-compiler" }
+server = { path = "crates/server" }
 
 # External
 blake3 = "1.8"
