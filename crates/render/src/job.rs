@@ -712,7 +712,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 32] = [
+        let cases: [(&str, Edit); 40] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -909,6 +909,51 @@ pub(crate) mod tests {
                     ..DISK
                 })
             }),
+            // Value: protects=GpuJob::validate refuses a lattice env_lattice.wgsl cannot paint (on a warp-bubble slice, beside a disk, zero spacing, extent inside a cell or past the sky, NaN phase, dots outside 4..=48); fails_when=a lattice check is dropped or names another field, so a public caller packs it and the GPU walks a zero-size grid or loops past its bound; why_new=the lattice branch is new and no test reached it; seam=none; no_claim=the scene validator's lattice messages (scene/tests/validate.rs)
+            ("lattice", |j| {
+                j.metric = bubble_slice([0.0; 3], 1.0);
+                j.lattice = Some(LATTICE);
+            }),
+            ("lattice", |j| {
+                j.disk = Some(DISK);
+                j.lattice = Some(LATTICE);
+            }),
+            ("lattice.spacing", |j| {
+                j.lattice = Some(Lattice {
+                    spacing: 0.0,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: f64::INFINITY,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: LATTICE.spacing,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: j.r_sky,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.phase", |j| {
+                j.lattice = Some(Lattice {
+                    phase: f64::NAN,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.dots_per_edge", |j| {
+                j.lattice = Some(Lattice {
+                    dots_per_edge: 49,
+                    ..LATTICE
+                })
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),
@@ -922,6 +967,16 @@ pub(crate) mod tests {
             assert_eq!(err.field, field, "{err}");
         }
     }
+
+    /// The demo's lattice: 8 M cubes out to 36 M, mid-cycle, 20 dots an edge.
+    const LATTICE: Lattice = Lattice {
+        spacing: 8.0,
+        extent: 36.0,
+        phase: 9.0,
+        flow_mode: LatticeFlowMode::River,
+        speed_color: true,
+        dots_per_edge: 20,
+    };
 
     /// The film's disk around the test job's hole: from the ISCO of a
     /// Schwarzschild hole out to 20 M, at 4500 K, in the physical look.

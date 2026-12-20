@@ -488,6 +488,55 @@ mod tests {
         assert_eq!(inputs(&plain).disk, None);
     }
 
+    // Value: protects=a scene's lattice reaches the GPU job and its RenderParams (spacing, extent, phase, dots; the hole's mass and spin, the flow mode's code, the speed colour), around a Kerr hole and in flat space; fails_when=inputs drops the lattice or maps a flow mode to another, or render_params swaps a lane or packs the hole's mass for flat space; why_new=the lattice mapping and packing are new and only the local GPU lane reached them; seam=none; no_claim=the lattice's pixels or that the codes match env_lattice.wgsl (render/tests/shader.rs)
+    /// A scene's lattice reaches the GPU job's render parameters; the
+    /// oracle's job traces the same rays without it.
+    #[test]
+    fn a_scene_lattice_reaches_the_gpu_render_params() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fixture("schwarzschild-default.json")).unwrap();
+        value["entities"][0]["mass"] = 2.0.into();
+        value["entities"][0]["spin"] = 0.6.into();
+        value["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "kind": "lattice", "spacing": 6.0, "extent": 40.0, "phase": 4.5,
+                "flow_mode": "fall", "speed_color": false, "dots_per_edge": 12
+            }));
+        let job_inputs = inputs(&scene::parse(&value.to_string()).unwrap());
+        let revision = RevisionId([6; 32]);
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        let p = gpu.render_params();
+        assert_eq!(p.lattice, [6.0, 40.0, 4.5, 12.0]);
+        // The spin goes out in length units, a = 0.6 · 2 M, as the shader's
+        // horizon r_h = M + √(M² − a²) reads it.
+        assert_eq!(
+            p.lattice_meta,
+            [2.0, 1.2, 1.0, 0.0],
+            "mass, spin a, fall, no colour"
+        );
+        let job = oracle_job(&job_inputs, revision).unwrap();
+        assert_eq!(gpu_job_for(&job, GpuSettings::default()).lattice, None);
+
+        // Flat space: no hole to pull, the edge mode and its colours kept.
+        let mut flat: serde_json::Value = serde_json::from_str(&fixture("minkowski.json")).unwrap();
+        flat["entities"] = serde_json::json!([{ "kind": "lattice", "flow_mode": "edge" }]);
+        let job_inputs = inputs(&scene::parse(&flat.to_string()).unwrap());
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        let p = gpu.render_params();
+        assert_eq!(p.lattice, [8.0, 36.0, 0.0, 20.0], "the scene defaults");
+        assert_eq!(p.lattice_meta, [0.0, 0.0, 2.0, 1.0]);
+
+        // No lattice, all zeros: the shader's lattice stays off.
+        let plain = scene::parse(&fixture("schwarzschild-default.json")).unwrap();
+        let gpu = gpu_job(&inputs(&plain), revision, GpuSettings::default()).unwrap();
+        let p = gpu.render_params();
+        assert_eq!((p.lattice, p.lattice_meta), ([0.0; 4], [0.0; 4]));
+    }
+
     /// The GPU job carries the oracle's tetrad and the scene's sky, and
     /// the camera ray it implies is the oracle's ray (to f64 rounding).
     #[test]

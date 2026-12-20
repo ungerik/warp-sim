@@ -1509,3 +1509,77 @@ fn lattice_parses_and_validates_bounds() {
         "at most 32.0 times spacing",
     );
 }
+
+// Value: protects=the scene validator refuses a lattice the GPU cannot paint: a second lattice, one beside a voyage, an environment, a warp bubble or an accretion disk, one past the sky, a phase past 1e6; fails_when=a lattice_entities conflict check or bound is dropped, so the scene parses and GpuJob::validate fails later (or the f32 phase loses all precision); why_new=only the single-entity bounds were tested; seam=none; no_claim=what the lattice looks like (GPU tests)
+#[test]
+fn lattice_refuses_what_it_cannot_share_a_scene_with() {
+    let lattice = |id: &str| json!({ "kind": "lattice", "id": id });
+    let push = |v: &mut serde_json::Value, e: serde_json::Value| {
+        v["entities"].as_array_mut().unwrap().push(e);
+    };
+
+    assert_only_issue(
+        &with(|v| {
+            push(v, lattice("grid"));
+            push(v, lattice("grid2"));
+        }),
+        "entities[2] (grid2)",
+        "at most one lattice per scene, already have entities[1] (grid)",
+    );
+    assert_only_issue(
+        &with(|v| {
+            v["entities"][0]["disk"] = json!({"outer_radius": 20.0, "temperature": 4500.0});
+            push(v, lattice("grid"));
+        }),
+        "entities[1] (grid)",
+        "cannot share a scene with an accretion disk on entities[0] (bh)",
+    );
+    assert_has_issue(
+        &with(|v| {
+            v["entities"] = json!([
+                { "kind": "voyage", "id": "flight", "velocity": [0.5, 0.0, 0.0] },
+                lattice("grid")
+            ]);
+        }),
+        "entities[1] (grid)",
+        "cannot share a scene with a voyage, have entities[0] (flight)",
+    );
+    assert_has_issue(
+        &s4_with(|v| push(v, lattice("grid"))),
+        "entities[2] (grid)",
+        "cannot share a scene with an environment, have entities[0] (site)",
+    );
+    assert_has_issue(
+        &with(|v| {
+            v["entities"] = json!([
+                {
+                    "kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0],
+                    "radius": 10.0, "wall": 1.0, "speed": 0.5,
+                    "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0
+                },
+                lattice("grid")
+            ]);
+        }),
+        "entities[1] (grid)",
+        "lattice lives on a black hole or flat spacetime, have entities[0] (bubble)",
+    );
+
+    // The outer sphere stays inside the sky; the phase stays where f32 still
+    // resolves a fraction of M.
+    assert_only_issue(
+        &with(|v| {
+            v["sky"]["r_sky"] = json!(100.0);
+            push(
+                v,
+                json!({ "kind": "lattice", "id": "grid", "extent": 150.0 }),
+            );
+        }),
+        "entities[1] (grid).extent",
+        "smaller than 100",
+    );
+    assert_only_issue(
+        &with(|v| push(v, json!({ "kind": "lattice", "id": "grid", "phase": -2e6 }))),
+        "entities[1] (grid).phase",
+        "must be finite and in [-1e6, 1e6]",
+    );
+}
