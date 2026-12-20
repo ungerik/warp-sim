@@ -61,11 +61,6 @@ impl Kerr {
         self.spin
     }
 
-    /// Dimensionless spin `χ = a / M ∈ (-1, 1)`.
-    pub fn dimensionless_spin(&self) -> f64 {
-        self.spin / self.mass
-    }
-
     pub fn orientation(&self) -> KerrSchildOrientation {
         self.orientation
     }
@@ -73,14 +68,6 @@ impl Kerr {
     /// Outer event horizon radius `r_+ = M + √(M² − a²)`.
     pub fn horizon_radius(&self) -> f64 {
         self.mass + (self.mass * self.mass - self.spin * self.spin).sqrt()
-    }
-
-    /// Outer equatorial (retrograde) photon-orbit radius
-    /// `r_ph+ = 2M [1 + cos(⅔ arccos(|a|/M))]` (Bardeen, Press & Teukolsky
-    /// 1972, doi:10.1086/151796). Reduces to `3M` at `a = 0` and approaches
-    /// `4M` as `|a| -> M`.
-    pub fn outer_photon_orbit_radius(&self) -> f64 {
-        kerr_outer_photon_orbit_radius(self.mass, self.spin)
     }
 
     /// Kerr-Schild radial coordinate `r` solving
@@ -92,7 +79,9 @@ impl Kerr {
 }
 
 /// Outer equatorial (retrograde) photon-orbit radius
-/// `2M [1 + cos(⅔ arccos(|a|/M))]`.
+/// `r_ph+ = 2M [1 + cos(⅔ arccos(|a|/M))]` (Bardeen, Press & Teukolsky
+/// 1972, doi:10.1086/151796). Reduces to `3M` at `a = 0` and approaches
+/// `4M` as `|a| -> M`.
 pub fn kerr_outer_photon_orbit_radius(mass: f64, spin: f64) -> f64 {
     let chi = (spin.abs() / mass).clamp(0.0, 1.0);
     2.0 * mass * (1.0 + (2.0 / 3.0 * chi.acos()).cos())

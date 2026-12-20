@@ -1,6 +1,7 @@
 // "What this metric costs" — Quantum-plausibility Mode A ("unknown classical
 // source") diagnostics panel, marked informational per docs/designs/warp-sim.md.
 
+import { DiagHeader } from './DiagCard';
 import type { ModeAReport } from './types';
 
 export interface CostPanelProps {
@@ -23,13 +24,12 @@ export function CostPanel({ report, loading, error }: CostPanelProps) {
 
   return (
     <section className="cost-panel" aria-label="What this metric costs">
-      <div className="diag-header">
-        <div>
-          <strong>What this metric costs</strong>
-          <span className="diag-formula"> · Mode A (unknown classical source)</span>
-        </div>
-        <span className="diag-badge diag-badge-info">Informational</span>
-      </div>
+      <DiagHeader
+        title="What this metric costs"
+        formula="Mode A (unknown classical source)"
+        badge="Informational"
+        badgeKind="info"
+      />
       {loading && <p className="cost-loading">Evaluating Tier-2 curvature &amp; Mode A…</p>}
       {report && eb && (
         <div className="cost-body">

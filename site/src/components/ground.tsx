@@ -28,7 +28,7 @@ import {
   viewOfScene,
   walk,
 } from '../live/ground';
-import { Dial } from './widgets';
+import { Dial, Switch } from './widgets';
 
 export const GROUND_LEGEND =
   'Drag to fly around the craft, scroll or pinch to come closer; with Orbit the craft off, drag to look around and scroll to walk. Keys, once you click the picture: the arrows fly around it (walking: W, A, S, D or the arrows walk and turn, Shift with the arrows looks up and down), + and − come closer, [ and ] change the field of view, Home resets.';
@@ -220,7 +220,7 @@ function BubblePresets({ view, file, steer, world }: ControlProps<GroundView>) {
           ))}
         </div>
       </div>
-      <span className="ui-note warp-bubble-note" data-longest={LONGEST_BUBBLE_NOTE}>
+      <span className="ui-note ui-keep warp-bubble-note" data-keep={LONGEST_BUBBLE_NOTE}>
         <span aria-live="polite">{chosen ? chosen.description : file ? OWN_BUBBLE : ''}</span>
       </span>
     </>
@@ -234,7 +234,7 @@ function BubblePresets({ view, file, steer, world }: ControlProps<GroundView>) {
 function FlowNote({ view, file, world }: ControlProps<GroundView>) {
   const moved = file ? movedOutOfFlow(file, view, world) : false;
   return (
-    <span className="ui-note warp-flow-note" role="status" data-longest={FLOW_NOTE}>
+    <span className="ui-note ui-keep warp-flow-note" role="status" data-keep={FLOW_NOTE}>
       <span>{moved ? FLOW_NOTE : ''}</span>
     </span>
   );
@@ -326,14 +326,12 @@ function GroundPanels(props: PanelProps<GroundView>) {
         </span>
         <div className="ui-dials">{fov}</div>
         <div className="ui-row">
-          <label className="ui-switch">
-            <input
-              type="checkbox"
-              checked={view.mode === 'orbit'}
-              onChange={(e) => steer((v) => clampView({ ...v, mode: e.target.checked ? 'orbit' : 'walk' }))}
-            />
+          <Switch
+            checked={view.mode === 'orbit'}
+            onChange={(orbit) => steer((v) => clampView({ ...v, mode: orbit ? 'orbit' : 'walk' }))}
+          >
             Orbit the craft
-          </label>
+          </Switch>
         </div>
       </div>
 
@@ -364,14 +362,9 @@ function GroundPanels(props: PanelProps<GroundView>) {
           />
         </div>
         <div className="ui-row">
-          <label className="ui-switch">
-            <input
-              type="checkbox"
-              checked={view.corona}
-              onChange={(e) => steer((v) => clampView({ ...v, corona: e.target.checked }))}
-            />
+          <Switch checked={view.corona} onChange={(corona) => steer((v) => clampView({ ...v, corona }))}>
             Corona under the craft
-          </label>
+          </Switch>
           <a
             className="ui-badge"
             href="#corona"
@@ -400,15 +393,13 @@ function GroundPanels(props: PanelProps<GroundView>) {
             </select>
           </span>
           {!papoose && <span className="ui-note">Procedural ground and plants, no hangar.</span>}
-          <label className="ui-switch">
-            <input
-              type="checkbox"
-              checked={view.doorsOpen}
-              disabled={!papoose}
-              onChange={(e) => steer((v) => clampView({ ...v, doorsOpen: e.target.checked }))}
-            />
+          <Switch
+            checked={view.doorsOpen}
+            disabled={!papoose}
+            onChange={(doorsOpen) => steer((v) => clampView({ ...v, doorsOpen }))}
+          >
             Hangar door open{!papoose && ' (Papoose only)'}
-          </label>
+          </Switch>
           <span className="warp-time-of-day">
             <Dial
               label="Time of day"

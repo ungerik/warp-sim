@@ -109,6 +109,12 @@ def squarify(tasks: list[Task], x: float, y: float, width: float, height: float)
             height -= strip
 
 
+def color_of(task: Task) -> str:
+    """The task's colour: blue when done, orange while remaining, by number."""
+    colors = DONE_COLORS if task.done else TODO_COLORS
+    return colors[(task.number - 1) % len(colors)]
+
+
 def time_label(minutes: int) -> str:
     return f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"
 
@@ -143,12 +149,12 @@ def render(tasks: list[Task], source: Path) -> str:
 {todo_heading}
 <rect x="{x}" y="{y}" width="{width}" height="{height}" fill="none" stroke="#e7edf6" stroke-width="3"/>
 ''']
-    for group, group_x, group_width, colors in (
-        (done, x, done_width, DONE_COLORS),
-        (todo, x + done_width, width - done_width, TODO_COLORS),
+    for group, group_x, group_width in (
+        (done, x, done_width),
+        (todo, x + done_width, width - done_width),
     ):
         for task, tx, ty, tw, th in squarify(group, group_x, y, group_width, height):
-            color = colors[(task.number - 1) % len(colors)]
+            color = color_of(task)
             caption = f"T{task.number} {task.name} — {time_label(task.minutes)} — {'completed' if task.done else 'remaining'}"
             pieces.append(f'<g><title>{escape(caption)}</title><rect class="tile" x="{tx:.2f}" y="{ty:.2f}" width="{tw:.2f}" height="{th:.2f}" fill="{color}"/>')
             pad = 13
@@ -174,7 +180,7 @@ def render(tasks: list[Task], source: Path) -> str:
         row = i % key_rows
         lx = 58 + col * 750
         ly = 982 + row * 20
-        color = (DONE_COLORS if task.done else TODO_COLORS)[(task.number - 1) % (len(DONE_COLORS) if task.done else len(TODO_COLORS))]
+        color = color_of(task)
         pieces.append(f'<rect x="{lx}" y="{ly - 11}" width="11" height="11" fill="{color}"/>')
         pieces.append(f'<text x="{lx + 20}" y="{ly}" font-size="15"><tspan font-weight="700">T{task.number}</tspan>  {escape(task.name)}  ·  {time_label(task.minutes)}{"  ✓" if task.done else ""}</text>')
     pieces.append(f'<text x="58" y="{note_y}" font-size="14" class="small">Source: {escape(str(source.relative_to(ROOT)) if source.is_relative_to(ROOT) else str(source))} · Estimates are approximate · Re-run scripts/plan_treemap.py after plan changes.</text>')

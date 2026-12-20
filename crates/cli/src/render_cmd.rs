@@ -637,16 +637,16 @@ fn write_gpu_column(
         (&paths.gpu_png, &files.png),
         (&paths.gpu_probes, &files.dump),
     ];
-    if let Some((taken, _)) = targets
-        .iter()
-        .find(|(path, _)| existing(path, &paths.beside()) == Existing::Other)
-    {
+    let beside = paths.beside();
+    // What each path holds before anything is written.
+    let found = targets.map(|(path, _)| existing(path, &beside));
+    if let Some(taken) = (0..targets.len()).find(|&i| found[i] == Existing::Other) {
         reporter.line(format_args!(
             "warning: GPU column not written: {} is not this PNG's GPU column (another render's output?)",
-            shown(taken)
+            shown(targets[taken].0)
         ));
-        for (path, _) in &targets {
-            if existing(path, &paths.beside()) == Existing::GpuColumn {
+        for ((path, _), kind) in targets.iter().zip(found) {
+            if kind == Existing::GpuColumn {
                 remove_earlier_gpu_file(path, "this run's GPU column is not written", reporter);
             }
         }
@@ -654,8 +654,9 @@ fn write_gpu_column(
     }
     for (path, bytes) in &targets {
         if let Err(err) = files::write_durable(path, bytes) {
+            // Looked at again: this run has written some of them.
             for (left, _) in &targets {
-                if existing(left, &paths.beside()) == Existing::GpuColumn {
+                if existing(left, &beside) == Existing::GpuColumn {
                     remove_earlier_gpu_file(
                         left,
                         "this run's GPU column failed to write",
@@ -688,10 +689,8 @@ fn gpu_column<G: GpuColumn>(
     reporter: &Reporter,
 ) -> Result<Result<GpuColumnFiles, String>, CliError> {
     let (width, height) = (inputs.camera.width, inputs.camera.height);
-    let tolerance = diff::tolerance::choose(&job::geometry(inputs));
-    let settings = tolerance.settings();
-    let job = match job::gpu_job(inputs, revision, settings.clone()) {
-        Ok(job) => job,
+    let (job, tolerance) = match job::chosen_gpu_job(inputs, revision) {
+        Ok(chosen) => chosen,
         Err(issues) => {
             let reasons: Vec<String> = issues.iter().map(ToString::to_string).collect();
             return Ok(Err(reasons.join("; ")));
@@ -705,6 +704,7 @@ fn gpu_column<G: GpuColumn>(
             Err(err) => return Ok(Err(err.to_string())),
         };
     let elapsed = start.elapsed();
+    let settings = tolerance.settings();
     if frame.probes.len() != probes.len() || frame.rgba.len() != 4 * job.pixel_count() as usize {
         return Ok(Err("the GPU returned a frame of the wrong size".to_owned()));
     }
@@ -742,10 +742,7 @@ fn gpu_column<G: GpuColumn>(
         ));
     }
     let adapter = gpu.adapter();
-    let adapter_line = format!(
-        "{} ({}, {})",
-        adapter.name, adapter.backend, adapter.device_type
-    );
+    let adapter_line = adapter.to_string();
     let png = output::png_bytes_with(
         &frame.rgba,
         width,

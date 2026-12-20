@@ -272,6 +272,32 @@ fn post_voyage_layouts_match_rust() {
             ("vignette_str", offset_of!(PostParams, vignette_str)),
         ],
     );
+    // The voyage's flag bits, in both modules that read them.
+    use render::layout::{
+        VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
+        VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
+    };
+    let env = voyage();
+    for (name, flag) in [
+        ("VOYAGE_ACTIVE", VOYAGE_ACTIVE),
+        ("VOYAGE_DOPPLER", VOYAGE_DOPPLER),
+        ("VOYAGE_GALAXY", VOYAGE_GALAXY),
+        ("VOYAGE_STARFIELD", VOYAGE_STARFIELD),
+        ("VOYAGE_HDR", VOYAGE_HDR),
+        ("VOYAGE_BLOOM", VOYAGE_BLOOM),
+        ("VOYAGE_AUTO_EXPOSURE", VOYAGE_AUTO_EXPOSURE),
+        ("VOYAGE_VIGNETTE", VOYAGE_VIGNETTE),
+    ] {
+        assert_eq!(u32_constant(&env, name), flag, "env_voyage {name}");
+    }
+    for (name, flag) in [
+        ("VOYAGE_HDR", VOYAGE_HDR),
+        ("VOYAGE_BLOOM", VOYAGE_BLOOM),
+        ("VOYAGE_AUTO_EXPOSURE", VOYAGE_AUTO_EXPOSURE),
+        ("VOYAGE_VIGNETTE", VOYAGE_VIGNETTE),
+    ] {
+        assert_eq!(u32_constant(&m, name), flag, "post_voyage {name}");
+    }
     assert_layout(
         &m,
         "ExposureState",
@@ -815,7 +841,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
     use std::sync::Arc;
 
     // Verify plant_bake.wgsl's struct layouts, bindings and 4×4×1 workgroup size match PlantBaker.
-    let bake = validated(shader::PLANT_BAKE_WGSL);
+    let bake = validated(&shader::plant_bake_source());
     assert_eq!(
         entry_points(&bake),
         vec![(shader::BAKE_PLANTS.to_string(), [4, 4, 1])]
@@ -917,17 +943,18 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         }),
         ..base.clone()
     };
+    use shader::{DENSITY_MAP_LAYOUT, DESERT_LAYOUT, FRAME_LAYOUT, REVISION_LAYOUT};
     let known_layouts = [
-        "warp-sim frame",
-        "warp-sim revision",
-        "warp-sim desert",
-        "warp-sim density map",
+        FRAME_LAYOUT,
+        REVISION_LAYOUT,
+        DESERT_LAYOUT,
+        DENSITY_MAP_LAYOUT,
     ];
     for (expected_key, expected_integrator_layouts, job) in [
-        ("stars", &["warp-sim frame", "warp-sim revision"][..], &base),
+        ("stars", &[FRAME_LAYOUT, REVISION_LAYOUT][..], &base),
         (
             "desert",
-            &["warp-sim frame", "warp-sim revision", "warp-sim desert"][..],
+            &[FRAME_LAYOUT, REVISION_LAYOUT, DESERT_LAYOUT][..],
             &desert_job,
         ),
     ] {

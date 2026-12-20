@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-pub use diff::columns::{JobInputs, geometry, gpu_job, gpu_record, inputs, oracle_job};
+pub use diff::columns::{JobInputs, chosen_gpu_job, gpu_record, inputs, oracle_job};
 use scene::RevisionId;
 
 use crate::error::CliError;

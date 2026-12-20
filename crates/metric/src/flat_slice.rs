@@ -44,10 +44,10 @@
 //! to the shell by the second.
 //!
 //! The metric is static, so ∂_t is a Killing vector; it is timelike, and a
-//! static observer exists, where |β| < α. Two hand-written paths must agree,
-//! as for Schwarzschild: [`MetricProvider::geodesic_acceleration`] (a closed
-//! form, the hot path) and [`Christoffel::christoffel`] (assembled from ∂g,
-//! the referee path).
+//! static observer exists, where |β| < α. Both
+//! [`MetricProvider::geodesic_acceleration`] (the hot path) and
+//! [`Christoffel::christoffel`] are generated at build time by
+//! `metric-compiler`; the tests hold them to a hand-written closed form.
 
 use std::fmt;
 
@@ -143,8 +143,7 @@ impl BubbleShape {
     /// over its waist. Off the axis |∇r_s| peaks a little higher
     /// ([`Self::gradient_bound`]).
     pub fn steepness(self) -> f64 {
-        let k = self.dimple();
-        (1.0 + k) / (1.0 - k)
+        steepness_of(self.dimple())
     }
 
     /// The largest |∇r_s|. With u = 1 − k cos ψ, ψ from the axis, r_s =
@@ -152,10 +151,19 @@ impl BubbleShape {
     /// u = 2(1 − k²)/3 when that lies in [1 − k, 1 + k] (k ≥ ½) and on the
     /// axis, u = 1 − k, otherwise: 4.0595 for the heart, 1 for a sphere.
     pub fn gradient_bound(self) -> f64 {
-        let k = self.dimple();
-        let u = (1.0 - k).max(2.0 * (1.0 - k * k) / 3.0);
-        (1.0 + k) * (2.0 * u + k * k - 1.0).sqrt() / (u * u)
+        gradient_bound_of(self.dimple())
     }
+}
+
+/// [`BubbleShape::steepness`] of a shape with dimple `k`.
+fn steepness_of(k: f64) -> f64 {
+    (1.0 + k) / (1.0 - k)
+}
+
+/// [`BubbleShape::gradient_bound`] of a shape with dimple `k`.
+fn gradient_bound_of(k: f64) -> f64 {
+    let u = (1.0 - k).max(2.0 * (1.0 - k * k) / 3.0);
+    (1.0 + k) * (2.0 * u + k * k - 1.0).sqrt() / (u * u)
 }
 
 /// One warp bubble's parameters, the five dials of the design and the
@@ -198,14 +206,17 @@ impl fmt::Display for BubbleError {
 
 impl std::error::Error for BubbleError {}
 
-/// A bubble with the constants its profile needs, computed once.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A bubble with the constants its profile needs, computed once. Its fields
+/// lie in the order of [`FlatSlice::entity_params`] (`p0` to `p3`), so the
+/// generated kernels read the lobes as they are.
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 struct Lobe {
     centre: [f64; 3],
     radius: f64,
-    sigma: f64,
     /// v ê, the core's shift.
     flow: [f64; 3],
+    sigma: f64,
     /// 1 − α₀, the core's lapse deficit.
     deficit: f64,
     /// q = e^{−2σR}.
@@ -229,9 +240,12 @@ pub struct FlatSlice {
     lobes: [Lobe; MAX_BUBBLES],
     count: usize,
     background_shift: [f64; 3],
+    /// [`subluminal_margin`], fixed by the bubbles and the shift.
+    subluminal_margin: Option<f64>,
 }
 
 /// α, ∇α, β and the shift's Jacobian `jac[i][j]` = ∂_j βⁱ at a point.
+#[cfg(test)]
 struct Fields {
     alpha: f64,
     grad_alpha: [f64; 3],
@@ -276,6 +290,40 @@ fn lapse_bound(lobes: &[Lobe], a: &Lobe) -> f64 {
     1.0 - deficit
 }
 
+/// When a boosted slice (`background_shift != 0`) with bubbles stays
+/// strictly subluminal everywhere (componentwise upper bound on `|β|`
+/// strictly below the lapse lower bound `α_min`), returns the positive
+/// coordinate-speed margin `α_min − |β|_max > 0`. No flow horizon exists
+/// anywhere in such a slice.
+fn subluminal_margin(lobes: &[Lobe], background_shift: [f64; 3]) -> Option<f64> {
+    if lobes.is_empty() || background_shift == [0.0; 3] {
+        return None;
+    }
+    let mut lo = background_shift;
+    let mut hi = background_shift;
+    let mut min_alpha = 1.0;
+    for lobe in lobes {
+        for c in 0..3 {
+            if lobe.flow[c] < 0.0 {
+                lo[c] += lobe.flow[c];
+            } else {
+                hi[c] += lobe.flow[c];
+            }
+        }
+        if lobe.deficit > 0.0 {
+            min_alpha -= lobe.deficit;
+        }
+    }
+    let max_beta_sq: f64 = (0..3)
+        .map(|c| {
+            let m = lo[c].abs().max(hi[c].abs());
+            m * m
+        })
+        .sum();
+    let max_beta = max_beta_sq.sqrt();
+    (min_alpha > 0.0 && max_beta < min_alpha).then_some(min_alpha - max_beta)
+}
+
 impl Lobe {
     fn new(b: &WarpBubble) -> Self {
         let n = length(&b.direction);
@@ -284,8 +332,8 @@ impl Lobe {
         Self {
             centre: b.centre,
             radius: b.radius,
-            sigma: b.sigma,
             flow: b.direction.map(|c| b.speed * c / n),
+            sigma: b.sigma,
             deficit: 1.0 - b.lapse,
             q,
             numerator,
@@ -295,10 +343,24 @@ impl Lobe {
         }
     }
 
+    /// The shaped radius r_s of the offset d: for a sphere r; for the heart,
+    /// with z = axis·d and D = r − k z ≥ (1 − k) r, r_s = (1 + k) r²/D.
+    fn shaped_radius(&self, d: &[f64; 3]) -> f64 {
+        let r = dot(d, d).sqrt();
+        let k = self.dimple;
+        if k == 0.0 || r == 0.0 {
+            return r;
+        }
+        let z = dot(&self.axis, d);
+        let den = r - k * z;
+        (1.0 + k) * r * r / den
+    }
+
     /// The shaped radius r_s of the offset d and r_s ∇r_s, so that ∇f =
     /// (f′(r_s)/r_s) r_s ∇r_s stays finite at the centre: for a sphere r and
     /// d; for the heart, with z = axis·d and D = r − k z ≥ (1 − k) r,
     /// r_s = (1 + k) r²/D and r_s ∇r_s = (1 + k)² r² [d (r − 2kz) + k r² axis]/D³.
+    #[cfg(test)]
     fn shaped(&self, d: &[f64; 3]) -> (f64, [f64; 3]) {
         let r = dot(d, d).sqrt();
         let k = self.dimple;
@@ -316,15 +378,13 @@ impl Lobe {
 
     /// |∇r_s| on the axis, (1 + k)/(1 − k) ([`BubbleShape::steepness`]).
     fn steepness(&self) -> f64 {
-        (1.0 + self.dimple) / (1.0 - self.dimple)
+        steepness_of(self.dimple)
     }
 
     /// The largest |∇r_s| ([`BubbleShape::gradient_bound`]): r_s changes by
     /// at most this much per unit of distance.
     fn gradient_bound(&self) -> f64 {
-        let k = self.dimple;
-        let u = (1.0 - k).max(2.0 * (1.0 - k * k) / 3.0);
-        (1.0 + k) * (2.0 * u + k * k - 1.0).sqrt() / (u * u)
+        gradient_bound_of(self.dimple)
     }
 
     /// The offset x⃗ − c of a position from the centre.
@@ -341,7 +401,9 @@ impl Lobe {
     /// is (1 + q)²/D and its slope over r is −(1 + q)² 2σ (e^{2σ(r − R)} −
     /// e^{−2σ(r + R)}) / (r D²); near the centre the difference is
     /// 2q sinh(2σr), so the quotient is 4σq sinh(u)/u with u = 2σr. Both are
-    /// lowered and rescaled by the cutoff.
+    /// lowered and rescaled by the cutoff. The hot path needs only f
+    /// ([`Self::profile_value`]); the slope is the tests' closed form's.
+    #[cfg(test)]
     fn profile(&self, r: f64) -> (f64, f64) {
         if r >= self.support {
             return (0.0, 0.0);
@@ -362,6 +424,19 @@ impl Lobe {
             (self.numerator / d - PROFILE_CUTOFF) * rescale,
             -self.numerator * 2.0 * s * difference_over_r / (d * d) * rescale,
         )
+    }
+
+    /// The profile f(r) without its slope (see `profile`).
+    fn profile_value(&self, r: f64) -> f64 {
+        if r >= self.support {
+            return 0.0;
+        }
+        let s = self.sigma;
+        let e_plus = libm::exp(2.0 * s * (r - self.radius));
+        let e_minus = libm::exp(-2.0 * s * (r + self.radius));
+        let d = 1.0 + self.q * self.q + e_plus + e_minus;
+        let rescale = 1.0 / (1.0 - PROFILE_CUTOFF);
+        (self.numerator / d - PROFILE_CUTOFF) * rescale
     }
 
     /// The wall shell's half-width WALL_SHELL/σ, in r_s.
@@ -401,7 +476,7 @@ impl Lobe {
             let line = time_to_sphere(&d, motion, self.support, false)?;
             return Some(line.max(chord_time));
         }
-        let (rs, _) = self.shaped(&d);
+        let rs = self.shaped_radius(&d);
         let w = self.shell();
         let (inner, outer) = self.shell_spheres();
         // A ray that passes the shell never meets it on its line, but the
@@ -590,6 +665,7 @@ impl FlatSlice {
             lobes,
             count: bubbles.len(),
             background_shift,
+            subluminal_margin: subluminal_margin(lobes_in_use, background_shift),
         })
     }
 
@@ -607,7 +683,7 @@ impl FlatSlice {
         self.count
     }
 
-    /// Always false: a flat slice holds at least one bubble.
+    /// Whether there are no bubbles, only a background shift.
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -618,14 +694,12 @@ impl FlatSlice {
     /// −ê, its k: 0 for a sphere). The shader lowers and
     /// rescales the top hat by its own copy of [`PROFILE_CUTOFF`].
     pub fn entity_params(&self) -> impl Iterator<Item = [[f64; 4]; 4]> + '_ {
-        self.lobes().iter().map(|l| {
-            [
-                [l.centre[0], l.centre[1], l.centre[2], l.radius],
-                [l.flow[0], l.flow[1], l.flow[2], l.sigma],
-                [l.deficit, l.q, l.numerator, l.support],
-                [l.axis[0], l.axis[1], l.axis[2], l.dimple],
-            ]
-        })
+        self.packed_entities().iter().copied()
+    }
+
+    /// The lobes as the generated kernels read them: [`Self::entity_params`].
+    fn packed_entities(&self) -> &[[[f64; 4]; 4]] {
+        bytemuck::cast_slice(self.lobes())
     }
 
     /// The least lapse the bubbles' overlaps leave, a lower bound on α
@@ -644,40 +718,6 @@ impl FlatSlice {
                 (0, f64::INFINITY),
                 |low, x| if x.1 < low.1 { x } else { low },
             )
-    }
-
-    /// When a boosted slice (`background_shift != 0`) with bubbles stays
-    /// strictly subluminal everywhere (componentwise upper bound on `|β|`
-    /// strictly below the lapse lower bound `α_min`), returns the positive
-    /// coordinate-speed margin `α_min − |β|_max > 0`. No flow horizon exists
-    /// anywhere in such a slice.
-    fn subluminal_margin(&self) -> Option<f64> {
-        if self.count == 0 || self.background_shift == [0.0; 3] {
-            return None;
-        }
-        let mut lo = self.background_shift;
-        let mut hi = self.background_shift;
-        let mut min_alpha = 1.0;
-        for lobe in self.lobes() {
-            for c in 0..3 {
-                if lobe.flow[c] < 0.0 {
-                    lo[c] += lobe.flow[c];
-                } else {
-                    hi[c] += lobe.flow[c];
-                }
-            }
-            if lobe.deficit > 0.0 {
-                min_alpha -= lobe.deficit;
-            }
-        }
-        let max_beta_sq: f64 = (0..3)
-            .map(|c| {
-                let m = lo[c].abs().max(hi[c].abs());
-                m * m
-            })
-            .sum();
-        let max_beta = max_beta_sq.sqrt();
-        (min_alpha > 0.0 && max_beta < min_alpha).then_some(min_alpha - max_beta)
     }
 
     /// The thinnest wall 1/σ of bubble `i` the f32 GPU steps through: one
@@ -721,14 +761,24 @@ impl FlatSlice {
         self.lobes()[i].support
     }
 
-    fn packed_entities(&self) -> ([[[f64; 4]; 4]; MAX_BUBBLES], usize) {
-        let mut buf = [[[0.0_f64; 4]; 4]; MAX_BUBBLES];
-        for (slot, params) in buf.iter_mut().zip(self.entity_params()) {
-            *slot = params;
+    /// α and β at a point (the tests' `fields` adds their derivatives).
+    fn alpha_beta(&self, x: &Vec4) -> (f64, [f64; 3]) {
+        let mut alpha = 1.0;
+        let mut beta = self.background_shift;
+        for lobe in self.lobes() {
+            let f = lobe.profile_value(lobe.shaped_radius(&lobe.offset(x)));
+            if f == 0.0 {
+                continue;
+            }
+            alpha -= lobe.deficit * f;
+            for i in 0..3 {
+                beta[i] += lobe.flow[i] * f;
+            }
         }
-        (buf, self.count)
+        (alpha, beta)
     }
 
+    #[cfg(test)]
     fn fields(&self, x: &Vec4) -> Fields {
         let mut out = Fields {
             alpha: 1.0,
@@ -762,33 +812,30 @@ impl MetricProvider for FlatSlice {
     }
 
     fn metric(&self, x: &Vec4) -> Mat4 {
-        let (buf, count) = self.packed_entities();
-        generated::metric(x, &buf[..count], self.background_shift)
+        generated::metric(x, self.packed_entities(), self.background_shift)
     }
 
     fn inverse_metric(&self, x: &Vec4) -> Mat4 {
-        let (buf, count) = self.packed_entities();
-        generated::inverse_metric(x, &buf[..count], self.background_shift)
+        generated::inverse_metric(x, self.packed_entities(), self.background_shift)
     }
 
     /// Contracted geodesic acceleration −Γ^μ_{αβ} k^α k^β, generated at build
     /// time by `metric-compiler` over the N-entity parameter loop.
     fn geodesic_acceleration(&self, x: &Vec4, k: &Vec4) -> Vec4 {
-        let (buf, count) = self.packed_entities();
-        generated::geodesic_acceleration(x, k, &buf[..count], self.background_shift)
+        generated::geodesic_acceleration(x, k, self.packed_entities(), self.background_shift)
     }
 
     /// Finite, with a positive lapse.
     fn valid(&self, x: &Vec4) -> bool {
         finite(x) && {
-            let alpha = self.fields(x).alpha;
+            let alpha = self.alpha_beta(x).0;
             alpha.is_finite() && alpha > 0.0
         }
     }
 
     /// ∂_t where it is timelike, |β| < α.
     fn stationarity_frame(&self, x: &Vec4) -> Option<Vec4> {
-        let Fields { alpha, beta, .. } = self.fields(x);
+        let (alpha, beta) = self.alpha_beta(x);
         (alpha * alpha > dot(&beta, &beta)).then_some([1.0, 0.0, 0.0, 0.0])
     }
 
@@ -845,7 +892,7 @@ impl MetricProvider for FlatSlice {
             .map(|l| 2.0 * (l.radius + l.shell()))
             .fold(0.0, f64::max);
         let base = TRAP_CROSSINGS * widest;
-        Some(match self.subluminal_margin() {
+        Some(match self.subluminal_margin {
             Some(margin) => base / margin.max(1e-6),
             None => base,
         })
@@ -865,8 +912,8 @@ impl MetricProvider for FlatSlice {
     /// classified as trapped.
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         self.count > 0
-            && self.subluminal_margin().is_none()
-            && self.fields(x).alpha * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
+            && self.subluminal_margin.is_none()
+            && self.alpha_beta(x).0 * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
     }
 
     /// Sky exit direction in the external star rest frame (where distant stars
@@ -874,12 +921,7 @@ impl MetricProvider for FlatSlice {
     fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
         let bg = self.background_shift;
         if bg == [0.0; 3] {
-            let n = crate::spatial_norm(k);
-            return if n > 0.0 && n.is_finite() {
-                [k[1] / n, k[2] / n, k[3] / n]
-            } else {
-                [0.0, 0.0, 0.0]
-            };
+            return crate::spatial_direction(k);
         }
         let v = [
             k[1] - bg[0] * k[0],
@@ -910,14 +952,7 @@ impl MetricProvider for FlatSlice {
                 0.0
             };
         }
-        match self.stationarity_frame(x) {
-            Some(xi) => {
-                let g = self.metric(x);
-                let u_norm = (-crate::inner(&g, &xi, &xi)).sqrt();
-                u_norm / crate::inner(&g, k, &xi)
-            }
-            None => 0.0,
-        }
+        crate::static_frequency_ratio(self, x, k)
     }
 }
 
@@ -925,8 +960,7 @@ impl Christoffel for FlatSlice {
     /// Γ^μ_{αβ}, generated at build time by `metric-compiler` over the
     /// N-entity parameter loop.
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
-        let (buf, count) = self.packed_entities();
-        generated::christoffel(x, &buf[..count], self.background_shift)
+        generated::christoffel(x, self.packed_entities(), self.background_shift)
     }
 }
 
@@ -934,8 +968,8 @@ impl MetricDerivatives for FlatSlice {
     /// First and second metric derivatives over the N-entity parameter loop,
     /// generated at build time by `metric-compiler`.
     fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
-        let (buf, count) = self.packed_entities();
-        let (g, g_inv, dg, d2g) = generated::metric_jet2(x, &buf[..count], self.background_shift);
+        let (g, g_inv, dg, d2g) =
+            generated::metric_jet2(x, self.packed_entities(), self.background_shift);
         MetricJet2 { g, g_inv, dg, d2g }
     }
 }

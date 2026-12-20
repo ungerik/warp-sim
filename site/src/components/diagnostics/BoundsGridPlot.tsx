@@ -2,6 +2,7 @@
 // cells, active curved cells shaded by step_cap / Christoffel bound, and
 // invalid / horizon cells.
 
+import { DiagCard } from './DiagCard';
 import type { BoundsSliceOverlay } from './types';
 
 export interface BoundsGridPlotProps {
@@ -20,14 +21,11 @@ export function BoundsGridPlot({ data, loading, error, size = 320 }: BoundsGridP
     : 1;
 
   return (
-    <div className="diag-card">
-      <div className="diag-header">
-        <div>
-          <strong>Coarse Bounds Structure</strong>
-          <span className="diag-formula"> · flat-cell skip &amp; Lorentzian certification</span>
-        </div>
-        <span className="diag-badge diag-badge-gr">GR · BoundsGrid</span>
-      </div>
+    <DiagCard
+      title="Coarse Bounds Structure"
+      formula="flat-cell skip & Lorentzian certification"
+      badge="GR · BoundsGrid"
+    >
       <div className="diag-canvas-wrap">
         <svg
           width={size}
@@ -85,6 +83,6 @@ export function BoundsGridPlot({ data, loading, error, size = 320 }: BoundsGridP
           </span>
         </div>
       )}
-    </div>
+    </DiagCard>
   );
 }

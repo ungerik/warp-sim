@@ -67,11 +67,11 @@ fn assert_riemann_symmetries(cp: &CurvaturePoint, tol: f64, label: &str) {
     // 4D identity: C² = K − 2 R_{μν} R^{μν} + ⅓ R²
     let weyl_expected =
         cp.kretschmann - 2.0 * cp.ricci_squared + (cp.ricci_scalar * cp.ricci_scalar) / 3.0;
-    let inv_scale = cp.kretschmann.abs().max(cp.weyl_squared.abs()).max(1.0);
+    let inv_scale = cp.kretschmann.abs().max(cp.weyl_squared().abs()).max(1.0);
     assert!(
-        (cp.weyl_squared - weyl_expected).abs() <= tol * inv_scale,
+        (cp.weyl_squared() - weyl_expected).abs() <= tol * inv_scale,
         "{label}: Weyl identity C²={} vs K - 2Ric² + R²/3 = {}",
-        cp.weyl_squared,
+        cp.weyl_squared(),
         weyl_expected
     );
 }
@@ -81,7 +81,7 @@ fn minkowski_is_identically_flat_and_passes_mode_a() {
     let cp = CurvaturePoint::evaluate(&Minkowski, &[1.2, -3.4, 5.6, -7.8]);
     assert_eq!(cp.kretschmann, 0.0);
     assert_eq!(cp.ricci_scalar, 0.0);
-    assert_eq!(cp.weyl_squared, 0.0);
+    assert_eq!(cp.weyl_squared(), 0.0);
     assert_eq!(cp.min_curvature_radius(), f64::INFINITY);
     let ec = cp.energy_conditions().expect("spacelike slice");
     assert!(!ec.wec_violated && !ec.nec_violated && !ec.sec_violated && !ec.dec_violated);

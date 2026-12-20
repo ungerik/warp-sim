@@ -264,6 +264,14 @@ export class OracleWorkerPool {
     });
   }
 
+  /** Runs a task whose answer is JSON, parsed. */
+  private async submitJson<T>(reqBody: WorkerRequestBody, signal?: AbortSignal): Promise<T> {
+    const res = await this.submit(reqBody, signal);
+    if (!res.ok) throw new Error(res.error);
+    if (res.kind !== 'json') throw new Error(`Unexpected response kind ${res.kind}`);
+    return JSON.parse(res.json) as T;
+  }
+
   async renderOracleTile(
     sceneJson: string,
     tile: TileRect,
@@ -325,7 +333,7 @@ export class OracleWorkerPool {
     size: number,
     signal?: AbortSignal,
   ): Promise<SliceOverlay> {
-    const res = await this.submit(
+    return this.submitJson<SliceOverlay>(
       {
         kind: 'curvature_slice',
         sceneJson,
@@ -337,9 +345,6 @@ export class OracleWorkerPool {
       },
       signal,
     );
-    if (!res.ok) throw new Error(res.error);
-    if (res.kind !== 'json') throw new Error(`Unexpected response kind ${res.kind}`);
-    return JSON.parse(res.json) as SliceOverlay;
   }
 
   async computeCostDiagnostics(
@@ -348,7 +353,7 @@ export class OracleWorkerPool {
     gridN = 9,
     signal?: AbortSignal,
   ): Promise<ModeAReport> {
-    const res = await this.submit(
+    return this.submitJson<ModeAReport>(
       {
         kind: 'cost_diagnostics',
         sceneJson,
@@ -357,9 +362,6 @@ export class OracleWorkerPool {
       },
       signal,
     );
-    if (!res.ok) throw new Error(res.error);
-    if (res.kind !== 'json') throw new Error(`Unexpected response kind ${res.kind}`);
-    return JSON.parse(res.json) as ModeAReport;
   }
 
   async computeBoundsSlice(
@@ -370,7 +372,7 @@ export class OracleWorkerPool {
     nPerAxis = 12,
     signal?: AbortSignal,
   ): Promise<BoundsSliceOverlay> {
-    const res = await this.submit(
+    return this.submitJson<BoundsSliceOverlay>(
       {
         kind: 'bounds_slice',
         sceneJson,
@@ -381,9 +383,6 @@ export class OracleWorkerPool {
       },
       signal,
     );
-    if (!res.ok) throw new Error(res.error);
-    if (res.kind !== 'json') throw new Error(`Unexpected response kind ${res.kind}`);
-    return JSON.parse(res.json) as BoundsSliceOverlay;
   }
 
   async computeGeodesics(
@@ -393,7 +392,7 @@ export class OracleWorkerPool {
     zPlane = 0,
     signal?: AbortSignal,
   ): Promise<GeodesicsPayload> {
-    const res = await this.submit(
+    return this.submitJson<GeodesicsPayload>(
       {
         kind: 'geodesics',
         sceneJson,
@@ -403,9 +402,6 @@ export class OracleWorkerPool {
       },
       signal,
     );
-    if (!res.ok) throw new Error(res.error);
-    if (res.kind !== 'json') throw new Error(`Unexpected response kind ${res.kind}`);
-    return JSON.parse(res.json) as GeodesicsPayload;
   }
 
   dispose(): void {

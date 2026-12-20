@@ -681,7 +681,7 @@ fn thousands(score: f64) -> String {
 fn provenance_block(p: &Provenance) -> String {
     let f = &p.fingerprint;
     let mut b = format!(
-        "Generated on {} from commit [`{}`]({}/commit/{}){} on {} ({}, {}) with {} CPU threads, by\n\n```sh\n{REGENERATE}\n```\n\n",
+        "Generated on {} from commit [`{}`]({}/commit/{}){} on {} with {} CPU threads, by\n\n```sh\n{REGENERATE}\n```\n\n",
         p.date,
         &f.commit[..12],
         html::REPOSITORY,
@@ -691,9 +691,7 @@ fn provenance_block(p: &Provenance) -> String {
         } else {
             ""
         },
-        p.adapter.name,
-        p.adapter.backend,
-        p.adapter.device_type,
+        p.adapter,
         p.cpu_threads
     );
     b += "<details><summary>Evidence fingerprint (decision D18)</summary>\n\n| Path | Git tree |\n|---|---|\n";

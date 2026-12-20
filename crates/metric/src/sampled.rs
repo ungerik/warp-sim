@@ -413,15 +413,13 @@ impl SampledMetric {
         Some((bcoord, flat, self.index[flat]))
     }
 
-    /// Evaluates reconstructed ADM primitives and their exact spatial gradients
-    /// at `x` inside an active brick.
-    fn eval_adm_and_grad(&self, x: &Vec4) -> Option<(AdmSample, [AdmSample; 3])> {
+    /// The control points of the active brick holding `x`, the brick-relative
+    /// cell there and the offset in it: `None` outside the domain and in empty
+    /// or invalid bricks, where every evaluation falls back to flat space.
+    fn brick_cell(&self, x: &Vec4) -> Option<(&[f64], [usize; 3], [f64; 3])> {
         let p = [x[1], x[2], x[3]];
         let (bcoord, _, slot) = self.locate_brick(&p)?;
-        if slot == BRICK_EMPTY {
-            return Some((AdmSample::FLAT, [AdmSample::ZERO; 3]));
-        }
-        if slot == BRICK_INVALID {
+        if slot == BRICK_EMPTY || slot == BRICK_INVALID {
             return None;
         }
         let brick = &self.bricks[slot as usize];
@@ -438,6 +436,19 @@ impl SampledMetric {
             u[a] = (local_cells - ci as f64).clamp(0.0, 1.0);
         }
 
+        Some((ctrl, cell, u))
+    }
+
+    /// The reconstructed ADM primitives at `x` inside an active brick.
+    fn eval_adm(&self, x: &Vec4) -> Option<AdmSample> {
+        let (ctrl, cell, u) = self.brick_cell(x)?;
+        Some(eval_bspline_adm(ctrl, self.config.layout, cell, u))
+    }
+
+    /// The reconstructed ADM primitives and their exact spatial gradients at
+    /// `x` inside an active brick.
+    fn eval_adm_and_grad(&self, x: &Vec4) -> Option<(AdmSample, [AdmSample; 3])> {
+        let (ctrl, cell, u) = self.brick_cell(x)?;
         Some(eval_bspline_adm_grad(
             ctrl,
             self.config.layout,
@@ -454,45 +465,17 @@ impl MetricProvider for SampledMetric {
     }
 
     fn metric(&self, x: &Vec4) -> Mat4 {
-        let p = [x[1], x[2], x[3]];
-        let Some((_, _, slot)) = self.locate_brick(&p) else {
-            return ETA;
-        };
-        if slot == BRICK_EMPTY || slot == BRICK_INVALID {
-            return ETA;
-        }
-        let Some((adm, _)) = self.eval_adm_and_grad(x) else {
-            return ETA;
-        };
-        adm.metric()
+        self.eval_adm(x).map_or(ETA, |adm| adm.metric())
     }
 
     fn inverse_metric(&self, x: &Vec4) -> Mat4 {
-        let p = [x[1], x[2], x[3]];
-        let Some((_, _, slot)) = self.locate_brick(&p) else {
-            return ETA;
-        };
-        if slot == BRICK_EMPTY || slot == BRICK_INVALID {
-            return ETA;
-        }
-        let Some((adm, _)) = self.eval_adm_and_grad(x) else {
-            return ETA;
-        };
-        adm.inverse_metric()
+        self.eval_adm(x).map_or(ETA, |adm| adm.inverse_metric())
     }
 
     fn geodesic_acceleration(&self, x: &Vec4, k: &Vec4) -> Vec4 {
-        let p = [x[1], x[2], x[3]];
-        let Some((_, _, slot)) = self.locate_brick(&p) else {
-            return [0.0; 4];
-        };
-        if slot == BRICK_EMPTY || slot == BRICK_INVALID {
-            return [0.0; 4];
-        }
-        let Some((adm, grad)) = self.eval_adm_and_grad(x) else {
-            return [0.0; 4];
-        };
-        adm_geodesic_acceleration(&adm, &grad, k)
+        self.eval_adm_and_grad(x).map_or([0.0; 4], |(adm, grad)| {
+            adm_geodesic_acceleration(&adm, &grad, k)
+        })
     }
 
     fn valid(&self, x: &Vec4) -> bool {
@@ -560,17 +543,10 @@ impl MetricProvider for SampledMetric {
 
 impl Christoffel for SampledMetric {
     fn christoffel(&self, x: &Vec4) -> ChristoffelSymbols {
-        let p = [x[1], x[2], x[3]];
-        let Some((_, _, slot)) = self.locate_brick(&p) else {
-            return [[[0.0; 4]; 4]; 4];
-        };
-        if slot == BRICK_EMPTY || slot == BRICK_INVALID {
-            return [[[0.0; 4]; 4]; 4];
-        }
-        let Some((adm, grad)) = self.eval_adm_and_grad(x) else {
-            return [[[0.0; 4]; 4]; 4];
-        };
-        adm_christoffel(&adm, &grad)
+        self.eval_adm_and_grad(x)
+            .map_or([[[0.0; 4]; 4]; 4], |(adm, grad)| {
+                adm_christoffel(&adm, &grad)
+            })
     }
 }
 
@@ -611,18 +587,6 @@ struct AdmSample {
 }
 
 impl AdmSample {
-    const FLAT: Self = Self {
-        alpha: 1.0,
-        beta: [0.0; 3],
-        gamma: [1.0, 0.0, 0.0, 1.0, 0.0, 1.0],
-    };
-
-    const ZERO: Self = Self {
-        alpha: 0.0,
-        beta: [0.0; 3],
-        gamma: [0.0; 6],
-    };
-
     fn is_flat(&self, eps: f64) -> bool {
         (self.alpha - 1.0).abs() <= eps
             && self.beta.iter().all(|b| b.abs() <= eps)
@@ -893,6 +857,32 @@ fn cubic_bspline_basis(u: f64) -> ([f64; 4], [f64; 4]) {
         0.5 * u2,
     ];
     (w, dw)
+}
+
+/// Tensor-product evaluation of the ADM primitives alone inside a single brick
+/// ([`eval_bspline_adm_grad`] without the gradients, summed in the same order).
+fn eval_bspline_adm(ctrl: &[f64], layout: AdmLayout, cell: [usize; 3], u: [f64; 3]) -> AdmSample {
+    let stride = layout.floats_per_sample();
+    let (wx, _) = cubic_bspline_basis(u[0]);
+    let (wy, _) = cubic_bspline_basis(u[1]);
+    let (wz, _) = cubic_bspline_basis(u[2]);
+    let mut val = [0.0_f64; 10];
+    for ix in 0..4 {
+        let cx = cell[0] + ix;
+        for iy in 0..4 {
+            let cy = cell[1] + iy;
+            let wxy = wx[ix] * wy[iy];
+            for iz in 0..4 {
+                let cz = cell[2] + iz;
+                let base = ((cx * BRICK_CTRL + cy) * BRICK_CTRL + cz) * stride;
+                let w0 = wxy * wz[iz];
+                for m in 0..stride {
+                    val[m] += w0 * ctrl[base + m];
+                }
+            }
+        }
+    }
+    AdmSample::read_value(layout, &val[..stride])
 }
 
 /// Tensor-product evaluation of ADM primitives and exact spatial gradients inside

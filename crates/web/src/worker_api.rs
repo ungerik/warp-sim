@@ -5,15 +5,16 @@
 //! Compiled both natively (for fast unit tests without a browser) and to
 //! `wasm32-unknown-unknown` (loaded by both the main thread and Web Workers).
 
+use diff::acceptance::{angle_between, quantile};
 use geodesic::{Limits, TerminationClass, Tolerances};
 use layers::{
     BoundsSliceOverlay, GrOverlayField, ModeAReport, NullBundleSpec, NullGeodesicTrace,
     OverlaySliceGrid, ParticleSetTrace, PhysicalScale, SliceGrid, SliceOverlay, SlicePlane,
-    compute_bounds_slice, compute_slice_overlay, evaluate_mode_a, forward_metric_for_scene,
-    trace_null_bundle, trace_particle_set,
+    compute_bounds_slice, compute_slice_overlay, evaluate_mode_a, trace_null_bundle,
+    trace_particle_set,
 };
-use metric::{AnalyticProvider, TracingDirection};
-use oracle::{Job, Tile, render_tile};
+use metric::{Analytic, AnalyticProvider, TracingDirection};
+use oracle::{Job, Tile, render_tile, render_tile_with};
 use scene::{ParticleMedium, Scene, TestParticleSet, parse_with_revision};
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +42,7 @@ pub struct OracleTilePayload {
     pub diagnostics: OracleTileDiagnostics,
     pub rgba: Vec<u8>,
     pub classes: Vec<u8>,
-    pub exit_dirs: Vec<f32>,
     pub frequency_ratios: Vec<f32>,
-    pub min_radii: Vec<f32>,
 }
 
 /// Per-tile comparison summary between the f64 oracle and a lower-tolerance
@@ -99,29 +98,12 @@ pub fn render_oracle_tile_core(
     )
     .map_err(|e| e.to_string())?;
 
-    let tile = Tile {
-        x,
-        y,
-        width: width.min(scene.camera.width.saturating_sub(x)),
-        height: height.min(scene.camera.height.saturating_sub(y)),
-    };
-    if tile.width == 0 || tile.height == 0 {
-        return Err("tile rectangle is empty or out of image bounds".to_owned());
-    }
-    const MAX_TILE_PIXELS: u64 = 512 * 512;
-    if u64::from(tile.width) * u64::from(tile.height) > MAX_TILE_PIXELS {
-        return Err(format!(
-            "tile area {}×{} exceeds worker limit of {MAX_TILE_PIXELS} pixels",
-            tile.width, tile.height
-        ));
-    }
+    let tile = clamp_tile(&scene, x, y, width, height)?;
 
-    let rendered = render_tile(&job, tile);
-    let n = rendered.pixels.len();
+    // Each pixel's record is folded in as it is traced, not kept.
+    let n = tile.pixel_count();
     let mut classes = Vec::with_capacity(n);
-    let mut exit_dirs = Vec::with_capacity(n * 3);
     let mut frequency_ratios = Vec::with_capacity(n);
-    let mut min_radii = Vec::with_capacity(n);
 
     let mut sky_count = 0u32;
     let mut captured_count = 0u32;
@@ -131,13 +113,9 @@ pub fn render_oracle_tile_core(
     let mut max_steps = 0u32;
     let mut total_steps = 0u64;
 
-    for rec in &rendered.pixels {
+    let rgba = render_tile_with(&job, tile, |_, _, rec| {
         classes.push(rec.class as u8);
-        exit_dirs.push(rec.exit_direction[0] as f32);
-        exit_dirs.push(rec.exit_direction[1] as f32);
-        exit_dirs.push(rec.exit_direction[2] as f32);
         frequency_ratios.push(rec.frequency_ratio as f32);
-        min_radii.push(rec.min_radius as f32);
         max_null_drift = max_null_drift.max(rec.max_null_drift);
         max_steps = max_steps.max(rec.steps);
         total_steps += u64::from(rec.steps);
@@ -148,7 +126,7 @@ pub fn render_oracle_tile_core(
             c if is_failure(c) => failure_count += 1,
             _ => {}
         }
-    }
+    });
 
     Ok(OracleTilePayload {
         diagnostics: OracleTileDiagnostics {
@@ -169,11 +147,9 @@ pub fn render_oracle_tile_core(
                 0.0
             },
         },
-        rgba: rendered.rgba.into_iter().flatten().collect(),
+        rgba: rgba.into_iter().flatten().collect(),
         classes,
-        exit_dirs,
         frequency_ratios,
-        min_radii,
     })
 }
 
@@ -190,22 +166,7 @@ pub fn render_diff_tile_core(
 ) -> Result<DiffTilePayload, String> {
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let inputs = diff::columns::inputs(&scene);
-    let tile = Tile {
-        x,
-        y,
-        width: width.min(scene.camera.width.saturating_sub(x)),
-        height: height.min(scene.camera.height.saturating_sub(y)),
-    };
-    if tile.width == 0 || tile.height == 0 {
-        return Err("tile rectangle is empty or out of image bounds".to_owned());
-    }
-    const MAX_TILE_PIXELS: u64 = 512 * 512;
-    if u64::from(tile.width) * u64::from(tile.height) > MAX_TILE_PIXELS {
-        return Err(format!(
-            "tile area {}×{} exceeds worker limit of {MAX_TILE_PIXELS} pixels",
-            tile.width, tile.height
-        ));
-    }
+    let tile = clamp_tile(&scene, x, y, width, height)?;
     if !compare_rtol.is_finite() {
         return Err("compare_rtol must be finite".to_owned());
     }
@@ -235,9 +196,9 @@ pub fn render_diff_tile_core(
     let cmp_tile = render_tile(&cmp_job, tile);
 
     let pixel_rad = (scene.camera.vertical_fov_deg.to_radians()) / f64::from(scene.camera.height);
-    let critical_r = scene
-        .black_hole()
-        .map(|bh| metric::kerr_outer_photon_orbit_radius(bh.mass, bh.spin * bh.mass) * 1.1);
+    // The photon orbit's region, as the acceptance test masks it (0 in flat
+    // space: no pixel is masked).
+    let critical_r = diff::columns::geometry(&inputs).critical_radius();
 
     let n = ref_tile.pixels.len();
     let mut heatmap = Vec::with_capacity(n * 4);
@@ -253,7 +214,7 @@ pub fn render_diff_tile_core(
             heatmap.extend_from_slice(&[255, 0, 128, 255]);
             continue;
         }
-        let is_masked = critical_r.is_some_and(|rc| a.min_radius < rc);
+        let is_masked = a.min_radius < critical_r;
         if is_masked {
             masked += 1;
         }
@@ -267,7 +228,7 @@ pub fn render_diff_tile_core(
             heatmap.extend_from_slice(&[18, 24, 38, 255]);
             continue;
         }
-        let ang = angle_between(a.exit_direction, b.exit_direction);
+        let ang = angle_between(&a.exit_direction, &b.exit_direction);
         let px = ang / pixel_rad.max(1e-12);
         if !is_masked {
             max_disp = max_disp.max(px);
@@ -278,12 +239,7 @@ pub fn render_diff_tile_core(
     }
 
     disps.sort_by(|u, v| u.total_cmp(v));
-    let p95 = if disps.is_empty() {
-        0.0
-    } else {
-        let idx = ((disps.len() - 1) as f64 * 0.95).round() as usize;
-        disps[idx]
-    };
+    let p95 = quantile(&disps, 0.95);
 
     Ok(DiffTilePayload {
         diagnostics: DiffTileDiagnostics {
@@ -393,8 +349,9 @@ pub fn geodesics_and_particles_core(
         return Err("max_impact and z_plane must be finite".to_owned());
     }
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
-    let backward = backward_provider_for_scene(&scene);
-    let forward = forward_metric_for_scene(&scene);
+    let analytic = scene.analytic();
+    let backward = analytic.provider(TracingDirection::BackwardNull);
+    let forward = analytic.provider(TracingDirection::ForwardTimelike);
 
     let length_unit = scene
         .black_hole()
@@ -457,16 +414,11 @@ pub fn geodesics_and_particles_core(
         .map(|set| trace_particle_set(&forward, set, scene.camera.time, &limits, 64))
         .collect();
 
-    let metric_kind = if let Some(bh) = scene.black_hole() {
-        if bh.spin == 0.0 {
-            "schwarzschild".to_owned()
-        } else {
-            format!("kerr (a/M = {:.3})", bh.spin)
-        }
-    } else if scene.flat_slice().is_some() {
-        "flat_slice".to_owned()
-    } else {
-        "minkowski".to_owned()
+    let metric_kind = match analytic {
+        Analytic::Schwarzschild { .. } => "schwarzschild".to_owned(),
+        Analytic::Kerr { mass, spin } => format!("kerr (a/M = {:.3})", spin / mass),
+        Analytic::FlatSlice(_) => "flat_slice".to_owned(),
+        Analytic::Minkowski => "minkowski".to_owned(),
     };
 
     Ok(GeodesicsPayload {
@@ -478,6 +430,31 @@ pub fn geodesics_and_particles_core(
     })
 }
 
+/// The part of the `width` × `height` tile at (`x`, `y`) inside the scene's
+/// image, at most 512 × 512 pixels.
+fn clamp_tile(scene: &Scene, x: u32, y: u32, width: u32, height: u32) -> Result<Tile, String> {
+    let tile = Tile {
+        x,
+        y,
+        width: width.min(scene.camera.width.saturating_sub(x)),
+        height: height.min(scene.camera.height.saturating_sub(y)),
+    };
+    if tile.width == 0 || tile.height == 0 {
+        return Err("tile rectangle is empty or out of image bounds".to_owned());
+    }
+    const MAX_TILE_PIXELS: u64 = 512 * 512;
+    if u64::from(tile.width) * u64::from(tile.height) > MAX_TILE_PIXELS {
+        return Err(format!(
+            "tile area {}×{} exceeds worker limit of {MAX_TILE_PIXELS} pixels",
+            tile.width, tile.height
+        ));
+    }
+    Ok(tile)
+}
+
+/// A ray the oracle gave up on. `Active` and `Cancelled` are render-only
+/// states, not failures: a ray stopped at a job's `t_end` ends `Active` and is
+/// compared like any other.
 fn is_failure(class: TerminationClass) -> bool {
     matches!(
         class,
@@ -490,8 +467,7 @@ fn is_failure(class: TerminationClass) -> bool {
 }
 
 fn backward_provider_for_scene(scene: &Scene) -> AnalyticProvider {
-    let inputs = diff::columns::inputs(scene);
-    inputs.metric.provider(TracingDirection::BackwardNull)
+    scene.analytic().provider(TracingDirection::BackwardNull)
 }
 
 fn parse_overlay_field(name: &str) -> Result<GrOverlayField, String> {
@@ -519,21 +495,6 @@ fn parse_slice_plane(name: &str) -> Result<SlicePlane, String> {
             "unknown slice plane `{other}` (expected xy, xz, yz)"
         )),
     }
-}
-
-fn angle_between(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let na = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    let nb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
-    if na < 1e-15 || nb < 1e-15 {
-        return 0.0;
-    }
-    let ua = [a[0] / na, a[1] / na, a[2] / na];
-    let ub = [b[0] / nb, b[1] / nb, b[2] / nb];
-    let dot = (ua[0] * ub[0] + ua[1] * ub[1] + ua[2] * ub[2]).clamp(-1.0, 1.0);
-    let cx = ua[1] * ub[2] - ua[2] * ub[1];
-    let cy = ua[2] * ub[0] - ua[0] * ub[2];
-    let cz = ua[0] * ub[1] - ua[1] * ub[0];
-    (cx * cx + cy * cy + cz * cz).sqrt().atan2(dot)
 }
 
 fn displacement_color(px: f64, masked: bool) -> [u8; 4] {

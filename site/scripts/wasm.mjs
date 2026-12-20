@@ -25,10 +25,8 @@ const profile = dev ? 'dev' : 'release';
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: repo, stdio: 'inherit' });
 const read = (cmd, args) => execFileSync(cmd, args, { cwd: repo, encoding: 'utf8' }).trim();
 
-/** The workspace's cargo metadata (its target directory, CARGO_TARGET_DIR included). */
-function cargoMetadata() {
-  return JSON.parse(read('cargo', ['metadata', '--format-version', '1', '--no-deps']));
-}
+/** The workspace's target directory (CARGO_TARGET_DIR included), from its cargo metadata. */
+const targetDir = JSON.parse(read('cargo', ['metadata', '--format-version', '1', '--no-deps'])).target_directory;
 
 /**
  * The release build's path remapping, as cargo --config arguments. rustc
@@ -40,13 +38,12 @@ function cargoMetadata() {
  * no other wasm32 build shares artifacts with a different set of flags.
  */
 function remapConfig() {
-  const target = cargoMetadata().target_directory;
   const sysroot = read('rustc', ['--print', 'sysroot']);
   const commit = /^commit-hash: (\w+)$/m.exec(read('rustc', ['-vV']))?.[1];
   const cargoHome = process.env.CARGO_HOME || join(homedir(), '.cargo');
   const flags = [
     `--remap-path-prefix=${repo}=/warp-sim`,
-    `--remap-path-prefix=${target}=/target`,
+    `--remap-path-prefix=${targetDir}=/target`,
     `--remap-path-prefix=${cargoHome}=/cargo`,
     `--remap-path-prefix=${join(sysroot, 'lib', 'rustlib', 'src', 'rust')}=/rustc/${commit ?? 'unknown'}`,
   ];
@@ -64,12 +61,7 @@ run('cargo', [
   '-p',
   'web',
 ]);
-const wasm = join(
-  cargoMetadata().target_directory,
-  'wasm32-unknown-unknown',
-  dev ? 'debug' : 'release',
-  'web.wasm',
-);
+const wasm = join(targetDir, 'wasm32-unknown-unknown', dev ? 'debug' : 'release', 'web.wasm');
 const out = join(site, 'src', 'wasm');
 mkdirSync(out, { recursive: true });
 run('wasm-bindgen', [

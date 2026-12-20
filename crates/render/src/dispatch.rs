@@ -248,13 +248,23 @@ struct Pinned {
     textures: Vec<wgpu::Texture>,
     /// A desert's baked plant grid (kept alive while pinned).
     _plants: Option<Arc<crate::environment::GpuPlants>>,
+    /// The anti-aliasing samples it takes.
+    samples: u32,
+    /// A voyage star sky's flags for its post-processing, which only it
+    /// has.
+    post_flags: Option<u32>,
 }
 
-/// An entry point of the integrator invoked directly by `Session::pass`.
-#[derive(Clone, Copy)]
-enum Entry {
-    Cancel,
-    Gather,
+impl Pinned {
+    /// Binds the revision's groups, and its environment's if it has one,
+    /// after `frame_group` at `@group(0)`.
+    fn bind(&self, compute: &mut wgpu::ComputePass<'_>, frame_group: &wgpu::BindGroup) {
+        compute.set_bind_group(0, frame_group, &[]);
+        compute.set_bind_group(1, &self.group, &[]);
+        if let Some(environment) = &self.environment {
+            compute.set_bind_group(2, environment, &[]);
+        }
+    }
 }
 
 /// The batch in flight.
@@ -430,13 +440,18 @@ impl Renderer {
     }
 }
 
+/// The most bytes one storage binding can hold on the device.
+fn max_binding_bytes(limits: &wgpu::Limits) -> u64 {
+    limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size)
+}
+
 /// Refuses a desert whose running means of the samples (8 bytes a pixel,
 /// in one binding) would not fit the device's binding limit.
 fn check_means(limits: &wgpu::Limits, width: u32, height: u32) -> Result<(), RenderError> {
     let means = 8 * u64::from(width) * u64::from(height);
-    let most = limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size);
+    let most = max_binding_bytes(limits);
     if means > most {
         return Err(RenderError::Limit(format!(
             "a desert of {width}x{height} pixels needs {means} bytes of sample means, over the device's {most}-byte binding limit"
@@ -456,9 +471,7 @@ fn has_bubbles(job: &GpuJob) -> bool {
 /// desert sized its batches for its rays alone.
 fn check_shades(limits: &wgpu::Limits, batch_size: u32) -> Result<(), RenderError> {
     let shades = crate::environment::SHADE_BYTES * u64::from(batch_size);
-    let most = limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size);
+    let most = max_binding_bytes(limits);
     if shades > most {
         return Err(RenderError::Limit(format!(
             "batches of {batch_size} rays need {shades} bytes of shadings for a desert's warp bubbles, over the device's {most}-byte binding limit"
@@ -497,10 +510,7 @@ impl Session {
         } else {
             ray_bytes
         };
-        let by_binding = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size)
-            / slot_bytes;
+        let by_binding = max_binding_bytes(&limits) / slot_bytes;
         let by_dispatch =
             u64::from(limits.max_compute_workgroups_per_dimension) * u64::from(WORKGROUP_SIZE);
         let device_max = by_binding.min(by_dispatch).min(u64::from(u32::MAX)) as u32;
@@ -685,11 +695,7 @@ impl Session {
     /// Rays in the session's largest batch: the image's pixels, or the
     /// batch size when the image takes several batches.
     pub fn batch_size(&self) -> u32 {
-        self.batches
-            .iter()
-            .map(|b| b.end - b.start)
-            .max()
-            .unwrap_or(0)
+        self.batch_size
     }
 
     /// Rays of the batch the session's budget is for
@@ -704,15 +710,7 @@ impl Session {
         self.revisions
             .iter()
             .find(|p| p.generation == latest)
-            .map_or(1, |p| {
-                if let Some(d) = &p.job.desert {
-                    d.samples
-                } else if is_voyage_star_sky(&p.job) {
-                    p.job.voyage.as_ref().map_or(1, |v| v.samples)
-                } else {
-                    1
-                }
-            })
+            .map_or(1, |p| p.samples)
     }
 
     /// Whether the latest revision has samples left to trace once this
@@ -772,10 +770,8 @@ impl Session {
             "warp-sim scene params",
             bytemuck::bytes_of(&job.scene_params()),
         );
-        let render = uniform(
-            "warp-sim render params",
-            bytemuck::bytes_of(&job.render_params()),
-        );
+        let render_params = job.render_params();
+        let render = uniform("warp-sim render params", bytemuck::bytes_of(&render_params));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("warp-sim revision"),
             layout: &self.renderer.pipelines.revision_layout,
@@ -908,10 +904,19 @@ impl Session {
                 None,
                 self.renderer.density_map().clone(),
             ),
-            None => {
-                let stars = self.renderer.stars();
-                (stars.integrator.clone(), None, stars.density_map.clone())
-            }
+            None => (
+                self.renderer.stars_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
+        };
+        let post_flags = is_voyage_star_sky(job).then_some(render_params.voyage_flags);
+        let samples = if let Some(d) = &job.desert {
+            d.samples
+        } else if post_flags.is_some() {
+            job.voyage.as_ref().map_or(1, |v| v.samples)
+        } else {
+            1
         };
         self.revisions.push(Pinned {
             generation,
@@ -923,6 +928,8 @@ impl Session {
             buffers,
             textures,
             _plants: pinned_plants,
+            samples,
+            post_flags,
         });
         if is_voyage_star_sky(job) {
             let want_multi = job.voyage.as_ref().is_some_and(|v| v.samples > 1);
@@ -1010,7 +1017,7 @@ impl Session {
             self.pass(
                 &mut encoder,
                 &flight.frame_group,
-                Entry::Cancel,
+                |i| &i.cancel,
                 assignment.generation,
                 flight.range.end - flight.range.start,
                 1,
@@ -1041,30 +1048,22 @@ impl Session {
         })
     }
 
-    /// Encodes one compute pass of `entry` on revision `generation`, in its
-    /// environment: `rounds` dispatches over `invocations` threads.
+    /// Encodes one compute pass of the integrator's `entry` point on
+    /// revision `generation`, in its environment: `rounds` dispatches over
+    /// `invocations` threads.
     fn pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame_group: &wgpu::BindGroup,
-        entry: Entry,
+        entry: fn(&Integrator) -> &wgpu::ComputePipeline,
         generation: Generation,
         invocations: u32,
         rounds: u32,
     ) {
         let pinned = self.pinned(generation);
-        let i = &pinned.integrator;
-        let pipeline = match entry {
-            Entry::Cancel => &i.cancel,
-            Entry::Gather => &i.gather,
-        };
         let mut compute = encoder.begin_compute_pass(&Default::default());
-        compute.set_pipeline(pipeline);
-        compute.set_bind_group(0, frame_group, &[]);
-        compute.set_bind_group(1, &pinned.group, &[]);
-        if let Some(environment) = &pinned.environment {
-            compute.set_bind_group(2, environment, &[]);
-        }
+        compute.set_pipeline(entry(&pinned.integrator));
+        pinned.bind(&mut compute, frame_group);
         for _ in 0..rounds {
             compute.dispatch_workgroups(workgroups(invocations), 1, 1);
         }
@@ -1152,23 +1151,15 @@ impl Session {
                 // COPY_SRC: the resource test reads it to see it alive.
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
             });
-        let use_voyage_post = is_voyage_star_sky(&self.pinned(assignment.generation).job);
-        let frame_group = self.frame_group(
-            &params,
-            &self.pinned(assignment.generation).density_map,
-            use_voyage_post,
-        );
         let pinned = self.pinned(assignment.generation);
+        let frame_group =
+            self.frame_group(&params, &pinned.density_map, pinned.post_flags.is_some());
         let mut encoder = self.renderer.encoder();
         encoder.clear_buffer(&self.qstate, 0, None);
         {
             let mut compute = encoder.begin_compute_pass(&Default::default());
             compute.set_pipeline(&pinned.integrator.init);
-            compute.set_bind_group(0, &frame_group, &[]);
-            compute.set_bind_group(1, &pinned.group, &[]);
-            if let Some(environment) = &pinned.environment {
-                compute.set_bind_group(2, environment, &[]);
-            }
+            pinned.bind(&mut compute, &frame_group);
             compute.dispatch_workgroups(workgroups(count), 1, 1);
             compute.set_pipeline(&pinned.integrator.prepare);
             compute.dispatch_workgroups(1, 1, 1);
@@ -1264,11 +1255,7 @@ impl Session {
         for _ in 0..self.options.rounds_per_submit {
             {
                 let mut compute = encoder.begin_compute_pass(&Default::default());
-                compute.set_bind_group(0, &flight.frame_group, &[]);
-                compute.set_bind_group(1, &pinned.group, &[]);
-                if let Some(environment) = &pinned.environment {
-                    compute.set_bind_group(2, environment, &[]);
-                }
+                pinned.bind(&mut compute, &flight.frame_group);
                 compute.set_pipeline(&pinned.integrator.advance);
                 compute.dispatch_workgroups_indirect(&self.indirect, 0);
                 compute.set_pipeline(&pinned.integrator.prepare);
@@ -1277,11 +1264,7 @@ impl Session {
             encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
             {
                 let mut compute = encoder.begin_compute_pass(&Default::default());
-                compute.set_bind_group(0, &flight.frame_group, &[]);
-                compute.set_bind_group(1, &pinned.group, &[]);
-                if let Some(environment) = &pinned.environment {
-                    compute.set_bind_group(2, environment, &[]);
-                }
+                pinned.bind(&mut compute, &flight.frame_group);
                 compute.set_pipeline(&pinned.integrator.advance_shade);
                 compute.dispatch_workgroups_indirect(&self.indirect, 12);
                 compute.set_pipeline(&pinned.integrator.resolve_waits);
@@ -1327,7 +1310,7 @@ impl Session {
             self.pass(
                 &mut encoder,
                 &flight.frame_group,
-                Entry::Gather,
+                |i| &i.gather,
                 flight.assignment.generation,
                 self.probe_count,
                 1,
@@ -1335,10 +1318,9 @@ impl Session {
         }
         if completed {
             let pinned = self.pinned(flight.assignment.generation);
-            if is_voyage_star_sky(&pinned.job)
+            if let Some(flags) = pinned.post_flags
                 && let Some(vp) = &self.voyage_post
             {
-                let flags = pinned.job.render_params().voyage_flags;
                 let dt = self.post_dt_sec;
                 self.post_dt_sec = 0.0;
                 vp.encode(

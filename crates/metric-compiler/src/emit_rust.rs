@@ -2,8 +2,8 @@
 
 use std::fmt::Write;
 
-use crate::expr::{BinOp, Coord, Momentum, ParamDecl, UnOp};
-use crate::ir::{Atom, Block, Program, Rhs};
+use crate::expr::{BinOp, ParamDecl, UnOp};
+use crate::ir::{Atom, Block, Rhs};
 use crate::metric_spec::{CompiledComposedAdm, CompiledMetric, SYM4_PAIRS};
 
 /// Emits a self-contained Rust module with `metric`, `inverse_metric`,
@@ -477,14 +477,6 @@ pub fn christoffel(x: &[f64; 4], entities: &[[[f64; 4]; 4]], bg_shift: [f64; 3])
     out
 }
 
-/// Emits a standalone Rust function body for an arbitrary [`Program`] (useful
-/// for codegen tests).
-pub fn emit_rust_program_body(program: &Program, indent: usize) -> String {
-    let mut out = String::new();
-    emit_block(&mut out, &program.body, &program.params, indent);
-    out
-}
-
 fn rust_params_sig(params: &[ParamDecl]) -> String {
     let mut sig = String::new();
     for p in params {
@@ -624,6 +616,3 @@ fn fmt_f64(v: f64) -> String {
         format!("{s}.0_f64")
     }
 }
-
-// Keep unused-import-free when Coord/Momentum are referenced only via methods.
-const _: fn(Coord, Momentum) = |_, _| {};

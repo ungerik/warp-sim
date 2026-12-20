@@ -73,15 +73,7 @@ impl DesertInputs {
 /// forward vector `look_at − position`; the sky pattern is the GPU column's
 /// sky.
 pub fn inputs(scene: &Scene) -> JobInputs {
-    let metric = match (scene.black_hole(), scene.flat_slice()) {
-        (Some(bh), _) if bh.spin == 0.0 => Analytic::Schwarzschild { mass: bh.mass },
-        (Some(bh), _) => Analytic::Kerr {
-            mass: bh.mass,
-            spin: bh.spin * bh.mass,
-        },
-        (None, Some(bubbles)) => Analytic::FlatSlice(bubbles),
-        (None, None) => Analytic::Minkowski,
-    };
+    let metric = scene.analytic();
     let c = &scene.camera;
     let camera = Camera {
         position: [c.time, c.position[0], c.position[1], c.position[2]],
@@ -243,6 +235,16 @@ pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<s
         *revision.as_bytes(),
     )
     .map_err(|err| vec![job_error_issue(&err)])
+}
+
+/// [`gpu_job`] at the step tolerance the pixel size calls for
+/// ([`crate::tolerance::choose`]), and that choice.
+pub fn chosen_gpu_job(
+    inputs: &JobInputs,
+    revision: RevisionId,
+) -> Result<(GpuJob, crate::tolerance::Choice), Vec<scene::Issue>> {
+    let choice = crate::tolerance::choose(&geometry(inputs));
+    gpu_job(inputs, revision, choice.settings()).map(|job| (job, choice))
 }
 
 /// The GPU column's job for the same inputs: the oracle's camera tetrad
@@ -593,7 +595,6 @@ mod tests {
         assert_eq!(oracle.capture_delta, defaults.capture_delta);
         assert_eq!(oracle.max_steps, defaults.max_steps);
         assert_eq!(oracle.null_tolerance, defaults.null_tolerance);
-        assert_eq!(scene::NULL_TOLERANCE_FACTOR, oracle::NULL_TOLERANCE_FACTOR);
     }
 
     /// Scenes at the edges of what the validator accepts still build an

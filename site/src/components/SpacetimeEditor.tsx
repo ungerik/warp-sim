@@ -10,7 +10,7 @@
 // - Right: Camera sliders, Revision & validation diagnostics + "What this
 //          metric costs" (Mode A)
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   EDITOR_PRESETS,
@@ -19,12 +19,14 @@ import {
   type EditorScene,
   serializeEditorScene,
 } from '../editorPresets';
-import { type LiveHandle, loadWasm, wasmEngine } from '../live/engine';
+import { type Engine, type LiveHandle, wasmEngine } from '../live/engine';
+import { useWasmModule, useWorkerTask } from '../workers/hooks';
 import { getSharedOraclePool } from '../workers/pool';
 import { BoundsGridPlot } from './diagnostics/BoundsGridPlot';
 import { CostPanel } from './diagnostics/CostPanel';
+import { DiagCard } from './diagnostics/DiagCard';
 import './diagnostics/diagnostics.css';
-import { Dial, fillStyle } from './widgets';
+import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
@@ -91,6 +93,68 @@ function Slider({
   return <Dial label={label} value={value} min={min} max={max} step={step} text={text} onChange={onChange} />;
 }
 
+type EditorCamera = EditorScene['camera'];
+type EntityOf<K extends EditorEntity['kind']> = Extract<EditorEntity, { kind: K }>;
+
+/** The camera at `width` pixels across, its aspect kept. */
+function cameraAtWidth(camera: EditorCamera, width: number): EditorCamera {
+  return { ...camera, width, height: Math.round((width * camera.height) / Math.max(1, camera.width)) };
+}
+
+/**
+ * The entities kept when one of `kind` joins them: a black hole and the
+ * flat-slice lobes are different spacetime families, so adding one drops the
+ * other, and the scene stays valid. Test particles go with either.
+ */
+function keptFor(kind: EditorEntity['kind'], entities: EditorEntity[]): EditorEntity[] {
+  if (kind === 'black_hole') return entities.filter((e) => e.kind === 'test_particle_set');
+  if (kind === 'shift_lobe' || kind === 'lapse_lobe') return entities.filter((e) => e.kind !== 'black_hole');
+  return entities;
+}
+
+/** The oracle's resolutions: the scene's camera size times each. */
+const ORACLE_SCALES = [
+  [1, 'Fast'],
+  [2, 'Sharp'],
+  [3, 'High'],
+  [4, 'HD'],
+] as const;
+
+function ResolutionSelect({
+  label,
+  camera,
+  scale,
+  onChange,
+}: {
+  /** The select's accessible name. */
+  label: string;
+  camera: EditorCamera;
+  scale: number;
+  onChange: (scale: number) => void;
+}) {
+  return (
+    <label className="ui-field">
+      Resolution:{' '}
+      <select aria-label={label} value={scale} onChange={(e) => onChange(Number(e.target.value))}>
+        {ORACLE_SCALES.map(([s, name]) => (
+          <option key={s} value={s}>
+            {camera.width * s}×{camera.height * s} ({name})
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ValidationError({ message, style }: { message: string; style?: CSSProperties }) {
+  return (
+    <div className="diag-error" style={style}>
+      <strong>Scene validation error (Rust/WASM):</strong>
+      <pre style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>{message}</pre>
+    </div>
+  );
+}
+
 function LiveCameraPanel({
   sceneJson,
   width,
@@ -99,6 +163,7 @@ function LiveCameraPanel({
   oracleWidth,
   oracleHeight,
   paused = false,
+  engine,
 }: {
   sceneJson: string;
   width: number;
@@ -107,6 +172,7 @@ function LiveCameraPanel({
   oracleWidth: number;
   oracleHeight: number;
   paused?: boolean;
+  engine: Engine;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const handleRef = useRef<LiveHandle | null>(null);
@@ -115,7 +181,7 @@ function LiveCameraPanel({
   const appliedSceneRef = useRef<string | null>(null);
   latestSceneRef.current = sceneJson;
 
-  const [gpuAvailable] = useState(() => wasmEngine.available());
+  const [gpuAvailable] = useState(() => engine.available());
   const [liveReady, setLiveReady] = useState<boolean>(false);
   const [startUnlocked, setStartUnlocked] = useState<boolean>(() => !paused);
   const [status, setStatus] = useState<string>(
@@ -138,7 +204,7 @@ function LiveCameraPanel({
     const abort = new AbortController();
     const initialScene = latestSceneRef.current;
 
-    wasmEngine
+    engine
       .start(canvas, initialScene, abort.signal, { interactive: true })
       .then((handle) => {
         if (abort.signal.aborted || startTokenRef.current !== token) {
@@ -172,7 +238,7 @@ function LiveCameraPanel({
       appliedSceneRef.current = null;
       setLiveReady(false);
     };
-  }, [gpuAvailable, fallbackOracle, startUnlocked]);
+  }, [engine, gpuAvailable, fallbackOracle, startUnlocked]);
 
   // Scene update & animation loop effect: runs whenever the handle is ready
   // and unpaused, applying any scene changes made while startup was in flight.
@@ -249,11 +315,7 @@ function LiveCameraPanel({
 
   return (
     <div className="ed-live-canvas-box">
-      <div className="diag-card">
-        <div className="diag-header">
-          <strong>Live WebGPU Camera</strong>
-          <span className="diag-badge diag-badge-gr">GR · f32 WebGPU</span>
-        </div>
+      <DiagCard title="Live WebGPU Camera" badge="GR · f32 WebGPU">
         <canvas
           ref={canvasRef}
           width={width}
@@ -262,12 +324,19 @@ function LiveCameraPanel({
           style={{ aspectRatio: `${width} / ${height}` }}
         />
         <p className="ed-status-note">{status}</p>
-      </div>
+      </DiagCard>
     </div>
   );
 }
 
-export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKey?: string }) {
+export function SpacetimeEditor({
+  initialPresetKey = 'kerr',
+  engine = wasmEngine,
+}: {
+  initialPresetKey?: string;
+  /** The live camera's renderer (tests pass a fake). */
+  engine?: Engine;
+}) {
   const initialPreset =
     EDITOR_PRESETS.find((p) => p.id === initialPresetKey) ?? EDITOR_PRESETS[0];
 
@@ -283,10 +352,9 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [slicePlane, setSlicePlane] = useState<SlicePlane>('xy');
   const [playing, setPlaying] = useState<boolean>(false);
 
-  const [wasmMod, setWasmMod] = useState<typeof import('../wasm/warp_sim.js') | null>(null);
+  const wasmMod = useWasmModule();
   const lastValidRevisionRef = useRef<string>('');
   const nextEntityCounterRef = useRef<number>(1);
-  const diagMountedRef = useRef<boolean>(false);
 
   const [curvData, setCurvData] = useState<SliceOverlay | null>(null);
   const [clockData, setClockData] = useState<SliceOverlay | null>(null);
@@ -296,61 +364,25 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
   const [diagLoading, setDiagLoading] = useState<boolean>(false);
   const [diagError, setDiagError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    loadWasm()
-      .then((mod) => {
-        if (!cancelled) setWasmMod(mod);
-      })
-      .catch(() => {
-        if (!cancelled) setWasmMod(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const sceneJson = useMemo(() => serializeEditorScene(scene), [scene]);
 
   // Live WebGPU camera renders at 4× the CPU oracle resolution (e.g. 960×576)
   // so the interactive viewport stays razor sharp while WASM worker oracle/diff
   // tiles remain fast.
-  const liveCameraWidth = Math.min(1280, Math.max(scene.camera.width * 4, 960));
-  const liveCameraHeight = Math.round(
-    (liveCameraWidth * scene.camera.height) / Math.max(1, scene.camera.width),
-  );
+  const liveCamera = cameraAtWidth(scene.camera, Math.min(1280, Math.max(scene.camera.width * 4, 960)));
   const liveCameraSceneJson = useMemo(
-    () =>
-      serializeEditorScene({
-        ...scene,
-        camera: {
-          ...scene.camera,
-          width: liveCameraWidth,
-          height: liveCameraHeight,
-        },
-      }),
-    [scene, liveCameraWidth, liveCameraHeight],
+    () => serializeEditorScene({ ...scene, camera: liveCamera }),
+    // The live camera follows from the scene's.
+    [scene],
   );
 
   // User-selectable f64 WASM Oracle / Diff resolution (default 2× = 480×288;
   // progressive 48×48 tiles across Web Workers up to 4× = 960×576).
-  const oracleWidth = Math.min(1280, scene.camera.width * oracleScale);
-  const oracleHeight = Math.round(
-    (oracleWidth * scene.camera.height) / Math.max(1, scene.camera.width),
-  );
+  const oracleCamera = cameraAtWidth(scene.camera, Math.min(1280, scene.camera.width * oracleScale));
   const oracleSceneJson = useMemo(
-    () =>
-      oracleScale === 1
-        ? sceneJson
-        : serializeEditorScene({
-            ...scene,
-            camera: {
-              ...scene.camera,
-              width: oracleWidth,
-              height: oracleHeight,
-            },
-          }),
-    [scene, sceneJson, oracleScale, oracleWidth, oracleHeight],
+    () => (oracleScale === 1 ? sceneJson : serializeEditorScene({ ...scene, camera: oracleCamera })),
+    // The oracle's camera follows from the scene's and the scale.
+    [scene, sceneJson, oracleScale],
   );
 
   // Compute canonical Rust/WASM revision ID and validate synchronously on every edit.
@@ -411,109 +443,64 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
     [tab, secondaryTab, twoUp],
   );
 
-  useEffect(() => {
-    // Pause worker diagnostic recomputation during 180 ms playback ticks so
-    // playback never triggers a worker termination/WASM-respawn storm; when
-    // playback stops, this effect runs once for the final timestamp.
-    if (validationError || playing || typeof Worker === 'undefined') return;
-    const abort = new AbortController();
-    const delayMs = diagMountedRef.current ? 150 : 0;
-    diagMountedRef.current = true;
-
-    const dispatch = () => {
-      if (abort.signal.aborted) return;
+  // Diagnostics pause during playback's 180 ms ticks, so playback never
+  // triggers a worker termination/WASM-respawn storm; when playback stops,
+  // they run once for the final time.
+  useWorkerTask(
+    (signal) => {
       const pool = getSharedOraclePool();
       setDiagLoading(true);
       setDiagError(null);
 
       const tasks: Promise<void>[] = [];
+      const track = <T,>(task: Promise<T>, set: (value: T) => void) =>
+        tasks.push(
+          task.then((value) => {
+            if (!signal.aborted) set(value);
+          }),
+        );
 
       // Always keep the right-hand Mode A cost panel fresh.
-      tasks.push(
-        pool
-          .computeCostDiagnostics(diagSceneJson, preset.halfExtent, 9, abort.signal)
-          .then((rep) => {
-            if (!abort.signal.aborted) setCostData(rep);
-          }),
-      );
-
+      track(pool.computeCostDiagnostics(diagSceneJson, preset.halfExtent, 9, signal), setCostData);
       if (activeViews.includes('curvature')) {
-        tasks.push(
-          pool
-            .computeCurvatureSlice(
-              diagSceneJson,
-              curvatureField,
-              slicePlane,
-              0,
-              preset.halfExtent,
-              56,
-              abort.signal,
-            )
-            .then((s) => {
-              if (!abort.signal.aborted) setCurvData(s);
-            }),
+        track(
+          pool.computeCurvatureSlice(diagSceneJson, curvatureField, slicePlane, 0, preset.halfExtent, 56, signal),
+          setCurvData,
         );
       }
-
       if (activeViews.includes('clocks')) {
-        tasks.push(
-          pool
-            .computeCurvatureSlice(
-              diagSceneJson,
-              'clock_rate',
-              slicePlane,
-              0,
-              preset.halfExtent,
-              56,
-              abort.signal,
-            )
-            .then((s) => {
-              if (!abort.signal.aborted) setClockData(s);
-            }),
+        track(
+          pool.computeCurvatureSlice(diagSceneJson, 'clock_rate', slicePlane, 0, preset.halfExtent, 56, signal),
+          setClockData,
         );
       }
-
       if (activeViews.includes('tree_cells')) {
-        tasks.push(
-          pool
-            .computeBoundsSlice(diagSceneJson, slicePlane, 0, preset.halfExtent * 1.5, 12, abort.signal)
-            .then((b) => {
-              if (!abort.signal.aborted) setBoundsData(b);
-            }),
+        track(
+          pool.computeBoundsSlice(diagSceneJson, slicePlane, 0, preset.halfExtent * 1.5, 12, signal),
+          setBoundsData,
         );
       }
-
       if (activeViews.includes('geodesics') || activeViews.includes('clocks')) {
-        tasks.push(
-          pool
-            .computeGeodesics(diagSceneJson, preset.halfExtent, 13, 0, abort.signal)
-            .then((g) => {
-              if (!abort.signal.aborted) setGeoData(g);
-            }),
-        );
+        track(pool.computeGeodesics(diagSceneJson, preset.halfExtent, 13, 0, signal), setGeoData);
       }
 
       Promise.all(tasks)
         .catch((err) => {
-          if (abort.signal.aborted) return;
+          if (signal.aborted) return;
           setDiagError(err instanceof Error ? err.message : String(err));
         })
         .finally(() => {
-          if (!abort.signal.aborted) setDiagLoading(false);
+          if (!signal.aborted) setDiagLoading(false);
         });
-    };
-
-    const timer = delayMs > 0 ? window.setTimeout(dispatch, delayMs) : null;
-    if (delayMs === 0) dispatch();
-
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-      abort.abort();
+    },
+    [diagSceneJson, validationError, playing, activeViews, curvatureField, slicePlane, preset.halfExtent],
+    {
+      enabled: !validationError && !playing,
       // The aborted requests skip their own reset above, and the next run
-      // may return early (an invalid scene) without starting new ones.
-      setDiagLoading(false);
-    };
-  }, [diagSceneJson, validationError, playing, activeViews, curvatureField, slicePlane, preset.halfExtent]);
+      // may not start (an invalid scene) to make new ones.
+      onCancel: () => setDiagLoading(false),
+    },
+  );
 
   const selectPreset = (presetId: string) => {
     const found = EDITOR_PRESETS.find((p) => p.id === presetId);
@@ -521,13 +508,6 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
     setPreset(found);
     setScene(structuredClone(found.scene));
     setSelectedIdx(0);
-  };
-
-  const updateEntity = (index: number, patch: (e: EditorEntity) => EditorEntity) => {
-    setScene((prev) => ({
-      ...prev,
-      entities: prev.entities.map((e, i) => (i === index ? patch(e) : e)),
-    }));
   };
 
   const addEntity = (kind: EditorEntity['kind']) => {
@@ -574,25 +554,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         duration: 50,
       };
     }
-    // Adding a black hole clears flat-slice lobes and vice versa so the scene
-    // stays valid on the selected spacetime family.
-    const filtered =
-      kind === 'black_hole'
-        ? scene.entities.filter((e) => e.kind === 'test_particle_set')
-        : kind === 'shift_lobe' || kind === 'lapse_lobe'
-          ? scene.entities.filter((e) => e.kind !== 'black_hole')
-          : scene.entities;
-    const entities = [...filtered, next];
-    setScene((prev) => {
-      const prevFiltered =
-        kind === 'black_hole'
-          ? prev.entities.filter((e) => e.kind === 'test_particle_set')
-          : kind === 'shift_lobe' || kind === 'lapse_lobe'
-            ? prev.entities.filter((e) => e.kind !== 'black_hole')
-            : prev.entities;
-      return { ...prev, entities: [...prevFiltered, next] };
-    });
-    setSelectedIdx(entities.length - 1);
+    setScene((prev) => ({ ...prev, entities: [...keptFor(kind, prev.entities), next] }));
+    setSelectedIdx(keptFor(kind, scene.entities).length);
   };
 
   const removeEntity = (index: number) => {
@@ -608,37 +571,38 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
     );
   };
 
+  /** Patches the selected entity, if it is of `kind`. */
+  const patchSelected = <K extends EditorEntity['kind']>(
+    kind: K,
+    patch: (e: EntityOf<K>) => Partial<EntityOf<K>>,
+  ) =>
+    setScene((prev) => ({
+      ...prev,
+      entities: prev.entities.map((e, i) =>
+        i === selectedIdx && e.kind === kind ? ({ ...e, ...patch(e as EntityOf<K>) } as EditorEntity) : e,
+      ),
+    }));
+
   const selected = scene.entities[selectedIdx] ?? null;
 
   const renderView = (view: EditorTab) => {
     if (validationError && view !== 'camera') {
-      return (
-        <div className="diag-error">
-          <strong>Scene validation error (Rust/WASM):</strong>
-          <pre style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>{validationError}</pre>
-        </div>
-      );
+      return <ValidationError message={validationError} />;
     }
     switch (view) {
       case 'camera':
         return (
           <>
-            {validationError && (
-              <div className="diag-error" style={{ marginBottom: '0.5rem' }}>
-                <strong>Scene validation error (Rust/WASM):</strong>
-                <pre style={{ margin: '0.35rem 0 0', whiteSpace: 'pre-wrap' }}>
-                  {validationError}
-                </pre>
-              </div>
-            )}
+            {validationError && <ValidationError message={validationError} style={{ marginBottom: '0.5rem' }} />}
             <LiveCameraPanel
               sceneJson={liveCameraSceneJson}
-              width={liveCameraWidth}
-              height={liveCameraHeight}
+              width={liveCamera.width}
+              height={liveCamera.height}
               oracleSceneJson={sceneJson}
               oracleWidth={scene.camera.width}
               oracleHeight={scene.camera.height}
               paused={Boolean(validationError)}
+              engine={engine}
             />
           </>
         );
@@ -658,32 +622,17 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                   <option value="frequency_shift">GR Frequency Shift (ν_cam / ν_sky)</option>
                 </select>
               </label>
-              <label className="ui-field">
-                Resolution:{' '}
-                <select
-                  aria-label="Oracle resolution"
-                  value={oracleScale}
-                  onChange={(e) => setOracleScale(Number(e.target.value))}
-                >
-                  <option value={1}>
-                    {scene.camera.width}×{scene.camera.height} (Fast)
-                  </option>
-                  <option value={2}>
-                    {scene.camera.width * 2}×{scene.camera.height * 2} (Sharp)
-                  </option>
-                  <option value={3}>
-                    {scene.camera.width * 3}×{scene.camera.height * 3} (High)
-                  </option>
-                  <option value={4}>
-                    {scene.camera.width * 4}×{scene.camera.height * 4} (HD)
-                  </option>
-                </select>
-              </label>
+              <ResolutionSelect
+                label="Oracle resolution"
+                camera={scene.camera}
+                scale={oracleScale}
+                onChange={setOracleScale}
+              />
             </div>
             <OracleCanvas
               sceneJson={oracleSceneJson}
-              width={oracleWidth}
-              height={oracleHeight}
+              width={oracleCamera.width}
+              height={oracleCamera.height}
               mode={oracleOverlay}
             />
           </div>
@@ -692,32 +641,17 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         return (
           <div>
             <div className="ed-view-controls ui-row">
-              <label className="ui-field">
-                Resolution:{' '}
-                <select
-                  aria-label="Diff resolution"
-                  value={oracleScale}
-                  onChange={(e) => setOracleScale(Number(e.target.value))}
-                >
-                  <option value={1}>
-                    {scene.camera.width}×{scene.camera.height} (Fast)
-                  </option>
-                  <option value={2}>
-                    {scene.camera.width * 2}×{scene.camera.height * 2} (Sharp)
-                  </option>
-                  <option value={3}>
-                    {scene.camera.width * 3}×{scene.camera.height * 3} (High)
-                  </option>
-                  <option value={4}>
-                    {scene.camera.width * 4}×{scene.camera.height * 4} (HD)
-                  </option>
-                </select>
-              </label>
+              <ResolutionSelect
+                label="Diff resolution"
+                camera={scene.camera}
+                scale={oracleScale}
+                onChange={setOracleScale}
+              />
             </div>
             <OracleCanvas
               sceneJson={oracleSceneJson}
-              width={oracleWidth}
-              height={oracleHeight}
+              width={oracleCamera.width}
+              height={oracleCamera.height}
               mode="diff"
             />
           </div>
@@ -796,7 +730,9 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
       <div className="ed-shell ui">
         <div className="ed-topbar">
           <div className="ed-preset-bar">
-            <label htmlFor="preset-select">Preset</label>
+            <label htmlFor="preset-select" className="ui-title">
+              Preset
+            </label>
             <select
               id="preset-select"
               value={preset.id}
@@ -812,13 +748,13 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               {preset.badge === 'validated' ? 'Validated' : 'Preview'}
             </span>
           </div>
-          <p className="ed-preset-summary">{preset.summary}</p>
+          <p className="ui-note">{preset.summary}</p>
         </div>
 
       <div className="ed-body">
         {/* Left: Scene tree with the entity library, Selected entity parameters */}
-        <aside className="ed-panel" aria-label="Scene tree and parameters">
-          <h2>Scene Tree</h2>
+        <aside className="ui-card ed-panel" aria-label="Scene tree and parameters">
+          <h2 className="ui-title">Scene Tree</h2>
           <ul className="ed-tree">
             {scene.entities.map((ent, idx) => (
               <li key={`${ent.id}-${idx}`}>
@@ -856,7 +792,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
             </button>
           </div>
 
-          <h2>Selected Entity</h2>
+          <h2 className="ui-title">Selected Entity</h2>
           {!selected && <p className="ed-status-note">No entity selected (Minkowski flat space).</p>}
           {selected?.kind === 'black_hole' && (
             <>
@@ -867,7 +803,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={3.0}
                 step={0.1}
                 onChange={(mass) =>
-                  updateEntity(selectedIdx, (e) => (e.kind === 'black_hole' ? { ...e, mass } : e))
+                  patchSelected('black_hole', () => ({ mass }))
                 }
               />
               <Slider
@@ -877,7 +813,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={0.99}
                 step={0.01}
                 onChange={(spin) =>
-                  updateEntity(selectedIdx, (e) => (e.kind === 'black_hole' ? { ...e, spin } : e))
+                  patchSelected('black_hole', () => ({ spin }))
                 }
               />
             </>
@@ -892,9 +828,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={1.5}
                 step={0.05}
                 onChange={(strength) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'shift_lobe' ? { ...e, strength } : e,
-                  )
+                  patchSelected('shift_lobe', () => ({ strength }))
                 }
               />
               <Slider
@@ -904,9 +838,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={12.0}
                 step={0.5}
                 onChange={(radius) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'shift_lobe' ? { ...e, radius } : e,
-                  )
+                  patchSelected('shift_lobe', () => ({ radius }))
                 }
               />
               <Slider
@@ -916,7 +848,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={4.0}
                 step={0.1}
                 onChange={(wall) =>
-                  updateEntity(selectedIdx, (e) => (e.kind === 'shift_lobe' ? { ...e, wall } : e))
+                  patchSelected('shift_lobe', () => ({ wall }))
                 }
               />
               <Slider
@@ -926,9 +858,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={8}
                 step={0.5}
                 onChange={(cx) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'shift_lobe' ? { ...e, centre: [cx, e.centre[1], e.centre[2]] } : e,
-                  )
+                  patchSelected('shift_lobe', (e) => ({ centre: [cx, e.centre[1], e.centre[2]] }))
                 }
               />
             </>
@@ -943,9 +873,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={2.0}
                 step={0.05}
                 onChange={(clock_rate) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'lapse_lobe' ? { ...e, clock_rate } : e,
-                  )
+                  patchSelected('lapse_lobe', () => ({ clock_rate }))
                 }
               />
               <Slider
@@ -955,9 +883,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={12.0}
                 step={0.5}
                 onChange={(radius) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'lapse_lobe' ? { ...e, radius } : e,
-                  )
+                  patchSelected('lapse_lobe', () => ({ radius }))
                 }
               />
               <Slider
@@ -967,7 +893,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={4.0}
                 step={0.1}
                 onChange={(wall) =>
-                  updateEntity(selectedIdx, (e) => (e.kind === 'lapse_lobe' ? { ...e, wall } : e))
+                  patchSelected('lapse_lobe', () => ({ wall }))
                 }
               />
             </>
@@ -982,9 +908,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={0.85}
                 step={0.05}
                 onChange={(vy) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'test_particle_set' ? { ...e, velocity: [0, vy, 0] } : e,
-                  )
+                  patchSelected('test_particle_set', () => ({ velocity: [0, vy, 0] }))
                 }
               />
               <Slider
@@ -994,9 +918,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={19}
                 step={2}
                 onChange={(count) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'test_particle_set' ? { ...e, count } : e,
-                  )
+                  patchSelected('test_particle_set', () => ({ count }))
                 }
               />
               <Slider
@@ -1006,9 +928,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 max={100}
                 step={5}
                 onChange={(duration) =>
-                  updateEntity(selectedIdx, (e) =>
-                    e.kind === 'test_particle_set' ? { ...e, duration } : e,
-                  )
+                  patchSelected('test_particle_set', () => ({ duration }))
                 }
               />
             </>
@@ -1017,7 +937,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         </aside>
 
         {/* Centre: View tabs & single / 2-up viewport */}
-        <main className="ed-panel" aria-label="Viewport">
+        <main className="ui-card ed-panel" aria-label="Viewport">
           <div className="ed-tabs">
             <div className="ui-seg" role="tablist" aria-label="View tabs">
               {TAB_LABELS.map((t) => (
@@ -1032,15 +952,10 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
                 </button>
               ))}
             </div>
-            <div className="ed-view-controls ui-row">
-              <label className="ui-switch">
-                <input
-                  type="checkbox"
-                  checked={twoUp}
-                  onChange={(e) => setTwoUp(e.target.checked)}
-                />
+            <div className="ui-row">
+              <Switch checked={twoUp} onChange={setTwoUp}>
                 2-up
-              </label>
+              </Switch>
               {twoUp && (
                 <select
                   aria-label="Second pane view"
@@ -1070,9 +985,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               title={playing ? 'Pause' : 'Play'}
               onClick={() => setPlaying((p) => !p)}
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d={playing ? 'M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z' : 'M4 2.5v11l9-5.5z'} />
-              </svg>
+              <PlayPauseIcon playing={playing} />
             </button>
             <input
               id="time-scrubber"
@@ -1102,8 +1015,8 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
         </main>
 
         {/* Right: Camera, Honesty diagnostics & Mode A Cost Panel */}
-        <aside className="ed-panel" aria-label="Camera, diagnostics and cost">
-          <h2>Camera</h2>
+        <aside className="ui-card ed-panel" aria-label="Camera, diagnostics and cost">
+          <h2 className="ui-title">Camera</h2>
           <Slider
             label="Distance |y|"
             value={Math.abs(scene.camera.position[1])}
@@ -1144,7 +1057,7 @@ export function SpacetimeEditor({ initialPresetKey = 'kerr' }: { initialPresetKe
               <option value="stars">Starry sky + Milky Way</option>
             </select>
           </label>
-          <h2>Diagnostics &amp; Honesty</h2>
+          <h2 className="ui-title">Diagnostics &amp; Honesty</h2>
           <div className="ed-rev-box">
             <div>
               <strong>Tier:</strong> Prescribed · Analytic direct (compiler-emitted)

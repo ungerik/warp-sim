@@ -1,5 +1,5 @@
-// The slider every page uses (widgets.css has its look and the other
-// widgets, which are plain elements with a `ui-*` class).
+// The slider, the switch and the play icon every page uses (widgets.css has their look and
+// the other widgets, which are plain elements with a `ui-*` class).
 
 import { createContext, type CSSProperties, type ReactNode, useContext, useId } from 'react';
 
@@ -54,27 +54,50 @@ export function Dial({
   return (
     <span className="ui-dial">
       <label htmlFor={id}>{label}</label>
-      <span className="ui-dial-body">
-        <input
-          id={id}
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          disabled={disabled}
-          aria-valuetext={pending ? '…' : (announce ?? text)}
-          style={fillStyle(value, min, max)}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
-        <span
-          className={`ui-dial-value warp-fov-value${widest ? ' warp-readout' : ''}`}
-          data-widest={widest}
-          aria-hidden="true"
-        >
-          <span>{pending ? '…' : text}</span>
-        </span>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-valuetext={pending ? '…' : (announce ?? text)}
+        style={fillStyle(value, min, max)}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className={`ui-dial-value${widest ? ' ui-keep' : ''}`} data-keep={widest} aria-hidden="true">
+        <span>{pending ? '…' : text}</span>
       </span>
     </span>
+  );
+}
+
+/** An on/off switch: a checkbox and its label. */
+export function Switch({
+  checked,
+  disabled,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="ui-switch">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
+  );
+}
+
+/** A play button's icon: Pause while playing, else Play. */
+export function PlayPauseIcon({ playing }: { playing: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d={playing ? 'M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z' : 'M4 2.5v11l9-5.5z'} />
+    </svg>
   );
 }

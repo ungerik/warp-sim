@@ -16,13 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 
 import { TYPES } from '../../scripts/release-checks.mjs';
-
-const figures = (page: Page) => page.locator('figure.warp-figure');
-/** Demo 1, the page's first figure. */
-// Demo 1, the page's first steerable figure (the Interstellar view follows it).
-const demo = (page: Page) => page.locator('figure.warp-orbit').first();
-/** The figures of oracle stills, below Demo 1. */
-const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
+import { demo, figures, stills } from './figures';
 
 /**
  * A WebGPU that exists but offers no adapter, as on a machine with no usable
@@ -378,7 +372,7 @@ test("Demo 1: the field of view's label stays on one line, without WebGPU too", 
       await expect(fov.locator('input')).toBeVisible();
       const layout = await fov.evaluate((group) => {
         const box = (selector: string) => group.querySelector(selector)!.getBoundingClientRect();
-        const [dial, label, slider, value] = [group.getBoundingClientRect(), box('label'), box('input'), box('.warp-fov-value')];
+        const [dial, label, slider, value] = [group.getBoundingClientRect(), box('label'), box('input'), box('.ui-dial-value')];
         const middle = (r: DOMRect) => r.y + r.height / 2;
         return {
           label: label.height,
@@ -398,6 +392,18 @@ test("Demo 1: the field of view's label stays on one line, without WebGPU too", 
       expect(layout.scroll, `${size}: no sideways scroll`).toBeLessThanOrEqual(width);
     }
   }
+});
+
+// Value: protects=Demo 1's drag hint stands at the far end of the presets' line (orbit.css), not flush after the last preset; fails_when=a rule after .ui-push resets the hint's margin (ui-note's margin: 0 did, at equal specificity); why_new=code review of the simplify branch (the hint moved and no test saw it); seam=none; no_claim=the hint's text or when it shows (orbit-view.test.tsx)
+test("Demo 1: the drag hint stands at the far end of the presets' line, without WebGPU too", async ({ page }) => {
+  await adapterlessWebGpu(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/black-hole.html');
+  await expect(demo(page)).toHaveAttribute('data-state', 'failed');
+  const ends = await demo(page)
+    .locator('.warp-hint')
+    .evaluate((hint) => ({ hint: hint.getBoundingClientRect().right, row: hint.parentElement!.getBoundingClientRect().right }));
+  expect(Math.abs(ends.row - ends.hint)).toBeLessThanOrEqual(1);
 });
 
 // Value: protects=voyage.html fallback contract without WebGPU, without a GPU adapter, and on a failed scene fetch (loaded 1280×720 poster, no canvas, absent/disabled controls, explicit status/alert labels, zero adapter calls on scene error); fails_when=voyage poster breaks or renders a canvas without WebGPU, controls remain enabled without an adapter, fallback/error copy disappears, or a missing voyage.json requests a GPU adapter; why_new=existing voyage fallback test only checked data-state, any img visibility, and a loose regex without checking naturalWidth, canvas absence, disabled controls, or adapterless/scene-error states; seam=none; no_claim=live WebGPU voyage rendering and rear horizon pixels (webgpu.spec.ts)

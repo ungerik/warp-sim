@@ -90,6 +90,25 @@ impl GpuRay {
     }
 }
 
+// The bits of [`RenderParams::voyage_flags`], mirrored by `VOYAGE_*` in
+// env_voyage.wgsl and post_voyage.wgsl (tests/shader.rs pins them).
+/// A voyage scene.
+pub const VOYAGE_ACTIVE: u32 = 1;
+/// Doppler shift and beaming.
+pub const VOYAGE_DOPPLER: u32 = 2;
+/// The approaching spiral galaxy.
+pub const VOYAGE_GALAXY: u32 = 4;
+/// The 3D foreground stars.
+pub const VOYAGE_STARFIELD: u32 = 8;
+/// Extended-range HDR output.
+pub const VOYAGE_HDR: u32 = 16;
+/// Bloom and diffraction spikes.
+pub const VOYAGE_BLOOM: u32 = 32;
+/// Auto-exposure.
+pub const VOYAGE_AUTO_EXPOSURE: u32 = 64;
+/// The optical vignette.
+pub const VOYAGE_VIGNETTE: u32 = 128;
+
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
 /// WGSL `RenderParams` (192 bytes).
 #[repr(C)]
@@ -112,10 +131,8 @@ pub struct RenderParams {
     pub atol: f32,
     pub null_tolerance: f32,
     pub length_unit: f32,
-    /// Voyage flags: 0 for standard scenes; bit 0 active, bit 1 Doppler shift
-    /// & beaming, bit 2 approaching spiral galaxy, bit 3 3D foreground stars,
-    /// bit 4 extended-range HDR output, bit 5 bloom & diffraction spikes,
-    /// bit 6 auto-exposure, bit 7 optical vignette (`VOYAGE_*` in env_voyage.wgsl).
+    /// Voyage flags: 0 for standard scenes, else [`VOYAGE_ACTIVE`] and the
+    /// other `VOYAGE_*` bits the voyage turns on.
     pub voyage_flags: u32,
     /// The black hole's accretion disk: [`crate::Disk::look_code`], 0 for
     /// none (`DISK_*` in env_stars.wgsl).

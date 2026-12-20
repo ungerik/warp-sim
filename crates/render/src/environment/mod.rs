@@ -125,6 +125,13 @@ pub struct Desert {
 /// proof: "done" is 16 samples).
 pub const SAMPLES: u32 = 16;
 
+/// Hermite interpolation from 0 at `edge0` to 1 at `edge1`, as WGSL's
+/// (the terrain, the door row and the sky's light share it).
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The unit vector towards a sun `elevation_deg` above the horizon and
 /// `azimuth_deg` clockwise from north.
 pub fn sun_direction(elevation_deg: f64, azimuth_deg: f64) -> [f64; 3] {
@@ -176,8 +183,9 @@ impl Desert {
     }
 
     /// The `@group(2) @binding(0)` parameters (with no baked plant grid).
+    #[cfg(test)]
     pub(crate) fn params(&self) -> DesertParams {
-        self.params_with_plants([i32::MAX; 4])
+        self.params_with_plants(UNBAKED_PLANT_ORIGIN)
     }
 
     /// The `@group(2) @binding(0)` parameters with the baked plant grid's cell

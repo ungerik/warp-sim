@@ -46,9 +46,17 @@ pub fn direction_angles(d: &[f64; 3]) -> (f64, f64) {
 /// The cell number of a direction: latitude band × 36 + longitude cell.
 pub fn cell_number(d: &[f64; 3]) -> u32 {
     let (theta, phi) = direction_angles(d);
-    let lat = ((theta / CELL_DEG) as u32).min(LAT_CELLS - 1);
-    let lon = ((phi / CELL_DEG) as u32).min(LON_CELLS - 1);
+    let (lat, lon) = cell_of(theta, phi);
     lat * LON_CELLS + lon
+}
+
+/// The (latitude band, longitude cell) of polar angle `theta` and azimuth
+/// `phi`, in degrees.
+fn cell_of(theta: f64, phi: f64) -> (u32, u32) {
+    (
+        ((theta / CELL_DEG) as u32).min(LAT_CELLS - 1),
+        ((phi / CELL_DEG) as u32).min(LON_CELLS - 1),
+    )
 }
 
 /// sRGB colour of the sky in direction `d` (a unit vector).
@@ -61,8 +69,7 @@ pub fn sky_color(d: &[f64; 3]) -> [u8; 4] {
     if near_line(theta) || near_line(phi) {
         return [20, 20, 20, 255];
     }
-    let n = cell_number(d);
-    let (lat, lon) = (n / LON_CELLS, n % LON_CELLS);
+    let (lat, lon) = cell_of(theta, phi);
     let base = PALETTE[lon as usize % PALETTE.len()];
     let scale = if (lat + lon) % 2 == 0 { 1.0 } else { 0.55 };
     [

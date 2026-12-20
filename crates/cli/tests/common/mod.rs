@@ -94,3 +94,19 @@ impl Drop for TempDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+/// The height assets beside a scene file, by name, as the CLI reads them.
+pub fn assets_beside(scene: &Path) -> render::environment::AssetBytes {
+    let dir = scene.with_file_name("assets");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Default::default();
+    };
+    entries
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "png"))
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).expect("an asset"))
+        })
+        .collect()
+}

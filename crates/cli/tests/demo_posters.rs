@@ -10,6 +10,8 @@
 //! Local only (decision D7 B): `WARP_GPU_TESTS=1 cargo test -p cli --test
 //! demo_posters`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use render::{Renderer, SessionOptions};
@@ -34,22 +36,6 @@ fn demo_scenes() -> Vec<PathBuf> {
     }
     scenes.sort();
     scenes
-}
-
-/// The height assets beside a scene file, as the CLI reads them.
-fn assets_beside(scene: &Path) -> render::environment::AssetBytes {
-    let dir = scene.with_file_name("assets");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Default::default();
-    };
-    entries
-        .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "png"))
-        .map(|path| {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-            (name, std::fs::read(&path).expect("an asset"))
-        })
-        .collect()
 }
 
 /// A poster's RGBA pixels and its `warp-sim:adapter` chunk.
@@ -88,8 +74,7 @@ fn every_demo_poster_is_todays_gpu_still() {
     }
     let renderer =
         Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"));
-    let a = renderer.adapter();
-    let here = format!("{} ({}, {})", a.name, a.backend, a.device_type);
+    let here = renderer.adapter().to_string();
     let (mut scenes, mut checked) = (0, 0);
     for path in demo_scenes() {
         scenes += 1;
@@ -106,10 +91,9 @@ fn every_demo_poster_is_todays_gpu_still() {
         let (scene, revision) = scene::parse_with_revision(&json)
             .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         let mut inputs = diff::columns::inputs(&scene);
-        diff::columns::load_terrain(&mut inputs, &assets_beside(&path))
+        diff::columns::load_terrain(&mut inputs, &common::assets_beside(&path))
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
-        let settings = diff::tolerance::choose(&diff::columns::geometry(&inputs)).settings();
-        let job = diff::columns::gpu_job(&inputs, revision, settings)
+        let (job, _) = diff::columns::chosen_gpu_job(&inputs, revision)
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
         // The render command's options: colours, no diagnostics.
         let options = SessionOptions {

@@ -342,10 +342,6 @@ pub struct LiveView {
     hdr_surface: bool,
     /// Whether at least one frame has successfully presented on this surface.
     presented_once: bool,
-    /// Active full and preview jobs, retained so an HDR->SDR surface downgrade
-    /// can re-gate `voyage.hdr` and retrace immediately even when paused.
-    last_full: render::GpuJob,
-    last_preview: Option<render::GpuJob>,
     frames_without_texture: u32,
 }
 
@@ -477,8 +473,6 @@ impl LiveView {
             done: false,
             hdr_surface,
             presented_once: false,
-            last_full: full,
-            last_preview: preview_job,
             frames_without_texture: 0,
         })
     }
@@ -518,8 +512,6 @@ impl LiveView {
         self.live
             .edit(&full, preview.as_ref())
             .map_err(|err| JsValue::from(js(err)))?;
-        self.last_full = full;
-        self.last_preview = preview;
         self.revision = *revision;
         // The walker stands on the ground the canvas now renders.
         self.grounds.commit(&jobs);
@@ -696,8 +688,7 @@ impl LiveView {
     /// The adapter's name, backend and device type.
     #[wasm_bindgen(getter)]
     pub fn adapter(&self) -> String {
-        let a = self.renderer.adapter();
-        format!("{} ({}, {})", a.name, a.backend, a.device_type)
+        self.renderer.adapter().to_string()
     }
 
     /// Destroys the GPU device, as a driver reset would (the device-lost
@@ -724,14 +715,15 @@ impl LiveView {
             self.presenter = Presenter::new(&self.renderer, format).map_err(js)?;
             self.surface_format = format;
         }
-        if was_hdr && !hdr_surface && self.last_full.voyage.as_ref().is_some_and(|v| v.hdr) {
-            gate_voyage_hdr(&mut self.last_full, false);
-            if let Some(p) = &mut self.last_preview {
+        let (full, preview) = self.live.jobs();
+        if was_hdr && !hdr_surface && full.voyage.as_ref().is_some_and(|v| v.hdr) {
+            let mut full = full.clone();
+            let mut preview = preview.cloned();
+            gate_voyage_hdr(&mut full, false);
+            if let Some(p) = &mut preview {
                 gate_voyage_hdr(p, false);
             }
-            self.live
-                .edit(&self.last_full, self.last_preview.as_ref())
-                .map_err(js)?;
+            self.live.edit(&full, preview.as_ref()).map_err(js)?;
             self.done = false;
         }
         Ok(())
