@@ -6,6 +6,7 @@ reference renderer (**the oracle**, f64) that serves as the precision authority.
 
 - **Validation & evidence:** [`docs/validation.md`](docs/validation.md) (standalone HTML: [`docs/validation.html`](docs/validation.html))
 - **GPU performance:** [`docs/performance.md`](docs/performance.md)
+- **Agent CLI & MCP server:** [Automate it](#automate-it-agent-cli-and-mcp-server), reference in [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)
 - **Developer setup:** [`docs/dev-setup.md`](docs/dev-setup.md)
 - **Design:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) and [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md)
 
@@ -256,6 +257,105 @@ warp-sim validate scene.json            # check a scene and print its revision i
 warp-sim render scene.json -o out.png   # render the oracle still, plus the GPU column when a GPU is present
 ```
 
+## Automate it: agent CLI and MCP server
+
+warp-sim is built so an AI agent (or a script) can explore warp metrics on its
+own: patch a scene, render it, read the numbers, and try again. The loop that
+matters is "change one parameter, look at the result": does the hull vanish
+when seen from below, does it lens into several images, how much of it stays
+visible compared with flat space? Those are the questions to answer when you
+compare a metric with a UAP sighting description.
+
+Two ways in, both backed by the same engine in
+[`crates/server`](crates/server):
+
+- **The CLI** (`warp-sim render --json`, `batch`, `inspect`, `diff`, `schema`,
+  `preset`): every command takes a scene file, `-` for stdin or
+  `preset:<name>`, writes images to disk and prints JSON on stdout.
+- **A local MCP server** (`warp-sim mcp`): the same operations as MCP tools,
+  plus the scene schema, presets, project docs and the research notes as
+  resources. It keeps the GPU shader pipelines and the decoded terrain alive
+  between calls, so after the first render an agent no longer waits for shader
+  compilation (measured in
+  [`docs/performance.md`](docs/performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
+
+Full reference: [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md).
+
+### The CLI loop
+
+```sh
+# Patch the scene inline, render only the GPU column, compare with flat space, print JSON
+warp-sim render preset:papoose --gpu-only --width 320 --height 180 --samples 1 \
+  --set entities[bubble].clock_rate=0.25 --set entities[bubble].shape=heart \
+  --compare-flat --json -o out.png
+
+# Many views or parameter values on one warm GPU, tiled into a labelled contact sheet
+warp-sim batch sweep.json --contact-sheet sheet.png --output-dir frames/
+
+# Physics cost (Mode A), a 2D curvature/clock slice and a geodesic bundle plot
+warp-sim inspect preset:papoose --slice clock_rate --slice-png clock.png --geodesics --geodesics-png rays.png
+
+# GPU (f32) vs f64 oracle, pixel by pixel, with a displacement heatmap
+warp-sim diff preset:schwarzschild-tiny --heatmap diff.png
+
+# What a scene may contain, and the starter scenes
+warp-sim schema
+warp-sim preset
+```
+
+`--json` reports what a reader of the image would want to know: how many
+pixels hit the hull, how many separate images of it there are, its bounding
+box and angular size, the fraction still visible against flat space
+(`< 0.1` means nearly cloaked, `> 1` magnified) and how many rays were trapped.
+
+Exit codes let a script tell its own mistakes from the scene's:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Runtime failure (I/O, GPU, a failed batch variant) |
+| 2 | The scene is invalid; the JSON lists each issue with its path |
+| 64 | Usage error: a bad flag, a misspelled batch key, an output path that would overwrite an input |
+
+### Connect an MCP client
+
+Stdio, one server per client session (Claude Code, Cursor, Codex and most
+other MCP clients):
+
+```json
+{
+  "mcpServers": {
+    "warp-sim": {
+      "command": "warp-sim",
+      "args": ["mcp", "--warmup", "desert,stars"]
+    }
+  }
+}
+```
+
+With Claude Code: `claude mcp add warp-sim -- warp-sim mcp --warmup desert,stars`.
+
+Or one long-lived HTTP server that several agents share:
+
+```sh
+warp-sim mcp --http 127.0.0.1:7337 --warmup all   # POST /mcp, GET /health
+claude mcp add --transport http warp-sim http://127.0.0.1:7337/mcp
+```
+
+The server has **no authentication**. It only binds to loopback addresses and
+refuses requests from web pages on other origins, but any program on your
+machine can call it, and its tools write files where they are told to. Add
+`--no-gpu` on a machine without a GPU and ask `render_scene` for
+`"mode": "oracle"` (the CPU renderer) or `"both"`, which falls back to the
+oracle when there is no GPU.
+
+The tools: `validate_scene`, `render_scene`, `render_batch`,
+`inspect_physics`, `render_slice`, `trace_geodesics`, `diff_oracle`,
+`get_scene_preset`, `list_presets`, `get_scene_schema` and `server_status`.
+Two prompts start an agent off on a workflow: `uap-metric-exploration` (match
+a sighting description) and `lazar-s4-visibility-test` (is the craft invisible
+from below but visible from the side?).
+
 ## Deploying the site
 
 The site is published at <https://warp-sim.unger.software> as static files:
@@ -374,7 +474,7 @@ the release on `main` but uploads nothing.
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |
 | [`metric-compiler`](crates/metric-compiler) | Symbolic expression DAG + AD (`let_implicit` for Kerr-Schild radius) emitting f64 Rust & f32 WGSL |
 | [`cli`](crates/cli) | `warp-sim` native renderer and development harness |
-| [`server`](crates/server) | Optional render server (later) |
+| [`server`](crates/server) | Warm GPU engine behind `warp-sim batch` and the local MCP server (`warp-sim mcp`, [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)) |
 | [`web`](crates/web) | WASM bindings: live WebGPU canvas, Web Worker f64 oracle/diff/diagnostics API, scene revision id |
 
 [`site/`](site/) holds the embeddable renderer component and explainer pages
