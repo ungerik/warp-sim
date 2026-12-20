@@ -402,7 +402,7 @@ the release on `main` but uploads nothing.
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |
 | [`metric-compiler`](crates/metric-compiler) | Symbolic expression DAG + AD (`let_implicit` for Kerr-Schild radius) emitting f64 Rust & f32 WGSL |
 | [`cli`](crates/cli) | `warp-sim` native renderer and development harness |
-| [`server`](crates/server) | Optional render server (later) |
+| [`server`](crates/server) | Warm GPU engine behind `warp-sim batch` and the local MCP server (`warp-sim mcp`, [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)) |
 | [`web`](crates/web) | WASM bindings: live WebGPU canvas, Web Worker f64 oracle/diff/diagnostics API, scene revision id |
 
 [`site/`](site/) holds the embeddable renderer component and explainer pages

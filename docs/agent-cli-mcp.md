@@ -7,7 +7,9 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
 across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
-warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-cli-batch-and-mcp-server)).
+warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
+GPU renders run one at a time on that engine (each can hold gigabytes of GPU
+memory), so concurrent MCP calls queue rather than render in parallel.
 
 ---
 
@@ -36,6 +38,8 @@ warp-sim render preset:papoose \
 - `--width`, `--height`, `--samples`, `--camera-pos X,Y,Z`, `--camera-look-at X,Y,Z`, `--camera-up X,Y,Z`, `--fov DEG`: quick view and quality overrides.
 - `--compare-flat`: renders the flat-space baseline (warp/black-hole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).
 - `--json`: writes structured optical diagnostics to stdout (`classes`, `hull_image_count`, `hull_bbox`, `hull_angular_extent_deg`, `hull_visible_fraction_vs_flat`, `trapped_fraction`, `failure_pixels`, timing, and adapter info).
+- `--checkpoint-dir` and `--no-resume` belong to the tiled oracle render only: combined with any of the flags above, a stdin scene or a `preset:` scene, they are a usage error (exit 64).
+- Output paths follow the tiled render's rules: an `-o` that would overwrite the scene file (or names a directory) is a usage error (exit 64).
 
 ### Warm multi-view / parameter-sweep batches
 
@@ -59,6 +63,15 @@ Example `sweep.json`:
   ]
 }
 ```
+
+- Unknown keys in the batch spec or in a variant are refused (exit 64), so a
+  misspelled `patches` or `camera` cannot render the unpatched base scene under
+  the variant's label. A variant may also set `samples` and its own `output`
+  path; the spec may set `mode`, `contact_sheet_columns`, `contact_sheet_path`
+  and `output_dir`.
+- Every file the batch would write (variant PNGs, their `.gpu.png` siblings and
+  the contact sheet) is checked before the first render: two that name the same
+  file, however spelled or cased, refuse the whole batch (exit 64).
 
 ### Physics inspection, 2D slices, geodesics, and oracle diffs
 
@@ -137,12 +150,15 @@ carrying a non-loopback `Origin` header is rejected with `403 Forbidden` (no
 | `get_scene_schema` | Return the complete machine-readable scene schema, constraints, honesty labels, and patch syntax |
 | `server_status` | Live GPU adapter, warm shader caches, terrain cache count, average warm latency, and on-demand `warmup` |
 
+Inline `image/png` results larger than 2048 px on a side are box-filtered down
+to fit for the inline copy; files written to disk keep their full size.
+
 ### MCP Resources (`warp-sim://`)
 
 - `warp-sim://schema/scene` — complete machine-readable scene schema, entity constraints, overlay fields, and patch syntax
 - `warp-sim://presets` and `warp-sim://preset/{name}` — starter & demo scene JSONs
 - `warp-sim://status` — live engine & warm-cache status JSON
-- `warp-sim://docs/index`, `warp-sim://docs/{readme,design,s4-demo,validation,performance}` — project docs
+- `warp-sim://docs/index`, `warp-sim://docs/{readme,agent-cli-mcp,design,s4-demo,validation,performance}` — project docs
 - `warp-sim://research/{lazar-s4-optical-claims,s4-site-and-scene,puthoff-and-knuth-2019,quantum-limits,curvature-environment-effects}` — UAP optical claims & spacetime engineering research catalog
 
 ### MCP Prompts
