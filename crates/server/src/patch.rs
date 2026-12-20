@@ -445,6 +445,67 @@ mod tests {
         assert_eq!(scene["entities"].as_array().unwrap().len(), 2);
     }
 
+    // A JSON object cannot hold one path twice, and its key order is lost by
+    // some clients, so `patches` also accepts an array of `[path, value]`
+    // pairs. That form must keep its order: appending an entity and then
+    // patching it by id only works in that order. Anything that is not a
+    // `[string, value]` pair is refused rather than half-applied.
+    // Value: protects=array-form patches deserialize in order, repeat a path, and apply in sequence; malformed pairs fail to parse; fails_when=visit_seq drops, reorders or merges entries; why_new=only the object form and PatchList::push were tested; seam=none; no_claim=MCP tool schema advertising the array form
+    #[test]
+    fn array_form_patch_lists_keep_order_and_refuse_malformed_pairs() {
+        let patches: PatchList = serde_json::from_value(json!([
+            ["entities[1]", { "kind": "lapse_lobe", "id": "lobe", "clock_rate": 0.8 }],
+            ["entities[lobe].clock_rate", 0.5],
+            ["camera.width", 640],
+            ["camera.width", 320]
+        ]))
+        .unwrap();
+        let paths: Vec<&str> = patches.0.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "entities[1]",
+                "entities[lobe].clock_rate",
+                "camera.width",
+                "camera.width"
+            ]
+        );
+
+        let mut scene = json!({
+            "entities": [{ "kind": "warp_bubble", "id": "bubble" }],
+            "camera": { "width": 1280 }
+        });
+        apply_patches(&mut scene, &patches).unwrap();
+        assert_eq!(scene["entities"][1]["clock_rate"], 0.5);
+        assert_eq!(scene["camera"]["width"], 320, "the later pair must win");
+
+        // `null` and `[]` are both "no patches".
+        assert!(
+            serde_json::from_value::<PatchList>(Value::Null)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            serde_json::from_value::<PatchList>(json!([]))
+                .unwrap()
+                .is_empty()
+        );
+
+        for bad in [
+            json!([["camera.width"]]),
+            json!([["camera.width", 1, 2]]),
+            json!([[7, 1]]),
+            json!(["camera.width"]),
+            json!("camera.width=1"),
+            json!(3),
+        ] {
+            assert!(
+                serde_json::from_value::<PatchList>(bad.clone()).is_err(),
+                "{bad} parsed as a patch list"
+            );
+        }
+    }
+
     // Every malformed `--set` / MCP `patches` path must fail as a usage error
     // (CLI exit 64, MCP `isError`) and leave the scene untouched, never panic
     // or patch the wrong element. Covers the parser (unclosed or empty

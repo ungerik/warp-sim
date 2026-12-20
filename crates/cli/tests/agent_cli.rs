@@ -303,6 +303,143 @@ fn mcp_stdio_subcommand_serves_tools_and_resources() {
     assert_eq!(responses[3]["result"]["isError"], false);
 }
 
+/// Sends one HTTP/1.1 request and reads the response until the server closes.
+fn http_exchange(addr: std::net::SocketAddr, request: &str) -> String {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn post_mcp(addr: std::net::SocketAddr, origin: Option<&str>, body: &Value) -> String {
+    let body = body.to_string();
+    let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+    http_exchange(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+}
+
+fn json_body(response: &str) -> Value {
+    let (_, body) = response.split_once("\r\n\r\n").expect(response);
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {response}"))
+}
+
+/// Kills the server child when a test assertion fails part-way.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// `warp-sim mcp --http` is how a long-lived agent session talks to one warm
+// engine. This drives the real binary over TCP: it must come up on the
+// requested loopback port, answer `/health`, run the MCP handshake and a
+// render that writes a PNG and returns it inline, and still refuse a
+// cross-origin page, since the server has no authentication.
+// Value: protects=the mcp --http subcommand wiring (flag parsing, bind, request loop, tool dispatch, file output) end to end; fails_when=--http is ignored, binds elsewhere, or the HTTP loop stops after one request; why_new=HTTP was only tested in-process and the CLI only over stdio; seam=--no-gpu so the render is the CPU oracle; no_claim=concurrent clients or GPU renders over HTTP
+#[test]
+fn mcp_http_subcommand_serves_a_full_session_on_loopback() {
+    let dir = TempDir::new("mcp-http");
+    let png = dir.path().join("view.png");
+
+    // Ask the OS for a free port, then hand it to the server. Another process
+    // could take it in between; then the server exits and we try again.
+    let (mut server, addr) = (0..5)
+        .find_map(|_| {
+            let addr = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap();
+            let mut server = KillOnDrop(
+                warp_sim()
+                    .args(["mcp", "--no-gpu", "--http", &addr.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            for _ in 0..200 {
+                if server.0.try_wait().unwrap().is_some() {
+                    return None;
+                }
+                if std::net::TcpStream::connect(addr).is_ok() {
+                    return Some((server, addr));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("warp-sim mcp --http did not listen on {addr} within 10 s");
+        })
+        .expect("no free loopback port for the MCP server");
+
+    let health = http_exchange(addr, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(health.starts_with("HTTP/1.1 200 OK"), "{health}");
+    assert_eq!(json_body(&health)["gpu_available"], false, "{health}");
+
+    let init = post_mcp(
+        addr,
+        None,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-03-26","capabilities":{},
+            "clientInfo":{"name":"http-test","version":"1"}}}),
+    );
+    assert!(init.starts_with("HTTP/1.1 200 OK"), "{init}");
+    assert_eq!(json_body(&init)["result"]["serverInfo"]["name"], "warp-sim");
+
+    // A page served from localhost (a dev server) may call it; the origin is
+    // echoed back, never `*`.
+    let render = post_mcp(
+        addr,
+        Some("http://localhost:5173"),
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"render_scene","arguments":{
+                "preset":"minkowski","width":12,"height":8,"mode":"oracle",
+                "output_path": png}}}),
+    );
+    assert!(render.starts_with("HTTP/1.1 200 OK"), "{render}");
+    assert!(
+        render.contains("Access-Control-Allow-Origin: http://localhost:5173\r\n"),
+        "{render}"
+    );
+    let result = &json_body(&render)["result"];
+    assert_eq!(result["isError"], false, "{result}");
+    let content = result["content"].as_array().unwrap();
+    assert!(
+        content
+            .iter()
+            .any(|c| c["type"] == "image" && c["mimeType"] == "image/png"),
+        "{result}"
+    );
+    let written = std::fs::read(&png).unwrap();
+    assert_eq!(&written[..8], b"\x89PNG\r\n\x1a\n");
+
+    let foreign = post_mcp(
+        addr,
+        Some("https://evil.example"),
+        &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+            "name":"server_status","arguments":{}}}),
+    );
+    assert!(foreign.starts_with("HTTP/1.1 403 Forbidden"), "{foreign}");
+
+    // The server is still up after all of that.
+    assert!(server.0.try_wait().unwrap().is_none());
+    let again = http_exchange(addr, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(again.starts_with("HTTP/1.1 200 OK"), "{again}");
+}
+
 #[test]
 fn gpu_only_and_diff_work_on_real_gpu_including_desert_spacetime() {
     if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {

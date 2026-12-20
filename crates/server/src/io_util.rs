@@ -149,3 +149,77 @@ fn create_temp(target: &Path) -> io::Result<(PathBuf, fs::File)> {
         "could not allocate unique temporary file",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid(asset: &str, samples: u32) -> GridSpec {
+        GridSpec {
+            asset: asset.to_owned(),
+            cell: 30.0,
+            samples,
+        }
+    }
+
+    // Terrain assets are named by a scene (an MCP client may send any scene
+    // with any `assets_dir`), so the reader only takes regular files of a
+    // plausible size: a symlink or directory is an I/O error (exit 1) before
+    // it is opened, an oversized file is refused after reading one byte past
+    // the cap, and a missing file is left out so `load_terrain` reports it as
+    // a scene issue (exit 2) naming the grid.
+    // Value: protects=missing assets omitted, symlinks/directories/oversized files refused as Io, duplicates read once, no dir means no reads; fails_when=symlink_metadata becomes metadata (follows links), the size cap is dropped, or NotFound turns into an Io error; why_new=no test read terrain assets from disk; seam=temp directory with hand-made files; no_claim=FIFOs (same branch as directories)
+    #[test]
+    fn terrain_assets_are_regular_files_of_bounded_size() {
+        let dir = std::env::temp_dir().join(format!("warp-sim-assets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let samples = 4;
+        let cap = largest_png(samples) as usize;
+        fs::write(dir.join("good.png"), b"png bytes").unwrap();
+        fs::write(dir.join("exact.png"), vec![0u8; cap]).unwrap();
+        fs::write(dir.join("huge.png"), vec![0u8; cap + 1]).unwrap();
+        fs::create_dir(dir.join("folder.png")).unwrap();
+
+        // No directory: nothing is read, `load_terrain` reports the grids.
+        assert!(
+            read_terrain_assets(None, &[grid("good", samples)])
+                .unwrap()
+                .is_empty()
+        );
+
+        let assets = read_terrain_assets(
+            Some(&dir),
+            &[
+                grid("good", samples),
+                grid("missing", samples),
+                grid("good", samples),
+                grid("exact", samples),
+            ],
+        )
+        .unwrap();
+        assert_eq!(assets.len(), 2, "missing assets are omitted");
+        assert_eq!(assets["good"], b"png bytes");
+        assert_eq!(assets["exact"].len(), cap);
+
+        let refused = |name: &str| match read_terrain_assets(Some(&dir), &[grid(name, samples)])
+            .unwrap_err()
+        {
+            EngineError::Io { path, detail, .. } => {
+                assert_eq!(path, dir.join(format!("{name}.png")));
+                detail
+            }
+            other => panic!("{name}: {other:?}"),
+        };
+        assert!(refused("huge").contains("larger than a 4x4 height asset"));
+        assert!(refused("folder").contains("not a regular file"));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("good.png"), dir.join("link.png")).unwrap();
+            assert!(refused("link").contains("not a regular file"));
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

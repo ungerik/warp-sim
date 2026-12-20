@@ -612,4 +612,71 @@ mod tests {
 
         handle.join().unwrap();
     }
+
+    // Any local process (or page, via an allowed origin) can POST to the
+    // server, so a body is capped at 32 MiB before it is buffered: a declared
+    // `Content-Length` over the cap is answered 413 without reading a byte of
+    // it, and a chunked body is refused as soon as its chunks add up past the
+    // cap, whether one chunk claims too much or many small ones accumulate.
+    // Value: protects=413 for oversized Content-Length and chunked bodies, exact cap accepted; fails_when=the cap is removed, applied after buffering, or only checked per chunk; why_new=no test sent an oversized body; seam=read_body on an in-memory reader for the accumulation case; no_claim=slow-loris clients that never finish a body
+    #[test]
+    fn bodies_over_32_mib_are_refused_with_413() {
+        let server = test_server();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let engine = Arc::clone(server.engine());
+        let handle = thread::spawn(move || {
+            let srv = McpServer::new(engine);
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                handle_http_connection(&srv, stream).unwrap();
+            }
+        });
+
+        // Only the headers are sent: the server must answer from the header.
+        let declared = send_raw_then_eof(
+            addr,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                MAX_HTTP_BODY_BYTES + 1
+            )
+            .as_bytes(),
+        );
+        assert!(
+            declared.starts_with("HTTP/1.1 413 Payload Too Large"),
+            "{declared}"
+        );
+        assert!(declared.contains("32 MiB"), "{declared}");
+
+        let one_chunk = send_raw_then_eof(
+            addr,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+                MAX_HTTP_BODY_BYTES + 1
+            )
+            .as_bytes(),
+        );
+        assert!(
+            one_chunk.starts_with("HTTP/1.1 413 Payload Too Large"),
+            "{one_chunk}"
+        );
+        handle.join().unwrap();
+
+        // Chunks that each fit but together exceed the cap.
+        let chunked = |sizes: &[usize]| {
+            let mut wire = Vec::new();
+            for &size in sizes {
+                wire.extend_from_slice(format!("{size:x}\r\n").as_bytes());
+                wire.resize(wire.len() + size, b' ');
+                wire.extend_from_slice(b"\r\n");
+            }
+            wire.extend_from_slice(b"0\r\n\r\n");
+            wire
+        };
+        let half = MAX_HTTP_BODY_BYTES / 2;
+        let at_cap = read_body(&mut &chunked(&[half, half])[..], None, true);
+        assert_eq!(at_cap.map(|b| b.len()).ok(), Some(MAX_HTTP_BODY_BYTES));
+        let over = read_body(&mut &chunked(&[half, half, 1])[..], None, true);
+        assert!(matches!(over, Err(BodyReadError::TooLarge)));
+    }
 }

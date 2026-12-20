@@ -1517,6 +1517,107 @@ mod tests {
         assert!(drift.max < 1e-12);
     }
 
+    fn minkowski(width: u32, height: u32) -> SceneInput {
+        SceneInput {
+            preset: Some("minkowski".to_owned()),
+            camera: CameraOverride {
+                width: Some(width),
+                height: Some(height),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    // On a machine without a GPU (CI, a headless box, `--no-gpu`) an agent
+    // must still get an answer: `gpu` mode fails with the no-adapter error
+    // (CLI exit 1, MCP `isError`), `both` mode falls back to the oracle
+    // column and says why, and `server_status` reports the reason instead of
+    // claiming a GPU.
+    // Value: protects=no-adapter gpu-only error, both-mode oracle fallback with gpu_no_adapter, status reason; fails_when=no-adapter is turned into a generic warning, a panic, or an empty both-mode result; why_new=every engine test used oracle mode only; seam=EngineConfig::no_gpu stands in for a machine with no adapter; no_claim=a software adapter refused without --software-gpu
+    #[test]
+    fn renders_without_a_gpu_adapter_fall_back_to_the_oracle() {
+        let engine = Engine::new(EngineConfig {
+            no_gpu: true,
+            ..Default::default()
+        });
+        let err = engine
+            .render_scene(&RenderRequest {
+                input: minkowski(8, 6),
+                mode: RenderMode::GpuOnly,
+                ..Default::default()
+            })
+            .err()
+            .expect("render must fail");
+        assert!(matches!(err, EngineError::NoGpuAdapter), "{err:?}");
+
+        let both = engine
+            .render_scene(&RenderRequest {
+                input: minkowski(8, 6),
+                mode: RenderMode::Both,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(both.gpu_no_adapter);
+        assert!(both.gpu_warning.is_none(), "{:?}", both.gpu_warning);
+        assert!(both.gpu_png.is_none() && both.adapter.is_none());
+        assert_eq!(both.oracle_diagnostics.unwrap().classes.sky, 48);
+        assert!(both.oracle_png.is_some());
+
+        let status = engine.status(true);
+        assert!(!status.gpu_available);
+        assert!(status.adapter.is_none());
+        assert_eq!(
+            status.gpu_unavailable_reason.as_deref(),
+            Some("no GPU adapter")
+        );
+        assert_eq!(status.gpu_renders, 0);
+    }
+
+    // The scene schema allows 16384x16384, but one GPU column is capped at
+    // 64 Mpx (8192x8192): beyond it the frame and ray buffers no longer fit
+    // a device. The cap is checked before the device is opened, so it holds
+    // on every machine; exactly 8192x8192 is still allowed through.
+    // Value: protects=GPU renders above 8192x8192 pixels are refused before touching the device, the boundary itself is allowed; fails_when=the limit check moves after open_renderer, is removed, or becomes off by one; why_new=no test rendered past the limit; seam=no_gpu engine: the boundary case reaching the device shows as NoGpuAdapter; no_claim=the CLI's own copy of the limit
+    #[test]
+    fn gpu_renders_above_64_mpx_are_refused_before_the_device() {
+        let engine = Engine::new(EngineConfig {
+            no_gpu: true,
+            ..Default::default()
+        });
+        let render = |width, height| {
+            engine
+                .render_scene(&RenderRequest {
+                    input: minkowski(width, height),
+                    mode: RenderMode::GpuOnly,
+                    ..Default::default()
+                })
+                .err()
+                .expect("render must fail")
+        };
+        for (width, height) in [(8193, 8192), (8192, 8193), (16384, 4097)] {
+            match render(width, height) {
+                EngineError::GpuUnavailable(msg) => {
+                    assert!(
+                        msg.contains("exceeds the GPU column limit of 64 Mpx"),
+                        "{msg}"
+                    );
+                    assert!(msg.starts_with(&format!("{width}x{height}")), "{msg}");
+                }
+                other => panic!("{width}x{height}: {other:?}"),
+            }
+        }
+        // 16384x4096 = 8192x8192 = exactly the limit: passes the size check
+        // and only then finds no adapter.
+        for (width, height) in [(8192, 8192), (16384, 4096)] {
+            let err = render(width, height);
+            assert!(
+                matches!(err, EngineError::NoGpuAdapter),
+                "{width}x{height}: {err:?}"
+            );
+        }
+    }
+
     // A batch writes each variant's PNG, in both mode its `.gpu.png` sibling,
     // and the contact sheet. Any two of them landing on one file would lose
     // an image silently, so the batch is refused before anything renders.
