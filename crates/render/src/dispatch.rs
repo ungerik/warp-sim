@@ -904,6 +904,11 @@ impl Session {
                 None,
                 self.renderer.density_map().clone(),
             ),
+            None if job.lattice.is_some() => (
+                self.renderer.lattice_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
             None => (
                 self.renderer.stars_integrator().clone(),
                 None,

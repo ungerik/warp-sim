@@ -83,6 +83,12 @@
   }
 }
 
+@media (min-width: 60rem) {
+  .demo-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .demo-media {
   position: relative;
   min-width: 0;

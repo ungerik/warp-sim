@@ -160,6 +160,75 @@ impl Disk {
     }
 }
 
+/// How particles on the 3D cubic space lattice visualize gravitational inflow
+/// (`shaders/env_lattice.wgsl`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LatticeFlowMode {
+    /// Continuous 2-phase Gullstrand–Painlevé river of falling cubes.
+    #[default]
+    River,
+    /// Single-wave collapse from a starting straight cubic grid (`phase = 0`).
+    Fall,
+    /// Fixed straight cubic lattice with dot particles streaming along edges.
+    Edge,
+}
+
+impl LatticeFlowMode {
+    /// `RenderParams.lattice_meta.z`: WGSL `LATTICE_MODE_*`.
+    pub fn code(self) -> f32 {
+        match self {
+            Self::River => 0.0,
+            Self::Fall => 1.0,
+            Self::Edge => 2.0,
+        }
+    }
+}
+
+/// 3D cubic lattice of glowing dot particles around a black hole (or flat
+/// space for comparison), painted by `shaders/env_lattice.wgsl`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lattice {
+    /// Cube edge length L in scene units.
+    pub spacing: f64,
+    /// Outer spherical radius of the lattice volume in scene units.
+    pub extent: f64,
+    /// Flow time coordinate t (in units of M).
+    pub phase: f64,
+    /// Particle motion mode.
+    pub flow_mode: LatticeFlowMode,
+    /// Colour particles by local river speed `v/c = √(2M/r)`.
+    pub speed_color: bool,
+    /// Nominal dot count per cube edge.
+    pub dots_per_edge: u32,
+}
+
+/// The river's period in units of M: `env_lattice.wgsl`'s `LATTICE_CYCLE_T`,
+/// after which a cube has fallen in and the next one takes its place.
+pub const LATTICE_CYCLE_T: f64 = 18.0;
+
+impl Lattice {
+    /// The flow phase the shader gets, reduced in f64 by the period after
+    /// which its mode repeats, so a large phase keeps its f32 precision. The
+    /// river repeats every `LATTICE_CYCLE_T · M` and the edge flow every dot
+    /// spacing travelled at twice the dot step (`2 · spacing / dots_per_edge`);
+    /// the fall happens once, so its phase is only held in `[0, cycle]`, as the
+    /// shader clamps it. Flat space (`mass` 0) has no flow and gets 0.
+    pub fn gpu_phase(&self, mass: f64) -> f32 {
+        if mass <= 0.0 {
+            return 0.0;
+        }
+        let cycle = LATTICE_CYCLE_T * mass;
+        let phase = match self.flow_mode {
+            LatticeFlowMode::River => self.phase.rem_euclid(cycle),
+            LatticeFlowMode::Fall => self.phase.clamp(0.0, cycle),
+            LatticeFlowMode::Edge => self
+                .phase
+                .rem_euclid(2.0 * self.spacing / f64::from(self.dots_per_edge)),
+        };
+        phase as f32
+    }
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -177,6 +246,8 @@ pub struct GpuJob {
     pub voyage: Option<Voyage>,
     /// The black hole's accretion disk, if it has one.
     pub disk: Option<Disk>,
+    /// 3D cubic space-lattice overlay, if the scene has one.
+    pub lattice: Option<Lattice>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -424,6 +495,32 @@ impl GpuJob {
                 );
             }
         }
+        if let Some(lattice) = &self.lattice {
+            if matches!(self.metric, Analytic::FlatSlice(_)) {
+                return invalid(
+                    "lattice",
+                    "a lattice needs a black hole or flat Minkowski spacetime",
+                );
+            }
+            if self.desert.is_some() || self.voyage.is_some() || self.disk.is_some() {
+                return invalid(
+                    "lattice",
+                    "cannot share a job with a desert, voyage or accretion disk",
+                );
+            }
+            positive_f32("lattice.spacing", lattice.spacing)?;
+            positive_f32("lattice.extent", lattice.extent)?;
+            if !(lattice.extent > lattice.spacing && lattice.extent < self.r_sky) {
+                return invalid(
+                    "lattice.extent",
+                    "must be larger than spacing and inside the sky sphere",
+                );
+            }
+            finite_f32("lattice.phase", lattice.phase)?;
+            if !(4..=48).contains(&lattice.dots_per_edge) {
+                return invalid("lattice.dots_per_edge", "must be in 4..=48");
+            }
+        }
         Ok(())
     }
 
@@ -494,6 +591,39 @@ impl GpuJob {
                 (Some(_), Analytic::Kerr { mass, spin }) => [*mass as f32, *spin as f32, 0.0, 0.0],
                 _ => [0.0; 4],
             },
+            lattice: self.lattice.map_or([0.0; 4], |l| {
+                let mass = match &self.metric {
+                    Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => *mass,
+                    _ => 0.0,
+                };
+                [
+                    l.spacing as f32,
+                    l.extent as f32,
+                    l.gpu_phase(mass),
+                    l.dots_per_edge as f32,
+                ]
+            }),
+            lattice_meta: match (self.lattice, &self.metric) {
+                (Some(l), Analytic::Schwarzschild { mass }) => [
+                    *mass as f32,
+                    0.0,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (Some(l), Analytic::Kerr { mass, spin }) => [
+                    *mass as f32,
+                    *spin as f32,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (Some(l), _) => [
+                    0.0,
+                    0.0,
+                    l.flow_mode.code(),
+                    if l.speed_color { 1.0 } else { 0.0 },
+                ],
+                (None, _) => [0.0; 4],
+            },
         }
     }
 
@@ -542,6 +672,7 @@ pub(crate) mod tests {
             desert: None,
             voyage: None,
             disk: None,
+            lattice: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -612,7 +743,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 32] = [
+        let cases: [(&str, Edit); 40] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -809,6 +940,51 @@ pub(crate) mod tests {
                     ..DISK
                 })
             }),
+            // Value: protects=GpuJob::validate refuses a lattice env_lattice.wgsl cannot paint (on a warp-bubble slice, beside a disk, zero spacing, extent inside a cell or past the sky, NaN phase, dots outside 4..=48); fails_when=a lattice check is dropped or names another field, so a public caller packs it and the GPU walks a zero-size grid or loops past its bound; why_new=the lattice branch is new and no test reached it; seam=none; no_claim=the scene validator's lattice messages (scene/tests/validate.rs)
+            ("lattice", |j| {
+                j.metric = bubble_slice([0.0; 3], 1.0);
+                j.lattice = Some(LATTICE);
+            }),
+            ("lattice", |j| {
+                j.disk = Some(DISK);
+                j.lattice = Some(LATTICE);
+            }),
+            ("lattice.spacing", |j| {
+                j.lattice = Some(Lattice {
+                    spacing: 0.0,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: f64::INFINITY,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: LATTICE.spacing,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.extent", |j| {
+                j.lattice = Some(Lattice {
+                    extent: j.r_sky,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.phase", |j| {
+                j.lattice = Some(Lattice {
+                    phase: f64::NAN,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.dots_per_edge", |j| {
+                j.lattice = Some(Lattice {
+                    dots_per_edge: 49,
+                    ..LATTICE
+                })
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),
@@ -821,6 +997,57 @@ pub(crate) mod tests {
             let err = j.validate().unwrap_err();
             assert_eq!(err.field, field, "{err}");
         }
+    }
+
+    /// The demo's lattice: 8 M cubes out to 36 M, mid-cycle, 20 dots an edge.
+    const LATTICE: Lattice = Lattice {
+        spacing: 8.0,
+        extent: 36.0,
+        phase: 9.0,
+        flow_mode: LatticeFlowMode::River,
+        speed_color: true,
+        dots_per_edge: 20,
+    };
+
+    // Value: protects=a lattice's flow stays smooth at any phase the validator
+    // accepts (|phase| <= 1e6): the shader's f32 phase is reduced by the mode's own
+    // period in f64, so it lands on the same dots and the same river; fails_when=the
+    // raw phase reaches the GPU (at 1e6 an f32 resolves about a tenth of a dot step,
+    // so edge-mode dots stutter), or the reduction uses another period and shifts
+    // the pattern; why_new=render_params packed the raw phase; seam=none;
+    // no_claim=the shader's periods themselves (tests/shader.rs checks the cycle).
+    #[test]
+    fn a_large_lattice_phase_reaches_the_gpu_reduced_by_its_period() {
+        let at = |flow_mode, phase| Lattice {
+            flow_mode,
+            phase,
+            ..LATTICE
+        };
+        // Edge: 2 · 8 / 20 = 0.8 per dot step; 1e6 is 1 250 000 whole steps.
+        let edge = at(LatticeFlowMode::Edge, 1e6 + 0.3);
+        assert!(
+            (edge.gpu_phase(1.0) - 0.3).abs() < 1e-6,
+            "{}",
+            edge.gpu_phase(1.0)
+        );
+        assert!((at(LatticeFlowMode::Edge, -0.5).gpu_phase(1.0) - 0.3).abs() < 1e-6);
+        // River: 18 M at M = 2 is 36; 1e6 = 27 777 · 36 + 28.
+        let river = at(LatticeFlowMode::River, 1e6);
+        assert!(
+            (river.gpu_phase(2.0) - 28.0).abs() < 1e-4,
+            "{}",
+            river.gpu_phase(2.0)
+        );
+        // Fall: held in [0, 18 M], which the shader also clamps to.
+        assert_eq!(at(LatticeFlowMode::Fall, 1e6).gpu_phase(1.0), 18.0);
+        assert_eq!(at(LatticeFlowMode::Fall, -3.0).gpu_phase(1.0), 0.0);
+        assert_eq!(at(LatticeFlowMode::Fall, 9.0).gpu_phase(1.0), 9.0);
+        // Flat space has no flow.
+        assert_eq!(at(LatticeFlowMode::Edge, 1e6).gpu_phase(0.0), 0.0);
+        // And render_params packs it, with the hole's mass.
+        let mut j = job();
+        j.lattice = Some(at(LatticeFlowMode::Edge, 1e6 + 0.3));
+        assert!((j.render_params().lattice[2] - 0.3).abs() < 1e-6);
     }
 
     /// The film's disk around the test job's hole: from the ISCO of a

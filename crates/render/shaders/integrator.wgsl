@@ -235,6 +235,10 @@ struct RenderParams {
     disk: vec4f,
     // The hole the disk orbits: mass M and spin a (length units), 0, 0.
     disk_hole: vec4f,
+    // 3D cubic space-lattice parameters: (spacing, extent, phase, dots_per_edge).
+    lattice: vec4f,
+    // Lattice gravity & style parameters: (mass, spin, mode_code, speed_color).
+    lattice_meta: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written

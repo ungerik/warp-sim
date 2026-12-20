@@ -119,6 +119,9 @@ pub(crate) struct Pipelines {
     /// The integrator over the stars environment with the voyage sky
     /// (`shader::voyage_environment`), for voyage jobs only.
     pub voyage: Arc<OnceLock<Integrator>>,
+    /// The integrator over the 3D space-lattice environment
+    /// (`shader::lattice_environment`), for lattice jobs only.
+    pub lattice: Arc<OnceLock<Integrator>>,
     /// Linear-HDR post-process pipelines (`post_voyage.wgsl`), built lazily on
     /// first voyage star-sky session so non-voyage scenes pay zero compile cost.
     pub voyage_post: Arc<OnceLock<VoyagePostPipelines>>,
@@ -252,6 +255,7 @@ impl Pipelines {
             revision_layout,
             stars: Default::default(),
             voyage: Default::default(),
+            lattice: Default::default(),
             voyage_post: Default::default(),
             density_map: Default::default(),
             desert_layout: desert_layout(device),
@@ -398,6 +402,18 @@ impl Renderer {
             &p.voyage,
             "warp-sim integrator (voyage)",
             shader::voyage_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
+    }
+
+    /// The integrator over the 3D cubic space-lattice environment, built on
+    /// first use. Lattice jobs bind the same density map as the stars.
+    pub(crate) fn lattice_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.lattice,
+            "warp-sim integrator (lattice)",
+            shader::lattice_environment,
             &[&p.frame_layout, &p.revision_layout],
         )
     }
@@ -1084,6 +1100,7 @@ mod tests {
             desert: None,
             voyage: None,
             disk: None,
+            lattice: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],

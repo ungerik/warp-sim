@@ -1121,7 +1121,7 @@ fn tool_definitions() -> Value {
                     "probe_gpu": { "type": "boolean", "default": true },
                     "warmup": {
                         "type": "array",
-                        "items": { "type": "string", "enum": ["stars", "desert", "voyage"] }
+                        "items": { "type": "string", "enum": ["stars", "desert", "voyage", "lattice"] }
                     }
                 }
             }

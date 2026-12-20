@@ -73,6 +73,7 @@ pub enum WarmupTarget {
     Stars,
     Desert,
     Voyage,
+    Lattice,
 }
 
 impl WarmupTarget {
@@ -81,8 +82,9 @@ impl WarmupTarget {
             "stars" | "grid" | "black_hole" => Ok(Self::Stars),
             "desert" | "s4" | "papoose" | "arizona" => Ok(Self::Desert),
             "voyage" => Ok(Self::Voyage),
+            "lattice" => Ok(Self::Lattice),
             other => Err(EngineError::Usage(format!(
-                "unknown warmup target {other:?}; expected stars, desert, or voyage"
+                "unknown warmup target {other:?}; expected stars, desert, voyage, or lattice"
             ))),
         }
     }
@@ -1251,6 +1253,9 @@ fn pipeline_target_for_job(job: &GpuJob) -> WarmupTarget {
         WarmupTarget::Desert
     } else if job.voyage.is_some() {
         WarmupTarget::Voyage
+    } else if job.lattice.is_some() {
+        // Lattice jobs compile their own integrator (env_lattice.wgsl).
+        WarmupTarget::Lattice
     } else {
         WarmupTarget::Stars
     }
@@ -1421,6 +1426,24 @@ fn warmup_scene_json(target: WarmupTarget) -> Value {
                 "width": 8, "height": 8
             },
             "sky": { "r_sky": 10000.0, "pattern": "stars" }
+        }),
+        WarmupTarget::Lattice => json!({
+            "schema_version": 1,
+            "name": "warmup-lattice",
+            "entities": [
+                {
+                    "kind": "black_hole", "id": "bh", "mass": 1.0, "spin": 0.0,
+                    "position": [0.0, 0.0, 0.0]
+                },
+                { "kind": "lattice", "id": "grid" }
+            ],
+            "camera": {
+                "model": "pinhole", "time": 0.0,
+                "position": [0.0, -40.0, 8.0], "look_at": [0.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0], "vertical_fov_deg": 50.0,
+                "width": 8, "height": 8
+            },
+            "sky": { "r_sky": 1000.0, "pattern": "stars" }
         }),
     }
 }
@@ -1756,5 +1779,34 @@ mod tests {
         assert_eq!(batch.variants.len(), 2);
         let (_, _, sheet_png) = batch.contact_sheet_png.expect("contact sheet");
         assert_eq!(&sheet_png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    // Value: protects=every warmup target's scene validates and its GPU job is counted against the same target, so a lattice render warms the lattice pipeline and the warm-render timing stays honest; fails_when=pipeline_target_for_job drops a branch (lattice jobs counted as stars) or a warmup scene stops validating; why_new=the lattice integrator is new and no test tied warmup scenes to their pipeline; seam=none; no_claim=the GPU compile itself (needs an adapter)
+    #[test]
+    fn each_warmup_scene_routes_its_gpu_job_to_its_own_pipeline() {
+        for target in [
+            WarmupTarget::Stars,
+            WarmupTarget::Desert,
+            WarmupTarget::Voyage,
+            WarmupTarget::Lattice,
+        ] {
+            let text = warmup_scene_json(target).to_string();
+            let (scene, revision) = scene::parse_with_revision(&text)
+                .unwrap_or_else(|err| panic!("{target:?} warmup scene: {err:?}"));
+            let inputs = columns::inputs(&scene);
+            if target == WarmupTarget::Desert {
+                // The desert's terrain comes from the engine's cache; its job
+                // needs a GPU-side terrain this unit test does not build.
+                assert!(inputs.desert.is_some());
+                continue;
+            }
+            let job = columns::gpu_job(&inputs, revision, GpuSettings::default())
+                .unwrap_or_else(|issues| panic!("{target:?} job: {issues:?}"));
+            assert_eq!(pipeline_target_for_job(&job), target);
+        }
+        assert_eq!(
+            WarmupTarget::parse("Lattice").ok(),
+            Some(WarmupTarget::Lattice)
+        );
     }
 }

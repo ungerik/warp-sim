@@ -47,6 +47,13 @@ fn desert() -> Module {
     ))
 }
 
+fn lattice() -> Module {
+    validated(&shader::integrator_source(
+        METRIC_WGSL,
+        &shader::lattice_environment(),
+    ))
+}
+
 fn probe() -> Module {
     validated(&shader::probe_source(METRIC_WGSL))
 }
@@ -146,6 +153,8 @@ fn render_and_batch_params_layouts_match_rust() {
             ("voyage_gal", offset_of!(RenderParams, voyage_gal)),
             ("disk", offset_of!(RenderParams, disk)),
             ("disk_hole", offset_of!(RenderParams, disk_hole)),
+            ("lattice", offset_of!(RenderParams, lattice)),
+            ("lattice_meta", offset_of!(RenderParams, lattice_meta)),
         ],
     );
     assert_layout(
@@ -219,6 +228,10 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut voyage = entry_points(&voyage());
     voyage.sort();
     assert_eq!(voyage, want);
+    // The lattice's integrator compiles cleanly with the same entry points.
+    let mut lat = entry_points(&lattice());
+    lat.sort();
+    assert_eq!(lat, want);
     let mut desert = entry_points(&desert());
     desert.sort();
     let mut want: Vec<_> = [
@@ -461,6 +474,29 @@ fn disk_codes_match_the_shader() {
     assert_eq!(u32_constant(&m, "DISK_NONE"), 0);
     assert_eq!(u32_constant(&m, "DISK_SHIFTED"), disk(false).look_code());
     assert_eq!(u32_constant(&m, "DISK_FILM"), disk(true).look_code());
+}
+
+// Value: protects=a lattice scene moves its particles the way its flow_mode names (river, fall, edge): LatticeFlowMode::code and env_lattice.wgsl's LATTICE_MODE_* agree, checked in CI without a GPU; fails_when=either side is renumbered and a fall scene paints the river (or edge), which only the local GPU lane would notice; why_new=the lattice is new; seam=naga's constants; no_claim=what each mode looks like (the GPU tests)
+#[test]
+fn lattice_mode_codes_match_the_shader() {
+    let m = lattice();
+    for (mode, name) in [
+        (render::LatticeFlowMode::River, "LATTICE_MODE_RIVER"),
+        (render::LatticeFlowMode::Fall, "LATTICE_MODE_FALL"),
+        (render::LatticeFlowMode::Edge, "LATTICE_MODE_EDGE"),
+    ] {
+        // The code travels as an f32 lane the shader rounds to u32.
+        assert_eq!(mode.code(), u32_constant(&m, name) as f32, "{name}");
+    }
+}
+
+// Value: protects=the lattice's phase reduction on the CPU (Lattice::gpu_phase) uses the river period env_lattice.wgsl repeats with; fails_when=LATTICE_CYCLE_T changes on one side only, so a large river phase lands mid-cycle on another cube; why_new=gpu_phase is new; seam=naga's constants; no_claim=the edge period (job.rs tests)
+#[test]
+fn the_lattice_cycle_matches_the_shader() {
+    assert_eq!(
+        f64::from(f32_constant(&lattice(), "LATTICE_CYCLE_T")),
+        render::LATTICE_CYCLE_T
+    );
 }
 
 // Value: protects=the scene validator's thinnest warp-bubble wall rests on the GPU's own step floor: metric::flat_slice::GPU_STEP_FLOOR equals integrator.wgsl's STEP_FLOOR_ULPS · F32_EPSILON; fails_when=the shader's floor is raised without its mirror, so the validator lets through walls whose wall-shell steps end rays STEP_UNDERFLOW; why_new=the thinnest-wall rule is new (T21 review); seam=naga's constants; no_claim=that the floor is the right one (the GPU tests)
@@ -919,6 +955,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         desert: None,
         voyage: None,
         disk: None,
+        lattice: None,
         revision: [0; 32],
     };
     let layer = Layer {

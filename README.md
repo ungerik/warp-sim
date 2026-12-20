@@ -93,6 +93,40 @@ grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
 
 ![View from inside a spaceship warp bubble traveling at twice the speed of light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way](site/public/demo/voyage.png)
 
+### Gravity as flowing space
+
+Space cut into cubes whose edges carry glowing dot particles, around a
+black hole ([`site/lattice.html`](site/lattice.html)). It shows the river model
+of black holes (Hamilton & Lisle 2008,
+[arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060),
+[doi:10.1119/1.2830526](https://doi.org/10.1119/1.2830526)): in
+Gullstrand–Painlevé coordinates the Schwarzschild spacetime is flat space
+flowing into the hole at the Newtonian escape speed v = √(2M/r). That speed
+is 0.82 c at the photon sphere (r = 3M) and reaches c at the horizon (r = 2M),
+so inside it even outward-aimed light is swept inward. Two effects bend the
+cubes:
+
+- **The flow:** inner dots fall faster than outer ones, so straight edges curve
+  inward as they fall. **Continuous river** keeps cubes falling in two staggered
+  waves, **Single collapse** follows one grid from straight at t = 0, and
+  **Flow along edges** holds the cubes still while the dots stream along them.
+  In the last mode every bend you see is lensing.
+- **The lensing:** every pixel is a light ray traced back through the
+  Schwarzschild (or, with **Spin**, Kerr) metric, which bends the edges again
+  around the shadow.
+
+**River-speed colours** shade the dots from silver-white through gold to crimson
+as the inflow nears c. **Flat space** straightens the cubes for comparison. The
+lattice is a *preview*: only the GPU column paints it, as a picture of the river
+model rather than a geodesic result, and the oracle traces the same rays without
+it. The look follows [ScienceClic English](https://www.youtube.com/@ScienceClicEN)'s
+flowing-space visualization by Alessandro Roussel.
+
+![Cubes of glowing dots around a black shadow, their straight edges curving inward and around the hole, silver-white far out and gold to crimson near the horizon](site/public/demo/lattice.png)
+
+The still is the GPU column of [`site/public/demo/lattice.json`](site/public/demo/lattice.json),
+checked by the same two tests as Demo 1's.
+
 ### Demo 6: The S4 hover test
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
@@ -154,6 +188,8 @@ Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
 `http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole)
 and Demo 2 (the Interstellar view),
+`http://localhost:5173/lattice.html` for the flowing-space lattice (cubes
+of dot particles falling into a black hole),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -195,6 +231,14 @@ npm run build && npx vite preview
 | Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
 | `Home` | Return to the starting view |
 | Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
+
+#### Gravity as flowing space
+
+| Input | Action |
+|---|---|
+| Drag, wheel, keys | As in Demo 1: orbit, look around, move closer or farther, down to just outside the horizon (farther out as the spin grows) |
+| `Space` | Play or pause the flow |
+| Controls below the picture | Play / pause and restart (from the straight grid) buttons, a timeline scrubber (in **Single collapse**), preset views (**3/4 view**, **Grid tunnel**, **Inside the lattice**, **Photon sphere**, **Far overview**), **Continuous river**, **Single collapse** or **Flow along edges**, **Flat space (no gravity)**, **River-speed colours (v/c)**, **Numbered 10° sky grid**, **Cube size** (4–12 M), **Dots per edge** (8–36), **Spin a/M** (0–0.95), **Flow speed** (0–3 M/s), field of view (30°–120°) |
 
 #### Demo 6 (S4 hover test)
 
@@ -468,7 +512,7 @@ the release on `main` but uploads nothing.
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
-| [`scene`](crates/scene) | Canonical JSON scenes (black holes, warp bubbles, shift/lapse lobes, test particles) and BLAKE3 revision ids |
+| [`scene`](crates/scene) | Canonical JSON scenes (black holes, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice) and BLAKE3 revision ids |
 | [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
 | [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |

@@ -110,7 +110,7 @@ pub const VOYAGE_AUTO_EXPOSURE: u32 = 64;
 pub const VOYAGE_VIGNETTE: u32 = 128;
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
-/// WGSL `RenderParams` (192 bytes).
+/// WGSL `RenderParams` (224 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RenderParams {
@@ -148,6 +148,12 @@ pub struct RenderParams {
     /// two zeros; all zeros without a disk. The disk's shader reads them here
     /// rather than from the metric module, which may be any provider.
     pub disk_hole: [f32; 4],
+    /// 3D cubic lattice parameters: `(spacing, extent, phase, dots_per_edge)`;
+    /// all zeros without a lattice.
+    pub lattice: [f32; 4],
+    /// Lattice gravity & style parameters: `(mass, spin, mode_code, speed_color)`;
+    /// `mode_code` is 0 (`River`), 1 (`Fall`), or 2 (`Edge`).
+    pub lattice_meta: [f32; 4],
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
@@ -272,7 +278,7 @@ mod tests {
     #[test]
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 112);
-        assert_eq!(size_of::<RenderParams>(), 192);
+        assert_eq!(size_of::<RenderParams>(), 224);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);

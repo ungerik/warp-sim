@@ -671,20 +671,24 @@ describe('OrbitView', () => {
     }
   });
 
+  // Value: protects=the opening view presses the first preset (Reset) once the scene is read, a chosen preset takes the press from it, and steering away presses none; fails_when=OrbitView's activePresetName loses its presets[0] fallback or its !steered guard, so the opening view shows no active view or Reset stays pressed after a drag; why_new=the opening-preset highlight is new on this branch and no test read aria-pressed before a click; seam=none; no_claim=the prerendered HTML before the scene loads (prerender.spec.ts)
   it('names the preset chosen, until the reader steers away', async () => {
     const { frame } = await mount();
+    const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
     // Before the reader steers, the view the figure opens with: neither a
-    // preset nor yet the reader's own.
+    // preset nor yet the reader's own, and the first preset's button pressed.
     expect(screen.getByText('The view the figure opens with, from 20.0 M.')).toBeTruthy();
     expect(screen.queryByText(OWN_VIEW)).toBeNull();
+    expect([pressed('Reset'), pressed('Innermost orbit')]).toEqual(['true', 'false']);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Innermost orbit' })));
     expect(screen.getByText(/the innermost stable circular orbit, where an accretion disk ends/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('true');
+    expect([pressed('Reset'), pressed('Innermost orbit')]).toEqual(['false', 'true']);
     await act(async () => fireEvent.keyDown(frame, { key: 'ArrowLeft' }));
     expect(screen.queryByText(/innermost stable circular orbit/)).toBeNull();
     // The note's line stays, so nothing below it moves.
     expect(screen.getByText(OWN_VIEW)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Innermost orbit' }).getAttribute('aria-pressed')).toBe('false');
+    // The reader's own view: no preset pressed, not even the opening one.
+    expect([pressed('Reset'), pressed('Innermost orbit')]).toEqual(['false', 'false']);
     await act(async () => fireEvent.keyDown(frame, { key: 'Home' }));
     expect(screen.getByText('Back to the view the figure opened with.')).toBeTruthy();
   });

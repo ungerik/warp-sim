@@ -19,8 +19,8 @@ pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
-    BlackHole, Doors, Entity, Environment, Hull, LapseLobe, ShiftLobe, Site, TestParticleSet,
-    Voyage, WarpBubble,
+    BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, ShiftLobe, Site,
+    TestParticleSet, Voyage, WarpBubble,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -35,6 +35,7 @@ const RULES: &[Rule] = &[
     environment_parameters,
     hull_parameters,
     voyage_entities,
+    lattice_entities,
     warp_bubbles,
     test_particle_sets,
     camera_view,
@@ -169,6 +170,12 @@ fn black_hole_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
 /// colours span 1667 K to 25000 K, and a shifted disk is seen at up to a
 /// few times its own temperature.
 pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
+
+/// The most lattice cells from the centre to a lattice's outer sphere
+/// (`extent / spacing`). The GPU column walks each chord through the grid
+/// one cell boundary at a time in a bounded loop; a chord across the whole
+/// sphere crosses at most about 3·2·32 boundaries, inside that bound.
+pub const MAX_LATTICE_CELLS_PER_RADIUS: f64 = 32.0;
 
 /// A black hole's accretion disk: an inner edge outside the horizon, an
 /// outer edge beyond it and inside the sky, a temperature the GPU colours.
@@ -739,6 +746,121 @@ fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
     }
 }
 
+/// 3D cubic space-lattice overlay: at most one, compatible with a black hole
+/// or flat spacetime (not beside a desert environment, voyage, warp bubbles or
+/// an accretion disk).
+fn lattice_entities(draft: &Draft, issues: &mut Vec<Issue>) {
+    let found: Vec<_> = lattices(draft).collect();
+    at_most_one(
+        "lattice per scene",
+        found.iter().map(|(l, _)| l.path()),
+        issues,
+    );
+    if let Some((env, _)) = environments(draft).next() {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with an environment, have {}",
+                    env.path()
+                ),
+            ));
+        }
+    }
+    if let Some((voyage, _)) = voyages(draft).next() {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!("cannot share a scene with a voyage, have {}", voyage.path()),
+            ));
+        }
+    }
+    if let Some((lobe, _)) = flat_slice_lobes_of(draft).next() {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "lattice lives on a black hole or flat spacetime, have {}",
+                    lobe.path()
+                ),
+            ));
+        }
+    }
+    if let Some((bh_loc, bh)) = black_holes(draft).next()
+        && bh.disk.is_some()
+    {
+        for (located, _) in &found {
+            issues.push(Issue::new(
+                located.path(),
+                format!(
+                    "cannot share a scene with an accretion disk on {}",
+                    bh_loc.path()
+                ),
+            ));
+        }
+    }
+    let r_sky = draft.sky.as_ref().map(|s| s.r_sky);
+    for (located, lattice) in &found {
+        let path = located.path();
+        if !(lattice.spacing.is_finite() && (1.0..=100.0).contains(&lattice.spacing)) {
+            issues.push(Issue::new(
+                format!("{path}.spacing"),
+                format!(
+                    "must be finite and in [1, 100], got {}",
+                    format_f64(lattice.spacing)
+                ),
+            ));
+        }
+        let max_extent = r_sky.map_or(1e4, |r| r.min(1e4));
+        if !(lattice.extent.is_finite()
+            && lattice.extent > lattice.spacing
+            && lattice.extent < max_extent)
+        {
+            issues.push(Issue::new(
+                format!("{path}.extent"),
+                format!(
+                    "must be finite, larger than spacing ({}) and smaller than {}, got {}",
+                    format_f64(lattice.spacing),
+                    format_f64(max_extent),
+                    format_f64(lattice.extent)
+                ),
+            ));
+        }
+        // The shader walks a chord through the grid one cell boundary at a
+        // time with a bounded loop (env_lattice.wgsl, trace_subseg); this cap
+        // keeps a chord across the whole lattice sphere inside that bound.
+        if lattice.extent.is_finite()
+            && lattice.spacing.is_finite()
+            && lattice.extent > MAX_LATTICE_CELLS_PER_RADIUS * lattice.spacing
+        {
+            issues.push(Issue::new(
+                format!("{path}.extent"),
+                format!(
+                    "must be at most {} times spacing ({}), got {}",
+                    format_f64(MAX_LATTICE_CELLS_PER_RADIUS),
+                    format_f64(lattice.spacing),
+                    format_f64(lattice.extent)
+                ),
+            ));
+        }
+        if !(lattice.phase.is_finite() && lattice.phase.abs() <= 1e6) {
+            issues.push(Issue::new(
+                format!("{path}.phase"),
+                format!(
+                    "must be finite and in [-1e6, 1e6], got {}",
+                    format_f64(lattice.phase)
+                ),
+            ));
+        }
+        if !(4..=48).contains(&lattice.dots_per_edge) {
+            issues.push(Issue::new(
+                format!("{path}.dots_per_edge"),
+                format!("must be in [4, 48], got {}", lattice.dots_per_edge),
+            ));
+        }
+    }
+}
+
 /// The issues of one shift-vector lobe's own dials, under `path`.
 fn shift_lobe_issues(path: &str, s: &ShiftLobe) -> Vec<Issue> {
     let mut found = lobe_geometry_issues(path, &s.centre, s.radius, s.wall);
@@ -1165,6 +1287,13 @@ fn environments(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Environ
 fn voyages(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Voyage)> {
     entities_of(draft, |e| match e {
         Entity::Voyage(voyage) => Some(voyage),
+        _ => None,
+    })
+}
+
+fn lattices(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Lattice)> {
+    entities_of(draft, |e| match e {
+        Entity::Lattice(lattice) => Some(lattice),
         _ => None,
     })
 }

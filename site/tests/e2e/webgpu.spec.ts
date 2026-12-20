@@ -656,3 +656,27 @@ test('Warp bubble voyage: renders live, opens the rear superluminal horizon, and
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 });
+
+test('Flowing space lattice: renders live, switches flow modes, and toggles flat space', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/lattice.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+
+  const frame = figure.locator('.warp-orbit-frame');
+  const rev0 = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: 'Flow along edges' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev0, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+
+  const rev1 = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('checkbox', { name: 'Flat space (no gravity)' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev1, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});

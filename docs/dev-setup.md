@@ -165,7 +165,8 @@ npx playwright test         # browser tests without a GPU
   widget kit, Demo 1 controls and preview budget, Demo 2's spin and look
   dials and the disk's inner edge (the prograde ISCO), Demo 6 walking
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
-  Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
+  the flowing-space lattice's river speed, flow phase, clamped ranges and
+  presets (each checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -223,6 +224,15 @@ install imagemagick`):
 
 ```sh
 scripts/favicon.sh
+```
+
+After editing the flowing-space lattice's scene or its shader
+([`crates/render/shaders/env_lattice.wgsl`](../crates/render/shaders/env_lattice.wgsl)),
+re-render its poster:
+
+```sh
+cargo run --release -p cli -- render site/public/demo/lattice.json -o target/demo/lattice.png
+cp target/demo/lattice.gpu.png site/public/demo/lattice.png
 ```
 
 What crawlers read without running the pages' JavaScript lives beside the
@@ -294,6 +304,9 @@ What they verify:
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
   as distinct revisions (with Omicron's horizon black under the craft) with no
   frame longer than 50 ms.
+- **Flowing-space lattice:** the lattice renders live; switching to **Flow
+  along edges** and toggling **Flat space (no gravity)** each create a new
+  revision that renders without falling back.
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

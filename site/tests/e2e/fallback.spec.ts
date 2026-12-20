@@ -406,6 +406,41 @@ test("Demo 1: the drag hint stands at the far end of the presets' line, without 
   expect(Math.abs(ends.row - ends.hint)).toBeLessThanOrEqual(1);
 });
 
+// Value: protects=hovering or pressing the chosen segment keeps its chosen look (the soft fill, and the accent fill on a lead row) while an unchosen one still answers the hover; fails_when=the hover or active rule outranks the pressed rule again; why_new=review found the restyled hover rule (0,3,1) beat the pressed rules (0,2,1); seam=none; no_claim=the look itself (widgets.css), only that hover leaves the chosen one alone
+test('segmented buttons: hovering the chosen one keeps it looking chosen', async ({ page }) => {
+  await page.goto('/lattice.html');
+  // The real stylesheet, on buttons made here: without a GPU the page's own
+  // segmented buttons are disabled and take no hover at all.
+  // No transitions: the hover look applies at once, so reading it right
+  // after the hover is the settled look, not the first frame of a fade.
+  await page.addStyleTag({ content: '.ui-seg > * { transition: none !important; }' });
+  await page.evaluate(() => {
+    const row = (lead: boolean) => {
+      const seg = document.createElement('div');
+      seg.className = lead ? 'ui-seg ui-seg-lead' : 'ui-seg';
+      seg.innerHTML =
+        `<button type="button" aria-pressed="true" data-test="${lead ? 'lead-' : ''}on">On</button>` +
+        `<button type="button" aria-pressed="false" data-test="${lead ? 'lead-' : ''}off">Off</button>`;
+      document.body.prepend(seg);
+    };
+    row(false);
+    row(true);
+  });
+  const look = (name: string) =>
+    page.locator(`[data-test="${name}"]`).evaluate((b) => {
+      const s = getComputedStyle(b);
+      return `${s.backgroundColor} ${s.borderColor} ${s.color}`;
+    });
+  for (const name of ['on', 'lead-on']) {
+    const before = await look(name);
+    await page.locator(`[data-test="${name}"]`).hover();
+    expect(await look(name)).toBe(before);
+  }
+  const off = await look('off');
+  await page.locator('[data-test="off"]').hover();
+  expect(await look('off')).not.toBe(off);
+});
+
 // Value: protects=voyage.html fallback contract without WebGPU, without a GPU adapter, and on a failed scene fetch (loaded 1280×720 poster, no canvas, absent/disabled controls, explicit status/alert labels, zero adapter calls on scene error); fails_when=voyage poster breaks or renders a canvas without WebGPU, controls remain enabled without an adapter, fallback/error copy disappears, or a missing voyage.json requests a GPU adapter; why_new=existing voyage fallback test only checked data-state, any img visibility, and a loose regex without checking naturalWidth, canvas absence, disabled controls, or adapterless/scene-error states; seam=none; no_claim=live WebGPU voyage rendering and rear horizon pixels (webgpu.spec.ts)
 test('Warp bubble voyage: without WebGPU, shows its poster with the fallback label', async ({
   page,
@@ -468,7 +503,7 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
 });
 
 // Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
-test('landing page presents the project and the three demos in order with loaded stills', async ({
+test('landing page presents the project and the four demos in order with loaded stills', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -481,10 +516,11 @@ test('landing page presents the project and the three demos in order with loaded
   ).toBeVisible();
 
   const cards = page.locator('article.demo-card');
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(4);
   const expected = [
     { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
     { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
+    { href: 'lattice.html', img: 'demo/lattice.png', title: /Gravity as flowing space/ },
     { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
   ];
   for (let i = 0; i < expected.length; i += 1) {
@@ -504,7 +540,7 @@ test('landing page presents the project and the three demos in order with loaded
   expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
 
   // The S4 card links directly to the documentary website and IMDb listing above the stretched card link.
-  const s4Card = cards.nth(2);
+  const s4Card = cards.nth(3);
   await expect(s4Card.getByRole('link', { name: 'S4: The Bob Lazar Story' })).toHaveAttribute(
     'href',
     'https://projectgravitaur.com/',
@@ -560,6 +596,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { url: '/', current: 'warp-sim', contentSelector: 'section.landing-section' },
     { url: '/voyage.html', current: 'Warp voyage', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/lattice.html', current: 'Flowing space', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
     { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
@@ -568,6 +605,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { label: 'warp-sim', href: './' },
     { label: 'Warp voyage', href: 'voyage.html' },
     { label: 'Black hole', href: 'black-hole.html' },
+    { label: 'Flowing space', href: 'lattice.html' },
     { label: 'S4 hover', href: 's4.html' },
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },
@@ -690,7 +728,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scroll, `${url} 390px: no sideways scroll`).toBeLessThanOrEqual(390);
     const siteNavLinks = page.locator('nav.product a');
-    await expect(siteNavLinks).toHaveCount(5);
+    await expect(siteNavLinks).toHaveCount(navTargets.length - 1);
     const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
       els.map((el) => {
         const r = el.getBoundingClientRect();

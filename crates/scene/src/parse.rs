@@ -16,8 +16,8 @@ use serde_path_to_error::Segment;
 
 use crate::error::{Issue, ROOT_PATH};
 use crate::model::{
-    BlackHole, Camera, Entity, Environment, Hull, LapseLobe, OracleSettings, SCHEMA_VERSION, Scene,
-    ShiftLobe, Sky, TestParticleSet, Voyage, WarpBubble,
+    BlackHole, Camera, Entity, Environment, Hull, LapseLobe, Lattice, OracleSettings,
+    SCHEMA_VERSION, Scene, ShiftLobe, Sky, TestParticleSet, Voyage, WarpBubble,
 };
 
 /// Top-level fields of schema version 1.
@@ -253,6 +253,7 @@ fn entity(index: usize, item: &Value, issues: &mut Vec<Issue>) -> Option<Entity>
         "test_particle_set" => {
             block::<TestParticleSet>(&rest, &path, issues).map(Entity::TestParticleSet)
         }
+        "lattice" => block::<Lattice>(&rest, &path, issues).map(Entity::Lattice),
         unknown => {
             issues.push(Issue::new(
                 format!("{path}.kind"),
