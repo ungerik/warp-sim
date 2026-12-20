@@ -21,7 +21,7 @@ use crate::engine::{
 };
 use crate::error::EngineError;
 use crate::http;
-use crate::image_io::base64_encode;
+use crate::image_io::{base64_encode, inline_preview_png};
 use crate::io_util::write_atomic_durable;
 use crate::patch::{CameraOverride, PatchList, apply_patches};
 use crate::presets::{list_presets, load_preset, preset_names_csv, scene_schema_json};
@@ -871,11 +871,16 @@ fn text_content<T: Serialize>(value: &T) -> Result<Value, EngineError> {
     Ok(json!({ "type": "text", "text": text }))
 }
 
+/// An inline image block, downscaled to
+/// [`INLINE_MAX_SIDE`](crate::image_io::INLINE_MAX_SIDE) when larger.
 fn image_content(png_bytes: &[u8]) -> Value {
+    // A PNG this crate encoded always decodes; should one not, the original
+    // bytes go out rather than no image.
+    let preview = inline_preview_png(png_bytes).unwrap_or(std::borrow::Cow::Borrowed(png_bytes));
     json!({
         "type": "image",
         "mimeType": "image/png",
-        "data": base64_encode(png_bytes),
+        "data": base64_encode(&preview),
     })
 }
 
@@ -1217,5 +1222,115 @@ mod tests {
         assert_eq!(lines[7]["result"]["isError"], false);
         assert_eq!(lines[8]["result"]["isError"], false);
         assert_eq!(lines[9]["result"]["prompts"].as_array().unwrap().len(), 2);
+    }
+
+    // An agent that misspells an argument or sends one out of range must get
+    // a visible tool error rather than a render with the argument silently
+    // dropped; protocol-level mistakes must get the JSON-RPC error codes MCP
+    // clients branch on, and notifications must stay unanswered.
+    // Value: protects=typos, wrong types, out-of-range args give isError; JSON-RPC codes -32700/-32600/-32601/-32602; fails_when=deny_unknown_fields lost under flatten or range check dropped; why_new=only a wrong-typed width was tested; seam=none; no_claim=JSON Schema enforcement by clients
+    #[test]
+    fn rejects_unknown_and_out_of_range_tool_args_and_maps_jsonrpc_errors() {
+        let server = test_server();
+        let call = |name: &str, args: Value| {
+            server
+                .handle_message(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": { "name": name, "arguments": args },
+                }))
+                .unwrap()
+        };
+        let tool_error = |name: &str, args: Value| {
+            let resp = call(name, args.clone());
+            assert_eq!(resp["result"]["isError"], true, "{name} {args}: {resp}");
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+
+        // Misspelled field next to the flattened scene arguments.
+        let typo = tool_error(
+            "render_scene",
+            json!({ "preset": "minkowski", "mode": "oracle", "widht": 8 }),
+        );
+        assert!(typo.contains("widht"), "{typo}");
+        tool_error("list_presets", json!({ "verbose": true }));
+        tool_error(
+            "get_scene_preset",
+            json!({ "name": "minkowski", "patch": {} }),
+        );
+        // Out-of-range and wrong-typed values.
+        tool_error(
+            "render_scene",
+            json!({ "preset": "minkowski", "mode": "oracle", "samples": 0 }),
+        );
+        tool_error(
+            "render_scene",
+            json!({ "preset": "minkowski", "mode": "oracle", "samples": 65 }),
+        );
+        tool_error(
+            "render_scene",
+            json!({ "preset": "minkowski", "mode": "sideways" }),
+        );
+        tool_error(
+            "render_batch",
+            json!({ "preset": "minkowski", "mode": "oracle", "contact_sheet_columns": 0,
+                    "variants": [{ "label": "a" }] }),
+        );
+        tool_error(
+            "render_batch",
+            json!({ "preset": "minkowski", "variants": "not-a-list" }),
+        );
+        tool_error("validate_scene", json!({}));
+        tool_error(
+            "validate_scene",
+            json!({ "preset": "minkowski", "scene_json": {} }),
+        );
+        tool_error("server_status", json!({ "warmup": ["shaders"] }));
+        tool_error(
+            "render_slice",
+            json!({ "preset": "warp-bubble", "field": "curvature" }),
+        );
+
+        // Protocol errors.
+        let unknown_tool = call("teleport", json!({}));
+        assert_eq!(unknown_tool["error"]["code"], -32602, "{unknown_tool}");
+        let parse = server.handle_json_str("{not json").unwrap();
+        assert_eq!(parse["error"]["code"], -32700);
+        assert_eq!(parse["id"], Value::Null);
+        let empty_batch = server.handle_json_str("[]").unwrap();
+        assert_eq!(empty_batch["error"]["code"], -32600);
+        let no_method = server
+            .handle_message(&json!({ "jsonrpc": "2.0", "id": 4 }))
+            .unwrap();
+        assert_eq!(no_method["error"]["code"], -32600);
+        assert_eq!(no_method["id"], 4);
+        let unknown_method = server
+            .handle_message(&json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/run" }))
+            .unwrap();
+        assert_eq!(unknown_method["error"]["code"], -32601);
+
+        // Notifications (no id) get no response, alone or in a batch; a batch
+        // answers only its requests.
+        assert!(
+            server
+                .handle_json_str(r#"{"jsonrpc":"2.0","method":"ping"}"#)
+                .is_none()
+        );
+        assert!(
+            server
+                .handle_json_str(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#)
+                .is_none()
+        );
+        let mixed = server
+            .handle_json_str(
+                r#"[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":9,"method":"ping"}]"#,
+            )
+            .unwrap();
+        assert_eq!(mixed.as_array().unwrap().len(), 1);
+        assert_eq!(mixed[0]["id"], 9);
     }
 }

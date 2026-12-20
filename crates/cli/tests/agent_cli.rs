@@ -373,3 +373,187 @@ fn gpu_only_and_diff_work_on_real_gpu_including_desert_spacetime() {
     );
     assert!(s4_json["note"].as_str().unwrap().contains("GPU-only"));
 }
+
+// Agents and scripts branch on the exit code: 64 means "fix your arguments",
+// 2 means "the scene is physically invalid" (stderr names the entity path to
+// fix), 1 means a runtime failure. Every agent subcommand must keep those
+// apart, and a rejected render must not leave a partial PNG behind.
+// Value: protects=agent subcommands exit 64 for bad --set/preset/field/flags/batch JSON, 2 with entity path, 1 for missing file; fails_when=EngineError::Usage mapped to 1 or 2, or issues lose paths; why_new=only validate's 0/2/1 were tested; seam=none; no_claim=GPU-path exit codes
+#[test]
+fn agent_subcommands_keep_usage_invalid_scene_and_runtime_exit_codes_apart() {
+    let dir = TempDir::new("agent-exit-codes");
+    let png = dir.path().join("never.png");
+    let usage_cases: Vec<Vec<String>> = vec![
+        vec![
+            "validate",
+            "preset:warp-bubble",
+            "--set",
+            "entities[ghost].speed=1",
+        ],
+        vec!["validate", "preset:warp-bubble", "--set", "no-equals-sign"],
+        vec!["validate", "preset:no-such-preset"],
+        vec!["validate", "preset:warp-bubble", "--camera-pos", "1,2"],
+        vec!["inspect", "preset:warp-bubble", "--slice", "curvature"],
+        vec!["inspect", "preset:warp-bubble", "--plane", "xw"],
+        vec!["preset", "warp-bubble", "--set", "entities[9].speed=1"],
+        vec!["render", "preset:minkowski", "--gpu-only", "--oracle-only"],
+        vec!["render", "preset:minkowski", "--samples", "0"],
+        vec!["mcp", "--warmup", "shaders"],
+    ]
+    .into_iter()
+    .map(|args| args.into_iter().map(str::to_owned).collect())
+    .collect();
+    for args in &usage_cases {
+        let out = common::run(warp_sim().args(args));
+        common::assert_exit(&out, 64);
+        assert!(
+            !common::stderr(&out).is_empty(),
+            "{args:?} printed no error"
+        );
+    }
+
+    // A rejected patch fails before rendering and writes no image.
+    let out = common::run(
+        warp_sim()
+            .args([
+                "render",
+                "preset:minkowski",
+                "--oracle-only",
+                "--set",
+                "entities[0",
+                "-o",
+            ])
+            .arg(&png),
+    );
+    common::assert_exit(&out, 64);
+    assert!(!png.exists());
+
+    // Batch specs that are not valid batch JSON are usage errors too.
+    for spec in ["{not json", r#"{"preset":"minkowski"}"#] {
+        let mut child = warp_sim()
+            .args(["batch", "-", "--oracle-only"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(spec.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        common::assert_exit(&out, 64);
+    }
+
+    // A physically invalid patched value is exit 2 and names the entity path.
+    let invalid = common::run(warp_sim().args([
+        "validate",
+        "preset:warp-bubble",
+        "--set",
+        "entities[bubble].radius=-3",
+    ]));
+    common::assert_exit(&invalid, 2);
+    assert!(
+        common::stderr(&invalid).contains("entities[0] (bubble).radius"),
+        "{}",
+        common::stderr(&invalid)
+    );
+
+    // An unreadable batch spec is a runtime I/O failure.
+    let missing = common::run(
+        warp_sim()
+            .args(["batch"])
+            .arg(dir.path().join("missing.json")),
+    );
+    common::assert_exit(&missing, 1);
+}
+
+// The agent flags switch `render` onto the engine path, which must keep the
+// tiled render's output rules: an output path that names the scene (or any
+// other output) is refused before anything is written, the probe dump beside
+// the PNG always comes from the same run, and the tiled render's checkpoint
+// flags are refused rather than silently ignored. Batch specs follow the same
+// rule: a misspelled variant key or two variants writing one file is a usage
+// error, not a silently wrong or overwritten image.
+// Value: protects=fast render and batch never overwrite the scene or each other's PNG and reject misspelled variant keys; fails_when=ensure_distinct, deny_unknown_fields or the collision check is dropped; why_new=exit-code test covers parse errors only; seam=none; no_claim=stale GPU column removal (needs a GPU run)
+#[test]
+fn fast_render_and_batch_never_overwrite_inputs_or_each_other() {
+    let dir = TempDir::new("agent-output-guards");
+    let scene = dir.path().join("scene.json");
+    let preset = common::run(warp_sim().args(["preset", "minkowski"]));
+    common::assert_exit(&preset, 0);
+    std::fs::write(&scene, &preset.stdout).unwrap();
+
+    let fast = ["--json", "--oracle-only", "--width", "16", "--height", "9"];
+    let clobber = common::run(
+        warp_sim()
+            .arg("render")
+            .arg(&scene)
+            .args(fast)
+            .arg("-o")
+            .arg(&scene),
+    );
+    common::assert_exit(&clobber, 64);
+    assert!(
+        common::stderr(&clobber).contains("the scene and the PNG"),
+        "{}",
+        common::stderr(&clobber)
+    );
+    assert_eq!(std::fs::read(&scene).unwrap(), preset.stdout);
+
+    let png = dir.path().join("out.png");
+    let ok = common::run(
+        warp_sim()
+            .arg("render")
+            .arg(&scene)
+            .args(fast)
+            .arg("-o")
+            .arg(&png),
+    );
+    common::assert_exit(&ok, 0);
+    let dump: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("out.probes.json")).unwrap())
+            .unwrap();
+    let report: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(dump["revision"], report["revision"]);
+
+    let checkpoint = common::run(
+        warp_sim()
+            .arg("render")
+            .arg(&scene)
+            .args(fast)
+            .args(["--no-resume", "-o"])
+            .arg(&png),
+    );
+    common::assert_exit(&checkpoint, 64);
+
+    let out_dir = dir.path().join("variants");
+    for (spec, needle) in [
+        (
+            json!({"preset": "minkowski", "variants": [{"label": "a", "patch": {"camera.width": 8}}]}),
+            "unknown field `patch`",
+        ),
+        (
+            json!({"preset": "minkowski", "output_dir": out_dir, "variants": [{"label": "a b"}, {"label": "a/b"}]}),
+            "would both write",
+        ),
+    ] {
+        let path = dir.path().join("batch.json");
+        std::fs::write(&path, spec.to_string()).unwrap();
+        let out = common::run(
+            warp_sim()
+                .arg("batch")
+                .arg(&path)
+                .args(["--oracle-only", "--width", "16", "--height", "9"]),
+        );
+        common::assert_exit(&out, 64);
+        assert!(
+            common::stderr(&out).contains(needle),
+            "{}",
+            common::stderr(&out)
+        );
+    }
+    assert!(!out_dir.exists());
+}

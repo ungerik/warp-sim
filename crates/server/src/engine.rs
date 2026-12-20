@@ -6,7 +6,7 @@
 //! GPU texture cache stays resident without unbounded memory growth) alive
 //! across calls, eliminating shader compilation and terrain-reload latency.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -285,8 +285,11 @@ pub struct RenderOutput {
     pub gpu_warning: Option<String>,
 }
 
-/// One variant inside a [`BatchRequest`].
+/// One variant inside a [`BatchRequest`]. Unknown keys are refused, so a
+/// misspelled `patches` or `camera` cannot render the unpatched base scene
+/// under the variant's label.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BatchVariant {
     pub label: String,
     #[serde(default, skip_serializing_if = "PatchList::is_empty")]
@@ -301,6 +304,7 @@ pub struct BatchVariant {
 
 /// Multi-view / parameter-sweep batch specification.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BatchRequest {
     #[serde(flatten)]
     pub base: SceneInput,
@@ -685,6 +689,36 @@ impl Engine {
                 "batch requires at least one variant".to_owned(),
             ));
         }
+        // Every variant's PNG path, checked up front: two labels that clean
+        // up to the same file name (`a b`, `a/b`) would otherwise overwrite
+        // each other's image without an error. Compared case-folded, as the
+        // default macOS and Windows file systems do.
+        let out_paths: Vec<Option<PathBuf>> = req
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(idx, variant)| {
+                variant.output.clone().or_else(|| {
+                    req.output_dir.as_ref().map(|dir| {
+                        dir.join(format!("{}.png", sanitize_filename(&variant.label, idx)))
+                    })
+                })
+            })
+            .collect();
+        let mut claimed: HashMap<String, &str> = HashMap::new();
+        for (variant, path) in req.variants.iter().zip(&out_paths) {
+            if let Some(path) = path
+                && let Some(earlier) =
+                    claimed.insert(path.to_string_lossy().to_lowercase(), &variant.label)
+            {
+                return Err(EngineError::Usage(format!(
+                    "batch variants {earlier:?} and {:?} would both write {}; \
+                     give them distinct labels or `output` paths",
+                    variant.label,
+                    path.display()
+                )));
+            }
+        }
         let t_total = Instant::now();
         let mut reports = Vec::with_capacity(req.variants.len());
         let mut variant_pngs = Vec::new();
@@ -697,12 +731,7 @@ impl Engine {
             input.patches.extend_from(&variant.patches);
             input.camera.merge(&variant.camera);
 
-            let base_out_path = variant.output.clone().or_else(|| {
-                req.output_dir.as_ref().map(|dir| {
-                    let safe = sanitize_filename(&variant.label, idx);
-                    dir.join(format!("{safe}.png"))
-                })
-            });
+            let base_out_path = out_paths[idx].clone();
             let beside_name = (req.mode == RenderMode::Both)
                 .then(|| {
                     base_out_path
@@ -992,6 +1021,10 @@ impl Engine {
         };
         let was_warm = guard.warm_pipelines.contains(&target);
         let adapter = renderer.adapter().clone();
+        // The renderer is a cheap clone of the shared device: render without
+        // the lock, so `status()` (`GET /health`, `server_status`) answers
+        // while a long render runs.
+        drop(guard);
 
         let t0 = Instant::now();
         let mut all_rays = if read_back_rays {
@@ -1010,6 +1043,7 @@ impl Engine {
         });
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
+        let mut guard = self.gpu.lock().unwrap_or_else(|e| e.into_inner());
         let frame = match render_result {
             Ok(frame) => frame,
             Err(RenderError::Device(msg)) => {
@@ -1457,19 +1491,39 @@ mod tests {
         assert!(drift.max < 1e-12);
     }
 
+    // The cache must stay bounded and evict the least recently *used* terrain,
+    // so the scene an agent keeps re-rendering stays warm while it sweeps
+    // others; checking only the length would also pass for a cache that
+    // evicts the newest entry or ignores lookups.
+    // Value: protects=bounded LRU: get() refreshes recency, the least recently used key is evicted; fails_when=eviction pops the newest or get() stops touching; why_new=old test checked only len; seam=none; no_claim=GPU texture residency
     #[test]
     fn terrain_cache_evicts_oldest_beyond_cap() {
+        let key = |seed: u32| TerrainCacheKey {
+            assets_dir: None,
+            site: "Arizona".to_owned(),
+            grids: Vec::new(),
+            elevation_origin_bits: 0,
+            seed,
+        };
+        let terrain = Arc::new(render::environment::arizona::terrain(0));
         let mut cache = TerrainCache::default();
-        for seed in 0..(MAX_CACHED_TERRAINS + 4) as u32 {
-            let t = Arc::new(render::environment::arizona::terrain(seed));
-            let key = TerrainCacheKey {
-                assets_dir: None,
-                site: "Arizona".to_owned(),
-                grids: Vec::new(),
-                elevation_origin_bits: 0,
-                seed,
-            };
-            cache.insert(key, t);
+        for seed in 0..MAX_CACHED_TERRAINS as u32 {
+            cache.insert(key(seed), Arc::clone(&terrain));
+        }
+        // Touch seed 0 so seed 1 becomes the least recently used entry.
+        assert!(cache.get(&key(0)).is_some());
+        cache.insert(key(100), Arc::clone(&terrain));
+        assert_eq!(cache.len(), MAX_CACHED_TERRAINS);
+        assert!(cache.get(&key(0)).is_some(), "recently used entry evicted");
+        assert!(cache.get(&key(1)).is_none(), "LRU entry kept");
+        assert!(cache.get(&key(100)).is_some(), "newest entry evicted");
+
+        // Re-inserting an existing key replaces it instead of growing the cache.
+        cache.insert(key(100), Arc::clone(&terrain));
+        assert_eq!(cache.len(), MAX_CACHED_TERRAINS);
+
+        for seed in 200..(200 + MAX_CACHED_TERRAINS as u32 + 4) {
+            cache.insert(key(seed), Arc::clone(&terrain));
         }
         assert_eq!(cache.len(), MAX_CACHED_TERRAINS);
     }

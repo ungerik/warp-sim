@@ -412,6 +412,17 @@ mod tests {
         resp
     }
 
+    fn send_raw_then_eof(addr: SocketAddr, req: &[u8]) -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(req).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+            .unwrap();
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        resp
+    }
+
     #[test]
     fn loopback_origin_validation_is_strict() {
         assert!(is_loopback_origin("http://localhost"));
@@ -477,6 +488,120 @@ mod tests {
             b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\n\r\n{}",
         );
         assert!(r4.starts_with("HTTP/1.1 403 Forbidden"), "{r4}");
+
+        handle.join().unwrap();
+    }
+
+    // The server has no authentication, so the Origin check is the only thing
+    // stopping a web page from driving the file-writing tools: look-alike
+    // origins must be refused, and an allowed origin is echoed back, never
+    // `*`. Malformed framing must get a 400 before any JSON-RPC dispatch.
+    // Value: protects=Origin look-alikes 403, CORS echoes the exact origin, bad Content-Length/chunk size 400, notification 202, unknown path 404; fails_when=origin check loosened or framing errors dispatched; why_new=only one evil origin and the happy chunked path were tested; seam=none; no_claim=DNS rebinding via Host header
+    #[test]
+    fn rejects_origin_lookalikes_and_malformed_framing() {
+        for origin in [
+            "http://localhost@evil.example",
+            "http://localhost:80@evil.example",
+            "http://localhost/",
+            "http://localhost:",
+            "http://localhost:80x",
+            "http://[::1].evil.example",
+            "http://[::1]:",
+            "ftp://localhost",
+            "localhost:5173",
+            "http://127.0.0.2",
+        ] {
+            assert!(!is_loopback_origin(origin), "{origin}");
+        }
+        assert!(is_loopback_origin("http://LOCALHOST:3000"));
+        assert!(is_loopback_origin("http://[::1]"));
+
+        let server = test_server();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let engine = Arc::clone(server.engine());
+        let requests = 7;
+        let handle = thread::spawn(move || {
+            let srv = McpServer::new(engine);
+            for _ in 0..requests {
+                let (stream, _) = listener.accept().unwrap();
+                handle_http_connection(&srv, stream).unwrap();
+            }
+        });
+
+        let preflight = send_raw_then_eof(
+            addr,
+            b"OPTIONS /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:5173\r\n\r\n",
+        );
+        assert!(
+            preflight.starts_with("HTTP/1.1 204 No Content"),
+            "{preflight}"
+        );
+        assert!(
+            preflight.contains("Access-Control-Allow-Origin: http://localhost:5173\r\n"),
+            "{preflight}"
+        );
+
+        let lookalike = send_raw_then_eof(
+            addr,
+            b"OPTIONS /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost@evil.example\r\n\r\n",
+        );
+        assert!(
+            lookalike.starts_with("HTTP/1.1 403 Forbidden"),
+            "{lookalike}"
+        );
+        assert!(
+            !lookalike.contains("Access-Control-Allow-Origin"),
+            "{lookalike}"
+        );
+
+        let bad_length = send_raw_then_eof(
+            addr,
+            b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12abc\r\n\r\n",
+        );
+        assert!(
+            bad_length.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad_length}"
+        );
+        assert!(bad_length.contains("Content-Length"), "{bad_length}");
+
+        let bad_chunk = send_raw_then_eof(
+            addr,
+            b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+        );
+        assert!(
+            bad_chunk.starts_with("HTTP/1.1 400 Bad Request"),
+            "{bad_chunk}"
+        );
+        assert!(bad_chunk.contains("chunk size"), "{bad_chunk}");
+
+        // The client half-closes after the last complete chunk, so the server
+        // sees EOF where the next chunk size should be.
+        let truncated_chunks = send_raw_then_eof(
+            addr,
+            b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n",
+        );
+        assert!(
+            truncated_chunks.starts_with("HTTP/1.1 400 Bad Request"),
+            "{truncated_chunks}"
+        );
+
+        let body = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let notification = send_raw_then_eof(
+            addr,
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        assert!(
+            notification.starts_with("HTTP/1.1 202 Accepted"),
+            "{notification}"
+        );
+
+        let unknown = send_raw_then_eof(addr, b"GET /admin HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(unknown.starts_with("HTTP/1.1 404 Not Found"), "{unknown}");
 
         handle.join().unwrap();
     }

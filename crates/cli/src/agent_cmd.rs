@@ -17,15 +17,18 @@ use server::analysis::{
 use server::io_util::{strip_utf8_bom, write_atomic_durable};
 use server::{
     BatchRequest, CameraOverride, Engine, EngineConfig, EngineError, McpServer, PatchList,
-    RenderMode, RenderRequest, SceneInput, WarmupTarget, apply_patches, list_presets, load_preset,
-    parse_set_arg, parse_vec3, round2, scene_schema_json, sibling_with_suffix,
+    RenderMode, RenderOutput, RenderRequest, SceneInput, WarmupTarget, apply_patches, list_presets,
+    load_preset, parse_set_arg, parse_vec3, round2, scene_schema_json,
 };
+
+use oracle::PixelRecord;
+use render::AdapterSummary;
 
 use crate::adapter::NO_ADAPTER;
 use crate::error::CliError;
 use crate::files;
 use crate::output::{self, DumpHeader};
-use crate::render_cmd::{Env, RenderArgs};
+use crate::render_cmd::{Env, Paths, RenderArgs, remove_stale_gpu_column};
 use crate::report::{Reporter, shown};
 
 /// Classification of a CLI scene argument (`-`, `preset:<name>`, or a file path).
@@ -250,22 +253,32 @@ pub fn uses_fast_render_path(args: &RenderArgs) -> bool {
 /// are requested, preserving output locking, atomic durable writes, standard
 /// probe-dump formatting, exit codes, and honesty-layer notices.
 pub fn run_fast_render(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Result<(), CliError> {
-    let png_path = resolve_png_path(args);
-    validate_output_target("-o", &png_path)?;
-    if let Some(p) = &args.probes {
-        validate_output_target("--probes", p)?;
+    if args.checkpoint_dir.is_some() || args.no_resume {
+        return Err(CliError::Usage(
+            "--checkpoint-dir and --no-resume apply only to the tiled oracle render; \
+             drop them or the agent flags (--json, --gpu-only, --set, --samples, --compare-flat, \
+             camera overrides, stdin or preset: scenes)"
+                .to_owned(),
+        ));
     }
-    if let Some(parent) = png_path.parent()
+    // The same output rules as the tiled render: every path names a regular
+    // file, and the scene, PNG, probe dumps and GPU column are all different
+    // files, so `-o scene.json` can never overwrite the scene.
+    let paths = Paths::resolve(&RenderArgs {
+        output: Some(resolve_png_path(args)),
+        ..args.clone()
+    })?;
+    if let Some(parent) = paths.png.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|err| CliError::io("creating", parent, err))?;
     }
-    let _lock = files::lock_output(&png_path)
-        .map_err(|err| CliError::io("locking", &png_path, err))?
+    let _lock = files::lock_output(&paths.png)
+        .map_err(|err| CliError::io("locking", &paths.png, err))?
         .ok_or_else(|| {
             CliError::Runtime(format!(
                 "another warp-sim render is writing {}; wait for it to finish",
-                shown(&png_path)
+                shown(&paths.png)
             ))
         })?;
 
@@ -278,19 +291,18 @@ pub fn run_fast_render(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Res
     } else {
         RenderMode::Both
     };
-    let beside_name = (mode == RenderMode::Both).then(|| {
-        png_path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    });
+    let beside_name = (mode == RenderMode::Both).then(|| paths.beside());
 
+    // Probes are always traced (a few hundred rays) and always written next
+    // to the PNG, as the tiled render does, so no probe dump of an earlier
+    // run is left beside this PNG.
     let out = engine
         .render_scene(&RenderRequest {
             input,
             mode,
             samples: args.samples,
             compare_flat: args.compare_flat,
-            include_probes: args.probes.is_some(),
+            include_probes: true,
             tile_size: Some(args.tile_size),
             threads: args.threads,
             beside_name: beside_name.clone(),
@@ -298,103 +310,54 @@ pub fn run_fast_render(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Res
         .map_err(map_engine_err)?;
 
     let mut written_paths = Vec::new();
+    let mut write_file = |path: &Path, bytes: &[u8]| -> Result<(), CliError> {
+        files::write_durable(path, bytes).map_err(|err| CliError::io("writing", path, err))?;
+        written_paths.push(path.to_string_lossy().into_owned());
+        Ok(())
+    };
+    let mut wrote_gpu_column = false;
     match mode {
         RenderMode::GpuOnly => {
             let png = out
                 .gpu_png
                 .as_ref()
                 .ok_or_else(|| CliError::Runtime("GPU render produced no image".to_owned()))?;
-            files::write_durable(&png_path, png)
-                .map_err(|err| CliError::io("writing", &png_path, err))?;
-            written_paths.push(png_path.to_string_lossy().into_owned());
-            if let (Some(probes_path), Some(probes), Some(settings)) =
-                (&args.probes, &out.gpu_probes, &out.gpu_settings)
-            {
-                let header = DumpHeader {
-                    revision: &out.revision,
-                    scene_name: &out.label,
-                    width: out.width,
-                    height: out.height,
-                    settings,
-                    adapter: out.adapter.as_ref(),
-                    beside: None,
-                };
-                let bytes = output::probe_dump_bytes(&header, probes)
-                    .map_err(|e| CliError::runtime("encoding the GPU probe dump", e))?;
-                write_atomic_durable(probes_path, &bytes).map_err(map_engine_err)?;
-                written_paths.push(probes_path.to_string_lossy().into_owned());
+            write_file(&paths.png, png)?;
+            if let (Some(probes), Some(settings)) = (&out.gpu_probes, &out.gpu_settings) {
+                let bytes = probe_dump(&out, probes, settings, out.adapter.as_ref(), None)?;
+                write_file(&paths.probes, &bytes)?;
             }
         }
-        RenderMode::OracleOnly => {
+        RenderMode::OracleOnly | RenderMode::Both => {
             let png = out
                 .oracle_png
                 .as_ref()
                 .ok_or_else(|| CliError::Runtime("oracle render produced no image".to_owned()))?;
-            files::write_durable(&png_path, png)
-                .map_err(|err| CliError::io("writing", &png_path, err))?;
-            written_paths.push(png_path.to_string_lossy().into_owned());
-            if let (Some(probes_path), Some(probes)) = (&args.probes, &out.oracle_probes) {
-                let header = DumpHeader {
-                    revision: &out.revision,
-                    scene_name: &out.label,
-                    width: out.width,
-                    height: out.height,
-                    settings: &out.oracle_settings,
-                    adapter: None,
-                    beside: None,
-                };
-                let bytes = output::probe_dump_bytes(&header, probes)
-                    .map_err(|e| CliError::runtime("encoding the probe dump", e))?;
-                write_atomic_durable(probes_path, &bytes).map_err(map_engine_err)?;
-                written_paths.push(probes_path.to_string_lossy().into_owned());
+            write_file(&paths.png, png)?;
+            if let Some(probes) = &out.oracle_probes {
+                let bytes = probe_dump(&out, probes, &out.oracle_settings, None, None)?;
+                write_file(&paths.probes, &bytes)?;
             }
-        }
-        RenderMode::Both => {
-            if let Some(oracle_png) = &out.oracle_png {
-                files::write_durable(&png_path, oracle_png)
-                    .map_err(|err| CliError::io("writing", &png_path, err))?;
-                written_paths.push(png_path.to_string_lossy().into_owned());
-            }
-            if let (Some(probes_path), Some(probes)) = (&args.probes, &out.oracle_probes) {
-                let header = DumpHeader {
-                    revision: &out.revision,
-                    scene_name: &out.label,
-                    width: out.width,
-                    height: out.height,
-                    settings: &out.oracle_settings,
-                    adapter: None,
-                    beside: None,
-                };
-                let bytes = output::probe_dump_bytes(&header, probes)
-                    .map_err(|e| CliError::runtime("encoding the probe dump", e))?;
-                write_atomic_durable(probes_path, &bytes).map_err(map_engine_err)?;
-                written_paths.push(probes_path.to_string_lossy().into_owned());
-            }
-            if let Some(gpu_png) = &out.gpu_png {
-                let gpu_path = sibling_with_suffix(&png_path, ".gpu.png");
-                files::write_durable(&gpu_path, gpu_png)
-                    .map_err(|err| CliError::io("writing", &gpu_path, err))?;
-                written_paths.push(gpu_path.to_string_lossy().into_owned());
-                if let (Some(_), Some(probes), Some(settings)) =
-                    (&args.probes, &out.gpu_probes, &out.gpu_settings)
-                {
-                    let gpu_probes_path = sibling_with_suffix(&png_path, ".gpu.probes.json");
-                    let header = DumpHeader {
-                        revision: &out.revision,
-                        scene_name: &out.label,
-                        width: out.width,
-                        height: out.height,
+            if mode == RenderMode::Both
+                && let Some(gpu_png) = &out.gpu_png
+            {
+                write_file(&paths.gpu_png, gpu_png)?;
+                wrote_gpu_column = true;
+                if let (Some(probes), Some(settings)) = (&out.gpu_probes, &out.gpu_settings) {
+                    let bytes = probe_dump(
+                        &out,
+                        probes,
                         settings,
-                        adapter: out.adapter.as_ref(),
-                        beside: beside_name.as_deref(),
-                    };
-                    let bytes = output::probe_dump_bytes(&header, probes)
-                        .map_err(|e| CliError::runtime("encoding the GPU probe dump", e))?;
-                    write_atomic_durable(&gpu_probes_path, &bytes).map_err(map_engine_err)?;
-                    written_paths.push(gpu_probes_path.to_string_lossy().into_owned());
+                        out.adapter.as_ref(),
+                        beside_name.as_deref(),
+                    )?;
+                    write_file(&paths.gpu_probes, &bytes)?;
                 }
             }
         }
+    }
+    if !wrote_gpu_column {
+        remove_stale_gpu_column(&paths, reporter);
     }
 
     if args.json {
@@ -439,6 +402,27 @@ pub fn run_fast_render(args: &RenderArgs, env: &Env, reporter: &Reporter) -> Res
         reporter.line(format_args!("wrote {}", written_paths.join(", ")));
     }
     Ok(())
+}
+
+/// Encodes one column's probe dump in the tiled render's format.
+fn probe_dump<S: serde::Serialize>(
+    out: &RenderOutput,
+    probes: &[(u32, u32, PixelRecord)],
+    settings: &S,
+    adapter: Option<&AdapterSummary>,
+    beside: Option<&str>,
+) -> Result<Vec<u8>, CliError> {
+    let header = DumpHeader {
+        revision: &out.revision,
+        scene_name: &out.label,
+        width: out.width,
+        height: out.height,
+        settings,
+        adapter,
+        beside,
+    };
+    output::probe_dump_bytes(&header, probes)
+        .map_err(|e| CliError::runtime("encoding the probe dump", e))
 }
 
 /// Runs `warp-sim validate` when overrides, stdin, preset, or `--json` are used.
@@ -730,24 +714,6 @@ fn resolve_png_path(args: &RenderArgs) -> PathBuf {
         };
         PathBuf::from(format!("{stem}.png"))
     })
-}
-
-fn validate_output_target(option: &str, path: &Path) -> Result<(), CliError> {
-    let raw = path.as_os_str().to_string_lossy();
-    let last = raw.rsplit(std::path::is_separator).next().unwrap_or("");
-    if matches!(last, "" | "." | "..") || path.is_dir() {
-        return Err(CliError::Usage(format!(
-            "{option} {} must name a file, not a directory",
-            shown(path)
-        )));
-    }
-    if fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
-        return Err(CliError::Usage(format!(
-            "{option} {} exists and is not a regular file",
-            shown(path)
-        )));
-    }
-    Ok(())
 }
 
 fn build_scene_input(path: &Path, overrides: &SceneOverrides) -> Result<SceneInput, CliError> {

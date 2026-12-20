@@ -60,6 +60,59 @@ fn add_text_chunk<W: std::io::Write>(
     }
 }
 
+/// Longest side, in pixels, of an image returned inline to an MCP client.
+/// Clients refuse larger images (Claude's limit is 8000 px a side) and the
+/// base64 payload grows with the area, so bigger renders are box-filtered
+/// down for the inline copy; the files written to disk keep full size.
+pub const INLINE_MAX_SIDE: u32 = 2048;
+
+/// Returns `png` unchanged when both sides fit [`INLINE_MAX_SIDE`], else a
+/// copy box-filtered down by the smallest integer factor that fits. An image
+/// that is not 8-bit RGB or RGBA (none of ours) is returned unchanged.
+pub fn inline_preview_png(png: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, EngineError> {
+    use std::borrow::Cow;
+    let decode_err = |e: png::DecodingError| EngineError::Runtime(format!("PNG decode: {e}"));
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .map_err(decode_err)?;
+    let info = reader.info();
+    let (width, height) = (info.width, info.height);
+    let channels = match (info.color_type, info.bit_depth) {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
+        (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+        _ => return Ok(Cow::Borrowed(png)),
+    };
+    let factor = width.max(height).div_ceil(INLINE_MAX_SIDE);
+    if factor <= 1 {
+        return Ok(Cow::Borrowed(png));
+    }
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    reader.next_frame(&mut pixels).map_err(decode_err)?;
+    let (out_w, out_h) = (width.div_ceil(factor), height.div_ceil(factor));
+    let mut out = Vec::with_capacity(out_w as usize * out_h as usize * 4);
+    for oy in 0..out_h {
+        for ox in 0..out_w {
+            let mut sum = [0u32; 4];
+            let mut count = 0u32;
+            for y in oy * factor..((oy + 1) * factor).min(height) {
+                for x in ox * factor..((ox + 1) * factor).min(width) {
+                    let i = (y as usize * width as usize + x as usize) * channels;
+                    for c in 0..channels {
+                        sum[c] += u32::from(pixels[i + c]);
+                    }
+                    if channels == 3 {
+                        sum[3] += 255;
+                    }
+                    count += 1;
+                }
+            }
+            out.extend(sum.map(|v| ((v + count / 2) / count) as u8));
+        }
+    }
+    let note = format!("inline preview of a {width}x{height} image, 1/{factor} scale");
+    encode_png(&out, out_w, out_h, &[("Comment", &note)]).map(Cow::Owned)
+}
+
 /// Standard RFC 4648 base64 encoder.
 pub fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -409,6 +462,39 @@ fn glyph_5x7(c: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An MCP client refuses an inline image wider than its limit, so a wide
+    // contact sheet or a 4K render must come back as a smaller preview while
+    // small images pass through byte for byte.
+    // Value: protects=inline images over INLINE_MAX_SIDE are box-filtered to fit, smaller ones are untouched; fails_when=the cap is skipped or the average is wrong; why_new=no inline-size test; seam=none; no_claim=client-side rendering of the preview
+    #[test]
+    fn inline_preview_fits_the_client_limit_and_keeps_small_images() {
+        let small = encode_png(&[9, 8, 7, 255], 1, 1, &[]).unwrap();
+        assert!(matches!(
+            inline_preview_png(&small).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+
+        // 4100 x 2 px: factor 3 gives 1367 x 1; each output pixel averages
+        // a 3 x 2 block, here alternating 0 and 255 in red by column.
+        let (w, h) = (4100u32, 2u32);
+        let mut rgba = Vec::new();
+        for _ in 0..h {
+            for x in 0..w {
+                rgba.extend([if x % 3 == 0 { 255 } else { 0 }, 30, 60, 255]);
+            }
+        }
+        let big = encode_png(&rgba, w, h, &[]).unwrap();
+        let preview = inline_preview_png(&big).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&preview[..]))
+            .read_info()
+            .unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (1367, 1));
+        assert!(reader.info().width <= INLINE_MAX_SIDE);
+        let mut px = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut px).unwrap();
+        assert_eq!(&px[..4], &[85, 30, 60, 255]);
+    }
 
     #[test]
     fn base64_matches_rfc4648_vectors() {

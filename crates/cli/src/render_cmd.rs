@@ -136,7 +136,7 @@ pub struct Paths {
 impl Paths {
     /// The PNG's file name, which its GPU column records as the file it
     /// belongs beside.
-    fn beside(&self) -> String {
+    pub(crate) fn beside(&self) -> String {
         self.png
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
@@ -589,7 +589,7 @@ fn existing(path: &Path, beside: &str) -> Existing {
 /// Removes the GPU column an earlier run wrote next to the PNG, so the files
 /// beside a PNG always come from one run. Runs under the output lock, after
 /// the oracle outputs are written; files that are not a GPU column stay.
-fn remove_stale_gpu_column(paths: &Paths, reporter: &Reporter) {
+pub(crate) fn remove_stale_gpu_column(paths: &Paths, reporter: &Reporter) {
     for path in [&paths.gpu_png, &paths.gpu_probes] {
         match existing(path, &paths.beside()) {
             Existing::Nothing => {}

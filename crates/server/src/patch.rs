@@ -445,6 +445,71 @@ mod tests {
         assert_eq!(scene["entities"].as_array().unwrap().len(), 2);
     }
 
+    // Every malformed `--set` / MCP `patches` path must fail as a usage error
+    // (CLI exit 64, MCP `isError`) and leave the scene untouched, never panic
+    // or patch the wrong element. Covers the parser (unclosed or empty
+    // brackets, trailing dots), the walk (index past the end, unknown entity
+    // id, key into an array) and the leaf (delete past the end, append at
+    // exactly `len`).
+    // Value: protects=bad patch paths are EngineError::Usage and leave the scene unchanged; fails_when=parser panics, clamps a bad index, or patches another entity; why_new=existing tests only cover valid paths; seam=none; no_claim=CLI exit code mapping
+    #[test]
+    fn rejects_malformed_and_out_of_range_patch_paths() {
+        let original = json!({
+            "entities": [
+                { "kind": "hull", "id": "craft", "tilt_deg": 0.0 },
+                { "kind": "warp_bubble", "id": "bubble", "speed": 0.0 }
+            ],
+            "camera": { "width": 8 }
+        });
+        let bad_paths = [
+            "",
+            "   ",
+            "entities[0",
+            "entities[].speed",
+            "camera.",
+            "entities[5].speed",
+            "entities[ghost].speed",
+            "entities[ghost]",
+            "entities.speed",
+            "camera[0]",
+            "camera.width.inner",
+        ];
+        for path in bad_paths {
+            let mut scene = original.clone();
+            let err = apply_patch(&mut scene, path, json!(1.0)).unwrap_err();
+            assert!(matches!(err, EngineError::Usage(_)), "{path:?}: {err:?}");
+            assert_eq!(scene, original, "{path:?} changed the scene");
+        }
+
+        // Deleting past the end and writing beyond `len` are errors; writing at
+        // exactly `len` appends.
+        let mut scene = original.clone();
+        assert!(matches!(
+            apply_patch(&mut scene, "entities[2]", Value::Null),
+            Err(EngineError::Usage(_))
+        ));
+        assert!(matches!(
+            apply_patch(&mut scene, "entities[3]", json!({ "id": "x" })),
+            Err(EngineError::Usage(_))
+        ));
+        assert_eq!(scene, original);
+        apply_patch(&mut scene, "entities[2]", json!({ "id": "x" })).unwrap();
+        assert_eq!(scene["entities"][2]["id"], "x");
+
+        // Quoted entity ids address the same element as bare ones.
+        apply_patch(&mut scene, "entities[\"bubble\"].speed", json!(0.4)).unwrap();
+        apply_patch(&mut scene, "entities['craft'].tilt_deg", json!(5.0)).unwrap();
+        assert_eq!(scene["entities"][1]["speed"], 0.4);
+        assert_eq!(scene["entities"][0]["tilt_deg"], 5.0);
+
+        for spec in ["no-equals-sign", "=0.5", "  =x"] {
+            assert!(
+                matches!(parse_set_arg(spec), Err(EngineError::Usage(_))),
+                "{spec:?}"
+            );
+        }
+    }
+
     #[test]
     fn parse_set_arg_handles_json_and_bare_strings() {
         let (k, v) = parse_set_arg("entities[bubble].speed=0.45").unwrap();
