@@ -395,7 +395,8 @@ export class FigureController {
       if (this.run !== run) return;
       try {
         const json = this.handle?.takeRay?.();
-        if (json !== undefined) this.rays.shift()?.resolve(JSON.parse(json) as RayLine);
+        const ray = json === undefined ? undefined : (JSON.parse(json) as RayLine);
+        if (ray) this.rays.shift()?.resolve(ray);
       } catch (err) {
         this.rays.shift()?.reject(err);
         this.rayFailed(err);

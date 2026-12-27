@@ -448,14 +448,19 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     },
     [model],
   );
-  const clearRays = useCallback(() => {
-    rayRun.current += 1;
-    forgetRays.current();
+  /** Takes the rays drawn off the picture; those being recorded go on. */
+  const hideRays = useCallback(() => {
     raysRef.current = [];
     setRays([]);
     rayFrame.current = undefined;
     bareScene.current = undefined;
     pivot.current = undefined;
+  }, []);
+  /** Lets go of the rays being recorded, and of the moves that wait for them. */
+  const letGo = useCallback(() => {
+    rayRun.current += 1;
+    held.current = [];
+    forgetRays.current();
   }, []);
 
   const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
@@ -652,14 +657,19 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         pivot: pivot.current,
         rays: raysRef.current,
       };
-      if (before.rays.length > 0) {
+      let gone = false;
+      // A view chosen now replaces the moves made before it.
+      if (chosen) held.current = [];
+      if (before.rays.length + raysAsked.current > 0) {
         // The rays drawn hold for this scene only. A view chosen for the
         // model's camera is seen from there, the rays still in it; the field
         // of view changes for the camera moved around them.
         const scene = (v: V) => model.sceneFor(base.current!, v, ...size.current, world.current);
         const change = changeOf(scene(current), scene(moved));
-        if (change === 'scene') clearRays();
-        else if (change === 'camera' || chosen) {
+        if (change === 'scene') {
+          gone = true;
+          hideRays();
+        } else if (change === 'camera' || chosen) {
           rayFrame.current = undefined;
           bareScene.current = undefined;
         } else if (before.bare && before.frame) {
@@ -681,6 +691,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       setSteered(true);
       if (json === sent.current && !before.bare) return;
       if (sendMove(current, json)) {
+        if (gone) letGo();
         reground();
       } else {
         // The picture stays, and the rays in it.
@@ -691,7 +702,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         setRays(before.rays);
       }
     },
-    [model, sceneOf, clearRays, sendMove, reground],
+    [model, sceneOf, hideRays, letGo, sendMove, reground],
   );
   /**
    * Moves the camera around what the last light ray came from (`pivotOf`),
@@ -748,13 +759,14 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   /** Takes the light rays off the picture, back to the camera they were clicked with. */
   const dropRays = useCallback(() => {
     const wasBare = bareScene.current !== undefined;
-    clearRays();
+    letGo();
+    hideRays();
     // The picture under the lines may be this very scene: sent all the same,
     // it takes the renderer's notice away.
     if (wasBare && viewRef.current && base.current) {
       sendScene(sceneOf(base.current, viewRef.current, size.current));
     } else reground();
-  }, [clearRays, reground, sceneOf, sendScene]);
+  }, [hideRays, letGo, reground, sceneOf, sendScene]);
   /**
    * Advances an animated view (playback tick) without clearing the active
    * camera preset or drag hint.

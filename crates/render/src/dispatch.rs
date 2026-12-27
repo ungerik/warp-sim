@@ -733,7 +733,7 @@ impl Session {
             options,
         };
         if job.desert.is_some() || job.telescope().is_some() {
-            check_means(&limits, image_size.0, image_size.1)?;
+            check_means(&limits, width, height)?;
         }
         session.pin(0, job);
         renderer.check()?;
@@ -888,9 +888,7 @@ impl Session {
         let mut buffers = vec![scene, render];
         let mut textures = Vec::new();
         let mut pinned_plants = None;
-        // One texel where the session traces one pixel: what the shaders write
-        // beside it goes nowhere.
-        let (width, height) = (self.image.width(), self.image.height());
+        let (width, height) = (self.width, self.height);
         let (integrator, environment, density_map) = match &job.desert {
             Some(desert) => {
                 let integrator = self.renderer.desert_integrator().clone();
@@ -1091,6 +1089,9 @@ impl Session {
                     old.destroy();
                 }
                 let pipelines = self.renderer.voyage_post_pipelines();
+                // One texel where the session traces one pixel: a texture drops
+                // what is written beside it.
+                let (width, height) = (self.image.width(), self.image.height());
                 self.voyage_post = Some(VoyagePostTarget::new(
                     &self.renderer.device,
                     pipelines,

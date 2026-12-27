@@ -95,11 +95,11 @@ fell into the hole (the rings).*
   turned outside the ship's bubble. A ray that meets the wall from flat space
   changes to another form of its equations at the next dispatch, so where the
   dispatches end shows in the last digits; there the test allows 10⁻⁵ rad and
-  finds about 10⁻⁶.
+  finds 3 × 10⁻⁷.
 - **The ray belongs to the picture on the canvas**, also while the newest
   camera's preview is still being traced. Rays are recorded one at a time, and
-  the camera's next move waits for the ray just clicked, because it says what
-  to turn around. On a glowing disk, which stops no ray, that is the first
+  drags, scrolling and the arrow keys wait for the ray just clicked, because it
+  says what to turn around. On a glowing disk, which stops no ray, that is the first
   place the ray crosses it.
 - **Rays hold for one moment.** Playback stops while any is drawn, and a change
   of the space (a mass, a speed) clears them; a change of the light or the sky's

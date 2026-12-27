@@ -249,9 +249,9 @@ impl LiveRender {
 
     /// The job whose rays belong to the pixels on the canvas: the newest
     /// edit's, seen by the camera of the picture shown, which is still an
-    /// older one until the newest edit's preview is whole. Where more than
-    /// the camera changed since, the newest edit's as it is: a ray through a
-    /// space that is gone would match no picture to come.
+    /// older one until the newest edit's preview is whole. Where the space
+    /// itself changed since, the newest edit's as it is: a ray through a space
+    /// that is gone would match no picture to come.
     pub fn job_shown(&self) -> &GpuJob {
         let front = self.preview.as_ref().and_then(|tier| tier.front.as_ref());
         let shown = match front {
@@ -259,14 +259,7 @@ impl LiveRender {
             _ if self.full_edit.is_some() => &self.full_job,
             _ => &self.job,
         };
-        let newest_from_there = GpuJob {
-            camera: shown.camera.clone(),
-            // The tolerance follows the size of the camera's pixels.
-            settings: shown.settings.clone(),
-            revision: shown.revision,
-            ..self.job.clone()
-        };
-        if newest_from_there == *shown {
+        if self.job.same_space(shown) {
             shown
         } else {
             &self.job
@@ -1957,5 +1950,14 @@ mod tests {
         };
         live.edit(&flat(&a), Some(&flat(&a_small))).expect("edit");
         assert_eq!(live.job_shown(), &flat(&a), "B's ray would run no more");
+        // Another sky changes no ray: the picture's camera still counts.
+        until_done(&mut live);
+        let starry = |job: &GpuJob| GpuJob {
+            sky: Sky::Stars,
+            ..flat(job)
+        };
+        live.edit(&starry(&b), Some(&starry(&b_small)))
+            .expect("edit");
+        assert_eq!(live.job_shown(), &flat(&a));
     }
 }

@@ -520,6 +520,53 @@ describe('OrbitView', () => {
       expect(Math.hypot(...flown)).toBeCloseTo(Math.hypot(...start), 9);
     });
 
+    it('forgets the moves that waited for a ray no longer wanted, or came before a view chosen', async () => {
+      const { engine, handle, drag, scheduler, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      const enter = () => act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      const record = () =>
+        act(async () => {
+          handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+          scheduler.tick();
+          await settle();
+        });
+      await enter();
+      await drag(30, 0);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+      await record();
+      expect(lastCamera(engine).camera.position).toEqual([0, -3, 0]);
+      expect(screen.getByRole('button', { name: 'Photon sphere' }).getAttribute('aria-pressed')).toBe('true');
+
+      const sent = handle.updates.length;
+      await enter();
+      await drag(30, 0);
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Click the picture to draw light rays'));
+        await settle();
+      });
+      expect(handle.updates).toHaveLength(sent);
+    });
+
+    it('lets go of the first ray when its space changes, and keeps it when the change is refused', async () => {
+      const { handle, scheduler, frame, lines } = await drawing();
+      const flat = () => act(async () => fireEvent.click(screen.getByLabelText('Flat space (no black hole)')));
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      handle.refuses = () => true;
+      await flat();
+      expect(handle.forgotten).toBe(0);
+      handle.lines.push(JSON.stringify({ points: [[0, -20, 0], [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+      await act(async () => {
+        scheduler.tick();
+        await settle();
+      });
+      expect(lines()).toBe(1);
+      handle.refuses = () => false;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await flat();
+      expect(handle.forgotten).toBe(1);
+      expect(lines()).toBe(0);
+    });
+
     it('is asked for in the address, and by Enter for the middle of the picture', async () => {
       window.history.replaceState(null, '', '/?debug=rays');
       try {

@@ -6,7 +6,7 @@ use metric::{
     Analytic, BinaryWave, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, WormholeShape, spatial_norm,
 };
 
-use crate::environment::Desert;
+use crate::environment::{Desert, HullPose};
 use crate::layout::{
     RenderParams, VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
     VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
@@ -473,6 +473,28 @@ impl GpuJob {
     /// The telescope the job's disk is seen through, if any.
     pub fn telescope(&self) -> Option<&Telescope> {
         self.disk.as_ref()?.telescope.as_ref()
+    }
+
+    /// Whether a ray runs and ends the same way in both jobs, whatever their
+    /// cameras: the same space with the same things in it to end on. What
+    /// only colours a picture may differ (the sky, the sun, an accretion disk
+    /// or a lattice, whose light a ray collects as it passes).
+    pub(crate) fn same_space(&self, other: &Self) -> bool {
+        let ground = |job: &Self| {
+            job.desert.clone().map(|desert| Desert {
+                sun: [0.0; 3],
+                samples: 1,
+                hull: desert.hull.map(|hull| HullPose {
+                    corona: false,
+                    ..hull
+                }),
+                ..desert
+            })
+        };
+        let space = |job: &Self| (job.metric, job.r_sky, job.capture_delta, job.length_unit);
+        space(self) == space(other)
+            && self.voyage.is_some() == other.voyage.is_some()
+            && ground(self) == ground(other)
     }
 
     /// The first word of the revision id (little-endian), as the shader

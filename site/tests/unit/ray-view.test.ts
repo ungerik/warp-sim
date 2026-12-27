@@ -99,7 +99,12 @@ describe('the camera around the rays', () => {
 });
 
 describe('what a ray is looked at from', () => {
-  const ray = (points: Vec3[], focus: number | null): RayLine => ({ points, steps: [0], ending: 1, focus });
+  const ray = (points: Vec3[], focus: number | null): RayLine => ({
+    points,
+    steps: points.map((_, i) => i),
+    ending: 1,
+    focus,
+  });
 
   it('is its focus, or for a straight ray to the sky a point as far along it as the scene is away', () => {
     const points: Vec3[] = [scene.camera.position, [0, 0, 4], [0, 1e4, 4]];
@@ -126,6 +131,11 @@ describe('what a ray is looked at from', () => {
     close(pivotOf(ray(points, 1), withDisk({ inner_radius: edge + 1e-6, outer_radius: 40 })), [0, 30, 0]);
     // Without a crossing on the disk, the bend.
     close(pivotOf(ray(points, 1), withDisk({ outer_radius: 9 })), points[1]);
+    // The renderer crosses a step's chord, not the curve drawn in it.
+    const curved = { ...ray([[0, -20, 8], [0, -14, -1], [0, -4, -8]], 1), steps: [0, 2] };
+    close(pivotOf(curved, withDisk({ outer_radius: 40 })), [0, -12, 0]);
+    // Nor is a camera in the plane seen crossing it.
+    close(pivotOf(ray([[0, -20, 0], [0, -4, -8]], 1), withDisk({ outer_radius: 40 })), [0, -4, -8]);
   });
 
   it('knows what a new scene changes for the rays drawn in it', () => {
@@ -139,6 +149,8 @@ describe('what a ray is looked at from', () => {
     expect(changeOf(disk, dressed({ outer_radius: 20, film_look: true }))).toBe('look');
     expect(changeOf(disk, dressed({ outer_radius: 20 }, { sky: { r_sky: 1e4, pattern: 'numbered_grid' } }))).toBe('look');
     expect(changeOf(disk, dressed({ outer_radius: 21 }))).toBe('scene');
+    const hull = (corona: boolean) => with_({}, { entities: [{ kind: 'hull', scale: 1, ...(corona && { corona }) }] });
+    expect(changeOf(hull(false), hull(true))).toBe('look');
     const voyage = (doppler: boolean, distance: number) =>
       with_({}, { entities: [{ kind: 'voyage', doppler, distance }] });
     expect(changeOf(voyage(true, 1), voyage(false, 1))).toBe('look');

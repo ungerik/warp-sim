@@ -1,6 +1,7 @@
 // Looking at light rays from the side: the lines of the pixels the reader
 // clicked, and the camera that turns around what the last one came from: the
-// surface it met, or its bend when it came from the sky. Pure functions (tests/unit/ray-view.test.ts); OrbitView.tsx has the
+// surface it met, the glowing disk it crossed, or its bend when it came from
+// the sky. Pure functions (tests/unit/ray-view.test.ts); OrbitView.tsx has the
 // pointer and the state, RayLines.tsx the drawing.
 //
 // The camera is the scene file's own, moved as a rigid frame: turning it
@@ -134,17 +135,20 @@ const ORIGIN: Vec3 = [0, 0, 0];
  * Where `ray` first meets the accretion disk of the scene's black hole, if it
  * does. The disk glows but stops no ray, so no ray ends on it. Its radii are
  * the hole's own (Boyer-Lindquist), which a spinning hole has at
- * x² + y² = r² + a² in its plane.
+ * x² + y² = r² + a² in its plane. As the renderer does (env_stars.wgsl,
+ * env_glow), each step's crossing is that of the straight line to its end.
  */
 function onDisk(ray: RayLine, scene: SceneFile): Vec3 | undefined {
   const hole = entityOf<Hole>(scene, 'black_hole');
   if (!hole?.disk) return undefined;
   const { position = ORIGIN, mass = 1, spin = 0, disk } = hole;
   const inner = disk.inner_radius ?? mass * iscoRadius(spin);
-  for (let i = 1; i < ray.points.length; i++) {
-    const [from, to] = [ray.points[i - 1], ray.points[i]];
+  const ends = ray.steps.map((step) => ray.points[step]);
+  for (let i = 1; i < ends.length; i++) {
+    const [from, to] = [ends[i - 1], ends[i]];
     const [before, after] = [from[2] - position[2], to[2] - position[2]];
-    if (before === 0 || before * after > 0) continue;
+    // A camera in the plane does not cross it by leaving it.
+    if (before >= 0 === after >= 0 || (i === 1 && before === 0)) continue;
     const at = add(from, add(to, from, -1), before / (before - after));
     const r2 = (at[0] - position[0]) ** 2 + (at[1] - position[1]) ** 2 - (spin * mass) ** 2;
     if (r2 >= inner ** 2 && r2 <= disk.outer_radius ** 2) return at;
@@ -210,7 +214,9 @@ export type SceneChange = 'none' | 'look' | 'camera' | 'scene';
 
 /** The scene's keys that only colour it: no ray runs or ends elsewhere for them. */
 const LOOKS = new Set([
-  ...['pattern', 'sun', 'film_look', 'speed_color'],
+  ...['pattern', 'sun', 'film_look', 'corona'],
+  // The lattice's: its dots end no ray.
+  ...['flow_mode', 'speed_color', 'dots_per_edge'],
   // The voyage's.
   ...['doppler', 'galaxy', 'starfield', 'hdr', 'bloom', 'auto_exposure', 'vignette'],
 ]);

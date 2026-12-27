@@ -383,21 +383,25 @@ mod tests {
         // shows in its last digits.
         let outside = GpuJob {
             metric: metric::Analytic::FlatSlice(
-                metric::FlatSlice::new(&[metric::WarpBubble {
-                    centre: [0.0; 3],
-                    radius: 10.0,
-                    sigma: 1.0 / 1.8,
-                    speed: 0.5,
-                    direction: [1.0, 0.0, 0.0],
-                    lapse: 1.0,
-                    shape: metric::BubbleShape::Sphere,
-                }])
-                .expect("a valid bubble"),
+                metric::FlatSlice::with_background_shift(
+                    &[metric::WarpBubble {
+                        centre: [0.0; 3],
+                        radius: 10.0,
+                        sigma: 1.0 / 1.8,
+                        speed: 0.5,
+                        direction: [1.0, 0.0, 0.0],
+                        lapse: 1.0,
+                        shape: metric::BubbleShape::Sphere,
+                    }],
+                    [-0.5, 0.0, 0.0],
+                )
+                .expect("a valid ship's bubble"),
             ),
             camera: crate::CameraRays {
                 position: [0.0, -60.0, 0.0, 0.0],
                 ..voyage.camera.clone()
             },
+            voyage: voyage.voyage.map(|v| crate::Voyage { speed: 0.5, ..v }),
             revision: [44; 32],
             ..voyage.clone()
         };
@@ -432,10 +436,10 @@ mod tests {
                 };
                 if name == "voyage from outside" {
                     assert_eq!(path.last.class(), whole.class(), "{what}");
-                    for c in 1..4 {
-                        let off = (path.last.fx[c] - whole.fx[c]).abs();
-                        assert!(off < 1e-5, "{what}: {off} rad beside the picture's ray");
-                    }
+                    let along = |ray: &GpuRay| [1, 2, 3].map(|c| f64::from(ray.fx[c]));
+                    let off = angle(&along(&path.last), &along(&whole));
+                    println!("{what}: {off:.1e} rad beside the picture's ray");
+                    assert!(off < 1e-5, "{what}: {off} rad beside the picture's ray");
                 } else {
                     assert_eq!(way(&path.last), way(&whole), "{what}: the picture's ray");
                 }

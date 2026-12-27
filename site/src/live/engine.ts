@@ -70,7 +70,7 @@ export interface LiveHandle {
    * canvas, shares of its width and height from its top left: every step it
    * took. `takeRay` gives the rays in the order asked, as JSON (`RayLine` in
    * ray-view.ts), each a few frames later: call it once a frame until then.
-   * `cancelRays` forgets those not taken yet.
+   * `cancelRays` forgets those not taken yet. A handle has all three or none.
    */
   recordRay?(u: number, v: number): void;
   takeRay?(): string | undefined;
