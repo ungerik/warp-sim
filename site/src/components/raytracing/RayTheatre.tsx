@@ -45,14 +45,13 @@ const LAYERS: readonly { id: Layer; label: string }[] = [
   { id: 'ending', label: 'How it ended' },
 ];
 
-
-/** A pixel's colour in a layer once its ray has ended. */
-export function pixelColour(overview: Overview, i: number, layer: Layer): Vec3 {
-  if (layer === 'picture') return overview.colours[i];
-  if (layer === 'ending') return overview.classes[i] === SKY ? [86, 148, 230] : [236, 110, 60];
+/** Every pixel's colour in a layer once its ray has ended, for a canvas. */
+function pixelColours(overview: Overview, layer: Layer): string[] {
+  if (layer === 'picture') return overview.colours.map((c) => rgb(c));
+  if (layer === 'ending') return overview.classes.map((code) => rgb(code === SKY ? [86, 148, 230] : [236, 110, 60]));
   // Many steps bright, few dim, on a log scale up to the picture's most.
   const most = overview.steps.reduce((a, b) => Math.max(a, b), 2);
-  return ramp(1 - Math.log(Math.max(overview.steps[i], 1)) / Math.log(most));
+  return overview.steps.map((n) => rgb(ramp(1 - Math.log(Math.max(n, 1)) / Math.log(most))));
 }
 
 export interface Pixel {
@@ -86,6 +85,8 @@ export function RayTheatre({
   );
   const chosen = useMemo(() => (ray ? pieces(ray.points, REACH) : []), [ray]);
   const most = useMemo(() => (overview ? overview.steps.reduce((a, b) => Math.max(a, b), 1) : 1), [overview]);
+  // Once a layer, not once a frame: the figure draws every pixel twice a frame.
+  const colours = useMemo(() => (overview ? pixelColours(overview, layer) : []), [overview, layer]);
   // Flat space is one step: it takes a moment all the same.
   const clock = useClock(most, Math.max(most / RUN, 0.6), ready);
   const time = clock.time;
@@ -213,7 +214,7 @@ export function RayTheatre({
           if (overview.steps[i] > time) continue;
           const [x0, x1] = [(2 * column) / overview.columns - 1, (2 * (column + 1)) / overview.columns - 1];
           const quad = [corner(x0, y0), corner(x1, y0), corner(x1, y1), corner(x0, y1)].map(place);
-          ctx.fillStyle = rgb(pixelColour(overview, i, layer));
+          ctx.fillStyle = colours[i];
           ctx.beginPath();
           quad.forEach((q, k) => (k === 0 ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)));
           ctx.fill();
@@ -233,7 +234,7 @@ export function RayTheatre({
       const top = corners.reduce((a, b) => (a.y < b.y ? a : b));
       tag(ctx, 'picture', (corners[0].x + corners[1].x) / 2, top.y - 8);
     },
-    [overview, paths, chosen, eye, time, layer],
+    [overview, paths, chosen, eye, time, colours],
   );
 
   const drawPicture = useCallback<Draw>(
@@ -245,7 +246,7 @@ export function RayTheatre({
       for (let i = 0; i < overview.steps.length; i++) {
         if (overview.steps[i] > time) continue;
         const [x, y] = [i % overview.columns, Math.floor(i / overview.columns)];
-        ctx.fillStyle = rgb(pixelColour(overview, i, layer));
+        ctx.fillStyle = colours[i];
         ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
       }
       ctx.strokeStyle = '#000';
@@ -255,7 +256,7 @@ export function RayTheatre({
       ctx.lineWidth = 2;
       ctx.strokeRect(pixel.column * cw - 1.5, pixel.row * ch - 1.5, cw + 3, ch + 3);
     },
-    [overview, time, layer, pixel],
+    [overview, time, colours, pixel],
   );
 
   const turn = (e: PointerEvent<HTMLCanvasElement>) => {

@@ -801,9 +801,9 @@ without them):
   pixel, traced by the GPU just as the picture's was. Then drag: the camera
   turns around the place the last ray came from and shows the rays from the
   side, bent. Scroll comes closer, Shift-drag moves sideways, Enter draws the
-  ray in the middle of the picture. A playing scene stands still while rays
-  are drawn, because they hold for one moment only; **Clear the rays** lets it
-  play on.
+  ray in the middle of the picture. A playing scene is paused when a ray is
+  drawn, because rays hold for one moment only; after **Clear the rays**, Play
+  goes on.
 
 ![Five light rays around a black hole, seen from above: three pass it on different sides and are bent by up to more than a right angle, two end at the horizon, each with a dot at every step.](docs/debug-view/rays.jpg)
 

@@ -51,6 +51,8 @@ const once = <T,>(compute: (json: string) => Promise<T>) => {
 const overviewOf = once((json) => getSharedOraclePool().traceOverview(json, COLUMNS, ROWS, PATH_EVERY));
 const treeOf = once((json) => getSharedOraclePool().buildSpaceTree(json));
 
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 interface Computed<T> {
   value: T | null;
   /** Why there is none. */
@@ -65,7 +67,7 @@ function useComputed<T>(of: (id: RaySceneId) => Promise<T>, id: RaySceneId): Com
     let gone = false;
     of(id).then(
       (value) => !gone && setState({ id, value, error: null }),
-      (err: unknown) => !gone && setState({ id, value: null, error: err instanceof Error ? err.message : String(err) }),
+      (err: unknown) => !gone && setState({ id, value: null, error: messageOf(err) }),
     );
     return () => {
       gone = true;
@@ -83,13 +85,14 @@ function trace(wasm: Wasm | null, id: RaySceneId, x: number, y: number, toleranc
 function Failed({ error }: { error: string | null }) {
   return error ? (
     <p className="page-note" role="alert">
-      The rays could not be traced in this browser: {error}
+      This figure could not be computed in this browser: {error}
     </p>
   ) : null;
 }
 
 function Page() {
-  const wasm = useWasmModule();
+  const [wasmError, setWasmError] = useState<string | null>(null);
+  const wasm = useWasmModule((err) => setWasmError(messageOf(err)));
   // The prerendered controls take input only once React has the page.
   const live = useBrowserValue(() => true, false);
 
@@ -143,7 +146,7 @@ function Page() {
         <div className="rays-scenes">
           <Choice label="Scene" lead value={scene} options={RAY_SCENES} disabled={!live} onChange={setScene} />
         </div>
-        <Failed error={theatre.error} />
+        <Failed error={theatre.error ?? wasmError} />
         {/* A new scene starts its own clock. */}
         <RayTheatre key={scene} scene={scene} overview={theatre.value} pixel={pixel} ray={pixelRay} onPixel={setPixel} />
         <figcaption>
@@ -182,7 +185,7 @@ function Page() {
         <div className="rays-scenes">
           <Choice label="Scene of the single ray" value={rayScene} options={RAY_SCENES} disabled={!live} onChange={setRayScene} />
         </div>
-        <Failed error={single.error} />
+        <Failed error={single.error ?? wasmError} />
         <OneRay
           key={rayScene}
           overview={single.value}
@@ -221,7 +224,7 @@ function Page() {
         <div className="rays-scenes">
           <Choice label="Scene of the octree" value={treeScene} options={RAY_SCENES} disabled={!live} onChange={setTreeScene} />
         </div>
-        <Failed error={tree.error ?? treeView.error} />
+        <Failed error={tree.error ?? treeView.error ?? wasmError} />
         <Octree
           key={treeScene}
           tree={tree.value}
@@ -265,6 +268,7 @@ function Page() {
       </p>
 
       <figure className="rays-figure ui">
+        <Failed error={wasmError} />
         <GroundSearch cut={cut} marchOf={cut ? march : null} />
         <figcaption>
           A slice through the renderer&rsquo;s made-up Arizona terrain, 2.56&nbsp;km long, its heights

@@ -116,7 +116,7 @@ export function RayControls({
         <p className="ui-note warp-debug-note">
           {rays.length === 0
             ? 'Click one or more places in the picture, then drag: the camera turns around the place the last ray came from (its bend, for one from the sky) and shows the rays from the side. Without a mouse, Enter draws the ray in the middle of the picture.'
-            : 'Drag to turn around the place the last ray came from, scroll to come closer, Shift-drag to move sideways; the arrow keys, + and − and Shift with the arrows do the same. A dot marks each step of the calculation. A moving scene stands still while rays are drawn, as they hold for one moment only: clear them to play on. The lines are drawn as if you saw them through flat space, so close to a black hole they and the picture do not quite meet.'}
+            : 'Drag to turn around the place the last ray came from, scroll to come closer, Shift-drag to move sideways; the arrow keys, + and − and Shift with the arrows do the same. A dot marks each step of the calculation. A moving scene is paused when a ray is drawn, as rays hold for one moment only: clear them, then press Play to go on. The lines are drawn as if you saw them through flat space, so close to a black hole they and the picture do not quite meet.'}
         </p>
       )}
       {on && (

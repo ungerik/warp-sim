@@ -182,7 +182,7 @@ export interface Piece {
 
 /**
  * The part of a ray within `reach` of the origin, one polyline per step.
- * `whole` is false for the step that leaves it, which ends at the edge.
+ * The step that leaves it ends at the edge and is the last.
  */
 export function pieces(points: readonly RayPoint[], reach: number): Piece[] {
   const out: Piece[] = [];

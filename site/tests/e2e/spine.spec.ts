@@ -67,6 +67,13 @@ test('Ray tracing (raytracing.html) traces its rays, builds its octree and march
   expect(errors).toEqual([]);
 });
 
+test('Ray tracing (raytracing.html) says so where its figures cannot be computed', async ({ page }) => {
+  await page.route('**/*.wasm', (route) => route.abort());
+  await page.goto('/raytracing.html');
+  // Every figure: the small picture, the single ray, the octree, the ground and the thread groups.
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be computed' })).toHaveCount(5);
+});
+
 test('Spacetime Editor (editor.html) runs WASM oracle worker, curvature slice, and Mode A cost diagnostics', async ({
   page,
 }) => {
