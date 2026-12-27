@@ -656,6 +656,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         bare: bareScene.current,
         pivot: pivot.current,
         rays: raysRef.current,
+        held: held.current,
       };
       let gone = false;
       // A view chosen now replaces the moves made before it.
@@ -694,7 +695,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         if (gone) letGo();
         reground();
       } else {
-        // The picture stays, and the rays in it.
+        // The picture stays, with the rays in it and the moves that wait.
+        held.current = before.held;
         rayFrame.current = before.frame;
         bareScene.current = before.bare;
         pivot.current = before.pivot;

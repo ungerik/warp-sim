@@ -567,6 +567,25 @@ describe('OrbitView', () => {
       expect(lines()).toBe(0);
     });
 
+    it('keeps the moves that wait for a ray when the view chosen meanwhile is refused', async () => {
+      const { engine, handle, drag, scheduler, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await drag(30, 0);
+      handle.refuses = () => true;
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+      handle.refuses = () => false;
+      await act(async () => {
+        handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+        scheduler.tick();
+        await settle();
+      });
+      // Turned around the place the ray came from, as far from it as before.
+      const turned = lastCamera(engine).camera.position;
+      expect(apart(turned, start)).toBeGreaterThan(1);
+      expect(apart(turned, [1, 2, 0])).toBeCloseTo(apart(start, [1, 2, 0]), 9);
+    });
+
     it('is asked for in the address, and by Enter for the middle of the picture', async () => {
       window.history.replaceState(null, '', '/?debug=rays');
       try {
