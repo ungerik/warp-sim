@@ -5,6 +5,7 @@ import {
   type Engine,
   type LiveHandle,
   RendererCrash,
+  SceneError,
   type StartOptions,
 } from '../../src/live/engine';
 
@@ -38,6 +39,8 @@ export class FakeHandle implements LiveHandle {
   terrainHeight?: (x: number, y: number) => number;
   /** The preview budgets setPreviewPixels() was given, in order. */
   previewBudgets: number[] = [];
+  /** The debug layers setDebugLayer() was given, in order. */
+  debugLayers: [string, number][] = [];
   readonly width = 1280;
   readonly height = 720;
   readonly previewWidth = 320;
@@ -49,7 +52,29 @@ export class FakeHandle implements LiveHandle {
   setPreviewPixels(pixels: number): void {
     this.previewBudgets.push(pixels);
   }
+  /** As LiveView: the first layer renders again, any other change waits for one frame. */
+  setDebugLayer(layer: string, opacity: number): boolean {
+    const again = layer !== 'picture' && (this.debugLayers.at(-1)?.[0] ?? 'picture') === 'picture';
+    this.debugLayers.push([layer, opacity]);
+    this.frames = again ? 0 : Math.min(this.frames, this.length - 1);
+    if (again) this.changing = this.interactive;
+    return again;
+  }
+  /** The pixels recordRay() was given, in order, and the lines takeRay() gives, one a call. */
+  recorded: [number, number][] = [];
+  lines: (string | Error | undefined)[] = [];
+  recordRay(u: number, v: number): void {
+    this.recorded.push([u, v]);
+  }
+  takeRay(): string | undefined {
+    const line = this.lines.shift();
+    if (line instanceof Error) throw line;
+    return line;
+  }
+  /** The refusal of update() for scenes it says so of, as the validator's. */
+  refuses: (scene: string) => boolean = () => false;
   update(sceneJson: string): string {
+    if (this.refuses(sceneJson)) throw new SceneError('camera.position: has no static observer');
     const err = this.updateError;
     this.updateError = undefined;
     if (err) throw err;

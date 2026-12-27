@@ -26,6 +26,7 @@ import {
   viewOfScene,
   WALL_RANGE,
 } from '../../src/live/ground';
+import { DEBUG_LAYERS, DEBUG_RAMP, DEBUG_SCALES, ENDINGS } from '../../src/live/debug';
 import { CAMERA_DISTANCE_RANGE, type SceneFile } from '../../src/live/view';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -57,6 +58,24 @@ describe('camera_distance_range', () => {
   });
 });
 
+describe('debug_layers_json', () => {
+  it('is what the legend says: the same scales, ramp and colour for every ending', async () => {
+    const bindings = await import('../../src/wasm/warp_sim.js');
+    bindings.initSync({ module: readFileSync(wasm) });
+    const drawn = JSON.parse(bindings.debug_layers_json());
+    expect(drawn.scales).toEqual(DEBUG_SCALES);
+    expect(drawn.ramp).toEqual(DEBUG_RAMP);
+    const CANCELLED = 9;
+    const legend = ENDINGS.flatMap(({ codes, colour }) => codes.map((code) => ({ code, colour })));
+    expect(legend.sort((a, b) => a.code - b.code)).toEqual(
+      drawn.endings.filter(({ code }: { code: number }) => code !== CANCELLED),
+    );
+    // A layer's name and how far it covers the picture.
+    expect(bindings.LiveView.prototype.setDebugLayer.length).toBe(2);
+    expect(DEBUG_LAYERS.map(({ layer }) => layer)).toEqual(['picture', 'steps', 'evaluations', 'ending']);
+  });
+});
+
 // Value: protects=the preview policy starts at the size the renderer uses until it is told one, and the live view takes the frame's time and the start's preview size (a missing argument there stops the full image or the learned size without a type error, as the bindings take optional and numeric arguments); fails_when=web::PREVIEW_PIXELS and START_PREVIEW_PIXELS drift, frame stops taking the time, startInteractive the preview size or the height assets, or terrainHeight its point; why_new=testing, maintainability and API-contract review, T14 second and third passes (typecheck already fails on a renamed member); seam=the built bindings; no_claim=what the members do (the WebGPU tests)
 describe('the live view the controller drives', () => {
   it('starts the previews where the preview policy does, and has what the controller reads', async () => {
@@ -67,6 +86,9 @@ describe('the live view the controller drives', () => {
     // canvas, scene, preview first, preview size, height assets.
     expect(bindings.LiveView.startInteractive.length).toBe(5);
     expect(bindings.LiveView.prototype.terrainHeight.length).toBe(2);
+    // A pixel's place across and down the picture; then its ray, when it is done.
+    expect(bindings.LiveView.prototype.recordRay.length).toBe(2);
+    expect(bindings.LiveView.prototype.takeRay.length).toBe(0);
   });
 });
 

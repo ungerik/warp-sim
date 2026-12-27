@@ -81,7 +81,7 @@ GPU. They are gated by `WARP_GPU_TESTS=1`; without it they return immediately,
 and with it a missing adapter fails the run:
 
 ```sh
-WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
+WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff -p web
 ```
 
 Run these before merging any change to `crates/render`, `crates/metric/shaders`,

@@ -15,6 +15,9 @@
 //! stability map ([`stability_rgba`]) marks the pixels whose class changed
 //! over a frame sequence.
 
+// The live canvas's debug layers colour by the same ramp.
+use render::debug_layer::RAMP;
+
 use crate::acceptance::{ACCEPTANCE_LINE_PX, Outcome, PixelOutcome, PixelStability};
 
 /// Displacements at or below this many pixels get the ramp's first colour.
@@ -66,21 +69,15 @@ pub const MISSED: [u8; 3] = [0, 190, 255];
 /// Stability map: a steady sky pixel; steady non-sky pixels are [`AGREE`].
 pub const STEADY_SKY: [u8; 3] = [52, 52, 60];
 
-/// Anchors of the ramp (viridis at 0, ¼, ½, ¾, 1).
-const RAMP: [[f64; 3]; 5] = [
-    [68.0, 1.0, 84.0],
-    [59.0, 82.0, 139.0],
-    [33.0, 145.0, 140.0],
-    [94.0, 201.0, 98.0],
-    [253.0, 231.0, 37.0],
-];
-
 /// The ramp colour at t ∈ [0, 1].
 pub fn ramp(t: f64) -> [u8; 3] {
     let t = t.clamp(0.0, 1.0) * (RAMP.len() - 1) as f64;
     let i = (t.floor() as usize).min(RAMP.len() - 2);
     let f = t - i as f64;
-    std::array::from_fn(|c| (RAMP[i][c] + f * (RAMP[i + 1][c] - RAMP[i][c])).round() as u8)
+    std::array::from_fn(|c| {
+        let (a, b) = (f64::from(RAMP[i][c]), f64::from(RAMP[i + 1][c]));
+        (a + f * (b - a)).round() as u8
+    })
 }
 
 /// The ramp position of a displacement in pixels.
@@ -180,7 +177,7 @@ fn legend(
     let swatch_x = if let Some((scale, line)) = scale {
         s += r#"<defs><linearGradient id="ramp">"#;
         for (i, anchor) in RAMP.iter().enumerate() {
-            let colour = hex(anchor.map(|c| c as u8));
+            let colour = hex(*anchor);
             s += &format!(
                 r#"<stop offset="{}" stop-color="{colour}"/>"#,
                 i as f64 / (RAMP.len() - 1) as f64

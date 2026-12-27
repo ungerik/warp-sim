@@ -150,6 +150,8 @@ export interface CameraModel<V extends { fovDeg: number }> {
   readout?(props: ControlProps<V>): ReactNode;
   /** The camera's own switches, beside the field of view (unless `sceneControls` lays the cards out). */
   controls?(props: ControlProps<V>): ReactNode;
+  /** What a debug layer (debug.ts) does not say about this scene's pictures. */
+  debugNote?: string;
   /** For checking the renderer: in the fold at the figure's end. */
   diagnostics?(props: ControlProps<V>): ReactNode;
   /**

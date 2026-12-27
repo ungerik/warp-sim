@@ -91,6 +91,7 @@ export const interstellar: CameraModel<DiskView> = {
   roleDescription: 'black hole with accretion disk view',
   legend: blackHole.legend,
   hint: 'Drag the picture to fly around the disk',
+  debugNote: 'The disk ends no ray: its light is collected as the ray passes through.',
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it, spin the hole and switch the shifts on.',
   placeholder: PLACEHOLDER,

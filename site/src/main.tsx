@@ -214,6 +214,17 @@ function LandingPage() {
         </h2>
         <div className="project-grid">
           <article className="project-card">
+            <h3>How a picture is traced</h3>
+            <p>
+              Watch the renderer follow every pixel&rsquo;s light ray around a black hole and through a
+              warp bubble: how a ray is cut into steps, how it skips empty space and terrain, and how
+              thousands of rays share the GPU.
+            </p>
+            <div className="project-card-links">
+              <a href="raytracing.html">Watch the rays →</a>
+            </div>
+          </article>
+          <article className="project-card">
             <h3>How the engine works</h3>
             <p>
               An interactive technical walkthrough of the symbolic metric compiler, the rotating

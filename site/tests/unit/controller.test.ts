@@ -1594,3 +1594,115 @@ describe('FigureController frame statistics (the FPS readout)', () => {
     expect(controller.current.slow?.cause).toBe('probe');
   });
 });
+
+describe('FigureController debug layers', () => {
+  async function done(interactive = true) {
+    const engine = new FakeEngine();
+    const f = figure('a', engine, new LiveSlot(), undefined, interactive);
+    f.controller.setVisible(true);
+    await settle();
+    [1, 2, 3].forEach(() => f.scheduler.tick());
+    expect(f.controller.current.state).toBe('done');
+    return { ...f, engine, handle: engine.handles[0] };
+  }
+
+  it('renders a finished picture again for the first layer, and only draws it again for the rest', async () => {
+    const { controller, scheduler, states, handle } = await done();
+    controller.setDebugLayer('steps', 1);
+    expect(controller.current).toMatchObject({ state: 'live', progress: 0, changing: true, revision: 'rev-0' });
+    expect(scheduler.pendingIntervals).toBe(0);
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect(controller.current.state).toBe('done');
+
+    // Another opacity, twice in one frame: one more frame, still done.
+    const seen = states.length;
+    controller.setDebugLayer('steps', 0.5);
+    controller.setDebugLayer('steps', 0.4);
+    expect(scheduler.pendingFrames).toBe(1);
+    const frames = handle.frames;
+    scheduler.tick();
+    expect(handle.frames).toBe(frames + 1);
+    expect(handle.done).toBe(true);
+    controller.setDebugLayer('picture', 0.4);
+    scheduler.tick();
+    expect(states).toHaveLength(seen);
+    expect([scheduler.pendingFrames, scheduler.pendingIntervals]).toEqual([0, 1]);
+    expect(handle.debugLayers).toEqual([['steps', 1], ['steps', 0.5], ['steps', 0.4], ['picture', 0.4]]);
+  });
+
+  it('keeps the layer over a restart, and sets none on a figure that shows the picture', async () => {
+    const { controller, engine } = await done();
+    controller.setVisible(false);
+    controller.setDebugLayer('ending', 0.7);
+    controller.setVisible(true);
+    await settle();
+    expect(engine.handles[1].debugLayers).toEqual([['ending', 0.7]]);
+    controller.setVisible(false);
+    controller.setDebugLayer('picture', 0.7);
+    controller.setVisible(true);
+    await settle();
+    expect(engine.handles[2].debugLayers).toEqual([]);
+  });
+
+  it('draws nothing for a figure that left the view, and fails one whose GPU is gone', async () => {
+    const left = await done();
+    left.controller.setDebugLayer('steps', 1);
+    [1, 2, 3].forEach(() => left.scheduler.tick());
+    left.controller.setDebugLayer('steps', 0.5);
+    left.controller.setVisible(false);
+    expect(left.scheduler.pendingFrames).toBe(0);
+
+    const lost = await done();
+    lost.controller.setDebugLayer('steps', 1);
+    [1, 2, 3].forEach(() => lost.scheduler.tick());
+    lost.handle.loseDevice();
+    lost.controller.setDebugLayer('steps', 0.5);
+    lost.scheduler.tick();
+    expect(lost.controller.current).toMatchObject({ state: 'failed', failure: 'gpu' });
+  });
+});
+
+describe('FigureController light rays', () => {
+  const line = (ending: number) => JSON.stringify({ points: [[0, 0, 0]], steps: [0], ending, focus: null });
+  async function live() {
+    const engine = new FakeEngine();
+    const f = figure('a', engine);
+    f.controller.setVisible(true);
+    await settle();
+    return { ...f, handle: engine.handles[0] };
+  }
+
+  it('gives each ray to the click that asked for it, over a finished picture too', async () => {
+    const { controller, scheduler, handle } = await live();
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect(controller.current.state).toBe('done');
+    const rays = [controller.recordRay(0.1, 0.2), controller.recordRay(0.3, 0.4)];
+    expect(handle.recorded).toEqual([[0.1, 0.2], [0.3, 0.4]]);
+    // One frame finds nothing yet, the next two a ray each.
+    handle.lines = [undefined, line(1), line(2)];
+    [1, 2, 3].forEach(() => scheduler.tick());
+    expect((await Promise.all(rays)).map((ray) => ray.ending)).toEqual([1, 2]);
+    expect(scheduler.pendingFrames).toBe(0);
+    expect(controller.current.state).toBe('done');
+  });
+
+  it('leaves the picture alone when one ray cannot be recorded, and goes on with the next', async () => {
+    const { controller, scheduler, handle } = await live();
+    const [failed, next] = [controller.recordRay(0.1, 0.2), controller.recordRay(0.3, 0.4)];
+    const refused = expect(failed).rejects.toThrow('did not end');
+    handle.lines = [new Error('the ray did not end'), line(2)];
+    [1, 2].forEach(() => scheduler.tick());
+    await refused;
+    expect((await next).ending).toBe(2);
+    expect(controller.current.state).toBe('live');
+  });
+
+  it('drops the rays of a figure that stops, and has none before it is live', async () => {
+    const { controller, scheduler } = await live();
+    const dropped = expect(controller.recordRay(0.5, 0.5)).rejects.toThrow();
+    controller.setVisible(false);
+    await dropped;
+    expect(scheduler.pendingFrames).toBe(0);
+    await expect(controller.recordRay(0.5, 0.5)).rejects.toThrow('not live');
+  });
+});

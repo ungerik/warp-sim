@@ -35,10 +35,13 @@
 //! the page's next view takes them over (`BUILT`).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use diff::columns::DesertInputs;
-use render::{LiveRender, Presenter, RenderError, Renderer, SessionOptions};
+use render::{
+    DebugLayer, DebugView, LiveRender, PathRecorder, Presenter, RenderError, Renderer,
+    SessionOptions,
+};
 use scene::RevisionId;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -330,6 +333,10 @@ pub struct LiveView {
     surface_format: wgpu::TextureFormat,
     presenter: Presenter,
     live: LiveRender,
+    /// The rays' numbers shown over the picture, if any.
+    debug: Option<DebugView>,
+    /// The pixels' rays being recorded, in the order they were asked for.
+    recording: VecDeque<PathRecorder>,
     /// The most pixels the next edit's preview holds; none for a view
     /// whose edits are not previewed (not interactive).
     preview_pixels: Option<u64>,
@@ -474,6 +481,8 @@ impl LiveView {
             surface_format,
             presenter,
             live,
+            debug: None,
+            recording: VecDeque::new(),
             preview_pixels: preview,
             grounds: std::mem::take(grounds),
             revision,
@@ -539,6 +548,65 @@ impl LiveView {
         }
     }
 
+    /// Colours the picture by its rays: `layer` is `steps`, `evaluations` or
+    /// `ending` ([`render::DebugLayer`]), covering the picture by `opacity`
+    /// (0 to 1; NaN is 0), or `picture` for none. The rays' numbers are kept
+    /// only while a layer is shown, so showing the first one renders the
+    /// newest revision again, previewed as an edit is: true then. Any other
+    /// change shows with the next [`LiveView::frame`], and until then the
+    /// view is not done. Throws for a layer it does not know.
+    #[wasm_bindgen(js_name = setDebugLayer)]
+    pub fn set_debug_layer(&mut self, layer: &str, opacity: f64) -> Result<bool, JsError> {
+        let opacity = if opacity.is_nan() { 0.0 } else { opacity };
+        let debug = match layer {
+            "picture" => None,
+            name => Some(DebugView {
+                layer: DebugLayer::from_name(name)
+                    .ok_or_else(|| JsError::new(&format!("no debug layer is named {name:?}")))?,
+                opacity: opacity.clamp(0.0, 1.0) as f32,
+            }),
+        };
+        if debug == self.debug {
+            return Ok(false);
+        }
+        let again = self.live.keep_diagnostics(debug.is_some()).map_err(js)?;
+        self.debug = debug;
+        self.done = false;
+        Ok(again)
+    }
+
+    /// Records the ray of the pixel at (`u`, `v`) of the newest revision's
+    /// full image, from (0, 0) at its top left to (1, 1) at its bottom right,
+    /// step by step ([`render::PathRecorder`]); [`LiveView::take_ray`] gives it
+    /// a few frames later, after those asked for before.
+    /// The ray is the picture's own, and the picture goes on meanwhile.
+    #[wasm_bindgen(js_name = recordRay)]
+    pub fn record_ray(&mut self, u: f64, v: f64) -> Result<(), JsError> {
+        let (width, height) = self.live.size();
+        let pixel = |share: f64, side: u32| ((share * f64::from(side)) as u32).min(side - 1);
+        let (job, _) = self.live.jobs();
+        let at = (pixel(u, width), pixel(v, height));
+        let recorder = PathRecorder::new(&self.renderer, job, at).map_err(js)?;
+        self.recording.push_back(recorder);
+        Ok(())
+    }
+
+    /// The oldest ray asked for with [`LiveView::record_ray`], once it is
+    /// recorded, as JSON ([`crate::ray_line_json`]); until then nothing, and
+    /// the recording goes on: call it once a frame.
+    #[wasm_bindgen(js_name = takeRay)]
+    pub fn take_ray(&mut self) -> Result<Option<String>, JsError> {
+        let Some(recorder) = self.recording.front_mut() else {
+            return Ok(None);
+        };
+        let path = recorder.step();
+        // Recorded, or failed and thrown away: the next call takes the next.
+        if !matches!(path, Ok(None)) {
+            self.recording.pop_front();
+        }
+        Ok(path.map_err(js)?.map(|path| crate::ray_line_json(&path)))
+    }
+
     /// Advances the render by up to [`STEPS_PER_FRAME`] steps and draws the
     /// picture as traced so far. Returns the share of the newest revision
     /// traced at full resolution (1 once traced). The view is done only
@@ -564,7 +632,7 @@ impl LiveView {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 self.presenter
-                    .present_live_surface(&self.live, texture)
+                    .present_live_surface(&self.live, self.debug, texture)
                     .map_err(js)?;
                 self.presented_once = true;
                 true

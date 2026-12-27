@@ -1,0 +1,443 @@
+//! One pixel's ray with every step it took: the line a debug view draws from
+//! the side, bent as the light was.
+//!
+//! ```text
+//!  the picture's own job, one pixel, one trial step a dispatch
+//!        │ after each dispatch the ray's state (position, direction, steps)
+//!        ▼ is copied out
+//!  RayPath: the accepted steps ──► RayPath::line, curved between them
+//! ```
+//!
+//! The ray is the graphics card's own, not a second implementation's: the
+//! picture's shader traces it, and its state survives a dispatch whole
+//! ([`GpuRay`]), so stopping after every step changes no number. That makes
+//! the path right in every scene the renderer knows, surfaces included, and
+//! needs no shader of its own.
+
+use geodesic::TerminationClass;
+
+use crate::layout::GpuRay;
+use crate::staging::StagingRing;
+use crate::{GpuJob, RenderError, Renderer, Session};
+
+/// Dispatch rounds one submission holds, each one trial step: a ray around a
+/// black hole takes about forty.
+const ROUNDS: u64 = 128;
+
+/// Submissions at once, so that the next is on its way while one is read.
+const SUBMISSIONS: usize = 2;
+
+/// The rounds after which a ray is given up: its shading may take many after
+/// its last step, but an ending always comes long before.
+const MAX_ROUNDS: u64 = 1 << 15;
+
+/// The most the drawn line turns between two of its points, in radians.
+const MAX_TURN: f64 = 0.035;
+
+/// The most pieces a step is drawn in.
+const MAX_PIECES: usize = 48;
+
+/// Below this turn along the whole ray, in radians, it is as good as straight.
+const STRAIGHT: f64 = 0.005;
+
+/// Records one pixel's ray, a bounded piece of work each
+/// [`PathRecorder::step`], which never waits for the GPU.
+pub struct PathRecorder {
+    renderer: Renderer,
+    session: Session,
+    ring: StagingRing,
+    rounds: u64,
+    /// The ray at the camera and after each accepted step.
+    rays: Vec<GpuRay>,
+}
+
+impl PathRecorder {
+    /// Starts the ray through the centre of `job`'s pixel (x, y), the one the
+    /// picture's first sample traces.
+    pub fn new(renderer: &Renderer, job: &GpuJob, pixel: (u32, u32)) -> Result<Self, RenderError> {
+        let session = renderer.pixel_session(job, pixel)?;
+        let ring = renderer.scoped(|| {
+            Ok(StagingRing::new(
+                &renderer.device,
+                SUBMISSIONS,
+                ROUNDS * size_of::<GpuRay>() as u64,
+                "warp-sim ray path",
+            ))
+        })?;
+        Ok(Self {
+            renderer: renderer.clone(),
+            session,
+            ring,
+            rounds: 0,
+            rays: Vec::new(),
+        })
+    }
+
+    /// Reads what the GPU has finished and sends the next steps; the path
+    /// once the ray has ended.
+    pub fn step(&mut self) -> Result<Option<RayPath>, RenderError> {
+        self.renderer.poll()?;
+        let mut ended = None;
+        let rays = &mut self.rays;
+        self.ring.collect(|_, bytes| {
+            for ray in bytes.as_chunks::<{ size_of::<GpuRay>() }>().0 {
+                let ray: GpuRay = bytemuck::pod_read_unaligned(ray);
+                if ended.is_some() {
+                    break;
+                }
+                if rays.last().is_none_or(|last| last.steps < ray.steps) {
+                    rays.push(ray);
+                }
+                if ray.class().is_some_and(TerminationClass::is_terminal) {
+                    ended = Some(ray);
+                }
+            }
+        })?;
+        if let Some(last) = ended {
+            return Ok(Some(RayPath {
+                rays: std::mem::take(&mut self.rays),
+                last,
+            }));
+        }
+        if self.rounds >= MAX_ROUNDS {
+            return Err(RenderError::Limit(format!(
+                "a pixel's ray did not end within {MAX_ROUNDS} dispatches"
+            )));
+        }
+        let renderer = self.renderer.clone();
+        renderer.scoped(|| {
+            while let Some(slot) = self.ring.acquire() {
+                let mut encoder = renderer.encoder();
+                for i in 0..ROUNDS {
+                    // The first copy is the ray at the camera.
+                    if self.rounds > 0 {
+                        self.session.encode_round(&mut encoder);
+                    }
+                    self.rounds += 1;
+                    let bytes = size_of::<GpuRay>() as u64;
+                    let staging = self.ring.buffer(slot);
+                    encoder.copy_buffer_to_buffer(
+                        self.session.rays(),
+                        0,
+                        staging,
+                        i * bytes,
+                        bytes,
+                    );
+                }
+                let submission = renderer.queue.submit([encoder.finish()]);
+                let bytes = ROUNDS * size_of::<GpuRay>() as u64;
+                self.ring.submitted(slot, 0, bytes, submission);
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// A ray and every step it took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RayPath {
+    /// The ray at the camera, then after each accepted step.
+    pub rays: Vec<GpuRay>,
+    /// The ray once its pixel was finished: where and how it ended. Its
+    /// evaluations are not the picture's where a bent shadow was shaded:
+    /// there neighbouring pixels share shadow rays, and this one has none.
+    pub last: GpuRay,
+}
+
+/// A path as a line to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathLine {
+    /// The points (x, y, z), from the camera to the ray's end.
+    pub points: Vec<[f64; 3]>,
+    /// The points, by index, at which the ray's steps start and end.
+    pub steps: Vec<usize>,
+    /// The point to look at the ray from all sides, by index: what it hit,
+    /// or, of a ray that reached the sky, where it was bent. None for one
+    /// that reached the sky all but straight.
+    pub focus: Option<usize>,
+}
+
+impl RayPath {
+    /// How the ray ended.
+    pub fn ending(&self) -> TerminationClass {
+        self.last.class().unwrap_or(TerminationClass::Active)
+    }
+
+    /// The path as a line: the steps' ends joined by the curve that leaves
+    /// and meets them in the ray's own direction (a cubic Hermite spline, the
+    /// integrator's own between steps), in as many pieces as its turn needs.
+    pub fn line(&self) -> PathLine {
+        let place = |ray: &GpuRay| std::array::from_fn(|c| f64::from(ray.x[c + 1]));
+        let mut points: Vec<[f64; 3]> = self.rays.first().map(place).into_iter().collect();
+        let mut steps = vec![0];
+        // Each step's turn, and where it happened.
+        let (mut turned, mut bent_at) = (0.0, [0.0; 3]);
+        for pair in self.rays.windows(2) {
+            let (from, to) = (place(&pair[0]), place(&pair[1]));
+            let dt = f64::from(pair[1].x[0]) - f64::from(pair[0].x[0]);
+            // dx/dt · Δt. Through a voyage's bubble the shader keeps fx per
+            // length along the ray (STATUS_HAMILTONIAN), elsewhere per time,
+            // where its first component is 1: the ratio is dx/dt in both.
+            let rate = |ray: &GpuRay| {
+                let per = f64::from(ray.fx[0]);
+                // A ray that never set out has no direction.
+                let scale = if per == 0.0 { 0.0 } else { dt / per };
+                std::array::from_fn(|c| f64::from(ray.fx[c + 1]) * scale)
+            };
+            let (leaves, meets): ([f64; 3], [f64; 3]) = (rate(&pair[0]), rate(&pair[1]));
+            let chord = std::array::from_fn(|c| to[c] - from[c]);
+            let turn = angle(&leaves, &chord) + angle(&chord, &meets);
+            turned += turn;
+            for c in 0..3 {
+                bent_at[c] += turn * 0.5 * (from[c] + to[c]);
+            }
+            let pieces = ((turn / MAX_TURN).ceil() as usize).clamp(1, MAX_PIECES);
+            for i in 1..pieces {
+                let s = i as f64 / pieces as f64;
+                let (s2, s3) = (s * s, s * s * s);
+                points.push(std::array::from_fn(|c| {
+                    (2.0 * s3 - 3.0 * s2 + 1.0) * from[c]
+                        + (s3 - 2.0 * s2 + s) * leaves[c]
+                        + (3.0 * s2 - 2.0 * s3) * to[c]
+                        + (s3 - s2) * meets[c]
+                }));
+            }
+            points.push(to);
+            steps.push(points.len() - 1);
+        }
+        let focus = match self.ending() {
+            TerminationClass::Sky if turned < STRAIGHT => None,
+            TerminationClass::Sky => {
+                let centre = bent_at.map(|c| c / turned);
+                let off = |p: &[f64; 3]| (0..3).map(|c| (p[c] - centre[c]).powi(2)).sum::<f64>();
+                (0..points.len()).min_by(|&a, &b| off(&points[a]).total_cmp(&off(&points[b])))
+            }
+            _ => points.len().checked_sub(1),
+        };
+        PathLine {
+            points,
+            steps,
+            focus,
+        }
+    }
+}
+
+/// The angle between two directions; none where one has no length.
+fn angle(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    let dot = |a: &[f64; 3], b: &[f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    dot(&cross, &cross).sqrt().atan2(dot(a, b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SessionOptions;
+    use crate::present::tests::renderer;
+
+    fn ray(steps: u32, x: [f32; 4], direction: [f32; 3], class: TerminationClass) -> GpuRay {
+        let [dx, dy, dz] = direction;
+        GpuRay {
+            x,
+            fx: [1.0, dx, dy, dz],
+            steps,
+            status: class.code(),
+            ..Default::default()
+        }
+    }
+
+    /// A quarter circle in one step is drawn round, from tangent to tangent;
+    /// the turn in the middle of a ray to the sky is where to look at it.
+    #[test]
+    fn a_line_bends_between_its_steps_and_knows_where() {
+        use TerminationClass::{Active, Sky};
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let rays = vec![
+            ray(0, [0.0, 1.0, -50.0, 0.0], [0.0, 1.0, 0.0], Active),
+            ray(1, [50.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0], Active),
+            ray(2, [50.0 + quarter, 0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], Active),
+            ray(3, [100.0 + quarter, -50.0, 1.0, 0.0], [-1.0, 0.0, 0.0], Sky),
+        ];
+        let path = RayPath {
+            last: rays[3],
+            rays,
+        };
+        let line = path.line();
+        assert_eq!(line.steps[..2], [0, 1], "a straight step is one piece");
+        assert_eq!(line.steps[3], line.steps[2] + 1);
+        let arc = &line.points[line.steps[1]..=line.steps[2]];
+        assert!(arc.len() > 20, "{} points", arc.len());
+        for p in arc {
+            assert!((p[0].hypot(p[1]) - 1.0).abs() < 0.03, "{p:?}");
+        }
+        let focus = line.points[line.focus.expect("a bent ray")];
+        assert!(focus[0].hypot(focus[1]) < 1.03, "{focus:?}");
+
+        // The same ray with its direction per length along it, backwards in
+        // time, as the shader keeps it in a voyage's bubble.
+        let per_length = RayPath {
+            rays: path
+                .rays
+                .iter()
+                .map(|ray| GpuRay {
+                    fx: ray.fx.map(|c| -0.25 * c),
+                    ..*ray
+                })
+                .collect(),
+            last: path.last,
+        };
+        assert_eq!(per_length.line(), line);
+
+        let straight = RayPath {
+            rays: path.rays[..2].to_vec(),
+            last: ray(1, path.rays[1].x, [0.0, 1.0, 0.0], Sky),
+        };
+        assert_eq!(straight.line().focus, None);
+        let hit = RayPath {
+            last: ray(1, path.rays[1].x, [0.0, 1.0, 0.0], TerminationClass::Hull),
+            ..straight
+        };
+        assert_eq!(hit.line().focus, Some(1), "what the ray hit");
+    }
+
+    /// The recorded ray is the picture's own: it ends in the very state the
+    /// picture's ray through that pixel ends in, with a point for each of its
+    /// steps, around a black hole, through a bubble, on the ground, and with
+    /// a shading that goes on after the ray has met it.
+    #[test]
+    fn a_recorded_path_is_the_pictures_own_ray() {
+        let Some(r) = renderer() else { return };
+        let desert = crate::dispatch::tests::flat_desert_job(1);
+        let bubble = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::new(&[metric::WarpBubble {
+                    centre: [0.0, -15.0, 3.0],
+                    radius: 5.0,
+                    sigma: 1.0,
+                    speed: 0.5,
+                    direction: [0.0, 0.0, 1.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }])
+                .expect("a valid bubble"),
+            ),
+            revision: [42; 32],
+            ..desert.clone()
+        };
+        // A ship at twice light's speed, seen from its bubble's centre: space
+        // is flat and at rest there, and streams past outside.
+        let speed = 2.0;
+        let voyage = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::with_background_shift(
+                    &[metric::WarpBubble {
+                        centre: [0.0; 3],
+                        radius: 10.0,
+                        sigma: 1.0 / 1.8,
+                        speed,
+                        direction: [1.0, 0.0, 0.0],
+                        lapse: 1.0,
+                        shape: metric::BubbleShape::Sphere,
+                    }],
+                    [-speed, 0.0, 0.0],
+                )
+                .expect("a valid ship's bubble"),
+            ),
+            camera: crate::CameraRays {
+                position: [0.0; 4],
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: [0.0, 1.0, 0.0, 0.0],
+                right: [0.0, 0.0, -1.0, 0.0],
+                up: [0.0, 0.0, 0.0, 1.0],
+                ..desert.camera
+            },
+            desert: None,
+            voyage: Some(crate::Voyage {
+                ship_position: [28.75, 0.0, 0.0],
+                speed,
+                galaxy_position: [72.0, 0.0, 0.0],
+                galaxy_radius: 12.5,
+                doppler: true,
+                hdr: false,
+                galaxy: true,
+                starfield: true,
+                bloom: false,
+                auto_exposure: false,
+                vignette: false,
+                samples: 1,
+            }),
+            revision: [43; 32],
+            ..desert.clone()
+        };
+        for (name, job) in [
+            ("hole", crate::job::tests::job()),
+            ("desert", desert),
+            ("bubble", bubble),
+            ("voyage", voyage),
+        ] {
+            let (w, h) = (job.camera.width, job.camera.height);
+            let probes = vec![(w / 2, h / 2), (w / 3, h / 4), (0, 0), (w - 1, h - 1)];
+            let options = SessionOptions {
+                probes: probes.clone(),
+                ..Default::default()
+            };
+            let frame = r.render(&job, options, |_| {}).expect("render");
+            for (pixel, whole) in probes.into_iter().zip(frame.probes) {
+                let what = format!("{name}, pixel {pixel:?}");
+                let mut recorder = PathRecorder::new(&r, &job, pixel).expect("recorder");
+                let path = loop {
+                    if let Some(path) = recorder.step().expect("step") {
+                        break path;
+                    }
+                    std::thread::yield_now();
+                };
+                // The shading's part aside: what it cost and its flags.
+                let way = |ray: &GpuRay| GpuRay {
+                    rhs: 0,
+                    status: ray.status & crate::layout::STATUS_CLASS_MASK,
+                    ..*ray
+                };
+                assert_eq!(way(&path.last), way(&whole), "{what}: the picture's ray");
+                let steps: Vec<u32> = path.rays.iter().map(|ray| ray.steps).collect();
+                assert_eq!(steps, (0..=whole.steps).collect::<Vec<_>>(), "{what}");
+                assert_eq!(path.rays[0].x, {
+                    let [t, x, y, z] = job.camera.position;
+                    [0.0 * t as f32, x as f32, y as f32, z as f32]
+                });
+                let line = path.line();
+                assert_eq!(line.steps.len(), path.rays.len(), "{what}");
+                let end = line.points.last().expect("an end").map(|c| c as f32);
+                assert_eq!(end, [whole.x[1], whole.x[2], whole.x[3]], "{what}");
+                // Between two steps the line goes from one to the other, and
+                // never past them.
+                let apart = |a: &[f64; 3], b: &[f64; 3]| {
+                    (0..3).map(|c| (a[c] - b[c]).powi(2)).sum::<f64>().sqrt()
+                };
+                for step in line.steps.windows(2) {
+                    let (from, to) = (&line.points[step[0]], &line.points[step[1]]);
+                    let chord = apart(from, to);
+                    for p in &line.points[step[0]..=step[1]] {
+                        let around = apart(from, p) + apart(p, to);
+                        assert!(around <= 1.1 * chord, "{what}: {around} for {chord}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pixel outside the picture is refused.
+    #[test]
+    fn a_pixel_outside_the_picture_has_no_ray() {
+        let Some(r) = renderer() else { return };
+        let job = crate::job::tests::job();
+        let outside = (job.camera.width, 0);
+        assert!(matches!(
+            PathRecorder::new(&r, &job, outside),
+            Err(RenderError::Limit(_))
+        ));
+    }
+}

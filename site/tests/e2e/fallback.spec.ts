@@ -591,9 +591,10 @@ test('landing page presents the project and the eight demos in order with loaded
     'https://www.imdb.com/title/tt37605896/',
   );
 
-  // Under the hood cards link to the engine explainer, editor, validation report, and GitHub.
+  // Under the hood cards link to the two explainers, editor, validation report, and GitHub.
   const projectCards = page.locator('article.project-card');
-  await expect(projectCards).toHaveCount(3);
+  await expect(projectCards).toHaveCount(4);
+  await expect(page.getByRole('link', { name: /Watch the rays/ })).toHaveAttribute('href', 'raytracing.html');
   await expect(page.getByRole('link', { name: /Read the explainer/ })).toHaveAttribute('href', 'engine.html');
   await expect(page.getByRole('link', { name: /Open the editor/ })).toHaveAttribute('href', 'editor.html');
   await expect(page.getByRole('link', { name: /Validation report/ })).toHaveAttribute(
@@ -643,6 +644,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { url: '/wormhole.html', current: 'Wormhole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/hole-to-wormhole.html', current: 'Hole to wormhole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/raytracing.html', current: 'Ray tracing', contentSelector: 'figure.rays-figure' },
     { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
     { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
   ];
@@ -656,6 +658,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { label: 'Wormhole', href: 'wormhole.html' },
     { label: 'Hole to wormhole', href: 'hole-to-wormhole.html' },
     { label: 'S4 hover', href: 's4.html' },
+    { label: 'Ray tracing', href: 'raytracing.html' },
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },
   ];

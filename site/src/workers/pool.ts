@@ -11,6 +11,7 @@ import type {
   SliceOverlay,
   SlicePlane,
 } from '../components/diagnostics/types';
+import type { Overview, SpaceTree } from '../live/rays';
 import type { WorkerRequest, WorkerResponse } from './oracle.worker';
 
 export interface WorkerLike {
@@ -402,6 +403,25 @@ export class OracleWorkerPool {
       },
       signal,
     );
+  }
+
+  /** A small picture of the scene with the renderer's rays behind it. */
+  async traceOverview(
+    sceneJson: string,
+    columns: number,
+    rows: number,
+    pathEvery: number,
+    signal?: AbortSignal,
+  ): Promise<Overview> {
+    return this.submitJson<Overview>(
+      { kind: 'ray_overview', sceneJson, columns, rows, pathEvery },
+      signal,
+    );
+  }
+
+  /** An octree over the scene's curvature. */
+  async buildSpaceTree(sceneJson: string, signal?: AbortSignal): Promise<SpaceTree> {
+    return this.submitJson<SpaceTree>({ kind: 'space_tree', sceneJson }, signal);
   }
 
   dispose(): void {

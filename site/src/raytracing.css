@@ -1,0 +1,208 @@
+/* The ray-tracing page (raytracing.html): dark stages with their controls
+   under them (widgets.css). */
+
+.rays-page h2 {
+  margin-top: 2.6rem;
+}
+
+.rays-figure {
+  margin: 1.2rem 0 1.8rem;
+}
+
+.rays-scenes {
+  font: 0.95rem/1.4 system-ui, sans-serif;
+  margin-bottom: 0.6rem;
+}
+
+.rays-stage {
+  position: relative;
+}
+
+.rays-canvas,
+.rays-strip,
+.rays-herd canvas {
+  display: block;
+  width: 100%;
+  border-radius: 0.5rem;
+}
+
+.rays-canvas {
+  aspect-ratio: 16 / 9;
+}
+
+.rays-canvas-wide {
+  aspect-ratio: 2.15;
+}
+
+/* A finger moving up or down scrolls the page; sideways it turns the view. */
+.rays-turn {
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.rays-turn:active {
+  cursor: grabbing;
+}
+
+.rays-stage canvas:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.rays-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: #c4cbdc;
+  font: 0.95rem/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.rays-inset {
+  position: absolute;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  width: 31%;
+}
+
+.rays-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.25rem;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.5);
+  cursor: crosshair;
+}
+
+.rays-inset-note {
+  margin: 0.25rem 0 0;
+  color: #c4cbdc;
+  font: 0.78rem/1.3 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rays-strip {
+  height: 6.5rem;
+  margin-top: 0.4rem;
+}
+
+.rays-strip-tall {
+  height: 9rem;
+}
+
+.rays-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1.1rem;
+  margin: 0.5rem 0;
+  color: #555;
+  font: 0.82rem/1.4 system-ui, sans-serif;
+}
+
+.rays-legend > i {
+  width: 9rem;
+  height: 0.6rem;
+  margin: 0 -0.5rem;
+  border-radius: 0.3rem;
+}
+
+.rays-legend b {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.2rem;
+  border-radius: 0.2rem;
+  vertical-align: -0.05rem;
+}
+
+/* Two lines, so a longer sentence moves nothing under it. */
+.rays-readout {
+  min-height: 2.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.rays-herd {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.rays-herd-pixels {
+  aspect-ratio: 16 / 9;
+}
+
+.rays-herd-rounds {
+  height: 100%;
+}
+
+.rays-table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.rays-table caption {
+  padding-bottom: 0.3rem;
+  color: var(--ui-dim);
+  text-align: left;
+}
+
+.rays-table :is(th, td) {
+  padding: 0.3rem 0.8rem 0.3rem 0;
+  border-top: 1px solid var(--ui-track);
+  font-weight: 400;
+  text-align: left;
+}
+
+.rays-table thead th {
+  color: var(--ui-dim);
+}
+
+.rays-table .rays-chosen {
+  font-weight: 700;
+}
+
+.rays-refs {
+  padding-left: 1.35rem;
+  font-size: 0.95rem;
+}
+
+.rays-refs li {
+  margin-bottom: 0.4rem;
+}
+
+@media (max-width: 40rem) {
+  .rays-canvas {
+    aspect-ratio: 1.35;
+  }
+
+  .rays-canvas-wide {
+    aspect-ratio: 1.35;
+  }
+
+  /* The small picture goes under the scene, wide enough for a finger. */
+  .rays-inset {
+    position: static;
+    width: auto;
+    margin-top: 0.4rem;
+  }
+
+  .rays-inset-note {
+    color: #555;
+  }
+
+  .rays-herd {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rays-herd-rounds {
+    height: 7rem;
+  }
+
+  .rays-readout {
+    min-height: 5.6em;
+  }
+}

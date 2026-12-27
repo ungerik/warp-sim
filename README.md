@@ -654,6 +654,8 @@ two orbiting black holes,
 `http://localhost:5173/hole-to-wormhole.html` for the black hole that becomes
 a wormhole,
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
+`http://localhost:5173/raytracing.html` for "How a picture is traced"
+(the renderer's rays, an octree and the terrain's pyramid, animated),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
 
@@ -768,9 +770,10 @@ picture reports which is shown.
 The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
-until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1, 4 and
-5, and **From black hole to wormhole**, where it is disabled while comparing),
-the scene's revision id and the key legend.
+until opened: **Show FPS**, **Min FPS**, the picture's light rays (below),
+**Numbered grid sky** (Demos 1, 4 and 5, and **From black hole to wormhole**,
+where it is disabled while comparing), the scene's revision id and the key
+legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
   steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
@@ -784,6 +787,24 @@ the scene's revision id and the key legend.
   2. The screen's refresh rate (e.g. 120 Hz on a ProMotion display while the page
      keeps up, regardless of **Min FPS**) and the longest frame time.
   3. The resolution currently being drawn.
+
+#### Looking at the light rays
+
+Two controls in **Renderer and keys** show how the picture came about, in
+every live figure of the demos:
+
+- **Colour the picture by its light rays**: each pixel by its ray's steps, its
+  evaluations of the geodesic equation, or how it ended, faded over the
+  picture as far as you like.
+- **Click the picture to draw light rays**: each click draws the ray of that
+  pixel, traced by the GPU just as the picture's was. Then drag: the camera
+  turns around the place the last ray came from and shows the rays from the
+  side, bent. Scroll comes closer, Shift-drag moves sideways, Enter draws the
+  ray in the middle of the picture.
+
+A link opens a page with one on: `black-hole.html?debug=rays`, or `steps`,
+`evaluations` or `ending`. How they work:
+[`docs/designs/debug-view.md`](docs/designs/debug-view.md).
 
 ## Install the CLI
 
@@ -993,8 +1014,8 @@ the release on `main` but uploads nothing.
     `/demo/photo-sky/assets/`) that the new release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The site uses no `SharedArrayBuffer`. The
-  live demo canvases run on the main thread, while `engine.html` and
-  `editor.html` spawn same-origin module Web Workers for the `f64` oracle and
+  live demo canvases run on the main thread, while `engine.html`,
+  `raytracing.html` and `editor.html` spawn same-origin module Web Workers for the `f64` oracle and
   curvature diagnostics; if the host sets a Content-Security-Policy, allow
   `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self'`. If it sends
   a Permissions-Policy, leave `camera=(self)` allowed: the black-hole page

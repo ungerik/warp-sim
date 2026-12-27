@@ -17,6 +17,7 @@ The [landing page](https://warp-sim.unger.software/) introduces the pages below.
 
 ## How it works
 
+- [How a picture is traced](https://warp-sim.unger.software/raytracing.html): animated figures of the renderer's own light rays: adaptive Dormand–Prince steps around a black hole and through a warp bubble's wall, leaps across flat space, an octree over the curvature (which the renderer does without, and why), the terrain's pyramid of highest points, and how groups of GPU threads share rays of unequal length.
 - [How the engine works](https://warp-sim.unger.software/engine.html): the symbolic metric compiler, the Kerr checks, curvature and plausibility diagnostics, coarse bounds and the sampled cubic B-spline backend, with links to the scientific sources.
 - [Spacetime editor](https://warp-sim.unger.software/editor.html): compose rotating Kerr black holes, shift lobes and lapse lobes live; inspect curvature slices and weak energy condition margins, trace null and timelike geodesics, and compare the live WebGPU camera tile by tile against the f64 WASM oracle.
 

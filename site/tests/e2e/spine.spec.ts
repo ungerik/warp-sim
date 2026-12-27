@@ -34,6 +34,37 @@ test('Explainer page 2 (engine.html) renders interactive figures, WASM revision 
   expect(errors).toEqual([]);
 });
 
+// Value: protects=the ray-tracing page's figures get their rays, tree and terrain from the WASM module and its workers, without WebGPU, and answer their controls; fails_when=a worker request or a WASM function of the page is missing or renamed, a scene choice does not reach its figure, or a readout keeps the last scene's numbers; why_new=the page is new; seam=none (the built page and its WASM worker); no_claim=what the canvases look like, the step counts themselves (crates/web/tests/ray_steps.rs)
+test('Ray tracing (raytracing.html) traces its rays, builds its octree and marches the terrain', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  // Reduced motion: every figure shows its finished state at once.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('raytracing.html');
+  const figures = page.locator('figure.rays-figure');
+  const [theatre, ray, octree, ground, herd] = [0, 1, 2, 3, 4].map((i) => figures.nth(i));
+
+  await expect(theatre.getByText('2,304 of 2,304 pixels done')).toBeVisible({ timeout: 20_000 });
+  await expect(theatre.getByText(/White ray, .* it reached the sky/)).toBeVisible();
+  await theatre.getByRole('img', { name: /camera's picture/ }).click();
+  await expect(theatre.getByText(/White ray, .* it fell into the black hole/)).toBeVisible();
+  await theatre.getByRole('button', { name: 'Flat space' }).click();
+  await expect(theatre.getByText(/: 1 step, 0 rejected attempts/)).toBeVisible();
+
+  const steps = async () => Number(/takes (\d+) steps/.exec((await ray.locator('.rays-readout').textContent())!)?.[1]);
+  const own = await steps();
+  await ray.getByRole('button', { name: '10⁻³' }).click();
+  await expect.poll(steps).toBeLessThan(own / 2);
+
+  await expect(octree.getByText(/The ray passes through \d+ boxes/)).toBeVisible({ timeout: 20_000 });
+  await octree.getByRole('button', { name: 'Flat space' }).click();
+  await expect(octree.getByText(/The ray passes through 1 box,/)).toBeVisible({ timeout: 20_000 });
+
+  await expect(ground.getByText(/\d+ questions instead of \d+ cells/)).toBeVisible();
+  await expect(herd.getByRole('cell')).toHaveText([/^\d+ %$/, /^\d+ %$/, /^\d+ %$/, /^\d+ %$/]);
+  expect(errors).toEqual([]);
+});
+
 test('Spacetime Editor (editor.html) runs WASM oracle worker, curvature slice, and Mode A cost diagnostics', async ({
   page,
 }) => {

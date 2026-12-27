@@ -28,12 +28,14 @@
 //! shaders and their buffer layouts with naga.
 
 mod binding;
+pub mod debug_layer;
 mod device;
 mod dispatch;
 pub mod environment;
 mod job;
 pub mod layout;
 pub mod live;
+pub mod path;
 pub mod post;
 mod present;
 mod probe;
@@ -43,6 +45,7 @@ pub mod sky_image;
 mod staging;
 pub mod telescope;
 
+pub use debug_layer::{DEBUG_LAYER_WGSL, DebugLayer, DebugView};
 pub use device::{
     DENSITY_MAP_SIZE, DIAGNOSTICS_FORMAT, IMAGE_FORMAT, RenderError, Renderer, surface_choice,
     surface_choice_hdr,
@@ -58,6 +61,7 @@ pub use job::{
 };
 pub use layout::{GpuRay, STATUS_AT_HOLE};
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};
+pub use path::{PathLine, PathRecorder, RayPath};
 pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};

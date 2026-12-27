@@ -85,6 +85,10 @@ fn present() -> Module {
     validated(render::PRESENT_WGSL)
 }
 
+fn debug_layer() -> Module {
+    validated(render::DEBUG_LAYER_WGSL)
+}
+
 fn post_voyage() -> Module {
     validated(shader::POST_VOYAGE_WGSL)
 }
@@ -707,6 +711,31 @@ fn the_beacons_constants_match_rust() {
     );
 }
 
+/// The debug layer compiles, has a colour for every class, and paints the
+/// endings in the oracle's flag colours. The sky has no flag there; its
+/// colour is one no other class has.
+#[test]
+fn the_debug_layer_paints_endings_in_the_oracle_palette() {
+    let (_, bytes) = layout(&debug_layer(), "DebugLayer");
+    assert_eq!(
+        bytes as usize,
+        16 + 16 * (render::debug_layer::RAMP.len() + TerminationClass::ALL.len()),
+        "four numbers, the ramp's anchors and a colour a class"
+    );
+    let colour = render::debug_layer::ending_colour;
+    for class in TerminationClass::ALL {
+        if class == TerminationClass::Sky {
+            continue;
+        }
+        assert_eq!(
+            colour(class),
+            oracle::sky::class_color(class)[..3],
+            "{class:?}"
+        );
+        assert_ne!(colour(class), colour(TerminationClass::Sky), "{class:?}");
+    }
+}
+
 // Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)
 #[test]
 fn shader_flag_colours_match_the_oracle_palette() {
@@ -868,6 +897,7 @@ fn no_call_passes_aliased_pointers() {
         ("post_telescope", shader::POST_TELESCOPE_WGSL.to_owned()),
         ("probe", shader::probe_source(METRIC_WGSL)),
         ("present", render::PRESENT_WGSL.to_owned()),
+        ("debug layer", render::DEBUG_LAYER_WGSL.to_owned()),
     ] {
         let found = aliased_pointer_calls(&source);
         assert!(

@@ -38,6 +38,11 @@
 // page must be reloaded), the renderer's download's, or the GPU's
 // (everything else).
 //
+// A debug layer (`setDebugLayer`) colours the picture by its rays. The first
+// one shown renders the scene again, as an edit does; another layer or
+// opacity only draws the finished picture once more, which leaves the figure
+// done. The choice carries over to the figure's next starts.
+//
 // Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
 // browser that draws WebGPU on the CPU, or a GPU whose frames of the full
 // image's trace, timed once after a short warm-up, come under 4 a second, is
@@ -55,6 +60,8 @@ import {
   type StartOptions,
 } from './engine';
 import { DEFAULT_TARGET, PreviewBudget } from './budget';
+import type { DebugLayer } from './debug';
+import type { RayLine } from './ray-view';
 import type { LiveSlot } from './slot';
 import { SlowGpu, type Slowness } from './slow';
 
@@ -224,6 +231,12 @@ export class FigureController {
   private faded = false;
   private handle: LiveHandle | undefined;
   private cancel: (() => void) | undefined;
+  /** Cancels the frame that shows a finished picture once more. */
+  private cancelRedraw: (() => void) | undefined;
+  /** Cancels the frame that asks for the next recorded ray. */
+  private cancelRays: (() => void) | undefined;
+  /** Who waits for a recorded ray, in the order asked. */
+  private rays: { resolve: (ray: RayLine) => void; reject: (err: unknown) => void }[] = [];
   private cancelTimeout: (() => void) | undefined;
   /** Gives the current run's start up (the engine stops counting it). */
   private abandon: (() => void) | undefined;
@@ -241,6 +254,8 @@ export class FigureController {
   private budget: PreviewBudget | undefined;
   /** New previews per second the budget aims for. */
   private target: number = DEFAULT_TARGET;
+  /** The debug layer over the picture, and how far it covers it. */
+  private debug: { layer: DebugLayer; opacity: number } = { layer: 'picture', opacity: 1 };
   /** Whether the GPU is too slow for the figure. */
   private readonly slow = new SlowGpu();
   /** Bumped by every stop, so a start that resolves late knows it is stale. */
@@ -316,6 +331,89 @@ export class FigureController {
   }
 
   /**
+   * Colours the picture by its rays, covering it by `opacity` (0 to 1), from
+   * now on and in later starts; the layer `picture` shows the picture alone.
+   */
+  setDebugLayer(layer: DebugLayer, opacity: number): void {
+    this.debug = { layer, opacity };
+    const { state } = this.snapshot;
+    if (state !== 'live' && state !== 'done') return;
+    try {
+      const again = this.handle?.setDebugLayer?.(layer, opacity) ?? false;
+      // A live figure's next frame shows it anyway.
+      if (state === 'live') return;
+      if (again) this.resume({});
+      else if (this.handle && !this.handle.done) this.redraw(this.run);
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /**
+   * The light ray of the pixel at (u, v), shares of the picture's width and
+   * height, with every step it took: a few frames from now. Rejects when the
+   * figure is not live, or stops first.
+   */
+  recordRay(u: number, v: number): Promise<RayLine> {
+    const { state } = this.snapshot;
+    const handle = this.handle;
+    if ((state !== 'live' && state !== 'done') || !handle?.recordRay) {
+      return Promise.reject(new Error('the picture is not live'));
+    }
+    try {
+      handle.recordRay(u, v);
+    } catch (err) {
+      this.rayFailed(err);
+      return Promise.reject(err);
+    }
+    return new Promise((resolve, reject) => {
+      this.rays.push({ resolve, reject });
+      if (!this.cancelRays) this.nextRay(this.run);
+    });
+  }
+
+  private nextRay(run: number): void {
+    this.cancelRays = this.scheduler.frame(() => {
+      this.cancelRays = undefined;
+      if (this.run !== run) return;
+      try {
+        const json = this.handle?.takeRay?.();
+        if (json !== undefined) this.rays.shift()?.resolve(JSON.parse(json) as RayLine);
+      } catch (err) {
+        this.rays.shift()?.reject(err);
+        this.rayFailed(err);
+      }
+      if (this.run === run && this.rays.length > 0) this.nextRay(run);
+    });
+  }
+
+  /** A ray that cannot be recorded leaves the picture alone, unless the renderer or its device is gone. */
+  private rayFailed(err: unknown): void {
+    try {
+      if (isCrash(err)) throw err;
+      this.handle?.check();
+    } catch (gone) {
+      this.fail(gone);
+    }
+  }
+
+  /** Draws a finished picture again, without going back to live. */
+  private redraw(run: number): void {
+    this.cancelRedraw?.();
+    this.cancelRedraw = this.scheduler.frame(() => {
+      this.cancelRedraw = undefined;
+      if (this.run !== run || !this.handle || this.snapshot.state !== 'done') return;
+      try {
+        this.handle.frame(this.scheduler.now());
+        // The canvas gave no texture: the next frame tries again.
+        if (!this.handle.done) this.redraw(run);
+      } catch (err) {
+        this.fail(err);
+      }
+    });
+  }
+
+  /**
    * The ground's height at (x, y) as the live view draws it, NaN before the
    * figure is live or for a scene without ground.
    */
@@ -368,25 +466,26 @@ export class FigureController {
   private apply(sceneJson: string): void {
     const handle = this.handle;
     if (!handle) return;
-    let revision: string;
-    let previewing: boolean;
-    let changing: boolean;
     try {
-      revision = handle.update(sceneJson);
-      ({ previewing, changing } = handle);
+      const revision = handle.update(sceneJson);
+      this.resume({ revision, notice: undefined });
     } catch (err) {
       if (isSceneError(err)) this.set({ notice: message(err) });
       else this.fail(err);
-      return;
     }
+  }
+
+  /** The view renders again, for a new revision or a debug layer: live until it is done. */
+  private resume(change: Partial<Snapshot>): void {
+    if (!this.handle) return;
+    const { previewing, changing } = this.handle;
     const wasDone = this.snapshot.state === 'done';
     this.set({
+      ...change,
       state: 'live',
       progress: 0,
-      revision,
       previewing,
       changing,
-      notice: undefined,
       // The idle time is no frame: the statistics start again.
       ...(wasDone ? { stats: undefined } : {}),
     });
@@ -504,6 +603,8 @@ export class FigureController {
         this.budget = new PreviewBudget(max, this.budget?.pixels, this.target);
         handle.setPreviewPixels(this.budget.pixels);
       }
+      const { layer, opacity } = this.debug;
+      if (layer !== 'picture') handle.setDebugLayer?.(layer, opacity);
       const slow = this.slow.adapter(handle.adapter);
       this.set({
         state: 'live',
@@ -627,6 +728,11 @@ export class FigureController {
     this.run += 1;
     this.cancel?.();
     this.cancel = undefined;
+    this.cancelRedraw?.();
+    this.cancelRedraw = undefined;
+    this.cancelRays?.();
+    this.cancelRays = undefined;
+    for (const { reject } of this.rays.splice(0)) reject(new Error('the figure stopped'));
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
     this.abandon?.();

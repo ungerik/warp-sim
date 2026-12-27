@@ -6,10 +6,13 @@
 //! T8); `site/scripts/wasm.mjs` builds this crate with wasm-bindgen for them.
 
 mod flow;
+mod ground_cut;
 mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
+pub mod ray_steps;
 mod sky;
+mod space_tree;
 pub mod worker_api;
 
 pub use flow::{BUBBLE_FIELDS, STATIC_MARGIN, static_point};
@@ -70,6 +73,44 @@ pub fn camera_static_point(
 pub fn camera_distance_range() -> Vec<f64> {
     let (near, far) = render::CAMERA_DISTANCE_RANGE;
     vec![near, far]
+}
+
+/// A recorded ray as JSON: `points` along it ([x, y, z] in scene units, from
+/// the camera to where it ended), `steps`, the points by index at which its
+/// integration steps start and end, `ending`, its termination class's code,
+/// and `focus`, the point by index to look at it from all sides, or null
+/// ([`render::PathLine`]).
+pub fn ray_line_json(path: &render::RayPath) -> String {
+    let line = path.line();
+    serde_json::json!({
+        "points": line.points,
+        "steps": line.steps,
+        "ending": path.ending().code(),
+        "focus": line.focus,
+    })
+    .to_string()
+}
+
+/// The live canvas's debug layers ([`render::debug_layer`]) as JSON, for the
+/// site's legend: `scales` holds the ends of each layer's logarithmic scale
+/// by its name, `ramp` the scale's colours from low to high at even
+/// distances, and `endings` each finished ray's class code and colour.
+#[wasm_bindgen]
+pub fn debug_layers_json() -> String {
+    use render::debug_layer::{DebugLayer, RAMP, ending_colour};
+    let scales: serde_json::Map<_, _> = DebugLayer::ALL
+        .into_iter()
+        .filter_map(|layer| {
+            let (low, high) = layer.scale()?;
+            Some((layer.name().to_owned(), serde_json::json!([low, high])))
+        })
+        .collect();
+    let endings: Vec<_> = geodesic::TerminationClass::ALL
+        .into_iter()
+        .filter(|class| class.is_terminal())
+        .map(|class| serde_json::json!({"code": class.code(), "colour": ending_colour(class)}))
+        .collect();
+    serde_json::json!({"scales": scales, "ramp": RAMP, "endings": endings}).to_string()
 }
 
 /// The open hangar's door plane at the Papoose site, for the walking camera,
@@ -247,4 +288,65 @@ pub fn scene_geodesics_json(
         worker_api::geodesics_and_particles_core(scene_json, max_impact, ray_count, z_plane)
             .map_err(|e| JsError::new(&e))?;
     serde_json::to_string(&payload).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// A `columns` × `rows` picture of `scene_json` with the steps behind it:
+/// every pixel's step counts and the path of every `path_every`-th pixel
+/// both ways ([`ray_steps::Tracer::overview`]), as JSON.
+#[wasm_bindgen]
+pub fn scene_ray_overview_json(
+    scene_json: &str,
+    columns: u32,
+    rows: u32,
+    path_every: u32,
+) -> Result<String, JsError> {
+    let overview = ray_steps::Tracer::new(scene_json, None)
+        .and_then(|tracer| tracer.overview(columns, rows, path_every))
+        .map_err(|e| JsError::new(&e))?;
+    serde_json::to_string(&overview).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// The ray of `scene_json`'s camera through normalised device coordinates
+/// (`ndc_x`, `ndc_y`), every trial of it, at `tolerance` or the one the GPU
+/// takes for the scene ([`ray_steps::Tracer::ray`]), as JSON.
+#[wasm_bindgen]
+pub fn scene_ray_steps_json(
+    scene_json: &str,
+    ndc_x: f64,
+    ndc_y: f64,
+    tolerance: Option<f64>,
+) -> Result<String, JsError> {
+    if !(ndc_x.is_finite() && ndc_y.is_finite()) {
+        return Err(JsError::new("ndc_x and ndc_y must be finite"));
+    }
+    let tracer = ray_steps::Tracer::new(scene_json, tolerance).map_err(|e| JsError::new(&e))?;
+    serde_json::to_string(&tracer.ray(ndc_x, ndc_y, true)).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// An octree over the curvature around `scene_json`'s black hole or bubble
+/// ([`space_tree::SpaceTree`]), as JSON. The renderer uses none.
+#[wasm_bindgen]
+pub fn scene_space_tree_json(scene_json: &str) -> Result<String, JsError> {
+    let tracer = ray_steps::Tracer::new(scene_json, None).map_err(|e| JsError::new(&e))?;
+    serde_json::to_string(&space_tree::SpaceTree::new(tracer.provider()))
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// The ground along a cut through the Arizona site, with the pyramid the
+/// renderer skips empty space by ([`ground_cut::GroundCut`]), as JSON.
+#[wasm_bindgen]
+pub fn ground_cut_json() -> Result<String, JsError> {
+    serde_json::to_string(&ground_cut::GroundCut::arizona())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// The nodes a ray over that cut asks ([`ground_cut::GroundCut::march`]),
+/// from (`x`, `z`) metres climbing `slope` metres a metre, as JSON.
+#[wasm_bindgen]
+pub fn ground_march_json(x: f64, z: f64, slope: f64) -> Result<String, JsError> {
+    if !(x.is_finite() && z.is_finite() && slope.is_finite()) {
+        return Err(JsError::new("x, z and slope must be finite"));
+    }
+    serde_json::to_string(&ground_cut::GroundCut::arizona().march(x, z, slope))
+        .map_err(|e| JsError::new(&e.to_string()))
 }

@@ -328,6 +328,7 @@ export const lattice: CameraModel<LatticeView> = {
   roleDescription: 'black hole gravity space-lattice view',
   legend: LATTICE_LEGEND,
   hint: 'Drag the picture to orbit the black hole',
+  debugNote: 'The dots end no ray: their light is collected as the ray passes them.',
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can orbit the black hole live and watch space flow into the event horizon.',
   placeholder: PLACEHOLDER,
