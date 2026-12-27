@@ -1,7 +1,9 @@
 //! The renderer's rays, step by step, for the page that shows how a picture
 //! is traced (`site/raytracing.html`).
 //!
-//! The GPU column reports how many steps a ray took, not where they went.
+//! The GPU column reports how many steps a ray took, not where they went; a
+//! ray recorded on it (`render::PathRecorder`) tells where, but not which
+//! steps were tried and refused, nor the probes of each.
 //! [`Tracer`] follows its loop (`crates/render/shaders/integrator.wgsl`,
 //! `advance`), rounding the ray's rates to f32 as the GPU does, and keeps
 //! every trial: the same Dormand-Prince step and
@@ -24,8 +26,8 @@
 
 use geodesic::dopri5::{Controller, State, Tolerances, initial_step, step};
 use geodesic::{
-    Kind, MAX_STEP_OVER_R, RayState, TerminationClass, constraint_drift, reproject_time_component,
-    rhs,
+    Kind, MAX_STEP_OVER_R, RayState, TerminationClass, constraint_drift, hermite_min,
+    reproject_time_component, rhs,
 };
 use metric::{Analytic, MetricProvider, spatial_norm};
 use oracle::Job;
@@ -484,11 +486,20 @@ impl Tracer {
             if metric.trap_budget().is_some() && in_bubble(&y) && in_bubble(&trial.y) {
                 trapped += h_try;
             }
+            let inwards = dot(&from, &motion(&f)) / r0;
             y = trial.y;
             f = trial.dydt;
             out.steps += 1;
-            let r1 = spatial_norm(&[0.0, y[1], y[2], y[3]]);
-            out.min_radius = out.min_radius.min(r1 as f32);
+            let to = position(&y);
+            let r1 = dot(&to, &to).sqrt();
+            let outwards = dot(&to, &motion(&f)) / r1;
+            // A step that turns comes closest between its ends.
+            let nearest = if inwards < 0.0 && outwards > 0.0 {
+                hermite_min(r0, r1, inwards, outwards, h_try)
+            } else {
+                r0.min(r1)
+            };
+            out.min_radius = out.min_radius.min(nearest as f32);
             out.points.push(Point {
                 x: single(position(&y)),
                 v: single(motion(&f)),

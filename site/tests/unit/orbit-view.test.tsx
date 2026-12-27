@@ -487,6 +487,39 @@ describe('OrbitView', () => {
       expect(figure.textContent).not.toContain('No camera can stand here');
     });
 
+    it('turns around the ray just clicked even when the drag comes before it is there', async () => {
+      const { engine, handle, drag, scheduler, frame, lines } = await drawing();
+      const { position } = lastCamera(engine).camera;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await drag(30, 0);
+      expect(handle.updates).toEqual([]);
+      handle.lines.push(JSON.stringify({ points: [position, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+      await act(async () => {
+        scheduler.tick();
+        await settle();
+      });
+      expect(lines()).toBe(1);
+      const turned = lastCamera(engine).camera.position;
+      expect(apart(turned, position)).toBeGreaterThan(1);
+      expect(apart(turned, [1, 2, 0])).toBeCloseTo(apart(position, [1, 2, 0]), 9);
+    });
+
+    it('lets go of a ray still being recorded when the clicks are switched off', async () => {
+      const { engine, handle, drag, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Click the picture to draw light rays'));
+        await settle();
+      });
+      expect(handle.forgotten).toBe(1);
+      // The next drag flies around the hole at once.
+      await drag(30, 0);
+      const flown = lastCamera(engine).camera.position;
+      expect(flown).not.toEqual(start);
+      expect(Math.hypot(...flown)).toBeCloseTo(Math.hypot(...start), 9);
+    });
+
     it('is asked for in the address, and by Enter for the middle of the picture', async () => {
       window.history.replaceState(null, '', '/?debug=rays');
       try {

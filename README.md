@@ -8,7 +8,7 @@ reference renderer (**the oracle**, f64) that serves as the precision authority.
 - **GPU performance:** [`docs/performance.md`](docs/performance.md)
 - **Agent CLI & MCP server:** [Automate it](#automate-it-agent-cli-and-mcp-server), reference in [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)
 - **Developer setup:** [`docs/dev-setup.md`](docs/dev-setup.md)
-- **Design:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) and [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md)
+- **Design:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md), [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md) and [`docs/designs/debug-view.md`](docs/designs/debug-view.md)
 
 ## Demos
 
@@ -791,7 +791,8 @@ legend.
 #### Looking at the light rays
 
 Two controls in **Renderer and keys** show how the picture came about, in
-every live figure of the demos:
+every live figure you can steer (the spacetime editor has a canvas of its own
+without them):
 
 - **Colour the picture by its light rays**: each pixel by its ray's steps, its
   evaluations of the geodesic equation, or how it ended, faded over the
@@ -800,7 +801,15 @@ every live figure of the demos:
   pixel, traced by the GPU just as the picture's was. Then drag: the camera
   turns around the place the last ray came from and shows the rays from the
   side, bent. Scroll comes closer, Shift-drag moves sideways, Enter draws the
-  ray in the middle of the picture.
+  ray in the middle of the picture. A playing scene stands still while rays
+  are drawn, because they hold for one moment only; **Clear the rays** lets it
+  play on.
+
+![Five light rays around a black hole, seen from above: three pass it on different sides and are bent by up to more than a right angle, two end at the horizon, each with a dot at every step.](docs/debug-view/rays.jpg)
+
+*Five pixels of the black-hole demo, clicked, then seen from above. Each dot is
+one step of the calculation: long steps far out, short ones where the light
+bends. The rays marked with a ring fell into the hole.*
 
 A link opens a page with one on: `black-hole.html?debug=rays`, or `steps`,
 `evaluations` or `ending`. How they work:

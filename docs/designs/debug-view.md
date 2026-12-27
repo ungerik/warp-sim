@@ -40,6 +40,12 @@ that fades between the picture and the layer
 ([`debug_layer.rs`](../../crates/render/src/debug_layer.rs),
 [`debug_layer.wgsl`](../../crates/render/shaders/debug_layer.wgsl)).
 
+![The black hole's picture coloured by steps: about 30 per ray at the edge of the picture, more towards the edge of the shadow, where a thin bright ring marks the most, and fewer inside it.](../debug-view/steps.jpg)
+
+*Steps per light ray around the black hole. The rays that pass closest to the
+hole without falling in work hardest: the thin ring at the shadow's edge. The
+ones aimed at its middle are soon done.*
+
 - The diagnostics texture is kept while a layer is shown (16 bytes a pixel:
   33 MB at 1920 × 1080) and let go of when it closes. The first layer
   therefore traces the view once more; changing layers or fading them only
@@ -51,9 +57,11 @@ that fades between the picture and the layer
 - While the camera moves, a smaller preview is shown. Its diagnostics come to
   the front together with its image, so the layer never lags behind.
 
-Works in all scenes. Two notes are in the interface: where a pixel takes
-several samples (the desert), the numbers are its first sample's; and the
-voyage's glow and exposure are added after tracing, so they have no steps.
+Works in all scenes the reader steers. Where a pixel takes several samples (the
+desert, and the voyage's full picture), the numbers are its first sample's,
+except where a later one had to be given up: that failure is kept, so no lost
+ray stays hidden. The voyage's glow and exposure are added after tracing, so
+they have no steps. The interface says what of this concerns its scene.
 
 ### Stage 2: ask one pixel (built)
 
@@ -62,6 +70,11 @@ pixel's ray and draws it over the picture, with a dot at every step and how
 it ended in a list below. Dragging then turns the camera around the place the
 last ray came from (what it hit, or its bend if it came from the sky), so the
 rays are seen from the side, bent as the light was.
+
+![Five light rays around a black hole, seen from above, bent, with a dot at every step.](../debug-view/rays.jpg)
+
+*Five clicked pixels of the black-hole demo, seen from above. Two of the rays
+fell into the hole (the rings).*
 
 ```text
  click ──► one-pixel session of the picture's own shader, one step a dispatch
@@ -78,7 +91,19 @@ rays are seen from the side, bent as the light was.
   needed. A ray's state survives a dispatch whole, so stopping after every
   step changes no number: a test holds the recorded ray against the picture's,
   bit for bit, around a hole, on the ground, through a bubble and in a ship's
-  bubble faster than light.
+  bubble faster than light. One case is not bit for bit: a camera that was
+  turned outside the ship's bubble. A ray that meets the wall from flat space
+  changes to another form of its equations at the next dispatch, so where the
+  dispatches end shows in the last digits; there the test allows 10⁻⁵ rad and
+  finds about 10⁻⁶.
+- **The ray belongs to the picture on the canvas**, also while the newest
+  camera's preview is still being traced. Rays are recorded one at a time, and
+  the camera's next move waits for the ray just clicked, because it says what
+  to turn around. On a glowing disk, which stops no ray, that is the first
+  place the ray crosses it.
+- **Rays hold for one moment.** Playback stops while any is drawn, and a change
+  of the space (a mass, a speed) clears them; a change of the light or the sky's
+  picture does not.
 - **Between two steps** the line is the cubic curve that leaves and meets them
   in the ray's own direction, as the integrator's own in-between points are.
 - **The lines are drawn by their coordinates**, as if their own light came to
@@ -88,6 +113,11 @@ rays are seen from the side, bent as the light was.
   alone with the horizon or the bubble's wall in outline. That is so inside a
   hole, and all around the voyage's ship above 1 c: the scene is at rest with
   the ship, so space outside the bubble streams past faster than light.
+
+  ![Five light rays leaving a ship at the centre of its round bubble, each bent where it crosses the wall, on a dark background without a picture.](../debug-view/rays-alone.jpg)
+
+  *The voyage from outside its bubble, which no camera could do: straight inside,
+  bent in the wall, straight again beyond it.*
 - **No evaluations are listed** for a clicked ray: neighbouring pixels share
   shadow rays in the picture, and a lone pixel has none to share with.
 
@@ -103,6 +133,9 @@ rays are seen from the side, bent as the light was.
   `web::space_tree`. It would look good, but shows a structure the renderer
   does not have, so it needs that label, and it says nothing about the
   picture's cost. Last, if at all.
+
+The figures are the live site's own, written by its browser tests on a GPU:
+`cd site && npm run wasm && npm run build && WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 npx playwright test webgpu -g "pictures of the debug view"`.
 
 ## Costs and risks
 

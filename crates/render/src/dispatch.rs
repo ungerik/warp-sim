@@ -733,7 +733,7 @@ impl Session {
             options,
         };
         if job.desert.is_some() || job.telescope().is_some() {
-            check_means(&limits, width, height)?;
+            check_means(&limits, image_size.0, image_size.1)?;
         }
         session.pin(0, job);
         renderer.check()?;
@@ -888,7 +888,9 @@ impl Session {
         let mut buffers = vec![scene, render];
         let mut textures = Vec::new();
         let mut pinned_plants = None;
-        let (width, height) = (self.width, self.height);
+        // One texel where the session traces one pixel: what the shaders write
+        // beside it goes nowhere.
+        let (width, height) = (self.image.width(), self.image.height());
         let (integrator, environment, density_map) = match &job.desert {
             Some(desert) => {
                 let integrator = self.renderer.desert_integrator().clone();
@@ -1092,8 +1094,8 @@ impl Session {
                 self.voyage_post = Some(VoyagePostTarget::new(
                     &self.renderer.device,
                     pipelines,
-                    self.width,
-                    self.height,
+                    width,
+                    height,
                     want_multi,
                     &self.image_view,
                     self.shared_exposure.clone(),
@@ -1178,9 +1180,10 @@ impl Session {
     }
 
     /// Publishes `job` with every ray in flight CANCELLED and clears the
-    /// image, and the diagnostics where they are kept, so it shows nothing of an earlier revision: the live canvas's
-    /// edit, whose picture is replaced rather than refined. Work already
-    /// queued for the old revision runs before the clear.
+    /// image, and the diagnostics where they are kept, so it shows nothing of
+    /// an earlier revision: the live canvas's edit, whose picture is replaced
+    /// rather than refined. Work already queued for the old revision runs
+    /// before the clear.
     pub fn retrace(&mut self, job: &GpuJob) -> Result<Generation, RenderError> {
         let renderer = self.renderer.clone();
         renderer.scoped(|| {

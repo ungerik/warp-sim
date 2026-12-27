@@ -1697,6 +1697,23 @@ describe('FigureController light rays', () => {
     expect(controller.current.state).toBe('live');
   });
 
+  it('forgets the rays no longer wanted, and records the next one', async () => {
+    const { controller, scheduler, handle } = await live();
+    const gone = [controller.recordRay(0.1, 0.2), controller.recordRay(0.3, 0.4)].map((ray) =>
+      expect(ray).rejects.toThrow('no longer wanted'),
+    );
+    controller.forgetRays();
+    await Promise.all(gone);
+    expect(handle.forgotten).toBe(1);
+    const next = controller.recordRay(0.5, 0.6);
+    handle.lines = [line(2)];
+    scheduler.tick();
+    expect((await next).ending).toBe(2);
+    // With none asked for, there is nothing to forget.
+    controller.forgetRays();
+    expect(handle.forgotten).toBe(1);
+  });
+
   it('drops the rays of a figure that stops, and has none before it is live', async () => {
     const { controller, scheduler } = await live();
     const dropped = expect(controller.recordRay(0.5, 0.5)).rejects.toThrow();

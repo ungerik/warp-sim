@@ -3,6 +3,7 @@
 
 import { useCallback, useMemo } from 'react';
 
+import { dot, type Vec3 } from '../../live/math';
 import {
   events,
   between,
@@ -29,8 +30,6 @@ const KEPT = '#7fb2ff';
 const REJECTED = '#ff6b5e';
 const PROBE = '#ffd45c';
 
-type Vec3 = [number, number, number];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function OneRay({
   overview,

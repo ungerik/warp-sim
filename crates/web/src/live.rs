@@ -23,6 +23,10 @@
 //!     present: the preview and the full image as traced so far, untraced
 //!     pixels transparent
 //!     check: a lost device or an uncaptured GPU error fails the frame
+//!
+//!  recordRay(u, v) ──► the job of the picture shown, one pixel of it, in line
+//!  takeRay(), once a frame ──► render::PathRecorder, one ray at a time ──►
+//!                         the ray with every step, as JSON
 //! ```
 //!
 //! The counter readbacks the sessions need map between frames, on the
@@ -39,7 +43,7 @@ use std::collections::{HashSet, VecDeque};
 
 use diff::columns::DesertInputs;
 use render::{
-    DebugLayer, DebugView, LiveRender, PathRecorder, Presenter, RenderError, Renderer,
+    DebugLayer, DebugView, GpuJob, LiveRender, PathRecorder, Presenter, RenderError, Renderer,
     SessionOptions,
 };
 use scene::RevisionId;
@@ -335,8 +339,11 @@ pub struct LiveView {
     live: LiveRender,
     /// The rays' numbers shown over the picture, if any.
     debug: Option<DebugView>,
-    /// The pixels' rays being recorded, in the order they were asked for.
-    recording: VecDeque<PathRecorder>,
+    /// The ray being recorded.
+    recording: Option<PathRecorder>,
+    /// The rays to record after it, one at a time: a recorder holds memory of
+    /// the graphics card, a pixel and its scene hardly any.
+    asked: VecDeque<(GpuJob, (u32, u32))>,
     /// The most pixels the next edit's preview holds; none for a view
     /// whose edits are not previewed (not interactive).
     preview_pixels: Option<u64>,
@@ -482,7 +489,8 @@ impl LiveView {
             presenter,
             live,
             debug: None,
-            recording: VecDeque::new(),
+            recording: None,
+            asked: VecDeque::new(),
             preview_pixels: preview,
             grounds: std::mem::take(grounds),
             revision,
@@ -575,36 +583,47 @@ impl LiveView {
         Ok(again)
     }
 
-    /// Records the ray of the pixel at (`u`, `v`) of the newest revision's
-    /// full image, from (0, 0) at its top left to (1, 1) at its bottom right,
-    /// step by step ([`render::PathRecorder`]); [`LiveView::take_ray`] gives it
-    /// a few frames later, after those asked for before.
-    /// The ray is the picture's own, and the picture goes on meanwhile.
+    /// Records the ray of the pixel at (`u`, `v`) of the picture on the
+    /// canvas ([`LiveRender::job_shown`]), from (0, 0) at its top left to
+    /// (1, 1) at its bottom right, step by step ([`render::PathRecorder`]);
+    /// [`LiveView::take_ray`] gives it a few frames later, after those asked
+    /// for before. The ray is the full image's own, and the picture goes on
+    /// meanwhile.
     #[wasm_bindgen(js_name = recordRay)]
-    pub fn record_ray(&mut self, u: f64, v: f64) -> Result<(), JsError> {
+    pub fn record_ray(&mut self, u: f64, v: f64) {
         let (width, height) = self.live.size();
         let pixel = |share: f64, side: u32| ((share * f64::from(side)) as u32).min(side - 1);
-        let (job, _) = self.live.jobs();
         let at = (pixel(u, width), pixel(v, height));
-        let recorder = PathRecorder::new(&self.renderer, job, at).map_err(js)?;
-        self.recording.push_back(recorder);
-        Ok(())
+        self.asked.push_back((self.live.job_shown().clone(), at));
     }
 
     /// The oldest ray asked for with [`LiveView::record_ray`], once it is
     /// recorded, as JSON ([`crate::ray_line_json`]); until then nothing, and
-    /// the recording goes on: call it once a frame.
+    /// the recording goes on: call it once a frame. Throws for a ray that
+    /// cannot be recorded; the next call goes on with the next.
     #[wasm_bindgen(js_name = takeRay)]
     pub fn take_ray(&mut self) -> Result<Option<String>, JsError> {
-        let Some(recorder) = self.recording.front_mut() else {
+        if self.recording.is_none() {
+            let Some((job, at)) = self.asked.pop_front() else {
+                return Ok(None);
+            };
+            self.recording = Some(PathRecorder::new(&self.renderer, &job, at).map_err(js)?);
+        }
+        let Some(recorder) = &mut self.recording else {
             return Ok(None);
         };
         let path = recorder.step();
-        // Recorded, or failed and thrown away: the next call takes the next.
         if !matches!(path, Ok(None)) {
-            self.recording.pop_front();
+            self.recording = None;
         }
         Ok(path.map_err(js)?.map(|path| crate::ray_line_json(&path)))
+    }
+
+    /// Forgets the rays asked for and not taken yet.
+    #[wasm_bindgen(js_name = cancelRays)]
+    pub fn cancel_rays(&mut self) {
+        self.asked.clear();
+        self.recording = None;
     }
 
     /// Advances the render by up to [`STEPS_PER_FRAME`] steps and draws the

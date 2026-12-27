@@ -1,10 +1,10 @@
-// The octree figure of raytracing.html: the cube around a scene split level
+// The third figure of raytracing.html: the cube around a scene split level
 // by level where light bends, then one ray passing through its boxes. The
 // renderer has no such tree; crates/web/src/space_tree.rs builds it for this.
 
 import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
 
-import { clamp } from '../../live/math';
+import { clamp, type Vec3 } from '../../live/math';
 import {
   type Box,
   boxesAlong,
@@ -27,7 +27,6 @@ import { type Draw, PlayRow, Stage, useClock } from './stage';
 const HOLD = 6;
 const START: Eye = { yaw: -0.62, pitch: 0.72, distance: 86, target: [0, 0, -7] };
 
-type Vec3 = [number, number, number];
 
 /** The corners a face of a box runs through, by corner number (bits x, y, z). */
 const FACES: readonly { corners: readonly number[]; axis: 0 | 1 | 2; side: 0 | 1 }[] = [
@@ -70,7 +69,7 @@ export function Octree({
   // How deep this scene's tree goes: flat space is one box.
   const depth = useMemo(() => (tree ? Math.max(...tree.leaves.map((l) => l.level)) : 0), [tree]);
   const path = useMemo(() => (ray && tree ? pieces(ray.points, tree.half_extent * 2) : []), [ray, tree]);
-  const passed = useMemo(() => (tree ? boxesAlong(tree, path) : { boxes: [], steps: 0 }), [tree, path]);
+  const passed = useMemo(() => (tree ? boxesAlong(tree, path) : { boxes: [], ways: [], steps: 0 }), [tree, path]);
   const splitting = (depth + 1) * HOLD;
   const end = splitting + passed.boxes.length;
   const clock = useClock(end, 6, ready);
@@ -163,24 +162,18 @@ export function Octree({
         outline(box);
       });
       if (reached > 0) {
-        const current = passed.boxes[reached - 1];
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 2.4;
         ctx.beginPath();
-        let entered = false;
-        let left = false;
-        path.forEach((piece, i) =>
-          piece.points.forEach((p, k) => {
-            if (left) return;
-            const inBox = p.every((c, a) => c >= current.min[a] - 1e-6 && c <= current.min[a] + current.width + 1e-6);
-            // Drawn up to the box's end, or whole once the last is reached.
-            if (inBox) entered = true;
-            else if (entered && time < end) left = true;
-            const at = place(p);
-            if (i === 0 && k === 0) ctx.moveTo(at.x, at.y);
-            else if (!left) ctx.lineTo(at.x, at.y);
-          }),
-        );
+        // Drawn up to the box's end, or whole once the last is reached.
+        const { points, end: out } = passed.ways[reached - 1];
+        const whole = path.flatMap((piece) => piece.points);
+        const way = time < end ? [...whole.slice(0, points), out] : whole;
+        way.forEach((p, i) => {
+          const at = place(p);
+          if (i === 0) ctx.moveTo(at.x, at.y);
+          else ctx.lineTo(at.x, at.y);
+        });
         ctx.stroke();
       }
       const camera = place(overview.view.position);

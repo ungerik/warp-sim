@@ -34,7 +34,9 @@ test('Explainer page 2 (engine.html) renders interactive figures, WASM revision 
   expect(errors).toEqual([]);
 });
 
-// Value: protects=the ray-tracing page's figures get their rays, tree and terrain from the WASM module and its workers, without WebGPU, and answer their controls; fails_when=a worker request or a WASM function of the page is missing or renamed, a scene choice does not reach its figure, or a readout keeps the last scene's numbers; why_new=the page is new; seam=none (the built page and its WASM worker); no_claim=what the canvases look like, the step counts themselves (crates/web/tests/ray_steps.rs)
+// The page's figures get their rays, tree and terrain from the WASM module and
+// its workers, without WebGPU, and answer their controls: a renamed function or
+// a choice that does not reach its figure shows here.
 test('Ray tracing (raytracing.html) traces its rays, builds its octree and marches the terrain', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));

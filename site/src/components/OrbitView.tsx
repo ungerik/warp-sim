@@ -19,8 +19,9 @@
 //                     is on
 //   light rays        over the picture, while Click to draw light rays is
 //                     on: a click records the pixel's ray, and from then on
-//                     drags and zooms move the camera around where the last
-//                     one ended (ray-view.ts)
+//                     drags and zooms move the camera around what the last
+//                     one came from: the surface it met, or its bend when
+//                     it came from the sky (ray-view.ts)
 //   source line       directly below the picture: what it shows, as below
 //                     every figure
 //   lead group        what changes the picture most, right under it: the
@@ -161,6 +162,9 @@ const orbitPerPixel = (width: number) => 180 / Math.max(width, 1);
 
 /** A pointer that moved less than this, in CSS pixels, clicked instead of dragging. */
 const CLICK_SLOP = 4;
+
+/** The most light rays recorded at a time. */
+const MOST_ASKED = 8;
 
 /** Whether the picture shows the scene: live, or done rendering it. */
 const isRendered = (state: FigureState) => state === 'live' || state === 'done';
@@ -408,6 +412,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const raysAsked = useRef(0);
   /** Bumped when the rays go, so one still being recorded is not drawn after. */
   const rayRun = useRef(0);
+  /** Lets go of the rays still being recorded. */
+  const forgetRays = useRef(() => {});
+  /** Moves made while a ray is recorded: they wait for it, as it says what the camera turns around. */
+  const held = useRef<(() => void)[]>([]);
   /** The camera moved around the rays, in place of the model's; the point it turns around. */
   const rayFrame = useRef<Frame | undefined>(undefined);
   const pivot = useRef<Vec3 | undefined>(undefined);
@@ -442,6 +450,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   );
   const clearRays = useCallback(() => {
     rayRun.current += 1;
+    forgetRays.current();
     raysRef.current = [];
     setRays([]);
     rayFrame.current = undefined;
@@ -521,6 +530,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     slot,
     scheduler,
   });
+  forgetRays.current = () => controller.forgetRays();
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
   world.current = {
@@ -684,8 +694,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     [model, sceneOf, clearRays, sendMove, reground],
   );
   /**
-   * Moves the camera around the point where the last light ray ended, and
-   * renders the scene from there. Where the renderer refuses it (inside a
+   * Moves the camera around what the last light ray came from (`pivotOf`),
+   * and renders the scene from there. Where the renderer refuses it (inside a
    * hole, or where space streams faster than light) the lines are drawn
    * without the picture. Above the ground it stays, where there is one.
    */
@@ -714,21 +724,23 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const drawRay = useCallback(
     async (u: number, v: number) => {
       const { current: json } = sent;
-      // Without a picture there is no pixel to ask.
-      if (!json || bareScene.current) return;
+      // Without a picture there is no pixel to ask; and a key held down asks
+      // for more rays than anyone can tell apart.
+      if (!json || bareScene.current || raysAsked.current >= MOST_ASKED) return;
       const run = rayRun.current;
       raysAsked.current += 1;
       try {
         const ray = await controller.recordRay(u, v);
         // Cleared, or through a scene that is gone, meanwhile.
         if (rayRun.current !== run || changeOf(json, sent.current ?? '') === 'scene') return;
-        pivot.current = pivotOf(ray, (JSON.parse(json) as SceneFile).camera);
+        pivot.current = pivotOf(ray, JSON.parse(json) as SceneFile);
         raysRef.current = [...raysRef.current, ray];
         setRays(raysRef.current);
       } catch {
         // The figure stopped, or says itself what failed.
       } finally {
         raysAsked.current -= 1;
+        if (raysAsked.current === 0) held.current.splice(0).forEach((move) => move());
       }
     },
     [controller],
@@ -769,6 +781,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     },
     [model, moveAround, steer],
   );
+  /** Makes a move of the camera now, or once the rays asked for are there. */
+  const afterRays = useCallback((move: () => void) => {
+    if (raysAsked.current > 0) held.current.push(move);
+    else move();
+  }, []);
   /** The scene file the moves are bounded by. */
   const fileOf = () => start?.file ?? base.current;
 
@@ -819,7 +836,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       const file = fileOf();
       if (pinch.current !== undefined && spread > 0 && file) {
         const factor = pinch.current / spread;
-        zoomBy(factor, file);
+        afterRays(() => zoomBy(factor, file));
       }
       // Fingers at one point give no baseline: the next spread starts one.
       pinch.current = spread > 0 ? spread : undefined;
@@ -829,16 +846,18 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const alt = e.shiftKey || (e.buttons & 2) !== 0;
     const frameSize = { width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight };
     const file = fileOf();
-    if (raysRef.current.length > 0) {
-      const [turnBy, tall] = [orbitPerPixel(frameSize.width), Math.max(frameSize.height, 1)];
-      moveAround((frame, point, fovDeg) =>
-        alt
-          ? shift(frame, point, dx / tall, dy / tall, fovDeg)
-          : turnAround(frame, point, -dx * turnBy, dy * turnBy),
-      );
-    } else if (file) {
-      steer((v) => model.drag(v, dx, dy, alt, frameSize, file));
-    }
+    afterRays(() => {
+      if (raysRef.current.length > 0) {
+        const [turnBy, tall] = [orbitPerPixel(frameSize.width), Math.max(frameSize.height, 1)];
+        moveAround((frame, point, fovDeg) =>
+          alt
+            ? shift(frame, point, dx / tall, dy / tall, fovDeg)
+            : turnAround(frame, point, -dx * turnBy, dy * turnBy),
+        );
+      } else if (file) {
+        steer((v) => model.drag(v, dx, dy, alt, frameSize, file));
+      }
+    });
   };
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const clicked = e.type === 'pointerup' ? click.current : undefined;
@@ -866,11 +885,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
       const file = startFile.current;
-      if (file) zoomBy(Math.exp(delta * WHEEL_ZOOM), file);
+      if (file) afterRays(() => zoomBy(Math.exp(delta * WHEEL_ZOOM), file));
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [frameElement, zoomBy]);
+  }, [afterRays, frameElement, zoomBy]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     // Browser shortcuts (Cmd or Alt with an arrow or Home, Ctrl or Cmd with
@@ -881,19 +900,21 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const shortcut = e.metaKey || (e.ctrlKey && !typed) || (e.altKey && browserKey);
     const file = fileOf();
     if (!active || shortcut || !file) return;
-    const turn = (dx: number, dy: number) => {
-      if (raysRef.current.length === 0) steer((v) => model.arrow(v, dx, dy, e.shiftKey, file));
-      else if (e.shiftKey) moveAround((f, p, fov) => shift(f, p, -dx / 100, dy / 100, fov));
-      else moveAround((f, p) => turnAround(f, p, dx, dy));
-    };
+    const turn = (dx: number, dy: number) =>
+      afterRays(() => {
+        if (raysRef.current.length === 0) steer((v) => model.arrow(v, dx, dy, e.shiftKey, file));
+        else if (e.shiftKey) moveAround((f, p, fov) => shift(f, p, -dx / 100, dy / 100, fov));
+        else moveAround((f, p) => turnAround(f, p, dx, dy));
+      });
+    const closer = (factor: number) => afterRays(() => zoomBy(factor, file));
     const keys: Record<string, () => void> = {
       ArrowLeft: () => turn(-KEY_ORBIT_DEG, 0),
       ArrowRight: () => turn(KEY_ORBIT_DEG, 0),
       ArrowUp: () => turn(0, KEY_ORBIT_DEG),
       ArrowDown: () => turn(0, -KEY_ORBIT_DEG),
-      '+': () => zoomBy(KEY_ZOOM, file),
-      '=': () => zoomBy(KEY_ZOOM, file),
-      '-': () => zoomBy(1 / KEY_ZOOM, file),
+      '+': () => closer(KEY_ZOOM),
+      '=': () => closer(KEY_ZOOM),
+      '-': () => closer(1 / KEY_ZOOM),
       '[': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, 1 / KEY_FOV), file)),
       ']': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, KEY_FOV), file)),
       Home: () => presets[0] && steer((v) => presets[0].apply(v, file), presets[0]),

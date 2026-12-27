@@ -43,6 +43,10 @@
 // opacity only draws the finished picture once more, which leaves the figure
 // done. The choice carries over to the figure's next starts.
 //
+// `recordRay` promises the light ray of one pixel with every step it took,
+// recorded beside the live loop, over a finished picture too, one after the
+// other; a figure that stops, or `forgetRays`, rejects those still waiting.
+//
 // Every frame of the live loop also feeds the slow-GPU detector (slow.ts): a
 // browser that draws WebGPU on the CPU, or a GPU whose frames of the full
 // image's trace, timed once after a short warm-up, come under 4 a second, is
@@ -370,6 +374,19 @@ export class FigureController {
       this.rays.push({ resolve, reject });
       if (!this.cancelRays) this.nextRay(this.run);
     });
+  }
+
+  /** Forgets the rays not recorded yet: each rejects. */
+  forgetRays(): void {
+    this.cancelRays?.();
+    this.cancelRays = undefined;
+    if (this.rays.length === 0) return;
+    for (const { reject } of this.rays.splice(0)) reject(new Error('no longer wanted'));
+    try {
+      this.handle?.cancelRays?.();
+    } catch (err) {
+      this.rayFailed(err);
+    }
   }
 
   private nextRay(run: number): void {

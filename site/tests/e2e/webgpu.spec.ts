@@ -1095,3 +1095,40 @@ test('Light rays: outside a bubble faster than light the lines are drawn without
   expect(await settledRevision(figure)).toBe(start);
   await expect(figure.locator('.warp-label', { hasText: 'No camera' })).toHaveCount(0);
 });
+
+test('The pictures of the debug view in the documentation', async ({ page }) => {
+  test.skip(process.env.WARP_SIM_UPDATE_DOCS !== '1', 'WARP_SIM_UPDATE_DOCS=1 writes them');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1000, height: 1500 });
+  const picture = async (figure: Locator, name: string) => {
+    const frame = figure.locator('.warp-frame');
+    await frame.scrollIntoViewIfNeeded();
+    await settledRevision(figure);
+    await page.waitForTimeout(500);
+    // Playwright runs in site/.
+    await frame.screenshot({ path: `../docs/debug-view/${name}.jpg`, type: 'jpeg', quality: 85 });
+  };
+
+  await page.goto('/black-hole.html?debug=steps');
+  let figure = demo(page);
+  await settled(page);
+  await picture(figure, 'steps');
+
+  await page.goto('/black-hole.html?debug=rays');
+  figure = demo(page);
+  await settled(page);
+  let box = await drawRays(page, figure, [[0.3, 0.5], [0.36, 0.5], [0.4, 0.5], [0.5, 0.5], [0.63, 0.5]]);
+  await dragBy(page, box, 0, 230);
+  await picture(figure, 'rays');
+
+  await page.goto('/voyage.html?debug=rays');
+  figure = page.locator('figure.warp-orbit').first();
+  await figure.locator('.warp-frame').scrollIntoViewIfNeeded();
+  await settledRevision(figure);
+  box = await drawRays(page, figure, [[0.05, 0.3], [0.25, 0.6], [0.95, 0.4], [0.75, 0.7], [0.5, 0.52]]);
+  await dragBy(page, box, 400, 60);
+  await dragBy(page, box, 400, 20);
+  await page.mouse.wheel(0, 700);
+  await expect(figure.locator('.warp-rays[data-bare]')).toBeVisible();
+  await picture(figure, 'rays-alone');
+});

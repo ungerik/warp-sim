@@ -164,8 +164,11 @@ describe('an octree', () => {
       leap: false,
       points: [[from, -0.9, -0.9], [to, -0.9, -0.9]] as [number, number, number][],
     });
-    const { boxes, steps } = boxesAlong(tree, [line(-0.9, -0.2), line(-0.2, 3), line(3, 4)]);
+    const { boxes, ways, steps } = boxesAlong(tree, [line(-0.9, -0.2), line(-0.2, 3), line(3, 4)]);
     expect(boxes.map((b) => [b.min[0], b.width])).toEqual([[-1, 0.5], [-0.5, 0.5], [0, 1]]);
     expect(steps).toBe(2);
+    // Its way goes to the end of each box, whether or not a point lies there.
+    expect(ways.map((w) => w.points)).toEqual([1, 3, 3]);
+    [-0.5, 0, 1].forEach((x, i) => expect(Math.abs(ways[i].end[0] - x)).toBeLessThan(0.03));
   });
 });

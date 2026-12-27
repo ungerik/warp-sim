@@ -12,7 +12,10 @@
 //! picture's shader traces it, and its state survives a dispatch whole
 //! ([`GpuRay`]), so stopping after every step changes no number. That makes
 //! the path right in every scene the renderer knows, surfaces included, and
-//! needs no shader of its own.
+//! needs no shader of its own. The one exception is a voyage seen from outside
+//! its bubble: a ray that comes to the wall changes to another form of its
+//! equations with the next dispatch, here a step later and in the picture some
+//! steps later, and leaves within 1e-5 rad of the picture's.
 
 use geodesic::TerminationClass;
 
@@ -373,11 +376,37 @@ mod tests {
             revision: [43; 32],
             ..desert.clone()
         };
+        // The ship seen from outside its bubble, slower than light: a picture's
+        // ray that comes to the wall from flat space goes on in the same
+        // dispatch with one form of the equations and in the next with
+        // another (integrator.wgsl, use_ham), so where the dispatches end
+        // shows in its last digits.
+        let outside = GpuJob {
+            metric: metric::Analytic::FlatSlice(
+                metric::FlatSlice::new(&[metric::WarpBubble {
+                    centre: [0.0; 3],
+                    radius: 10.0,
+                    sigma: 1.0 / 1.8,
+                    speed: 0.5,
+                    direction: [1.0, 0.0, 0.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }])
+                .expect("a valid bubble"),
+            ),
+            camera: crate::CameraRays {
+                position: [0.0, -60.0, 0.0, 0.0],
+                ..voyage.camera.clone()
+            },
+            revision: [44; 32],
+            ..voyage.clone()
+        };
         for (name, job) in [
             ("hole", crate::job::tests::job()),
             ("desert", desert),
             ("bubble", bubble),
             ("voyage", voyage),
+            ("voyage from outside", outside),
         ] {
             let (w, h) = (job.camera.width, job.camera.height);
             let probes = vec![(w / 2, h / 2), (w / 3, h / 4), (0, 0), (w - 1, h - 1)];
@@ -401,17 +430,26 @@ mod tests {
                     status: ray.status & crate::layout::STATUS_CLASS_MASK,
                     ..*ray
                 };
-                assert_eq!(way(&path.last), way(&whole), "{what}: the picture's ray");
+                if name == "voyage from outside" {
+                    assert_eq!(path.last.class(), whole.class(), "{what}");
+                    for c in 1..4 {
+                        let off = (path.last.fx[c] - whole.fx[c]).abs();
+                        assert!(off < 1e-5, "{what}: {off} rad beside the picture's ray");
+                    }
+                } else {
+                    assert_eq!(way(&path.last), way(&whole), "{what}: the picture's ray");
+                }
                 let steps: Vec<u32> = path.rays.iter().map(|ray| ray.steps).collect();
-                assert_eq!(steps, (0..=whole.steps).collect::<Vec<_>>(), "{what}");
-                assert_eq!(path.rays[0].x, {
-                    let [t, x, y, z] = job.camera.position;
-                    [0.0 * t as f32, x as f32, y as f32, z as f32]
-                });
+                assert_eq!(steps, (0..=path.last.steps).collect::<Vec<_>>(), "{what}");
+                let start = path.rays[0].x;
+                assert_eq!(start[0], 0.0, "{what}: time counts from the camera");
+                for c in 1..4 {
+                    assert_eq!(start[c], job.camera.position[c] as f32, "{what}");
+                }
                 let line = path.line();
                 assert_eq!(line.steps.len(), path.rays.len(), "{what}");
                 let end = line.points.last().expect("an end").map(|c| c as f32);
-                assert_eq!(end, [whole.x[1], whole.x[2], whole.x[3]], "{what}");
+                assert_eq!(end, [1, 2, 3].map(|c| path.last.x[c]), "{what}");
                 // Between two steps the line goes from one to the other, and
                 // never past them.
                 let apart = |a: &[f64; 3], b: &[f64; 3]| {

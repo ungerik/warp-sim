@@ -566,6 +566,25 @@ fn sky_codes_match_the_shader() {
     );
 }
 
+/// A debug layer colours by the number it names, and leaves pixels without a
+/// finished ray alone.
+#[test]
+fn debug_layer_codes_match_the_shader() {
+    let m = validated(render::DEBUG_LAYER_WGSL);
+    let code = |layer| {
+        let at = render::DebugLayer::ALL.iter().position(|&l| l == layer);
+        at.expect("a layer of ALL") as u32
+    };
+    for (name, layer) in [
+        ("LAYER_STEPS", render::DebugLayer::Steps),
+        ("LAYER_EVALUATIONS", render::DebugLayer::Evaluations),
+    ] {
+        assert_eq!(u32_constant(&m, name), code(layer), "{name}");
+    }
+    let active = TerminationClass::Active.code();
+    assert_eq!(u32_constant(&m, "CLASS_ACTIVE"), active);
+}
+
 // Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
 #[test]
 fn disk_codes_match_the_shader() {

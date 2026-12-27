@@ -103,8 +103,8 @@ describe('what a ray is looked at from', () => {
 
   it('is its focus, or for a straight ray to the sky a point as far along it as the scene is away', () => {
     const points: Vec3[] = [scene.camera.position, [0, 0, 4], [0, 1e4, 4]];
-    expect(pivotOf(ray(points, 1), scene.camera)).toEqual([0, 0, 4]);
-    const along = pivotOf(ray(points, null), scene.camera);
+    expect(pivotOf(ray(points, 1), scene)).toEqual([0, 0, 4]);
+    const along = pivotOf(ray(points, null), scene);
     expect(along[0]).toBeCloseTo(0, 9);
     expect(distance(along, scene.camera.position)).toBeCloseTo(
       distance(scene.camera.look_at, scene.camera.position),
@@ -112,11 +112,37 @@ describe('what a ray is looked at from', () => {
     );
   });
 
+  it('is the place on the accretion disk a ray shone from, though it goes on through it', () => {
+    const [mass, spin] = [2, 0.6];
+    const withDisk = (disk: object) =>
+      ({ ...scene, entities: [{ kind: 'black_hole', mass, spin, disk }] }) as unknown as SceneFile;
+    // Down through the plane 12 from the axis, up again 30 from it.
+    const points: Vec3[] = [[0, -20, 8], [0, -4, -8], [0, 30, 0], [0, 60, 9]];
+    const close = (p: Vec3, q: Vec3) => p.forEach((c, i) => expect(c).toBeCloseTo(q[i], 9));
+    close(pivotOf(ray(points, 1), withDisk({ outer_radius: 40 })), [0, -12, 0]);
+    // The inner edge at Boyer-Lindquist radius r is √(r² + a²) from the axis.
+    const edge = Math.sqrt(12 ** 2 - (spin * mass) ** 2);
+    close(pivotOf(ray(points, 1), withDisk({ inner_radius: edge - 1e-6, outer_radius: 40 })), [0, -12, 0]);
+    close(pivotOf(ray(points, 1), withDisk({ inner_radius: edge + 1e-6, outer_radius: 40 })), [0, 30, 0]);
+    // Without a crossing on the disk, the bend.
+    close(pivotOf(ray(points, 1), withDisk({ outer_radius: 9 })), points[1]);
+  });
+
   it('knows what a new scene changes for the rays drawn in it', () => {
     const with_ = (camera: object, more: object = {}) =>
       JSON.stringify({ ...scene, ...more, camera: { ...scene.camera, ...camera } });
     expect(changeOf(json, json)).toBe('none');
-    expect(changeOf(json, with_({ vertical_fov_deg: 30 }))).toBe('zoom');
+    expect(changeOf(json, with_({ vertical_fov_deg: 30 }))).toBe('look');
+    const dressed = (hole: object, more: object = {}) =>
+      with_({}, { sky: { r_sky: 1e4, pattern: 'stars' }, entities: [{ kind: 'black_hole', disk: hole }], ...more });
+    const disk = dressed({ outer_radius: 20 });
+    expect(changeOf(disk, dressed({ outer_radius: 20, film_look: true }))).toBe('look');
+    expect(changeOf(disk, dressed({ outer_radius: 20 }, { sky: { r_sky: 1e4, pattern: 'numbered_grid' } }))).toBe('look');
+    expect(changeOf(disk, dressed({ outer_radius: 21 }))).toBe('scene');
+    const voyage = (doppler: boolean, distance: number) =>
+      with_({}, { entities: [{ kind: 'voyage', doppler, distance }] });
+    expect(changeOf(voyage(true, 1), voyage(false, 1))).toBe('look');
+    expect(changeOf(voyage(true, 1), voyage(true, 2))).toBe('scene');
     expect(changeOf(json, with_({ position: [0, -9, 4] }))).toBe('camera');
     expect(changeOf(json, with_({}, { entities: [] }))).toBe('scene');
     expect(changeOf(json, '')).toBe('scene');
@@ -161,5 +187,16 @@ describe('the lines in the picture', () => {
     expect(circles).toHaveLength(6);
     for (const p of circles.slice(0, 3).flat()) expect(Math.hypot(...p)).toBeCloseTo(6, 9);
     for (const p of circles.slice(3).flat()) expect(distance(p, [1, 2, 3])).toBeCloseTo(10, 9);
+  });
+
+  it('outlines a spinning horizon smaller, and flat at the poles', () => {
+    const entities = [{ kind: 'black_hole', mass: 2, spin: 0.8 }];
+    const points = outlinesOf({ ...scene, entities } as unknown as SceneFile).flat();
+    // r₊ = 2 (1 + 0.6), and a = 1.6 (Kerr-Schild coordinates).
+    const [pole, a] = [3.2, 1.6];
+    expect(Math.max(...points.map((p) => p[2]))).toBeCloseTo(pole, 9);
+    for (const [x, y, z] of points) {
+      expect((x * x + y * y) / (pole * pole + a * a) + (z * z) / (pole * pole)).toBeCloseTo(1, 9);
+    }
   });
 });

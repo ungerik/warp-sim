@@ -66,6 +66,7 @@ const REST = 2.5;
  * and waits for Play.
  */
 export function useClock(end: number, rate: number, ready: boolean): Clock {
+  /** Infinity is the end, whatever it becomes: a new result is shown whole. */
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -75,9 +76,9 @@ export function useClock(end: number, rate: number, ready: boolean): Clock {
   useEffect(() => {
     if (!ready || started.current) return;
     started.current = true;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTime(end);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTime(Infinity);
     else setPlaying(true);
-  }, [ready, end]);
+  }, [ready]);
 
   useEffect(() => {
     if (!element) return;
@@ -111,11 +112,11 @@ export function useClock(end: number, rate: number, ready: boolean): Clock {
     },
     seek: (t) => {
       setPlaying(false);
-      setTime(t);
+      setTime(t >= end ? Infinity : t);
     },
     restart: () => {
       // Someone who paused, or asked for no motion, sees the new result.
-      setTime(playing ? 0 : end);
+      setTime(playing ? 0 : Infinity);
     },
   };
 }

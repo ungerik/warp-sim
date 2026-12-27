@@ -65,8 +65,8 @@ impl DebugLayer {
     /// The ends of the layer's logarithmic scale; none for the endings.
     /// Fixed, not fitted to the picture, so one colour means one number in
     /// every scene and from every camera. An accepted step costs six
-    /// evaluations (the seventh is the next step's first), hence the
-    /// tenfold wider scale.
+    /// evaluations, and around a black hole a seventh once its end is back on
+    /// the light cone, hence the tenfold wider scale.
     pub fn scale(self) -> Option<(f32, f32)> {
         match self {
             Self::Steps => Some((1.0, 1000.0)),

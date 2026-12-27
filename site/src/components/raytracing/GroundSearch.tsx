@@ -1,4 +1,4 @@
-// The third figure of raytracing.html: a ray looks for the desert's ground
+// The fourth figure of raytracing.html: a ray looks for the desert's ground
 // through a pyramid of highest points, along a cut through the S4 demo's
 // synthetic Arizona site.
 

@@ -1,4 +1,4 @@
-// The fourth figure of raytracing.html: the small picture's rays run in
+// The fifth figure of raytracing.html: the small picture's rays run in
 // groups of 32 that wait for their slowest, round by round.
 
 import { useCallback, useMemo, useState } from 'react';

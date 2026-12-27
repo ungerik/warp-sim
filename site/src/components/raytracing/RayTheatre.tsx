@@ -3,10 +3,12 @@
 
 import { type KeyboardEvent, type PointerEvent, useCallback, useMemo, useRef, useState } from 'react';
 
-import { clamp } from '../../live/math';
+import { clamp, type Vec3 } from '../../live/math';
 import {
   COLUMNS,
-  ENDINGS,
+  FATES,
+  LONGEST,
+  SHORTEST,
   type Eye,
   type Overview,
   PATH_EVERY,
@@ -43,7 +45,6 @@ const LAYERS: readonly { id: Layer; label: string }[] = [
   { id: 'ending', label: 'How it ended' },
 ];
 
-type Vec3 = [number, number, number];
 
 /** A pixel's colour in a layer once its ray has ended. */
 export function pixelColour(overview: Overview, i: number, layer: Layer): Vec3 {
@@ -355,7 +356,7 @@ export function describe(scene: RaySceneId, pixel: Pixel, ray: RaySteps): string
   return (
     `White ray, pixel ${pixel.column + 1} across and ${pixel.row + 1} down: ${steps}, ` +
     `${retries} rejected attempt${retries === 1 ? '' : 's'}, closest to ${where} at ${ray.min_radius.toFixed(1)} M; ` +
-    `it ${ENDINGS[ray.class] ?? 'ended early'}.`
+    `it ${FATES[ray.class] ?? 'ended early'}.`
   );
 }
 
@@ -363,9 +364,9 @@ function Legend() {
   const stops = [0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => rgb(ramp(t))).join(', ');
   return (
     <p className="rays-legend">
-      <span>Step length: 0.2 M or less</span>
+      <span>Step length: {SHORTEST} M or less</span>
       <i style={{ background: `linear-gradient(to right, ${stops})` }} />
-      <span>10 M or more</span>
+      <span>{LONGEST} M or more</span>
     </p>
   );
 }

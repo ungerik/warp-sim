@@ -66,6 +66,12 @@ export class FakeHandle implements LiveHandle {
   recordRay(u: number, v: number): void {
     this.recorded.push([u, v]);
   }
+  /** How often cancelRays() was called. */
+  forgotten = 0;
+  cancelRays(): void {
+    this.forgotten += 1;
+    this.lines = [];
+  }
   takeRay(): string | undefined {
     const line = this.lines.shift();
     if (line instanceof Error) throw line;

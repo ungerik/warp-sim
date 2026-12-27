@@ -81,11 +81,11 @@ GPU. They are gated by `WARP_GPU_TESTS=1`; without it they return immediately,
 and with it a missing adapter fails the run:
 
 ```sh
-WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff -p web
+WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff -p server -p web
 ```
 
 Run these before merging any change to `crates/render`, `crates/metric/shaders`,
-or the camera code. Without a GPU, `cargo test -p render` still validates the
+`crates/server`, `crates/web/src/ray_steps.rs` or the camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with `naga`.
 
 What the GPU suite covers:
@@ -138,6 +138,13 @@ What the GPU suite covers:
   becomes a wormhole on both sides of a = 2m, and its falling beacon against
   separately traced light
   ([`crates/render/tests/gpu_wormhole.rs`](../crates/render/tests/gpu_wormhole.rs)).
+- **Debug layers and recorded rays:** each pixel of a layer in the colour of
+  its own ray, the picture under it unchanged
+  ([`crates/render/src/live.rs`](../crates/render/src/live.rs)); the ray
+  recorded for a clicked pixel against the picture's own, in every kind of
+  scene ([`crates/render/src/path.rs`](../crates/render/src/path.rs)); the step
+  counts of the page "How a picture is traced" against the GPU's
+  ([`crates/web/tests/ray_steps.rs`](../crates/web/tests/ray_steps.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
 

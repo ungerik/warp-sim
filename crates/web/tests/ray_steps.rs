@@ -1,5 +1,6 @@
 //! The step recorder behind the ray-tracing page (`web::ray_steps`): its
-//! rays end where the oracle's do, and take the steps the GPU takes.
+//! rays end where the oracle's do, and take the steps the GPU takes at the
+//! tolerance of the page's picture.
 //!
 //! The comparison with the GPU is local only (decision D7 B):
 //! `WARP_GPU_TESTS=1 cargo test -p web --test ray_steps`.
@@ -131,14 +132,43 @@ fn rays_take_the_steps_the_gpu_takes() {
         return;
     }
     let renderer = Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
-    for (name, json) in scenes(COLUMNS, ROWS) {
-        let tracer = Tracer::new(&json, None).expect(name);
+    let page = scenes(1280, 720).map(|(_, json)| json);
+    for ((name, json), page) in scenes(COLUMNS, ROWS).into_iter().zip(page) {
+        let tracer = Tracer::new(&page, None).expect(name);
         let overview = tracer.overview(COLUMNS, ROWS, 4).expect(name);
-        let jobs = web::live_jobs(&json, None, &web::Grounds::default()).expect(name);
-        assert_eq!(jobs.full.settings.rtol, tracer.settings().rtol, "{name}");
+        let mut job = web::live_jobs(&json, None, &web::Grounds::default())
+            .expect(name)
+            .full;
+        // Few pixels, each traced as finely as in the page's picture.
+        assert!(tracer.settings().rtol <= job.settings.rtol, "{name}");
+        job.settings = tracer.settings().clone();
+        let options = SessionOptions {
+            read_back_rays: true,
+            ..Default::default()
+        };
+        let mut nearest = vec![0.0; (COLUMNS * ROWS) as usize];
         let frame = renderer
-            .render(&jobs.full, SessionOptions::default(), |_| {})
+            .render(&job, options, |batch| {
+                for (i, ray) in batch.rays.iter().enumerate() {
+                    nearest[batch.offset as usize + i] = ray.min_radius;
+                }
+            })
             .expect(name);
+        // How close each ray to the sky comes to the centre. One the hole took
+        // ends wherever its last step lands inside the horizon. In the bubble
+        // both read it off steps of about the bubble's size, which are not
+        // the same ones: to a hundredth of its radius.
+        let within = if name == "bubble" { 0.06 } else { 0.01 };
+        let sky = TerminationClass::Sky.code();
+        let (mut close, mut skies) = (0, 0);
+        for (i, gpu) in nearest.iter().enumerate() {
+            if overview.classes[i] == sky && frame.diagnostics[i][0] == sky {
+                skies += 1;
+                close += usize::from((overview.min_radius[i] - gpu).abs() < within);
+            }
+        }
+        assert!(skies > nearest.len() / 2, "{name}: {skies}");
+        assert!(100 * close >= 99 * skies, "{name}: {close} of {skies}");
         let mean = |counts: &mut dyn Iterator<Item = u32>| {
             let counts: Vec<u32> = counts.collect();
             counts.iter().sum::<u32>() as f64 / counts.len() as f64
@@ -166,4 +196,25 @@ fn rays_take_the_steps_the_gpu_takes() {
         assert!(near > 0.95, "{name}: {near}");
         assert!(gpu.iter().all(|d| d[0] != TerminationClass::Active.code()));
     }
+}
+
+/// The recorder repeats three of the shader's numbers.
+#[test]
+fn the_shaders_numbers_are_the_recorders() {
+    let recorder = include_str!("../src/ray_steps.rs");
+    for name in ["INTEGRATOR_WALL_CHORD", "INTEGRATOR_TAIL_CHORD"] {
+        let value = |source: &str, kind: &str| {
+            let line = format!("const {name}: {kind} = ");
+            let at = source.find(&line).expect(name) + line.len();
+            source[at..].split(';').next().expect(name).to_owned()
+        };
+        assert_eq!(
+            value(metric::wgsl::METRIC_WGSL, "f32"),
+            value(recorder, "f64"),
+            "{name}"
+        );
+    }
+    let shader = include_str!("../../render/shaders/integrator.wgsl");
+    assert!(shader.contains("abs(y.k.x - kt_before) > 1e-6 * abs(y.k.x)"));
+    assert!(recorder.contains("const REPROJECTION_EPSILON: f64 = 1e-6;"));
 }

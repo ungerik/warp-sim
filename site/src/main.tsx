@@ -1,6 +1,7 @@
 // The site's landing page: a quick overview of warp-sim and its
-// interactive WebGPU demos (DEMOS below), followed by pointers to the technical explainer,
-// the spacetime editor, and validation evidence.
+// interactive WebGPU demos (DEMOS below), followed by pointers to the two
+// explainers (how a picture is traced, the engine), the spacetime editor, and
+// validation evidence.
 //
 // Also keeps the `?scene=sizes/...json` single-figure qualification route
 // used by the browser test suite.

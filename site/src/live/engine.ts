@@ -66,13 +66,15 @@ export interface LiveHandle {
    */
   setDebugLayer?(layer: DebugLayer, opacity: number): boolean;
   /**
-   * Records the light ray of the pixel at (u, v), shares of the picture's
-   * width and height from its top left: every step it took. `takeRay` gives
-   * the rays in the order asked, as JSON (`RayLine` in ray-view.ts), each a
-   * few frames later: call it once a frame until then.
+   * Records the light ray of the pixel at (u, v) of the picture on the
+   * canvas, shares of its width and height from its top left: every step it
+   * took. `takeRay` gives the rays in the order asked, as JSON (`RayLine` in
+   * ray-view.ts), each a few frames later: call it once a frame until then.
+   * `cancelRays` forgets those not taken yet.
    */
   recordRay?(u: number, v: number): void;
   takeRay?(): string | undefined;
+  cancelRays?(): void;
   /**
    * The ground's height at (x, y) in the newest scene with a desert
    * environment, as the GPU draws it (NaN without one): the walking camera

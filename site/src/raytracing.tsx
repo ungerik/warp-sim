@@ -233,7 +233,8 @@ function Page() {
         <figcaption>
           <strong>Built for this page; the renderer does not use it.</strong> The boxes come from the
           engine&rsquo;s own bounds: a box is split while its width times the strongest bending in it (the
-          largest Christoffel symbol, with a margin) exceeds a half. The cube is 48&nbsp;M wide and shown cut open at the height of
+          largest Christoffel symbol, with a margin) exceeds a half, down to boxes of 0.75&nbsp;M, where the
+          figure stops. The cube is 48&nbsp;M wide and shown cut open at the height of
           the black hole or bubble. Drag to turn it.
         </figcaption>
       </figure>
@@ -285,8 +286,8 @@ function Page() {
           pixels of a row: rays that start closer together take more similar numbers of steps.
         </li>
         <li>
-          <strong>Rounds are short.</strong> In each round a ray may take about 224 probes; then it pauses,
-          wherever it is.
+          <strong>Rounds are short.</strong> In each round of a full-size picture a ray may take about 224 probes (more in
+          a small one, whose rounds are quickly done); then it pauses, wherever it is.
         </li>
         <li>
           <strong>Groups are formed anew.</strong> Before every round the unfinished rays close ranks, so no
@@ -323,7 +324,7 @@ function Page() {
 
       <h2>See it in the live scenes</h2>
       <p>
-        With WebGPU, every live picture on this site can show its own light rays. The controls are in{' '}
+        With WebGPU, every scene you can steer in the demos can show its own light rays. The controls are in{' '}
         <strong>Renderer and keys</strong>, the fold under the picture; these links open with them on.
       </p>
       <ul>
@@ -345,10 +346,11 @@ function Page() {
 
       <h2>How true are these figures?</h2>
       <p>
-        The pictures&rsquo; renderer keeps only how many steps each ray took, not where they went or which
-        were refused. For this page the same
-        loop, with the same step rule, error limit and shortcuts, runs in WebAssembly on your CPU and writes
-        everything down. A test compares it with the GPU on these three scenes, pixel by pixel: on average
+        The pictures&rsquo; renderer keeps only how many steps each ray took. The rays you click in the live
+        scenes are recorded on the graphics card and show every step that was kept, but not the attempts
+        that were refused, nor their probes. For this page the same loop, with the same step rule, error limit and shortcuts, runs in WebAssembly on your CPU and writes
+        everything down. A test compares it with the GPU on these three scenes, pixel by pixel and with
+        the same error limit as here: on average
         the step counts agree within 2&nbsp;%, and at least 95&nbsp;% of the rays are within two steps. So
         the figures need no WebGPU. How the finished pictures are checked is in the{' '}
         <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation report</a>.

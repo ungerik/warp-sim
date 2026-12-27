@@ -4,12 +4,12 @@
 
 import { clamp, dot, type Vec3 } from './math';
 
-/** Why a ray ended, by the renderer's diagnostics code (the ones the page's scenes reach). */
-export const ENDINGS: Readonly<Record<number, string>> = {
+/** What became of a ray, by the renderer's diagnostics code (the ones the page's scenes reach). */
+export const FATES: Readonly<Record<number, string>> = {
   1: 'reached the sky',
   2: 'fell into the black hole',
-  3: 'was trapped at a horizon',
   4: 'ran out of steps',
+  10: 'was trapped at a horizon',
 };
 
 /** The code of a ray that reached the sky; every other ending is dark. */
@@ -94,7 +94,7 @@ export interface GroundMarch {
 }
 
 // ---- The scenes. crates/web/tests/ray_steps.rs holds the recorder's step
-// counts against the GPU's on the same three. ----
+// counts against the GPU's on the same three, at the page's error limit. ----
 
 export type RaySceneId = 'black-hole' | 'bubble' | 'flat';
 
@@ -434,8 +434,20 @@ export function boxesAt(tree: SpaceTree, level: number): Box[] {
   return [...out.values()];
 }
 
-/** The boxes a drawn ray passes through, in order, and the steps it takes among them. */
-export function boxesAlong(tree: SpaceTree, path: readonly Piece[]): { boxes: Box[]; steps: number } {
+/** A ray up to where it leaves a box: that many of its points, then `end`. */
+export interface Way {
+  points: number;
+  end: Vec3;
+}
+
+/**
+ * The boxes a drawn ray passes through, in order, its way to the end of each,
+ * and the steps it takes among them.
+ */
+export function boxesAlong(
+  tree: SpaceTree,
+  path: readonly Piece[],
+): { boxes: Box[]; ways: Way[]; steps: number } {
   const leaves = new Map(tree.leaves.map((l) => [keyOf(l.level, l.at), l]));
   const edge = 2 * tree.half_extent;
   const find = (p: Vec3): TreeLeaf | null => {
@@ -448,8 +460,10 @@ export function boxesAlong(tree: SpaceTree, path: readonly Piece[]): { boxes: Bo
     return null;
   };
   const boxes: Box[] = [];
+  const ways: Way[] = [];
   let last: TreeLeaf | null = null;
   let steps = 0;
+  let points = 0;
   for (const piece of path) {
     if (!find(piece.points[0])) break;
     steps += 1;
@@ -458,14 +472,19 @@ export function boxesAlong(tree: SpaceTree, path: readonly Piece[]): { boxes: Bo
       // Far finer than the smallest box, so none but a grazed corner is missed.
       const cuts = Math.max(Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.02), 1);
       for (let c = 0; c <= cuts; c++) {
-        const leaf = find([0, 1, 2].map((i) => a[i] + ((b[i] - a[i]) * c) / cuts) as Vec3);
-        if (!leaf || leaf === last) continue;
-        last = leaf;
-        boxes.push(boxOf(tree, leaf.level, leaf.at, leaf.kind));
+        const at = [0, 1, 2].map((i) => a[i] + ((b[i] - a[i]) * c) / cuts) as Vec3;
+        const leaf = find(at);
+        if (leaf && leaf !== last) {
+          last = leaf;
+          boxes.push(boxOf(tree, leaf.level, leaf.at, leaf.kind));
+        }
+        // In the newest box still, or out of the tree: its way ends here so far.
+        if (leaf) ways[boxes.length - 1] = { points: points + k, end: at };
       }
     }
+    points += piece.points.length;
   }
-  return { boxes, steps };
+  return { boxes, ways, steps };
 }
 
 /**

@@ -17,7 +17,7 @@
 // wheel slows down near r = 2M and never crosses it. The field of view
 // takes whole degrees.
 
-import { clamp, deg, dot, rad, type Vec3 } from './math';
+import { add, clamp, cross, deg, dot, rad, type Vec3 } from './math';
 
 /** The camera distances the live canvas renders, in M: `render::CAMERA_DISTANCE_RANGE`, checked against the WASM build by tests/unit/revision-id.test.ts. */
 export const CAMERA_DISTANCE_RANGE = [2.001, 30000] as const;
@@ -149,12 +149,6 @@ export function steppedFov(fovDeg: number, factor: number): number {
 }
 
 const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
-const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
 const normalize = (a: Vec3): Vec3 => scale(a, 1 / Math.sqrt(dot(a, a)));
 
 /**

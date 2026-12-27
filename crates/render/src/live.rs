@@ -91,6 +91,8 @@ struct Preview {
     session: Session,
     /// The edit the session traces, or traced last.
     edit: u64,
+    /// Its job at the full image's size.
+    full: GpuJob,
     /// Whether every ray of `edit` has been traced.
     traced: bool,
     /// Whether a step this frame could only wait for the GPU: the session
@@ -100,6 +102,8 @@ struct Preview {
 
 /// The preview shown.
 struct Front {
+    /// Its edit's job at the full image's size.
+    job: GpuJob,
     image: wgpu::Texture,
     /// Its rays' numbers, copied with the image, when its session kept them.
     diagnostics: Option<wgpu::Texture>,
@@ -134,6 +138,8 @@ pub struct LiveRender {
     job: GpuJob,
     /// The edit the full session traces; `None` before it starts.
     full_edit: Option<u64>,
+    /// That edit's job.
+    full_job: GpuJob,
     full_traced: bool,
     preview: Option<Previews>,
     /// The newest edit; the first revision is edit 0.
@@ -208,6 +214,7 @@ impl LiveRender {
             last_frame_ms: None,
             job: full.clone(),
             full_edit: (!preview_first).then_some(0),
+            full_job: full.clone(),
             full_traced: false,
             preview,
             latest: 0,
@@ -238,6 +245,32 @@ impl LiveRender {
     /// there is a preview tier.
     pub fn jobs(&self) -> (&GpuJob, Option<&GpuJob>) {
         (&self.job, self.preview.as_ref().map(|p| &p.job))
+    }
+
+    /// The job whose rays belong to the pixels on the canvas: the newest
+    /// edit's, seen by the camera of the picture shown, which is still an
+    /// older one until the newest edit's preview is whole. Where more than
+    /// the camera changed since, the newest edit's as it is: a ray through a
+    /// space that is gone would match no picture to come.
+    pub fn job_shown(&self) -> &GpuJob {
+        let front = self.preview.as_ref().and_then(|tier| tier.front.as_ref());
+        let shown = match front {
+            Some(front) if !(self.full_traced && self.full_edit >= Some(front.edit)) => &front.job,
+            _ if self.full_edit.is_some() => &self.full_job,
+            _ => &self.job,
+        };
+        let newest_from_there = GpuJob {
+            camera: shown.camera.clone(),
+            // The tolerance follows the size of the camera's pixels.
+            settings: shown.settings.clone(),
+            revision: shown.revision,
+            ..self.job.clone()
+        };
+        if newest_from_there == *shown {
+            shown
+        } else {
+            &self.job
+        }
     }
 
     /// The newest edit's number (0 for the first revision).
@@ -303,6 +336,14 @@ impl LiveRender {
     fn release_diagnostics(&mut self) -> Result<(), RenderError> {
         self.full.keep_diagnostics(false)?;
         if let Some(tier) = &mut self.preview {
+            // One overtaken in the middle takes no more steps, so its batch
+            // stays in flight until the next edit, which may never come: it
+            // goes with its session, which that edit replaces.
+            let shown = tier.front.as_ref().map(|front| front.edit);
+            tier.sessions.retain(|p| {
+                let overtaken = !p.traced && shown.is_some_and(|shown| p.edit < shown);
+                !(overtaken && p.session.diagnostics().is_some())
+            });
             for preview in &mut tier.sessions {
                 preview.session.keep_diagnostics(false)?;
             }
@@ -318,6 +359,7 @@ impl LiveRender {
         // Nothing is in flight after a retrace.
         self.full.keep_diagnostics(self.diagnostics)?;
         self.full_edit = Some(self.latest);
+        self.full_job = self.job.clone();
         self.full_traced = false;
         Ok(())
     }
@@ -345,11 +387,11 @@ impl LiveRender {
                 preview.session.set_post_dt(dt_sec);
             }
             let wanted = tier.taken.is_none_or(|taken| taken < latest);
-            let started = wanted && tier.take_up(&self.renderer, latest, dt_sec)?;
+            let started = wanted && tier.take_up(&self.renderer, latest, &self.job, dt_sec)?;
             tier.step(&self.renderer, &mut left)?;
             if wanted && !started {
                 // A session these steps freed takes the edit up at once.
-                if tier.take_up(&self.renderer, latest, dt_sec)? {
+                if tier.take_up(&self.renderer, latest, &self.job, dt_sec)? {
                     tier.step(&self.renderer, &mut left)?;
                 } else {
                     self.stalls += 1;
@@ -493,7 +535,8 @@ fn check_size(job: &GpuJob, size: (u32, u32)) -> Result<(), RenderError> {
 }
 
 impl Previews {
-    /// Starts `edit` (the latest job) on a free session: one that has
+    /// Starts `edit` (the latest job, `full` at the full image's size) on a
+    /// free session: one that has
     /// traced its edit, or traces one older than the preview shown (its
     /// picture would never be shown), or a new one while there are fewer
     /// than [`PREVIEW_SESSIONS`]. A session of another size is replaced.
@@ -502,6 +545,7 @@ impl Previews {
         &mut self,
         renderer: &Renderer,
         edit: u64,
+        full: &GpuJob,
         dt_sec: f32,
     ) -> Result<bool, RenderError> {
         let shown = self.front.as_ref().map(|front| front.edit);
@@ -534,6 +578,7 @@ impl Previews {
                 self.sessions.push(Preview {
                     session,
                     edit,
+                    full: full.clone(),
                     traced: false,
                     waiting: false,
                 });
@@ -542,6 +587,7 @@ impl Previews {
         }
         let i = free.unwrap_or(self.sessions.len() - 1);
         self.sessions[i].edit = edit;
+        self.sessions[i].full = full.clone();
         self.sessions[i].traced = false;
         self.sessions[i].waiting = false;
         self.taken = Some(edit);
@@ -585,20 +631,20 @@ impl Previews {
         }
         if let Some(i) = completed {
             let preview = &self.sessions[i];
-            show(renderer, &preview.session, &mut self.front, preview.edit)?;
+            show(renderer, preview, &mut self.front)?;
         }
         Ok(())
     }
 }
 
-/// Copies `session`'s traced image to the front, with its rays' numbers when
-/// the session keeps them: the canvas shows it from now on, as edit `edit`.
+/// Copies `preview`'s traced image to the front, with its rays' numbers when
+/// its session keeps them: the canvas shows it from now on.
 fn show(
     renderer: &Renderer,
-    session: &Session,
+    preview: &Preview,
     front: &mut Option<Front>,
-    edit: u64,
 ) -> Result<(), RenderError> {
+    let session = &preview.session;
     let (image, diagnostics) = match front.take() {
         Some(old) => (Some(old.image), old.diagnostics),
         None => (None, None),
@@ -623,9 +669,10 @@ fn show(
     }
     renderer.queue.submit([encoder.finish()]);
     *front = Some(Front {
+        job: preview.full.clone(),
         image,
         diagnostics,
-        edit,
+        edit: preview.edit,
     });
     Ok(())
 }
@@ -1846,5 +1893,69 @@ mod tests {
         assert!(live.full.diagnostics().is_some(), "still written into");
         until_done(&mut live);
         assert!(live.full.diagnostics().is_none());
+    }
+
+    /// A preview overtaken in the middle never finishes, so closing the
+    /// layer must not wait for it: its session goes, numbers and all.
+    #[test]
+    fn closing_a_layer_frees_an_overtaken_previews_numbers() {
+        let Some(r) = renderer() else { return };
+        let keeping = SessionOptions {
+            read_diagnostics: true,
+            ..small_batches()
+        };
+        let (a, a_small) = (job_at(A, FULL, 1), job_at(A, SMALL, 1));
+        let mut live = LiveRender::new(&r, &a, Some(&a_small), false, keeping).expect("live");
+        until_done(&mut live);
+        // B previews slowly, at the full size; C at one pixel overtakes it.
+        for (position, size, revision) in [(B, FULL, 2), (C, (1, 1), 3)] {
+            let job = |size| job_at(position, size, revision);
+            live.edit(&job(FULL), Some(&job(size))).expect("edit");
+            live.frame(0).expect("frame");
+        }
+        while live.shown_edit() != Some(2) {
+            live.frame(2).expect("frame");
+        }
+        let holding = |live: &LiveRender| {
+            let tier = live.preview.as_ref().expect("a preview tier");
+            let sessions = tier.sessions.iter();
+            sessions
+                .filter(|p| p.session.diagnostics().is_some())
+                .count()
+        };
+        assert!(holding(&live) > 0);
+        live.keep_diagnostics(false).expect("let go");
+        until_done(&mut live);
+        assert_eq!(holding(&live), 0);
+        // The next edits find sessions as before.
+        live.edit(&a, Some(&a_small)).expect("edit");
+        until_done(&mut live);
+    }
+
+    /// A click means the picture on the canvas: until the newest camera's
+    /// preview is whole, the camera before it. In another space it means the
+    /// newest, whose picture is about to come.
+    #[test]
+    fn the_job_shown_has_the_camera_of_the_picture() {
+        let Some(r) = renderer() else { return };
+        let (a, a_small) = (job_at(A, FULL, 1), job_at(A, SMALL, 1));
+        let (b, b_small) = (job_at(B, FULL, 2), job_at(B, SMALL, 2));
+        let mut live = LiveRender::new(&r, &a, Some(&a_small), false, options()).expect("live");
+        assert_eq!(live.job_shown(), &a);
+        until_done(&mut live);
+        live.edit(&b, Some(&b_small)).expect("edit");
+        assert_eq!(live.job_shown(), &a, "A is still on the canvas");
+        while !live.previewing() {
+            live.frame(2).expect("frame");
+        }
+        assert_eq!(live.job_shown(), &b, "at the full image's size");
+        until_done(&mut live);
+        assert_eq!(live.job_shown(), &b);
+        let flat = |job: &GpuJob| GpuJob {
+            metric: Analytic::Minkowski,
+            ..job.clone()
+        };
+        live.edit(&flat(&a), Some(&flat(&a_small))).expect("edit");
+        assert_eq!(live.job_shown(), &flat(&a), "B's ray would run no more");
     }
 }

@@ -1,6 +1,6 @@
 // Looking at light rays from the side: the lines of the pixels the reader
-// clicked, and the camera that turns around the point where the last one
-// ended. Pure functions (tests/unit/ray-view.test.ts); OrbitView.tsx has the
+// clicked, and the camera that turns around what the last one came from: the
+// surface it met, or its bend when it came from the sky. Pure functions (tests/unit/ray-view.test.ts); OrbitView.tsx has the
 // pointer and the state, RayLines.tsx the drawing.
 //
 // The camera is the scene file's own, moved as a rigid frame: turning it
@@ -14,8 +14,9 @@
 // light does not, so near a hole a line and the picture around it part.
 
 import { ENDINGS } from './debug';
-import { clamp, dot, rad, type Vec3 } from './math';
-import { entitiesOf, type SceneFile } from './view';
+import { iscoRadius } from './disk';
+import { add, clamp, cross, dot, rad, type Vec3 } from './math';
+import { entitiesOf, entityOf, type SceneFile } from './view';
 
 /** A recorded ray (`web::ray_line_json`). */
 export interface RayLine {
@@ -36,12 +37,6 @@ export interface Frame {
   up: Vec3;
 }
 
-const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
 const length = (a: Vec3) => Math.hypot(...a);
 const unit = (a: Vec3): Vec3 => add([0, 0, 0], a, 1 / length(a));
 export const rightOf = (frame: Frame): Vec3 => cross(frame.forward, frame.up);
@@ -125,8 +120,43 @@ export function shift(frame: Frame, pivot: Vec3, dx: number, dy: number, fovDeg:
   };
 }
 
-/** The point to turn around for `ray`, seen from the camera it was clicked with. */
-export function pivotOf(ray: RayLine, camera: SceneFile['camera']): Vec3 {
+interface Hole {
+  position?: Vec3;
+  mass?: number;
+  /** a/M. */
+  spin?: number;
+  disk?: { inner_radius?: number; outer_radius: number };
+}
+
+const ORIGIN: Vec3 = [0, 0, 0];
+
+/**
+ * Where `ray` first meets the accretion disk of the scene's black hole, if it
+ * does. The disk glows but stops no ray, so no ray ends on it. Its radii are
+ * the hole's own (Boyer-Lindquist), which a spinning hole has at
+ * x² + y² = r² + a² in its plane.
+ */
+function onDisk(ray: RayLine, scene: SceneFile): Vec3 | undefined {
+  const hole = entityOf<Hole>(scene, 'black_hole');
+  if (!hole?.disk) return undefined;
+  const { position = ORIGIN, mass = 1, spin = 0, disk } = hole;
+  const inner = disk.inner_radius ?? mass * iscoRadius(spin);
+  for (let i = 1; i < ray.points.length; i++) {
+    const [from, to] = [ray.points[i - 1], ray.points[i]];
+    const [before, after] = [from[2] - position[2], to[2] - position[2]];
+    if (before === 0 || before * after > 0) continue;
+    const at = add(from, add(to, from, -1), before / (before - after));
+    const r2 = (at[0] - position[0]) ** 2 + (at[1] - position[1]) ** 2 - (spin * mass) ** 2;
+    if (r2 >= inner ** 2 && r2 <= disk.outer_radius ** 2) return at;
+  }
+  return undefined;
+}
+
+/** The point to turn around for `ray`, clicked in the picture of `scene`. */
+export function pivotOf(ray: RayLine, scene: SceneFile): Vec3 {
+  const { camera } = scene;
+  const disk = onDisk(ray, scene);
+  if (disk) return disk;
   if (ray.focus !== null) return ray.points[ray.focus];
   // A straight ray into the sky: as far along it as the scene is away.
   const start = ray.points[0];
@@ -144,22 +174,26 @@ const CIRCLE = 72;
  * behind them. A heart's wall is no sphere and is left out.
  */
 export function outlinesOf(scene: SceneFile): Vec3[][] {
-  const spheres = [
-    ...entitiesOf<{ position?: Vec3; mass?: number }>(scene, 'black_hole').map((hole) => ({
-      centre: hole.position ?? ([0, 0, 0] as Vec3),
-      radius: 2 * (hole.mass ?? 1),
-    })),
-    ...entitiesOf<{ centre: Vec3; radius: number; shape?: string }>(scene, 'warp_bubble').filter(
-      ({ shape }) => shape !== 'heart',
-    ),
+  const bodies: { centre: Vec3; radii: Vec3 }[] = [
+    ...entitiesOf<Hole>(scene, 'black_hole').map(({ position = ORIGIN, mass = 1, spin = 0 }) => {
+      // A spinning hole's horizon is smaller, and flat at the poles.
+      const a = spin * mass;
+      const pole = mass + Math.sqrt(mass * mass - a * a);
+      const equator = Math.hypot(pole, a);
+      return { centre: position, radii: [equator, equator, pole] as Vec3 };
+    }),
+    ...entitiesOf<{ centre: Vec3; radius: number; shape?: string }>(scene, 'warp_bubble')
+      .filter(({ shape }) => shape !== 'heart')
+      .map(({ centre, radius }) => ({ centre, radii: [radius, radius, radius] as Vec3 })),
   ];
-  return spheres.flatMap(({ centre, radius }) =>
+  return bodies.flatMap(({ centre, radii }) =>
     [0, 1, 2].map((axis) =>
       Array.from({ length: CIRCLE + 1 }, (_, k): Vec3 => {
         const angle = (2 * Math.PI * k) / CIRCLE;
         const p: Vec3 = [...centre];
-        p[(axis + 1) % 3] += radius * Math.cos(angle);
-        p[(axis + 2) % 3] += radius * Math.sin(angle);
+        const [b, c] = [(axis + 1) % 3, (axis + 2) % 3];
+        p[b] += radii[b] * Math.cos(angle);
+        p[c] += radii[c] * Math.sin(angle);
         return p;
       }),
     ),
@@ -172,11 +206,19 @@ export function endingOf(ray: RayLine) {
 }
 
 /** A change from one scene to another, as far as the rays drawn in it care. */
-export type SceneChange = 'none' | 'zoom' | 'camera' | 'scene';
+export type SceneChange = 'none' | 'look' | 'camera' | 'scene';
+
+/** The scene's keys that only colour it: no ray runs or ends elsewhere for them. */
+const LOOKS = new Set([
+  ...['pattern', 'sun', 'film_look', 'speed_color'],
+  // The voyage's.
+  ...['doppler', 'galaxy', 'starfield', 'hdr', 'bloom', 'auto_exposure', 'vignette'],
+]);
 
 /**
- * What differs between two scenes: only the field of view, only the camera,
- * or the space and what is in it, where rays recorded before run no more.
+ * What differs between two scenes: only how it looks (the field of view, the
+ * sky's picture, the light), the camera, or the space and what is in it,
+ * where rays recorded before run no more.
  */
 export function changeOf(before: string, after: string): SceneChange {
   if (before === after) return 'none';
@@ -184,10 +226,11 @@ export function changeOf(before: string, after: string): SceneChange {
   const [a, b] = [before, after].map((json) => {
     const { camera, ...rest } = JSON.parse(json) as SceneFile;
     const { vertical_fov_deg: _, ...stand } = camera;
-    return { rest: JSON.stringify(rest), stand: JSON.stringify(stand) };
+    const space = JSON.stringify(rest, (key, value) => (LOOKS.has(key) ? undefined : value));
+    return { space, stand: JSON.stringify(stand) };
   });
-  if (a.rest !== b.rest) return 'scene';
-  return a.stand === b.stand ? 'zoom' : 'camera';
+  if (a.space !== b.space) return 'scene';
+  return a.stand === b.stand ? 'look' : 'camera';
 }
 
 /** What a line is drawn in: units of the picture's height, y down. */
