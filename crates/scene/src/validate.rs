@@ -916,10 +916,10 @@ fn lattice_wave_issues(path: &str, lattice: &Lattice, issues: &mut Vec<Issue>) {
             ),
         );
     }
-    if !(wave.separation.is_finite()
-        && wave.separation >= metric::binary_wave::LAST_SEPARATION * mass
-        && wave.separation <= 100.0 * mass)
-    {
+    // A hair of tolerance: 6 * 0.1 is more than 0.6 in f64.
+    let closest = metric::binary_wave::LAST_SEPARATION * mass * (1.0 - 1e-12);
+    let farthest = 100.0 * mass * (1.0 + 1e-12);
+    if !(closest..=farthest).contains(&wave.separation) {
         refuse(
             "separation",
             format!(
@@ -947,8 +947,20 @@ fn lattice_wave_issues(path: &str, lattice: &Lattice, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(
             format!("{path}.wave.magnification"),
             format!(
-                "must be finite and in [0, {most:.1}] for this orbit, past which the drawn lattice would fold over itself, got {}",
+                "must be finite and in [0, {most:.1}] for this orbit, past which the drawn lattice comes close to folding over itself, got {}",
                 format_f64(wave.magnification)
+            ),
+        ));
+    }
+    // Cubes longer than the wave cannot show it, and a pair small enough for
+    // that would also overflow the shader's f32 orbit.
+    let shortest = source.shortest_wavelength();
+    if lattice.spacing.is_finite() && lattice.spacing > shortest {
+        issues.push(Issue::new(
+            format!("{path}.spacing"),
+            format!(
+                "must be at most {shortest:.3} for this orbit, its shortest wavelength, got {}",
+                format_f64(lattice.spacing)
             ),
         ));
     }

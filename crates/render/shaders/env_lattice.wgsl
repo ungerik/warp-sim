@@ -4,11 +4,11 @@
 // Gullstrand–Painlevé river speed v(r) = √(2M/r) (Hamilton & Lisle 2008,
 // arXiv:gr-qc/0411060).
 //
-// Concatenated between sky_stars.wgsl and integrator.wgsl by
+// Concatenated after sky_stars.wgsl and before env_lattice_wave.wgsl by
 // render::shader::lattice_environment, compiled only for lattice jobs so other
 // scenes pay zero register or compile cost.
 //
-// Three flow modes (RenderParams.lattice_meta.z):
+// Four flow modes (RenderParams.lattice_meta.z):
 //   0 (River): continuous 2-phase Gullstrand–Painlevé inflow — cubes start
 //              straight and bend dynamically inward as space falls into the
 //              event horizon at v = c, seamlessly replenished.
@@ -17,6 +17,8 @@
 //   2 (Edge):  fixed straight 3D cubic lattice (so 100% of visible bending is
 //              pure GR light-ray lensing), with dot particles streaming along
 //              every cube edge toward the black hole at v(r) = √(2M/r).
+//   3 (Wave):  the gravitational wave of an orbiting pair, in flat space
+//              (env_lattice_wave.wgsl).
 
 const LATTICE_MODE_RIVER: u32 = 0u;
 const LATTICE_MODE_FALL: u32 = 1u;

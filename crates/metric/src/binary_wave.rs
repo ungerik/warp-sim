@@ -143,8 +143,8 @@ impl BinaryWave {
     /// magnification: `ξ = Q″n + ½ (n·Q″·n) n`.
     ///
     /// Along every sphere around the pair, neighbouring dots drawn at `x + ξ`
-    /// are stretched apart by exactly h/2, the wave's own relative change of
-    /// distance. The shift between one sphere and the next has no such
+    /// are stretched apart by h/2, the wave's own relative change of distance,
+    /// to first order in the wave (all the formula gives). The shift between one sphere and the next has no such
     /// meaning: the wave curves space, so no flat picture shows every
     /// distance at once.
     pub fn drawn_shift(&self, x: [f64; 3], t: f64) -> [f64; 3] {
@@ -158,6 +158,11 @@ impl BinaryWave {
     /// The largest [`Self::drawn_shift`] over the wave's life, 3q/2.
     pub fn max_shift(&self) -> f64 {
         1.5 * self.quadrupole_at(self.smallest_separation())
+    }
+
+    /// The wavelength sent out at the smallest separation of the wave's life.
+    pub fn shortest_wavelength(&self) -> f64 {
+        std::f64::consts::PI / self.omega_at(self.smallest_separation())
     }
 
     /// How much [`Self::drawn_shift`] changes per unit of distance outward, at
@@ -294,7 +299,7 @@ mod tests {
     }
 
     /// The claim the demo page makes: along a sphere around the pair, the
-    /// drawn dots are stretched and sheared by exactly h/2.
+    /// drawn dots are stretched and sheared by h/2, to first order.
     #[test]
     fn dots_along_a_sphere_are_drawn_apart_by_half_the_strain() {
         let step = 1e-3;
@@ -347,10 +352,13 @@ mod tests {
         assert!((pair.orbit(end).separation - 6.0).abs() < 1e-9);
         assert_eq!(pair.orbit(end + 50.0), pair.orbit(end + 500.0));
         assert_eq!(pair.reduced_time(end + 50.0), end);
+        // Its wave is shortest at the stop: π · 6^1.5.
+        assert!((pair.shortest_wavelength() - 46.171).abs() < 1e-3);
+        assert_eq!(PAIR.shortest_wavelength(), PAIR.wavelength());
     }
 
     /// The energy the wave carries through a sphere, (1/32π) ∮ ḣ_ij ḣ_ij r² dΩ
-    /// (Flanagan & Hughes, section 4.2), is the energy the shrinking orbit
+    /// (Flanagan & Hughes, section 5.3), is the energy the shrinking orbit
     /// loses, with E = −μM/(2d): the wave and the inspiral agree.
     #[test]
     fn the_wave_carries_away_what_the_orbit_loses() {

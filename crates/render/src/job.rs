@@ -226,7 +226,8 @@ pub struct Lattice {
     /// Particle motion mode.
     pub flow_mode: LatticeFlowMode,
     /// Colour particles by local river speed `v/c = √(2M/r)`, or in the wave
-    /// mode each edge by how much the wave stretches it.
+    /// mode each place by how much the wave stretches distances around the
+    /// pair there.
     pub speed_color: bool,
     /// Nominal dot count per cube edge.
     pub dots_per_edge: u32,
@@ -587,6 +588,13 @@ impl GpuJob {
                 positive_f32("lattice.wave.separation", wave.source.separation)?;
                 finite_f32("lattice.wave.magnification", wave.magnification)?;
                 finite_f32("lattice.wave.slab", wave.slab)?;
+                // Also keeps the shader's powers of the separation in f32 range.
+                if lattice.spacing > wave.source.shortest_wavelength() {
+                    return invalid(
+                        "lattice.wave.separation",
+                        "must give a wave no shorter than the lattice's cubes",
+                    );
+                }
                 // Past 1 the drawn lattice folds over itself and the shader
                 // cannot tell which dot a point of the picture belongs to.
                 if !(wave.magnification >= 0.0
@@ -835,7 +843,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 44] = [
+        let cases: [(&str, Edit); 45] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -1099,6 +1107,21 @@ pub(crate) mod tests {
                 j.lattice = Some(Lattice {
                     wave: Some(LatticeWave {
                         magnification: 1e3,
+                        ..WAVE
+                    }),
+                    ..WAVE_LATTICE
+                });
+            }),
+            ("lattice.wave.separation", |j| {
+                j.metric = Analytic::Minkowski;
+                j.lattice = Some(Lattice {
+                    spacing: 30.0,
+                    wave: Some(LatticeWave {
+                        source: BinaryWave {
+                            total_mass: 0.1,
+                            separation: 1.0,
+                            inspiral: false,
+                        },
                         ..WAVE
                     }),
                     ..WAVE_LATTICE

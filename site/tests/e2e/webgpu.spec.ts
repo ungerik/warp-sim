@@ -713,7 +713,7 @@ test('Gravitational wave: renders live, moves the holes apart, and plays a shrin
 
   const frame = figure.locator('.warp-orbit-frame');
   const rev0 = (await figure.getAttribute('data-revision')) ?? '';
-  await figure.getByRole('slider', { name: 'Distance between the holes' }).fill('14');
+  await figure.getByRole('slider', { name: 'Distance between the holes' }).fill('12');
   await frame.scrollIntoViewIfNeeded();
   await expect(figure).not.toHaveAttribute('data-revision', rev0, { timeout: 20_000 });
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });

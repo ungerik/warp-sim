@@ -22,7 +22,8 @@ import {
 } from './view';
 
 export const WAVE_FOV_RANGE = [30, 100] as const;
-export const SEPARATION_RANGE = [6, 16] as const;
+/** Up to 12 M the lattice spans at least two and a half wavelengths. */
+export const SEPARATION_RANGE = [6, 12] as const;
 export const MAGNIFICATION_RANGE = [0, 120] as const;
 export const SPACING_RANGE = [12, 30] as const;
 /** A shrinking orbit starts far enough out to have somewhere to go. */
@@ -115,6 +116,15 @@ export const holeSpeedAt = (d: number) => (omegaAt(d) * d) / 2;
 /** The strain's amplitude at distance `r` above the orbit: M²/(d r). */
 export const strainAt = (d: number, r: number) => 1 / (d * r);
 
+/**
+ * The true strain now, one wavelength above the pair. That part of the wave
+ * left the pair one wavelength's travel ago, when a shrinking orbit was wider.
+ */
+export function strainOneWavelengthUp(orbit: Orbit, time: number): number {
+  const lambda = wavelengthAt(separationAt(orbit, time));
+  return strainAt(separationAt(orbit, time - lambda), lambda);
+}
+
 /** The wave's frequency in hertz for a pair of `suns` solar masses in all. */
 export const frequencyHz = (d: number, suns: number) => omegaAt(d) / Math.PI / (suns * SUN_SECONDS);
 
@@ -129,6 +139,12 @@ export function magnificationLimit({ separation, inspiral }: Orbit): number {
 export function drawnMagnification(view: WaveView): number {
   return Math.min(view.magnification, Math.floor(magnificationLimit(view)));
 }
+
+/** The magnifications the reader can ask for at this orbit. */
+export const magnificationRange = (orbit: Orbit): readonly [number, number] => [
+  MAGNIFICATION_RANGE[0],
+  Math.min(MAGNIFICATION_RANGE[1], Math.floor(magnificationLimit(orbit))),
+];
 
 export function waveLimits(scene: SceneFile): Limits {
   const base = limitsForScene(scene);
@@ -158,6 +174,18 @@ export function withOrbit(view: WaveView, orbit: Partial<Orbit>, limits: Limits)
   const next = clampWaveView({ ...view, ...orbit }, limits);
   const share = next.inspiral === view.inspiral && before > 0 ? view.time / before : 0;
   return { ...next, time: share * timelineEnd(next) };
+}
+
+/** The timeline slider's step, in M. */
+export const TIME_STEP = 0.5;
+
+/**
+ * `view` paused at the timeline slider's `value`. The last stop of a slider
+ * that counts in steps lies short of the timeline's end, and means the end.
+ */
+export function scrubTo(view: WaveView, value: number, limits: Limits): WaveView {
+  const end = timelineEnd(view);
+  return clampWaveView({ ...view, time: value + TIME_STEP > end ? end : value, playing: false }, limits);
 }
 
 /** Whether a shrinking orbit has reached the point where the formulas stop. */
@@ -237,7 +265,7 @@ export function wavePresetsFor(start: WaveView): Preset[] {
     },
     {
       name: 'From above',
-      description: 'Looking down on the orbit: the two-armed spiral, three wavelengths wide.',
+      description: 'Looking down on the orbit: the wave winds outward as a two-armed spiral.',
       camera: { distance: 640, azimuthDeg: -90, elevationDeg: 85, yawDeg: 0, pitchDeg: 0, fovDeg: 58 },
     },
     {

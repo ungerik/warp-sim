@@ -15,12 +15,14 @@ import {
   frequencyHz,
   holeSpeedAt,
   LAST_SEPARATION,
-  MAGNIFICATION_RANGE,
+  magnificationRange,
+  scrubTo,
   separationAt,
   separationRange,
   SPACING_RANGE,
   SPEED_RANGE,
-  strainAt,
+  strainOneWavelengthUp,
+  TIME_STEP,
   timelineEnd,
   togglePlaying,
   viewOfWaveScene,
@@ -38,7 +40,7 @@ import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 export const WAVE_LEGEND =
   'Drag to orbit the pair (Shift-drag looks around), scroll or pinch to come closer. Keys, once you click the picture: Space plays or pauses, arrows orbit (Shift-arrows look around), + and − zoom, [ and ] change the field of view, Home resets.';
 
-/** The total masses, in suns, whose pitch the page names and sounds. */
+/** The pair's total mass, in suns, whose pitch the page names and sounds. */
 const HEARD_SUNS = 20;
 
 const PLACEHOLDER: WaveView = {
@@ -66,6 +68,7 @@ const PLACEHOLDER: WaveView = {
 function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
   const timeId = useId();
   const [sound, setSound] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const tone = useRef<Tone | undefined>(undefined);
   const tickRef = useRef(tick);
   tickRef.current = tick;
@@ -96,10 +99,18 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
   const hz = frequencyHz(d, HEARD_SUNS);
 
   useEffect(() => () => tone.current?.stop(), []);
+  // A hidden page gets no animation frames, so its orbit stands still; its
+  // tone would go on for ever.
+  useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
   useEffect(() => {
     // The strain at a fixed distance grows as 1/d: full level at the last orbit.
-    tone.current?.set(hz, playing ? LAST_SEPARATION / d : 0);
-  }, [hz, d, playing, sound]);
+    tone.current?.set(hz, playing && !hidden ? LAST_SEPARATION / d : 0);
+  }, [hz, d, playing, hidden, sound]);
   const toggleSound = (on: boolean) => {
     tone.current?.stop();
     tone.current = on ? startTone() : undefined;
@@ -128,16 +139,15 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
           type="range"
           min={0}
           max={end}
-          step={0.5}
+          step={TIME_STEP}
           value={view.time}
           aria-valuetext={file ? `${view.time.toFixed(0)} M` : '…'}
           style={fillStyle(view.time, 0, end)}
           onChange={(e) =>
-            file &&
-            steer((v) => clampWaveView({ ...v, time: Number(e.target.value), playing: false }, waveLimits(file)))
+            file && steer((v) => scrubTo(v, Number(e.target.value), waveLimits(file)))
           }
         />
-        <span className="ui-keep warp-readout warp-voyage-time" data-keep="5088 M" aria-hidden="true">
+        <span className="ui-keep warp-readout warp-voyage-time" data-keep="1519 M" aria-hidden="true">
           <span>{file ? `${view.time.toFixed(0)} M` : '…'}</span>
         </span>
       </div>
@@ -150,14 +160,14 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
           max={separationRange(view.inspiral)[1]}
           step={0.5}
           text={`${view.separation.toFixed(1)} M`}
-          widest="16.0 M"
+          widest="12.0 M"
           onChange={(separation) => file && steer((v) => withOrbit(v, { separation }, waveLimits(file)))}
         />
         <Dial
           label="Wave drawn larger by"
           value={drawnMagnification(view)}
-          min={MAGNIFICATION_RANGE[0]}
-          max={MAGNIFICATION_RANGE[1]}
+          min={magnificationRange(view)[0]}
+          max={magnificationRange(view)[1]}
           step={1}
           text={`${drawnMagnification(view)}×`}
           widest="120×"
@@ -175,7 +185,7 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
           Let the orbit shrink as the wave carries energy away
         </Switch>
         <Switch checked={sound} onChange={toggleSound}>
-          Sound (the pitch of two holes of {HEARD_SUNS / 2} suns each)
+          Sound while the orbit runs (the pitch of two holes of {HEARD_SUNS / 2} suns each)
         </Switch>
       </div>
 
@@ -204,7 +214,7 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
         </span>
         <span className="warp-stat">
           <small>True strain one wavelength above the pair</small>
-          <strong>{file ? `${(100 * strainAt(d, lambda)).toFixed(2)} %` : '…'}</strong>
+          <strong>{file ? `${(100 * strainOneWavelengthUp(view, view.time)).toFixed(2)} %` : '…'}</strong>
         </span>
         <span className="warp-stat">
           <small>Pitch, for two holes of {HEARD_SUNS / 2} suns each</small>

@@ -206,7 +206,8 @@ pub enum Entity {
     TestParticleSet(TestParticleSet),
     /// `"kind": "lattice"`: a 3D cubic lattice of dot particles subdividing
     /// space around a black hole (or flat space), with particles flowing into
-    /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`.
+    /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`, or moved
+    /// by the gravitational wave of an orbiting pair.
     Lattice(Lattice),
     /// `"kind": "charged_black_hole"`: one of up to four black holes that
     /// each carry as much electric charge as their mass allows and so stay
@@ -287,7 +288,7 @@ fn default_wave_magnification() -> f64 {
     60.0
 }
 
-/// How particles on the 3D cubic lattice visualize gravitational inflow.
+/// What moves the 3D cubic lattice: gravitational inflow, or a passing wave.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LatticeFlowMode {
@@ -373,8 +374,9 @@ pub struct Lattice {
     #[serde(default)]
     pub flow_mode: LatticeFlowMode,
     /// Colour particles by local Gullstrand–Painlevé inflow speed
-    /// `v/c = √(2M/r)`, or in the wave mode each edge by how much the wave
-    /// stretches (warm) or squeezes it (cool) (default true).
+    /// `v/c = √(2M/r)`, or in the wave mode each place by how much the wave
+    /// stretches (warm) or squeezes (cool) distances around the pair there
+    /// (default true).
     #[serde(default = "default_true")]
     pub speed_color: bool,
     /// Nominal dot particle count per cube edge (default 20, range 4..=48).

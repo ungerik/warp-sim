@@ -149,8 +149,14 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
             non_gr.push("black_hole.disk.film_look (no Doppler/gravitational shift)".to_owned());
         }
     }
-    if scene.lattice().is_some() {
+    if let Some(lattice) = scene.lattice() {
         gpu_only.push("lattice (dot-particle cube grid)".to_owned());
+        if lattice.wave.is_some() {
+            non_gr.push(
+                "lattice.wave (magnified, light not bent, stand-in holes on a Newtonian orbit)"
+                    .to_owned(),
+            );
+        }
     }
     if let Some(v) = scene.voyage() {
         gpu_only.push("voyage (starfield, spiral galaxy, Doppler)".to_owned());
@@ -445,5 +451,14 @@ mod tests {
             honesty.gpu_only_layers,
             ["lattice (dot-particle cube grid)"]
         );
+        assert!(honesty.active_non_gr_layers.is_empty());
+
+        let wave = scene::parse(include_str!(
+            "../../../site/public/demo/gravitational-wave.json"
+        ))
+        .expect("the wave demo");
+        let layers = scene_honesty(&wave).active_non_gr_layers;
+        assert_eq!(layers.len(), 1);
+        assert!(layers[0].starts_with("lattice.wave"), "{layers:?}");
     }
 }

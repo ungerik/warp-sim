@@ -27,9 +27,10 @@
 //   xi(x) = Q''(t - r) n + (1/2) (n.Q''.n) n,
 //
 // for which the stretch between neighbouring dots *along every sphere around
-// the pair* is exactly h/2 (tested in
-// crates/metric/src/binary_wave.rs, the f64 reference),
-// magnified G times. The sideways shift between one sphere and the next, the
+// the pair* is h/2 to first order in the wave (tested in
+// crates/metric/src/binary_wave.rs, the f64 reference), magnified G times.
+// First order is all the formula gives, but G h is no longer small close to
+// the pair, where the drawn distances are therefore rough. The sideways shift between one sphere and the next, the
 // ripple seen along the line of travel, is the price of the flat picture and
 // not a distance the wave changes. The colour is the true (unmagnified)
 // strain around the pair at each place, which no choice of picture alters
@@ -55,10 +56,11 @@ const WAVE_FLAG_COLOR: u32 = 4u;
 // The separation, in units of the total mass, at which a shrinking orbit is
 // stopped: the formulas above do not describe the last orbits or the merger.
 const WAVE_LAST_SEPARATION: f32 = 6.0;
-// The lattice starts at this multiple of (wavelength / 2 pi) = 1 / (2 Omega).
+// The lattice fades in from (wavelength / 2 pi) = 1 / (2 Omega) to this
+// multiple of it.
 const WAVE_GAP_FADE: f32 = 1.35;
 // The true strain at which the colour is nearly full (nine tenths).
-const WAVE_COLOR_STRAIN: f32 = 1.5e-4;
+const WAVE_COLOR_STRAIN: f32 = 3.0e-4;
 const WAVE_SHEET_GAIN: f32 = 0.10;
 
 fn wave_flags() -> u32 {
@@ -119,8 +121,10 @@ fn wave_shift(p: vec3f) -> vec3f {
 }
 
 // The lattice point drawn at world point x, the fixed-point inverse of
-// p + shift(p), starting from `guess` (a neighbour's answer): each round
-// leaves at most max_shear * G <= 0.6 (scene::MAX_WAVE_FOLD) of the error.
+// p + shift(p), starting from `guess` (a neighbour's answer). Each round
+// leaves about max_shear * G <= 0.6 (scene::MAX_WAVE_FOLD) of the error, and
+// more of it close to the gap, where the shift also turns along the sphere;
+// wave_subseg's slack takes up the rest.
 fn wave_unshift(x: vec3f, guess: vec3f, rounds: u32) -> vec3f {
     var p = guess;
     for (var i = 0u; i < rounds; i++) {
@@ -161,7 +165,7 @@ fn wave_add_sample(
     px_scale: f32,
     gain: f32,
     opacity: f32,
-    weight: f32,
+    fade: f32,
     col: vec3f,
     rgb: ptr<function, vec3f>,
     depth: ptr<function, f32>,
@@ -185,7 +189,7 @@ fn wave_add_sample(
     let depth_fade = clamp(0.9 * extent / (0.4 * extent + cam_dist), 0.30, 1.0);
     let subpx = clamp(phys_clamped / rad, 0.62, 1.0);
     let shape = exp(-3.8 * x2);
-    let strength = shape * subpx * outer_fade * near_fade * depth_fade * weight;
+    let strength = shape * subpx * outer_fade * near_fade * depth_fade * fade;
     if (strength <= 1e-4) {
         return;
     }
@@ -207,7 +211,6 @@ fn wave_edge(
     d_w: vec3f,
     seg_len: f32,
     shifted: bool,
-    weight: f32,
     tube0_max: f32,
     rgb: ptr<function, vec3f>,
     depth: ptr<function, f32>,
@@ -279,7 +282,7 @@ fn wave_edge(
     if (slab > 0.0 && abs(e0_mid.z) > 1.0001 * slab) {
         return;
     }
-    let w = weight * smoothstep(gap, WAVE_GAP_FADE * gap, r0);
+    let gap_fade = smoothstep(gap, WAVE_GAP_FADE * gap, r0);
 
     var p_mid = e0_mid;
     var tang = axis_vec;
@@ -327,7 +330,7 @@ fn wave_edge(
         let line_gain = select(0.30, 0.62 * glow, shifted);
         wave_add_sample(
             p_edge, r0, dot(diff_line, diff_line), spacing * 0.0030, 0.65,
-            line_gain, select(0.05, 0.16, shifted), w, col, rgb, depth,
+            line_gain, select(0.05, 0.16, shifted), gap_fade, col, rgb, depth,
         );
     }
     if (!shifted) {
@@ -361,7 +364,7 @@ fn wave_edge(
         let gain = select(1.20, 1.70, is_vertex) * glow;
         wave_add_sample(
             p_dot, r0, dot(diff, diff), a_phys, 0.90,
-            gain, 0.45, w, col, rgb, depth,
+            gain, 0.45, gap_fade, col, rgb, depth,
         );
     }
 }
@@ -375,7 +378,6 @@ fn wave_subseg(
     a0: vec3f,
     b0: vec3f,
     shifted: bool,
-    weight: f32,
     rgb: ptr<function, vec3f>,
     depth: ptr<function, f32>,
 ) {
@@ -430,9 +432,9 @@ fn wave_subseg(
     for (var iter = 0u; iter < max_iter; iter++) {
         let t_next = min(min(t_max.x, t_max.y), min(t_max.z, len0));
         let c0 = vec3f(cell) * spacing - offset;
-        wave_edge(0u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, weight, tube0_max, rgb, depth);
-        wave_edge(1u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, weight, tube0_max, rgb, depth);
-        wave_edge(2u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, weight, tube0_max, rgb, depth);
+        wave_edge(0u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, tube0_max, rgb, depth);
+        wave_edge(1u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, tube0_max, rgb, depth);
+        wave_edge(2u, c0, a0, d0, t_cur, t_next, a_w, d_w, seg_len, shifted, tube0_max, rgb, depth);
         if (t_next >= len0 - 1e-5 || *depth > 4.2) {
             break;
         }
@@ -459,7 +461,6 @@ fn wave_trace(
     d_w: vec3f,
     seg_len: f32,
     shifted: bool,
-    weight: f32,
     rgb: ptr<function, vec3f>,
     depth: ptr<function, f32>,
 ) {
@@ -467,7 +468,7 @@ fn wave_trace(
     if (shifted) {
         let now = wave_orbit(render.lattice.z);
         let k = 2.0 * sqrt(render.lattice_meta.x / (now.y * now.y * now.y));
-        pieces = clamp(u32(ceil(seg_len * 2.0 * k)), 1u, 160u);
+        pieces = clamp(u32(ceil(seg_len * 2.0 * k)), 1u, 512u);
     }
     let piece_len = seg_len / f32(pieces);
     var qa = a_w;
@@ -481,7 +482,7 @@ fn wave_trace(
         if (shifted) {
             qb = wave_unshift(pb, pb + (qa - pa), 3u);
         }
-        wave_subseg(pa, d_w, piece_len, qa, qb, shifted, weight, rgb, depth);
+        wave_subseg(pa, d_w, piece_len, qa, qb, shifted, rgb, depth);
         qa = qb;
         if (*depth > 4.2) {
             break;
@@ -490,7 +491,9 @@ fn wave_trace(
 }
 
 // The sheet of light in the orbital plane, which shows the wave's arms between
-// the lattice's edges: the plane's colour where the ray crosses it.
+// the lattice's edges: the plane's colour where the ray crosses it. It fades
+// out within a cube of the camera, or a camera in the plane would see the
+// colour of its own place across the whole sky.
 fn wave_sheet(p0: vec3f, d: vec3f, t_stop: f32) -> vec3f {
     if ((wave_flags() & WAVE_FLAG_COLOR) == 0u || abs(d.z) < 1e-5) {
         return vec3f(0.0);
@@ -510,32 +513,33 @@ fn wave_sheet(p0: vec3f, d: vec3f, t_stop: f32) -> vec3f {
     let r = length(p);
     let edge = smoothstep(gap, WAVE_GAP_FADE * gap, r) * (1.0 - smoothstep(extent * 0.80, extent, r));
     let s = wave_place_strain(p) / WAVE_COLOR_STRAIN;
-    return wave_color(s) * (WAVE_SHEET_GAIN * edge * (1.0 - exp(-0.5 * abs(s))));
+    let near = smoothstep(0.0, render.lattice.x, length(x - render.origin.yzw));
+    return wave_color(s) * (WAVE_SHEET_GAIN * edge * near * (1.0 - exp(-0.5 * abs(s))));
 }
 
 // One stand-in hole against the ray p0 + u d, u in [0, len): returns
-// (distance to its surface or -1, rim glow).
-fn wave_hole(centre: vec3f, radius: f32, p0: vec3f, d: vec3f, len: f32) -> vec2f {
+// (distance to its surface or -1, rim glow, distance to its nearest point).
+fn wave_hole(centre: vec3f, radius: f32, p0: vec3f, d: vec3f, len: f32) -> vec3f {
     let oc = centre - p0;
     let tca = dot(oc, d);
-    let b2 = max(dot(oc, oc) - tca * tca, 0.0);
-    let b = sqrt(b2);
+    // Not sqrt(|oc|^2 - tca^2), which cancels to 0 for a small far hole.
+    let b = length(oc - tca * d);
     if (b < radius) {
-        let half_chord = sqrt(radius * radius - b2);
+        let half_chord = sqrt(radius * radius - b * b);
         if (tca + half_chord <= 0.0 || tca - half_chord >= len) {
             // The ball lies on another piece of the ray.
-            return vec2f(-1.0, 0.0);
+            return vec3f(-1.0, 0.0, tca);
         }
         let x = b / radius;
         let x2 = x * x;
-        return vec2f(max(tca - half_chord, 0.0), 0.10 + 0.75 * x2 * x2 * x2);
+        return vec3f(max(tca - half_chord, 0.0), 0.10 + 0.75 * x2 * x2 * x2, tca);
     }
     if (tca < 0.0 || tca >= len) {
-        return vec2f(-1.0, 0.0);
+        return vec3f(-1.0, 0.0, tca);
     }
     let pixel_angle = 2.0 * render.tan_half_fov / f32(render.height);
     let width = max(0.10 * radius, 1.2 * tca * pixel_angle);
-    return vec2f(-1.0, 0.85 * exp(-(b - radius) / width));
+    return vec3f(-1.0, 0.85 * exp(-(b - radius) / width), tca);
 }
 
 fn wave_glow(p0: vec3f, d_w: vec3f, full_len: f32, sums: vec2f) -> vec2f {
@@ -589,27 +593,25 @@ fn wave_glow(p0: vec3f, d_w: vec3f, full_len: f32, sums: vec2f) -> vec2f {
         if (t1 > t0) {
             let a_w = p0 + t0 * d_w;
             if ((flags & WAVE_FLAG_REFERENCE) != 0u) {
-                wave_trace(a_w, d_w, t1 - t0, false, 1.0, &rgb, &depth);
+                wave_trace(a_w, d_w, t1 - t0, false, &rgb, &depth);
             }
-            wave_trace(a_w, d_w, t1 - t0, true, 1.0, &rgb, &depth);
+            wave_trace(a_w, d_w, t1 - t0, true, &rgb, &depth);
         }
     }
 
     // The holes, behind whatever lattice lies in front of them.
     let rim = vec3f(0.62, 0.80, 1.0);
     let through = exp(-depth);
-    var hit = false;
-    if (h1.x >= 0.0 && (h2.x < 0.0 || h1.x <= h2.x)) {
+    // t_stop is the nearer surface hit, if any: a hole is opaque, so of the
+    // other one only a rim glow in front of it shows.
+    if (h1.x == t_stop || (h1.x < 0.0 && h1.z < t_stop)) {
         rgb += rim * (h1.y * through);
-        hit = true;
-    } else if (h2.x >= 0.0) {
-        rgb += rim * (h2.y * through);
-        hit = true;
-    } else {
-        rgb += rim * ((h1.y + h2.y) * through);
     }
-    if (hit) {
-        // Opaque: nothing behind a hole shows.
+    if (h2.x == t_stop || (h2.x < 0.0 && h2.z < t_stop)) {
+        rgb += rim * (h2.y * through);
+    }
+    if (h1.x >= 0.0 || h2.x >= 0.0) {
+        // Nothing behind a hole shows.
         depth = 60.0;
     }
     return vec2f(lattice_pack2(rgb.xy), lattice_pack2(vec2f(rgb.z, depth)));

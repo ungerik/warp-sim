@@ -66,7 +66,7 @@ function Page() {
           src="demo/gravitational-wave-above.png"
           width={1280}
           height={720}
-          alt="The lattice seen from above: orange and blue bands form a two-armed spiral that fades towards the rim."
+          alt="The lattice seen from above: orange and blue bands form a two-armed spiral, paler further out."
         />
         <figcaption>
           The same moment from above. One arm-to-arm step outward is one wavelength, about 99&nbsp;M;
@@ -78,17 +78,26 @@ function Page() {
         <li>
           <strong>The wave is magnified.</strong> At its true size, one wavelength from a pair 10 M
           apart, it would change distances by about one part in two thousand at most, less than a
-          pixel here. If the factor you ask for would fold the lattice over itself, the page lowers
-          it.
+          pixel here. The closer the holes, the steeper the wave, so the page lowers the factor
+          before the drawn lattice comes near to folding over itself.
         </li>
         <li>
           <strong>Dots do not really move like this.</strong> In the coordinates in which the wave
           is simplest, freely floating dots stay where they are and only the distances between them
           change. The wave curves space, and no flat picture can show all the changed distances at
           once. This one draws the distances between dots <em>on the same sphere around the pair</em>{' '}
-          exactly, times the magnification. The swaying you see from one sphere to the next comes
+          as the wave changes them, times the magnification. That is accurate while the drawn stretch
+          is small, and rough near the pair, where it is not. The swaying you see from one sphere to the next comes
           from drawing it flat: the wave does not change distances along its direction of travel. The
           colours do not depend on this choice.
+        </li>
+        <li>
+          <strong>The colour shows one direction, and saturates.</strong> It tells how distances{' '}
+          <em>around</em> the pair change. In the layer you see, distances up and down change by the
+          same fraction the other way, so upright edges glow orange where they are really squeezed.
+          The colour gets paler outward as the wave weakens, but within about a wavelength of the
+          pair it is at its brightest and cannot follow the wave any further. The outermost fifth of
+          the lattice also fades out, so that it has no hard rim.
         </li>
         <li>
           <strong>It is a snapshot, not a photograph.</strong> Every dot is shown where it is now. A
@@ -101,7 +110,7 @@ function Page() {
         </li>
         <li>
           <strong>The black holes are stand-ins:</strong> black balls as large as each hole&rsquo;s
-          horizon, at the right distance and speed for Newton&rsquo;s law of gravity. A real pair
+          horizon, with a glowing rim so that you can find them, at the right distance and speed for Newton&rsquo;s law of gravity. A real pair
           would bend the light around it.
         </li>
       </ul>
@@ -128,7 +137,8 @@ function Page() {
       </figure>
       <p>
         For two holes of ten suns each, the wave&rsquo;s frequency lies in the range of human
-        hearing. The <em>Sound</em> switch plays that pitch. The picture is slowed down enormously:
+        hearing. The <em>Sound</em> switch plays that pitch while the orbit
+        runs. The picture is slowed down enormously:
         in real time, such a pair would circle dozens of times a second. In 2015 the LIGO detectors
         measured the rising tone of a real pair of black holes for the first time (Abbott et al.
         2016, <a href="https://arxiv.org/abs/1602.03837">arXiv:1602.03837</a>).

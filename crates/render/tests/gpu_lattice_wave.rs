@@ -16,13 +16,18 @@ const EXTENT: f64 = 330.0;
 
 /// The camera straight above the orbit, +y up in the picture.
 fn from_above(lattice: Lattice) -> GpuJob {
+    looking([0.0, 0.0, HEIGHT], [0.0, 0.0, -1.0], 58.0, lattice)
+}
+
+/// The camera at `at`, looking along `forward`, +y up in the picture.
+fn looking(at: [f64; 3], forward: [f64; 3], fov_deg: f64, lattice: Lattice) -> GpuJob {
     let job = Job::new(
         Analytic::Minkowski,
         Camera {
-            position: [0.0, 0.0, 0.0, HEIGHT],
-            forward: [0.0, 0.0, -1.0],
+            position: [0.0, at[0], at[1], at[2]],
+            forward,
             up: [0.0, 1.0, 0.0],
-            vertical_fov_deg: 58.0,
+            vertical_fov_deg: fov_deg,
             width: SIZE,
             height: SIZE,
         },
@@ -121,6 +126,8 @@ fn the_picture_follows_the_f64_wave() {
     let renderer = Renderer::new().expect("WARP_GPU_TESTS=1 needs a GPU");
     colours_show_stretch_and_squeeze(&renderer);
     dots_are_drawn_where_the_reference_puts_them(&renderer);
+    a_camera_in_the_orbital_plane_sees_no_tint(&renderer);
+    a_ray_between_small_far_holes_passes(&renderer);
 }
 
 /// Warm where the distance around the pair is stretched, cool where it is
@@ -194,4 +201,42 @@ fn dots_are_drawn_where_the_reference_puts_them(renderer: &Renderer) {
         drawn > 4.0 * left,
         "vertices {drawn:.0}, places left {left:.0}, over {n}"
     );
+}
+
+/// The coloured sheet lies in the orbital plane, so it must not paint its
+/// colour at the camera's own place over all a camera in that plane sees.
+fn a_camera_in_the_orbital_plane_sees_no_tint(renderer: &Renderer) {
+    // From a cube's centre up through its open top face: only the sky.
+    let up = |color| {
+        let job = looking(
+            [70.0, 10.0, 0.0],
+            [0.0, 0.0, 1.0],
+            30.0,
+            lattice(STEADY, 0.0, 60.0, color),
+        );
+        picture(renderer, &job)
+    };
+    assert!(up(true) == up(false), "the sheet tints the sky");
+}
+
+/// The nearest distance of a ray to a hole far smaller than the camera's
+/// distance keeps its f32 precision: the gap between the holes stays open.
+fn a_ray_between_small_far_holes_passes(renderer: &Renderer) {
+    let small = BinaryWave {
+        total_mass: 0.02,
+        separation: 0.2,
+        inspiral: false,
+    };
+    let mut wave = lattice(small, 0.0, 0.0, false);
+    wave.spacing = 1.0;
+    wave.extent = 20.0;
+    // Thinner than the first sheet's height: no lattice in the ray's way.
+    wave.wave.as_mut().unwrap().slab = 0.2;
+    let job = looking([0.0, 0.0, HEIGHT], [0.0, 0.0, -1.0], 0.1, wave);
+    let image = picture(renderer, &job);
+    let centre = i64::from(SIZE) / 2;
+    let light = |x: i64| mean(&image, (x, centre), 8).iter().sum::<f64>();
+    // The hole at x = 0.1 is 0.02 in radius, a pixel 0.00155; its rim glows.
+    let (gap, rim) = (light(centre), light(centre + 64 + 12));
+    assert!(gap < 10.0 && rim > 100.0, "gap {gap}, rim {rim}");
 }

@@ -15,10 +15,13 @@ import {
   clampWaveView,
   drawnMagnification,
   frequencyHz,
+  magnificationRange,
+  scrubTo,
   separationAt,
   SEPARATION_RANGE,
   SPACING_RANGE,
   strainAt,
+  strainOneWavelengthUp,
   timelineEnd,
   togglePlaying,
   viewOfWaveScene,
@@ -51,6 +54,20 @@ describe('the pair', () => {
     expect(separationAt(orbit, timelineEnd(orbit))).toBeCloseTo(6, 9);
     expect(separationAt(orbit, 1e6)).toBeCloseTo(6, 9);
   });
+
+  it('gives the strain the wave had when it left a shrinking orbit', () => {
+    const steady = { separation: 10, inspiral: false };
+    expect(strainOneWavelengthUp(steady, 0)).toBe(strainAt(10, wavelengthAt(10)));
+    // At the stop the wavelength is 46.17 M; that long before, the holes were wider apart.
+    const orbit = { separation: 10, inspiral: true };
+    const end = timelineEnd(orbit);
+    expect(strainOneWavelengthUp(orbit, end)).toBeCloseTo(1 / (separationAt(orbit, end - 46.171) * 46.171), 6);
+    expect(strainOneWavelengthUp(orbit, end)).toBeLessThan(0.93 * strainAt(6, wavelengthAt(6)));
+  });
+
+  it('is never drawn with fewer than two and a half waves in the lattice', () => {
+    expect(start.extent / wavelengthAt(SEPARATION_RANGE[1])).toBeGreaterThan(2.5);
+  });
 });
 
 describe('playback', () => {
@@ -70,9 +87,17 @@ describe('playback', () => {
     expect(togglePlaying(stopped)).toMatchObject({ playing: true, time: 0 });
   });
 
+  it('reaches the end from the last step of the timeline slider', () => {
+    // From 7 M the timeline ends at 86.33 M, and the slider's last stop is 86.
+    const v = withOrbit(start, { inspiral: true, separation: 7 }, limits);
+    expect(atEnd(scrubTo(v, 86, limits))).toBe(true);
+    expect(scrubTo(v, 85.5, limits)).toMatchObject({ time: 85.5, playing: false });
+    expect(togglePlaying(scrubTo(v, 86, limits))).toMatchObject({ playing: true, time: 0 });
+  });
+
   it('keeps the holes at their angle while the reader moves them apart', () => {
     const quarter = { ...start, time: timelineEnd(start) / 4 };
-    const moved = withOrbit(quarter, { separation: 14 }, limits);
+    const moved = withOrbit(quarter, { separation: 12 }, limits);
     expect(moved.time / timelineEnd(moved)).toBeCloseTo(0.25, 9);
   });
 });
@@ -81,6 +106,8 @@ describe('the scenes the controls build', () => {
   it('lowers a magnification that would fold the lattice, and raises it again', () => {
     const close = withOrbit(start, { separation: 6 }, limits);
     expect(drawnMagnification(close)).toBe(35);
+    expect(magnificationRange(close)).toEqual([0, 35]);
+    expect(magnificationRange(start)).toEqual([0, 120]);
     expect(drawnMagnification(withOrbit(close, { separation: 10 }, limits))).toBe(60);
   });
 

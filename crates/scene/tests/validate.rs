@@ -1600,6 +1600,9 @@ fn a_lattice_wave_needs_flat_space_and_a_pair_the_formulas_describe() {
     let wave = scene.lattice().unwrap().wave.clone().unwrap();
     assert_eq!((wave.total_mass, wave.separation), (1.0, 10.0));
     assert!(wave.reference && !wave.inspiral);
+    // Exactly 6 M apart, though 6 * 1.1 is more than 6.6 in f64.
+    let closest = json!({ "total_mass": 1.1, "separation": 6.6, "magnification": 30.0 });
+    scene::parse(&lattice(closest)).expect("the closest pair");
 
     for (wave, field, message) in [
         (
@@ -1616,13 +1619,19 @@ fn a_lattice_wave_needs_flat_space_and_a_pair_the_formulas_describe() {
         (
             json!({ "magnification": 500.0 }),
             "wave.magnification",
-            "fold over itself",
+            "folding over itself",
         ),
         // Fine for a steady orbit, but the shrinking one grows steeper.
         (
             json!({ "magnification": 60.0, "inspiral": true }),
             "wave.magnification",
-            "fold over itself",
+            "folding over itself",
+        ),
+        // A wave shorter than a cube, whose orbit an f32 shader cannot hold.
+        (
+            json!({ "total_mass": 1e-12, "separation": 1e-11 }),
+            "spacing",
+            "its shortest wavelength",
         ),
         (
             json!({ "separation": 30.0 }),
