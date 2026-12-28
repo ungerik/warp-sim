@@ -327,7 +327,9 @@ pub struct LatticeWave {
     #[serde(default = "default_wave_magnification")]
     pub magnification: f64,
     /// Half the thickness of the layer of lattice drawn around the orbital
-    /// plane, or 0 (default) for the whole sphere.
+    /// plane, or 0 (default) for the whole sphere. A layer's horizontal sheets
+    /// lie half a `spacing` above and below the plane and then every `spacing`,
+    /// so a layer thinner than half a `spacing` shows only upright edges.
     #[serde(default)]
     pub slab: f64,
     /// Draw the undisturbed lattice faintly beside the moving one (default

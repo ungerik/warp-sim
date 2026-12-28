@@ -255,7 +255,8 @@ The gravitational-wave demo's three stills come from the same shader and
 
 ```sh
 for name in gravitational-wave gravitational-wave-above gravitational-wave-inspiral; do
-  cargo run --release -p cli -- render --gpu-only site/public/demo/$name.json -o site/public/demo/$name.png
+  cargo run --release -p cli -- render --gpu-only site/public/demo/$name.json -o target/demo/$name.png &&
+    cp target/demo/$name.png site/public/demo/$name.png
 done
 ```
 

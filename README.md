@@ -236,7 +236,8 @@ The demo is a *preview*, painted by the GPU column only, and simplifies:
 - **The drawn positions are a choice.** Freely floating dots keep their
   coordinates in the wave's simplest description; only distances change, and no
   flat picture shows them all. Here the stretch between dots on the same sphere
-  around the pair is exactly half the strain, times the factor. The sway from one
+  around the pair is half the strain, times the factor: accurate while that
+  stretch is small, and rough near the pair, where it is not. The sway from one
   sphere to the next is a side effect: the wave changes no distance along its
   direction of travel.
 - **It is a snapshot** at one instant, not what a camera would photograph.
