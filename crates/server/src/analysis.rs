@@ -134,14 +134,6 @@ pub fn inspect_physics(
         ));
     }
     let half = half.clamp(1.0, 1e4);
-    if let Some(w) = scene.wormhole()
-        && half <= w.throat_radius
-    {
-        return Err(EngineError::Usage(format!(
-            "half_extent must exceed the wormhole's throat_radius {}, or the box's faces lie where its side has no space, got {half}",
-            w.throat_radius
-        )));
-    }
     let n = grid_n.clamp(5, 19);
     let provider = backward_provider_for_scene(scene);
     let grid = SliceGrid::cube(scene.camera.time, half, n);
@@ -154,6 +146,14 @@ pub fn inspect_physics(
         PhysicalScale::METRES
     };
     let mode_a = evaluate_mode_a(&provider, grid, scale, 10e-9);
+    if let Some(w) = scene.wormhole()
+        && mode_a.exotic_budget.valid_cells == 0
+    {
+        return Err(EngineError::Usage(format!(
+            "no cell of a box of half_extent {half} lies beyond the wormhole's throat_radius {}: there is nothing to inspect",
+            w.throat_radius
+        )));
+    }
     Ok(PhysicsInspection {
         revision_id: revision_id.to_owned(),
         metric_kind: metric_kind_label(scene),
@@ -476,6 +476,10 @@ mod tests {
         // throat. The largest wormhole fills more of the largest box: its
         // cells are 0.83 radii wide, and the centre's six neighbours lie in
         // the throat too.
+        // Of a box as large as the throat the corners are still beyond it.
+        let (scene, rev) = scene::parse_with_revision(demo).unwrap();
+        let tight = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5).unwrap();
+        assert_eq!(tight.mode_a.exotic_budget.valid_cells, 44);
         for (scale, cells) in [(1.0, 728), (100.0, 728), (3000.0, 722)] {
             let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
             for field in ["throat_radius", "tunnel_length", "lensing_width"] {
