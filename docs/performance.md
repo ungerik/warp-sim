@@ -327,6 +327,17 @@ CPU oracle in the same table slowed by 5 to 9% as well. A shader change
 cannot do that, so the machine was busier during that run: compare builds
 side by side, never against an old table.
 
+The lattice's gravitational-wave mode
+([`env_lattice_wave.wgsl`](../crates/render/shaders/env_lattice_wave.wgsl)) is
+such a branch: every lattice scene compiles it, and only the wave demo runs it.
+It did not slow the Flowing space scene (`lattice.json`) measurably. At
+1280×720 the median was 55.6 ms with the wave code and 54.7 ms without, the
+lower quartile 52.2 against 53.4 ms, and the previews took 7.7 ms against
+7.8 ms (16 samples of each build, alternating; every pixel equal). The machine
+was busy and single samples varied by up to 30%, so a slowdown of a few per
+cent could hide in this. If a quieter measurement finds one, the wave can move
+to an environment of its own, as the voyage sky did.
+
 ## Starting a figure, and each edit
 
 A figure's WebGPU device lives as long as the figure is live: scrolled out
