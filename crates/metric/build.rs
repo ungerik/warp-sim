@@ -14,6 +14,7 @@ use metric_compiler::{
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=shaders/metric.wgsl");
+    println!("cargo:rerun-if-changed=shaders/charged_holes.wgsl");
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR set by cargo"));
     // Tier-2 second derivatives of Kerr and FlatSlice share large DAGs (up to
@@ -43,7 +44,12 @@ fn main() {
     )
     .expect("write compiled_flat_slice.rs");
 
+    // The hand-written Majumdar–Papapetrou kernels go before the helpers
+    // that dispatch to them.
+    let charged =
+        fs::read_to_string("shaders/charged_holes.wgsl").expect("read shaders/charged_holes.wgsl");
     let helpers = fs::read_to_string("shaders/metric.wgsl").expect("read shaders/metric.wgsl");
+    let helpers = format!("{charged}\n{helpers}");
     let wgsl = emit_wgsl_provider_module(&schw, &kerr, &flat, &helpers);
 
     fs::write(out_dir.join("metric.wgsl"), wgsl).expect("write generated metric.wgsl");

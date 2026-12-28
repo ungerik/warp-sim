@@ -15,9 +15,14 @@ use crate::{Analytic, KerrSchildOrientation, TracingDirection};
 pub const METRIC_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/metric.wgsl"));
 
 /// The hand-written half of [`METRIC_WGSL`]: provider dispatch, validity,
-/// horizon, step-cap and trap-rule helpers that `build.rs` appends after the
-/// compiled kernels (`metric_compiler::emit_wgsl_provider_module`).
-pub const METRIC_HELPERS_WGSL: &str = include_str!("../shaders/metric.wgsl");
+/// horizon, step-cap and trap-rule helpers, after the charged holes' kernels
+/// they dispatch to. `build.rs` appends them to the compiled kernels
+/// (`metric_compiler::emit_wgsl_provider_module`).
+pub const METRIC_HELPERS_WGSL: &str = concat!(
+    include_str!("../shaders/charged_holes.wgsl"),
+    "\n",
+    include_str!("../shaders/metric.wgsl")
+);
 
 /// Capacity of the entity array in [`SceneParams`]; equals `MAX_ENTITIES` in
 /// the WGSL module. Smaller than the scene file's cap
@@ -40,6 +45,9 @@ pub const ENTITY_NONE: u32 = 0;
 pub const ENTITY_SCHWARZSCHILD: u32 = 1;
 pub const ENTITY_WARP_BUBBLE: u32 = 2;
 pub const ENTITY_KERR: u32 = 3;
+/// An extremally charged hole of the Majumdar–Papapetrou spacetime:
+/// `p0` = (x, y, z, mass), `p1.x` = its capture radius.
+pub const ENTITY_CHARGED_HOLE: u32 = 4;
 
 /// One metric source, mirroring WGSL `EntityParams` (80 bytes).
 #[repr(C)]
@@ -146,6 +154,24 @@ impl SceneParams {
                         p1: f32s(p1),
                         p2: f32s(p2),
                         p3: f32s(p3),
+                        ..Default::default()
+                    };
+                }
+            }
+            Analytic::ChargedHoles(holes) => {
+                params.entity_count = holes.holes().len() as u32;
+                for (i, hole) in holes.holes().iter().enumerate() {
+                    let capture = holes.capture_radius(i);
+                    assert!(
+                        (hole.mass as f32).is_normal() && (capture as f32).is_normal(),
+                        "charged hole mass {} or capture radius {capture} has no normal f32 value",
+                        hole.mass
+                    );
+                    let [x, y, z] = hole.position.map(|c| c as f32);
+                    params.entities[i] = EntityParams {
+                        kind: ENTITY_CHARGED_HOLE,
+                        p0: [x, y, z, hole.mass as f32],
+                        p1: [capture as f32, 0.0, 0.0, 0.0],
                         ..Default::default()
                     };
                 }

@@ -84,14 +84,18 @@ pub enum Sky {
     /// The showcase's procedural star field and Milky Way
     /// (`shaders/env_stars.wgsl`, `star_sky`), shaded on the GPU only.
     Stars,
+    /// The star field, and a captured ray in the colour of the hole that
+    /// swallowed it (`oracle::sky::captor_color`).
+    Captor,
 }
 
 impl Sky {
-    /// `RenderParams.sky`: WGSL `SKY_GRID` or `SKY_STARS`.
+    /// `RenderParams.sky`: WGSL `SKY_GRID`, `SKY_STARS` or `SKY_CAPTOR`.
     pub fn code(self) -> u32 {
         match self {
             Self::NumberedGrid => 0,
             Self::Stars => 1,
+            Self::Captor => 2,
         }
     }
 }
@@ -382,6 +386,21 @@ impl GpuJob {
                         return invalid(
                             "metric",
                             format!("warp bubble {i} has parameters without a finite f32 value"),
+                        );
+                    }
+                }
+            }
+            // MajumdarPapapetrou::new validated the holes; their f32 packing
+            // must stay finite, and their masses and capture radii normal.
+            Analytic::ChargedHoles(holes) => {
+                for (i, hole) in holes.holes().iter().enumerate() {
+                    if !hole.position.iter().all(|v| (*v as f32).is_finite())
+                        || !(hole.mass >= MIN_LENGTH && (hole.mass as f32).is_normal())
+                        || !(holes.capture_radius(i) as f32).is_normal()
+                    {
+                        return invalid(
+                            "metric",
+                            format!("charged hole {i} has parameters without a normal f32 value"),
                         );
                     }
                 }

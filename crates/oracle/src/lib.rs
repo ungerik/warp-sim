@@ -178,6 +178,14 @@ impl Job {
                     )));
                 }
             }
+            Analytic::ChargedHoles(holes) => {
+                if let Some(hole) = holes.holes().iter().find(|hole| hole.mass < MIN_LENGTH) {
+                    return Err(JobError::Metric(format!(
+                        "a charged hole's mass must be at least {MIN_LENGTH:e}, got {}",
+                        hole.mass
+                    )));
+                }
+            }
             // FlatSlice::new validated the bubbles.
             Analytic::Schwarzschild { .. } | Analytic::Minkowski | Analytic::FlatSlice(_) => {}
         }
@@ -213,6 +221,7 @@ impl Job {
         match self.metric {
             Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => mass,
             Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
+            Analytic::ChargedHoles(holes) => holes.smallest_mass(),
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }
@@ -329,7 +338,9 @@ pub struct PixelRecord {
     /// Largest relative null-constraint drift seen along the ray.
     pub max_null_drift: f64,
     /// Smallest Euclidean coordinate radius reached (the photon-sphere mask
-    /// of the acceptance definition uses it).
+    /// of the acceptance definition uses it). Around several charged holes
+    /// the oracle's is the smallest distance to the nearest of them, wherever
+    /// they are; the GPU column's stays the distance from the origin.
     pub min_radius: f64,
     /// Final position x^μ.
     pub final_position: [f64; 4],
@@ -442,7 +453,18 @@ pub fn trace_pixel(job: &Job, px: u32, py: u32) -> PixelRecord {
 /// Traces a backward ray from the camera event and records its result.
 pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
     let metric = &job.provider;
-    let trace = integrate(metric, start, Kind::Null, &job.limits(), |_| {});
+    let holes = match job.metric() {
+        Analytic::ChargedHoles(holes) => Some(holes),
+        _ => None,
+    };
+    let mut last = start.x;
+    let mut nearest = f64::INFINITY;
+    let trace = integrate(metric, start, Kind::Null, &job.limits(), |state| {
+        if let Some(holes) = holes {
+            nearest = nearest.min(holes.nearest_approach(&last, &state.x));
+            last = state.x;
+        }
+    });
     let x = trace.state.x;
     let k = trace.state.k;
     let (exit_direction, frequency_ratio) = if trace.class == TerminationClass::Sky {
@@ -458,7 +480,11 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
         travel_time: -trace.elapsed,
         frequency_ratio,
         max_null_drift: trace.max_null_drift,
-        min_radius: trace.min_radius,
+        min_radius: if nearest.is_finite() {
+            nearest
+        } else {
+            trace.min_radius
+        },
         final_position: x,
         final_momentum: k,
     }

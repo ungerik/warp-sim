@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "name": "two-black-holes-shadows-in-shadows",
+  "entities": [
+    {
+      "kind": "charged_black_hole",
+      "id": "left",
+      "mass": 0.5,
+      "position": [
+        1.03923048454,
+        -0.6,
+        0
+      ]
+    },
+    {
+      "kind": "charged_black_hole",
+      "id": "right",
+      "mass": 0.5,
+      "position": [
+        -1.03923048454,
+        0.6,
+        0
+      ]
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0,
+    "position": [
+      7,
+      12.124355653,
+      0
+    ],
+    "look_at": [
+      3.75552935108,
+      -1.49450664195,
+      0
+    ],
+    "up": [
+      0,
+      0,
+      1
+    ],
+    "vertical_fov_deg": 4,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 1000,
+    "pattern": "captor"
+  }
+}

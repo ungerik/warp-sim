@@ -1,6 +1,5 @@
-// The site's landing page: a quick overview of warp-sim and its three
-// interactive WebGPU demos (Warp bubble voyage, Fly around a black hole,
-// and the S4 hover test), followed by pointers to the technical explainer,
+// The site's landing page: a quick overview of warp-sim and its
+// interactive WebGPU demos (DEMOS below), followed by pointers to the technical explainer,
 // the spacetime editor, and validation evidence.
 //
 // Also keeps the `?scene=sizes/...json` single-figure qualification route
@@ -53,6 +52,18 @@ const DEMOS: readonly DemoCardSpec[] = [
     image: 'demo/interstellar-physics.png',
     alt: "A black shadow with a thin glowing disk across its middle, lopsided as physics says: the side turning towards the camera blazes cream white, the side turning away fades to dim orange; the far side of the disk is bent up over the top of the shadow and down under its bottom.",
     tags: ['Schwarzschild', '2.001 M – 5000 M', 'f64 oracle proof', 'Interstellar disk'],
+  },
+  {
+    id: 'two-black-holes',
+    href: 'two-black-holes.html',
+    eyebrow: 'Majumdar–Papapetrou metric · Oracle-verified · Mathematical model',
+    title: 'Two black holes at once',
+    description:
+      'Fly around two black holes, move them apart and together, and shift mass from one to the other. Each bends the light on its way to the other, so a thin second shadow of the other hole hangs beside each, with a thinner one outside it, without end. The spacetime is an exact solution for black holes that electric charge holds at rest.',
+    cta: 'Fly around the pair →',
+    image: 'demo/two-black-holes.png',
+    alt: 'Two black-hole shadows side by side in front of stars, one coloured orange and one blue, each flattened towards the other, with a thin crescent of the other colour outside each.',
+    tags: ['Which hole took the light', 'Shadows in shadows', 'Separation and mass dials', 'Flat-space toggle'],
   },
   {
     id: 'lattice',

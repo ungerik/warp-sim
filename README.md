@@ -93,6 +93,80 @@ grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
 
 ![View from inside a spaceship warp bubble traveling at twice the speed of light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way](site/public/demo/voyage.png)
 
+### Two black holes at once
+
+Two black holes the reader flies around, moves apart and together, and shifts
+mass between ([`site/two-black-holes.html`](site/two-black-holes.html)). Each
+bends the light on its way to the other, so their shadows are not two discs side
+by side:
+
+- **Eyebrows:** a ray that passes just outside one hole can swing around behind
+  it into the other, so beside each shadow hangs a thin second shadow of the hole
+  on the far side. Simulations of merging black holes show them too (Bohn et al.
+  2015, [arXiv:1410.7775](https://arxiv.org/abs/1410.7775)).
+- **Shadows in shadows:** a ray can go back and forth between the holes any
+  number of times, so each eyebrow has a thinner one outside it, without end, and
+  the smallest nudge decides which hole a ray near them falls into (Shipley and
+  Dolan 2016, [arXiv:1603.04469](https://arxiv.org/abs/1603.04469)).
+
+![Two shadows side by side in front of stars, the left one orange and the right one blue, each flattened towards the other, with a thin crescent of the other colour outside each](site/public/demo/two-black-holes.png)
+
+Orange and blue are labels: they say which hole swallowed the light. **As the eye
+sees it** paints the shadows black, as they are:
+
+![The same view without the labels: two black shadows, outlined by thin arcs of starlight that also trace the eyebrows](site/public/demo/two-black-holes/as-the-eye-sees-it.png)
+
+From a point on the line through both holes, the far one is a ring around the
+near one:
+
+![A blue disc, a broad orange ring around it, and a thin blue ring around the orange one](site/public/demo/two-black-holes/along-the-line.png)
+
+Through a telescope on the edge of the left eyebrow, the next shadow outside it
+comes into view, an orange line:
+
+![The orange shadow at the right, the blue eyebrow left of it, and a thin orange line along the eyebrow's outer edge](site/public/demo/two-black-holes/shadows-in-shadows.png)
+
+As the holes come together, the pieces close into the round shadow of one hole
+with their total mass:
+
+![An orange and a blue half disc divided by a hair-thin line, surrounded by a ring of a blue and an orange half, and a thinner ring outside that](site/public/demo/two-black-holes/nearly-one.png)
+
+**This is a mathematical model, not a pair that exists in the sky.** No formula
+describes two ordinary black holes, which fall together or orbit. The demo uses
+the Majumdar–Papapetrou solution (Majumdar 1947,
+[doi:10.1103/PhysRev.72.390](https://doi.org/10.1103/PhysRev.72.390); Papapetrou
+1947, [Proc. R. Irish Acad. A 51, 191](https://inspirehep.net/literature/4126);
+Hartle and Hawking 1972,
+[doi:10.1007/BF01645696](https://doi.org/10.1007/BF01645696)): black holes that
+carry as much electric charge as their mass allows repel each other exactly as
+strongly as they attract, and stay at rest anywhere. Real black holes carry no
+such charge; the picture resembles a real pair frozen at one instant in kind, not
+in numbers. The distance between the holes is one in the formula's coordinates.
+
+What is checked:
+
+- SymPy confirms that the metric solves the Einstein–Maxwell equations, and
+  supplies the values the Rust code is compared with
+  ([`referee/`](referee/README.md)).
+- One hole of mass m alone has its light ring at the areal radius 2m, swallows
+  rays up to the impact parameter 4m, and bends the others by the exact
+  integral's angle. Two equal holes hold light on circles halfway between them
+  only below the separation Shipley and Dolan give
+  ([`crates/oracle/tests/charged_holes.rs`](crates/oracle/tests/charged_holes.rs)).
+- The GPU and the f64 oracle send every pixel of fourteen test images to the same
+  hole or to the sky, but for a few in the telescope views, whose rays moved by
+  less than a pixel
+  ([`crates/render/tests/gpu_charged_holes.rs`](crates/render/tests/gpu_charged_holes.rs)).
+
+The stills are the GPU column of
+[`site/public/demo/two-black-holes.json`](site/public/demo/two-black-holes.json)
+and the scenes in [`site/public/demo/two-black-holes/`](site/public/demo/two-black-holes/),
+checked by the same two tests as Demo 1's. A scene file can hold one to four
+`charged_black_hole` entities, each with a `mass` and a `position` of the form
+`[x, y, z]`. No other kind of entity may share the scene. For coloured shadows, set
+`"pattern": "captor"` in `sky`. Only the GPU column paints this pattern. The
+validator refuses it without a `charged_black_hole`.
+
 ### Gravity as flowing space
 
 Space cut into cubes whose edges carry glowing dot particles, around a
@@ -188,6 +262,7 @@ Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
 `http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole)
 and Demo 2 (the Interstellar view),
+`http://localhost:5173/two-black-holes.html` for two black holes at once,
 `http://localhost:5173/lattice.html` for the flowing-space lattice (cubes
 of dot particles falling into a black hole),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
@@ -232,6 +307,13 @@ npm run build && npx vite preview
 | `Home` | Return to the starting view |
 | Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
 
+#### Two black holes at once
+
+| Input | Action |
+|---|---|
+| Drag, wheel, keys | As in Demo 1: orbit both holes, look around, move closer or farther (no nearer than just outside the outer hole) |
+| Controls below the picture | **Distance between the holes** (0.2–8 M, M their total mass), **Blue hole's share of the mass** (10–90 %), **Colour by hole**, **As the eye sees it** or **Numbered grid**, preset views (**From the side**, **Along the line**, **Shadows in shadows**, **Nearly one**, **Far apart**, **Big and small**), field of view (1°–120°), **Flat space (no black holes)** |
+
 #### Gravity as flowing space
 
 | Input | Action |
@@ -263,9 +345,10 @@ until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
 4), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demos 4 and 6 at 30). The page
-  automatically enlarges the preview while your GPU keeps up and shrinks it when
-  previews have to wait.
+  steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
+  **Two black holes at once**, and 30 for Demos 4 and 6 and the flowing-space
+  lattice. The page automatically enlarges the preview while your GPU keeps up
+  and shrinks it when previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
   centre in Demo 4, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).
@@ -508,11 +591,11 @@ the release on `main` but uploads nothing.
 
 | Crate | Role |
 |---|---|
-| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), coarse bounds, cubic B-spline sampled backend, WGSL function set |
+| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), coarse bounds, cubic B-spline sampled backend, WGSL function set |
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
-| [`scene`](crates/scene) | Canonical JSON scenes (black holes, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice) and BLAKE3 revision ids |
+| [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice) and BLAKE3 revision ids |
 | [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
 | [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |

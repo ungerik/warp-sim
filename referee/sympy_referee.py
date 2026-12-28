@@ -199,10 +199,117 @@ def check_kerr_schild(defn: dict, coords, params, g, namespace) -> None:
             raise SystemExit(f"{defn['name']}: s={sv} fails vacuum Ricci check: max |R_ab| = {max_r}")
 
 
+def check_majumdar_papapetrou(defn: dict, coords, params, g, namespace) -> None:
+    """Anchors the Majumdar-Papapetrou strings (Majumdar 1947,
+    doi:10.1103/PhysRev.72.390; Hartle and Hawking 1972,
+    doi:10.1007/BF01645696):
+    1. the metric equals ds² = −U⁻² dt² + U² (dx² + dy² + dz²) for the
+       definition's potential U;
+    2. U is harmonic, ΔU = 0, symbolically: the one condition the solution
+       puts on it;
+    3. one hole alone is the extremal Reissner-Nordström black hole
+       ds² = −(1 − M/R)² dt² + dR²/(1 − M/R)² + R² dΩ² in the isotropic
+       radius ρ = R − M, where U = 1 + M/ρ: −(1 − M/R)² = −U⁻²,
+       (dR/dρ)²/(1 − M/R)² = U² and R² = ρ² U²;
+    4. with the electric potential A_t = 1/U the metric solves the
+       Einstein-Maxwell equations R_ab = 8π T_ab, T_ab = (F_ac F_b^c −
+       ¼ g_ab F_cd F^cd)/4π (so R = 0), at a generic point of every
+       parameter set in 40-digit arithmetic, to 1e-18 of the largest
+       component."""
+    t, x, y, z = coords
+    U = namespace[defn["anchor"]["potential"]]
+    d = sp.symbols("dt dx dy dz")
+    ds2 = -(d[0] ** 2) / U**2 + U**2 * (d[1] ** 2 + d[2] ** 2 + d[3] ** 2)
+    diff = (g - metric_from_line_element(ds2, d)).applyfunc(sp.expand)
+    if diff != sp.zeros(4, 4):
+        raise SystemExit(f"{defn['name']}: metric strings differ from -U^-2 dt^2 + U^2 dx^2:\n{diff}")
+    # U is linear in the masses: harmonic if the part without them and each
+    # mass's factor are, which SymPy simplifies at once instead of in minutes.
+    masses = [p for p in params if str(p).startswith("m")]
+    parts = [U.subs({m: 0 for m in masses})] + [sp.diff(U, m) for m in masses]
+    if sp.expand(U - parts[0] - sum(m * part for m, part in zip(masses, parts[1:]))) != 0:
+        raise SystemExit(f"{defn['name']}: the potential is not linear in the masses")
+    for part in parts:
+        laplacian = sp.simplify(sum(sp.diff(part, c, 2) for c in (x, y, z)))
+        if laplacian != 0:
+            raise SystemExit(f"{defn['name']}: the potential is not harmonic: {laplacian}")
+
+    rho, M = sp.symbols("rho M", positive=True)
+    R = rho + M
+    u1 = 1 + M / rho
+    for name, residual in (
+        ("g_tt", -((1 - M / R) ** 2) + 1 / u1**2),
+        ("g_rho rho", sp.diff(R, rho) ** 2 / (1 - M / R) ** 2 - u1**2),
+        ("areal radius", R**2 - rho**2 * u1**2),
+    ):
+        if sp.simplify(residual) != 0:
+            raise SystemExit(f"{defn['name']}: one hole differs from extremal Reissner-Nordstrom in {name}")
+
+    mpmath.mp.dps = 40
+    point = (mpmath.mpf("0.3"), mpmath.mpf("-0.7"), mpmath.mpf("0.4"))
+    h = mpmath.mpf("1e-12")
+    for pset in defn["parameter_sets"]:
+        values = {p: sp.Rational(pset[str(p)]) for p in params}
+        gs = g.subs(values)
+        dg = [[[sp.diff(gs[a, b], coords[c]) for b in range(4)] for a in range(4)] for c in range(4)]
+        g_fn = sp.lambdify(coords, gs, modules="mpmath")
+        dg_fn = sp.lambdify(coords, dg, modules="mpmath")
+        potential = 1 / U.subs(values)
+        field_fn = sp.lambdify(coords, [sp.diff(potential, c) for c in (x, y, z)], modules="mpmath")
+
+        def gamma_at(px, py, pz):
+            gm = mpmath.matrix(g_fn(mpmath.mpf(0), px, py, pz))
+            return gm, christoffel_mp(gm**-1, dg_fn(mpmath.mpf(0), px, py, pz))
+
+        gm, G0 = gamma_at(*point)
+        ginv = gm**-1
+        # ∂_axis Γ by central differences; the metric is static, so ∂_t Γ = 0.
+        dG = [[[[mpmath.mpf(0)] * 4 for _ in range(4)] for _ in range(4)] for _ in range(4)]
+        for axis in range(1, 4):
+            hi, lo = list(point), list(point)
+            hi[axis - 1] += h
+            lo[axis - 1] -= h
+            _, Gp = gamma_at(*hi)
+            _, Gm = gamma_at(*lo)
+            for mu in range(4):
+                for al in range(4):
+                    for be in range(4):
+                        dG[axis][mu][al][be] = (Gp[mu][al][be] - Gm[mu][al][be]) / (2 * h)
+        # F_it = ∂_i A_t = −F_ti.
+        F = mpmath.zeros(4, 4)
+        for i, e in enumerate(field_fn(mpmath.mpf(0), *point)):
+            F[i + 1, 0] = e
+            F[0, i + 1] = -e
+        F_up = ginv * F * ginv
+        F2 = mpmath.fsum(F[a, b] * F_up[a, b] for a in range(4) for b in range(4))
+        worst, scale = mpmath.mpf(0), mpmath.mpf(0)
+        for al in range(4):
+            for be in range(4):
+                ricci = mpmath.mpf(0)
+                for mu in range(4):
+                    ricci += dG[mu][mu][al][be] - dG[be][mu][al][mu]
+                    for nu in range(4):
+                        ricci += G0[mu][mu][nu] * G0[nu][al][be] - G0[mu][be][nu] * G0[nu][al][mu]
+                # 8π T_ab = 2 (F_ac F_bd g^cd − ¼ g_ab F²).
+                stress = 2 * (
+                    mpmath.fsum(F[al, c] * F[be, e] * ginv[c, e] for c in range(4) for e in range(4))
+                    - gm[al, be] * F2 / 4
+                )
+                worst = max(worst, abs(ricci - stress))
+                scale = max(scale, abs(stress))
+        if not (scale > 0 and worst <= mpmath.mpf("1e-18") * scale):
+            raise SystemExit(
+                f"{defn['name']} {pset['label']}: fails the Einstein-Maxwell equations: "
+                f"max |R_ab - 8 pi T_ab| = {worst} against {scale}"
+            )
+
+
 def check_anchor(defn: dict, coords, params, g, namespace) -> None:
     kind = defn.get("anchor", {}).get("kind")
     if kind == "adm":
         check_adm(defn, coords, params, g, namespace)
+    elif kind == "majumdar_papapetrou":
+        check_majumdar_papapetrou(defn, coords, params, g, namespace)
     elif kind == "kerr_schild":
         check_kerr_schild(defn, coords, params, g, namespace)
     else:
@@ -374,7 +481,7 @@ def build(path: Path) -> tuple[str, str]:
             "the metric equals the ADM line element symbolically, and each parameter set marked "
             "alcubierre equals Alcubierre's metric (arXiv:gr-qc/0009013)"
         )
-    elif defn.get("anchor", {}).get("kind") == "kerr_schild":
+    elif defn.get("anchor", {}).get("kind") in ("kerr_schild", "majumdar_papapetrou"):
         fixture["anchor_link"] = defn["anchor"]["source"]
     else:
         fixture["catalogue_link"] = (

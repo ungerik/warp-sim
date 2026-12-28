@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "name": "two-black-holes-along-the-line",
+  "entities": [
+    {
+      "kind": "charged_black_hole",
+      "id": "left",
+      "mass": 0.5,
+      "position": [
+        1.03923048454,
+        -0.6,
+        0
+      ]
+    },
+    {
+      "kind": "charged_black_hole",
+      "id": "right",
+      "mass": 0.5,
+      "position": [
+        -1.03923048454,
+        0.6,
+        0
+      ]
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0,
+    "position": [
+      -12.124355653,
+      7,
+      0
+    ],
+    "look_at": [
+      0,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      0,
+      1
+    ],
+    "vertical_fov_deg": 45,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 1000,
+    "pattern": "captor"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "project": {
+    "versionSource": "VERSION",
+    "changelog": "none"
+  },
+  "mergePr": {
+    "tag": "always",
+    "release": "always"
+  }
+}

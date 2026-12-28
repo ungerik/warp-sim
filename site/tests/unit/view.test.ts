@@ -25,6 +25,7 @@ import {
   presetsFor,
   type SceneFile,
   sceneFor,
+  steppedFov,
   type View,
   viewOfScene,
   withFov,
@@ -98,6 +99,19 @@ describe('view', () => {
     expect(look(start, 0, 500, limits).pitchDeg).toBe(MAX_PITCH_DEG);
     expect(withFov(start, 0.01, limits).fovDeg).toBe(30);
     expect(withFov(start, 179, limits).fovDeg).toBe(150);
+    // The keys' steps of a fifth reach every end of a telescope's range.
+    const telescope = { ...limits, fov: [1, 120] as const };
+    const walk = (from: number, factor: number) => {
+      const seen = [from];
+      for (let i = 0; i < 5; i++) {
+        const fov = seen[seen.length - 1];
+        seen.push(withFov({ ...start, fovDeg: fov }, steppedFov(fov, factor), telescope).fovDeg);
+      }
+      return seen;
+    };
+    expect(walk(4, 1 / 1.2)).toEqual([4, 3, 2, 1, 1, 1]);
+    expect(walk(1, 1.2)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(steppedFov(75, 1 / 1.2)).toBe(62.5);
     expect(clampView({ ...start, distance: 0 }, limits).distance).toBe(limits.near);
   });
 

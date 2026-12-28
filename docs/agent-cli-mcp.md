@@ -17,7 +17,8 @@ memory), so concurrent MCP calls queue rather than render in parallel.
 
 Every scene-taking subcommand accepts a file path, `-` for stdin, or
 `preset:<name>` (e.g. `preset:papoose`, `preset:arizona`, `preset:warp-bubble`,
-`preset:voyage`, `preset:black-hole`, `preset:interstellar-physics`).
+`preset:voyage`, `preset:black-hole`, `preset:two-black-holes`,
+`preset:interstellar-physics`).
 
 ### Fast GPU-only renders with inline patches
 
@@ -90,6 +91,13 @@ warp-sim schema
 warp-sim preset
 warp-sim preset papoose --set entities[bubble].clock_rate=0.5
 ```
+
+Try `warp-sim diff preset:two-black-holes` to compare the paths of light
+behind the [coloured shadows](../README.md#two-black-holes-at-once).
+Both `diff` and the MCP call `diff_oracle` use the numbered grid and count
+a ray ending in different holes as a class flip. Near each hole, where
+light can orbit, they still check where rays end but leave displacement
+out of the verdict. If this covers every pixel, the JSON `note` says so.
 
 ---
 

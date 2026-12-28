@@ -75,6 +75,7 @@ import {
   presetsFor,
   type SceneFile,
   sceneFor,
+  steppedFov,
   type View,
   viewOfScene,
   withFov,
@@ -672,8 +673,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       '+': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
       '=': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
       '-': () => steer((v) => model.zoom(v, 1 / KEY_ZOOM, file)),
-      '[': () => steer((v) => model.withFov(v, v.fovDeg / KEY_FOV, file)),
-      ']': () => steer((v) => model.withFov(v, v.fovDeg * KEY_FOV, file)),
+      '[': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, 1 / KEY_FOV), file)),
+      ']': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, KEY_FOV), file)),
       Home: () => presets[0] && steer((v) => presets[0].apply(v, file), presets[0]),
     };
     const own = model.key && viewRef.current ? model.key(viewRef.current, e.key.toLowerCase(), file) : undefined;

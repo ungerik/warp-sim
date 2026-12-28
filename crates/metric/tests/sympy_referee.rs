@@ -2,7 +2,8 @@
 //! metric, inverse, Christoffel symbols and geodesic acceleration agree with
 //! SymPy's evaluation of the metric strings in referee/metrics/ to a relative
 //! 1e-10: Schwarzschild in both Kerr-Schild orientations, and the flat-slice
-//! warp bubbles (flow only, clocks only, both, two overlapping). Each fixture
+//! warp bubbles (flow only, clocks only, both, two overlapping), and one to
+//! three extremally charged holes at rest. Each fixture
 //! is keyed by the SHA-256 of its metric definition file, so a changed metric
 //! string without a regenerated fixture fails here
 //! (`python referee/sympy_referee.py`).
@@ -11,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use metric::{
-    BubbleShape, Christoffel, FlatSlice, Kerr, KerrSchildOrientation, MetricProvider,
-    Schwarzschild, WarpBubble,
+    BubbleShape, ChargedHole, Christoffel, FlatSlice, Kerr, KerrSchildOrientation,
+    MajumdarPapapetrou, MetricProvider, Schwarzschild, WarpBubble,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -204,6 +205,34 @@ fn comoving_alcubierre_matches_sympy_referee() {
         [BubbleShape::Sphere, BubbleShape::Sphere],
         48,
     );
+}
+
+// One to three extremally charged holes (Majumdar–Papapetrou). A set with
+// fewer than three gives the absent holes the mass 0, which the provider
+// does not take: they are left out here.
+#[test]
+fn charged_holes_match_sympy_referee() {
+    let fixture: Fixture<BubbleSet> = fixture("majumdar_papapetrou");
+    let mut checked = 0;
+    for set in &fixture.parameter_sets {
+        let value = |name: String| {
+            let v = set.values.get(&name).and_then(|v| v.as_str());
+            rational(v.unwrap_or_else(|| panic!("{}: no parameter {name}", set.label)))
+        };
+        let holes: Vec<ChargedHole> = (1..=3)
+            .map(|i| ChargedHole {
+                position: ["x", "y", "z"].map(|axis| value(format!("c{i}{axis}"))),
+                mass: value(format!("m{i}")),
+            })
+            .filter(|hole| hole.mass > 0.0)
+            .collect();
+        let metric = MajumdarPapapetrou::new(&holes).unwrap();
+        for (i, p) in set.points.iter().enumerate() {
+            check_point(&format!("{} point {i}", set.label), &metric, p);
+            checked += 1;
+        }
+    }
+    assert!(checked >= 48, "only {checked} points checked");
 }
 
 /// The bubble fixture `name`, its two bubbles with `shapes`, against the

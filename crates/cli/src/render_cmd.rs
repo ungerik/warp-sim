@@ -340,6 +340,10 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         reporter.line(format_args!(
             "environment: the ground, the hull and the sky, painted by the GPU column only; the oracle traces {spacetime} to its validation sky, the numbered grid"
         ));
+    } else if inputs.sky == render::Sky::Captor {
+        reporter.line(
+            "sky: captor (stars, and each shadow in the colour of the hole that swallowed the light), painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
+        );
     } else if inputs.sky == render::Sky::Stars {
         reporter.line(
             "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",

@@ -67,6 +67,9 @@ fn metric_at(x: vec4f) -> Metric {
     if (has_black_hole()) {
         return schwarzschild_metric_at(x);
     }
+    if (has_charged_holes()) {
+        return charged_metric_at(x);
+    }
     return Metric(ETA, ETA);
 }
 
@@ -79,6 +82,9 @@ fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
     }
     if (has_black_hole()) {
         return schwarzschild_geodesic_accel(x, k);
+    }
+    if (has_charged_holes()) {
+        return charged_geodesic_accel(x, k);
     }
     return vec4f(0.0f);
 }
@@ -98,6 +104,9 @@ fn metric_valid(x: vec4f) -> bool {
     if (has_black_hole()) {
         return finite && length(x.yzw) > 0.0f;
     }
+    if (has_charged_holes()) {
+        return finite && charged_valid(x);
+    }
     return finite;
 }
 
@@ -116,6 +125,9 @@ fn metric_inside_horizon(x: vec4f) -> bool {
         let r_h = m + sqrt(max(m * m - a * a, 0.0f));
         return kerr_radius(x, a) < r_h * (1.0f - scene.capture_delta);
     }
+    if (has_charged_holes()) {
+        return charged_inside_horizon(x);
+    }
     return false;
 }
 
@@ -124,7 +136,7 @@ fn metric_inside_horizon(x: vec4f) -> bool {
 // one): NO_STEP_CAP when the line never meets a support sphere, or -1.0 when
 // spacetime at x is curved.
 fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
-    if (has_black_hole() || has_kerr()) {
+    if (has_black_hole() || has_kerr() || has_charged_holes()) {
         return -1.0f;
     }
     if (!has_bubbles()) {
@@ -160,6 +172,9 @@ fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
 // The bubbles' caps (flat_slice.rs `step_cap`); black holes and empty
 // space keep the integrator's cap around the origin.
 fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    if (has_charged_holes()) {
+        return charged_step_cap(x, motion);
+    }
     if (!has_bubbles()) {
         return -1.0f;
     }
@@ -200,6 +215,9 @@ fn metric_subluminal_margin() -> f32 {
 }
 
 fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    if (has_charged_holes()) {
+        return charged_step_cap(x, motion);
+    }
     if (!has_bubbles()) {
         return -1.0f;
     }

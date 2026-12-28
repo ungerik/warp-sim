@@ -165,7 +165,8 @@ npx playwright test         # browser tests without a GPU
   widget kit, Demo 1 controls and preview budget, Demo 2's spin and look
   dials and the disk's inner edge (the prograde ISCO), Demo 6 walking
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
-  the flowing-space lattice's river speed, flow phase, clamped ranges and
+  the two-black-holes demo's sliders, camera limits, presets and their
+  stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
   presets (each checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
@@ -224,6 +225,20 @@ install imagemagick`):
 
 ```sh
 scripts/favicon.sh
+```
+
+After editing a scene of the two-black-holes demo, the star sky shader, the
+charged holes' metric
+([`crates/metric/shaders/charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl))
+or the shadow colours (`captor_color` in
+[`crates/render/shaders/integrator.wgsl`](../crates/render/shaders/integrator.wgsl)),
+re-render its poster and the stills of its presets:
+
+```sh
+for scene in two-black-holes two-black-holes/{as-the-eye-sees-it,along-the-line,shadows-in-shadows,nearly-one}; do
+  cargo run --release -p cli -- render site/public/demo/$scene.json --gpu-only -o target/demo/$scene.png
+  cp target/demo/$scene.png site/public/demo/$scene.png
+done
 ```
 
 After editing the flowing-space lattice's scene or its shader
@@ -304,6 +319,9 @@ What they verify:
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
   as distinct revisions (with Omicron's horizon black under the craft) with no
   frame longer than 50 ms.
+- **Two black holes:** the pair renders live; moving the holes, every preset,
+  the uncoloured picture and **Flat space** each create a new revision that
+  renders without falling back.
 - **Flowing-space lattice:** the lattice renders live; switching to **Flow
   along edges** and toggling **Flat space (no gravity)** each create a new
   revision that renders without falling back.
@@ -315,17 +333,19 @@ What they verify:
 Pushing a version tag publishes the `warp-sim` CLI as a GitHub Release via
 [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
-1. Bump `version` under `[workspace.package]` in the root
-   [`Cargo.toml`](../Cargo.toml) and run `cargo check --workspace` to update
-   `Cargo.lock`. Because `Cargo.lock` is part of the evidence fingerprint
-   (decision D18), commit the bump, regenerate the evidence page (see
-   [Updating the validation page](#updating-the-validation-page)), and commit
-   that too.
-2. Once on `main`, create and push an annotated tag:
+1. Bump the root [`VERSION`](../VERSION) file (e.g. `v0.2.0`) and `version`
+   under `[workspace.package]` in the root [`Cargo.toml`](../Cargo.toml)
+   (`0.2.0`) together. The CLI takes its version from `Cargo.toml`.
+   Run `cargo check --workspace` to update `Cargo.lock`. The evidence
+   fingerprint includes `Cargo.lock` (decision D18), so commit the bump and
+   lockfile, then [regenerate the evidence page](#updating-the-validation-page)
+   and commit it too.
+2. Once on `main`, create and push an annotated tag matching `VERSION`.
+   Replace `vX.Y.Z` with that file's contents.
 
    ```sh
-   git tag -a v0.1.0 -m "warp-sim 0.1.0"
-   git push origin v0.1.0
+   git tag -a vX.Y.Z -m "warp-sim vX.Y.Z"
+   git push origin vX.Y.Z
    ```
 
 The workflow builds binaries for macOS (Apple silicon), Linux (x86-64, on the

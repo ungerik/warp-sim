@@ -400,17 +400,30 @@ pub fn parse_vec3(raw: &str) -> Result<[f64; 3], String> {
 }
 
 /// Removes all metric-curving entities (`warp_bubble`, `shift_lobe`,
-/// `lapse_lobe`, `black_hole`) from a scene JSON value to form the flat-space
-/// baseline.
+/// `lapse_lobe`, `black_hole`, `charged_black_hole`) from a scene JSON value to
+/// form the flat-space baseline.
 pub fn strip_warp_entities(root: &Value) -> Value {
     let mut flat = root.clone();
     if let Some(entities) = flat.get_mut("entities").and_then(Value::as_array_mut) {
         entities.retain(|e| {
             !matches!(
                 e.get("kind").and_then(Value::as_str),
-                Some("warp_bubble" | "shift_lobe" | "lapse_lobe" | "black_hole")
+                Some(
+                    "warp_bubble"
+                        | "shift_lobe"
+                        | "lapse_lobe"
+                        | "black_hole"
+                        | "charged_black_hole"
+                )
             )
         });
+    }
+    // `captor` colours the shadows of holes that are gone now: the validator
+    // refuses it without them. Its sky is `stars`.
+    if let Some(pattern) = flat.pointer_mut("/sky/pattern")
+        && pattern == "captor"
+    {
+        *pattern = "stars".into();
     }
     flat
 }
@@ -418,6 +431,16 @@ pub fn strip_warp_entities(root: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The flat baseline of a scene with coloured shadows is a valid scene.
+    #[test]
+    fn the_flat_baseline_of_two_black_holes_is_valid() {
+        let demo = include_str!("../../../site/public/demo/two-black-holes.json");
+        let flat = strip_warp_entities(&serde_json::from_str(demo).unwrap());
+        assert_eq!(flat["entities"], json!([]));
+        assert_eq!(flat["sky"]["pattern"], "stars");
+        scene::parse(&flat.to_string()).unwrap();
+    }
 
     #[test]
     fn patches_preserve_order_and_support_entity_ids() {

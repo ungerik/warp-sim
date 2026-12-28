@@ -57,7 +57,7 @@ r = 3M.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 5.9×10⁻¹⁶ / 2.4×10⁻⁷ |
 | Mean steps per ray: oracle / GPU | 15 / 1 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 10.1 ms |
+| Oracle render time (18 CPU threads) | 10.4 ms |
 | Scene file | [`validation/scenes/flat.json`](validation/scenes/flat.json), revision `9997e27b1212` |
 <!-- generated:end scene-flat -->
 
@@ -97,7 +97,7 @@ at its floor (10⁻⁴ pixel and below).
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 8.6×10⁻¹² / 3.0×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 348 / 34 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 386.4 ms |
+| Oracle render time (18 CPU threads) | 578.1 ms |
 | Scene file | [`validation/scenes/black-hole.json`](validation/scenes/black-hole.json), revision `e418650c8834` |
 <!-- generated:end scene-black-hole -->
 
@@ -150,7 +150,7 @@ still judged so the shadow itself stays black.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 1.8×10⁻¹¹ / 3.3×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 248 / 24 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 10⁻⁶ |
-| Oracle render time (18 CPU threads) | 422.6 ms |
+| Oracle render time (18 CPU threads) | 373.2 ms |
 | Scene file | [`validation/scenes/photon-sphere.json`](validation/scenes/photon-sphere.json), revision `da3170c262bd` |
 <!-- generated:end scene-photon-sphere -->
 
@@ -187,7 +187,7 @@ smeared into thin stripes.
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.2×10⁻¹⁰ / 4.6×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 156 / 15 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.0×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 269.1 ms |
+| Oracle render time (18 CPU threads) | 223.6 ms |
 | Scene file | [`validation/scenes/near-horizon.json`](validation/scenes/near-horizon.json), revision `bb5615b9a913` |
 <!-- generated:end scene-near-horizon -->
 
@@ -368,6 +368,31 @@ metric at the same inputs:
 | geodesic acceleration −Γ^μ_αβ k^α k^β | 5.5×10⁻⁷ |
 <!-- generated:end metric-probe -->
 
+### Charged holes at rest
+
+The scenes measured on this page have one uncharged hole or none. The
+[two-black-hole demo](../README.md#two-black-holes-at-once) uses the solution
+found independently by [Majumdar (1947)](https://doi.org/10.1103/PhysRev.72.390)
+and [Papapetrou (1947)](https://inspirehep.net/literature/4126).
+[Hartle and Hawking (1972)](https://doi.org/10.1007/BF01645696) showed that
+it describes several extremally charged black holes at rest. The following
+checks run in the test suite, separately from the measurements on this page.
+
+- **SymPy** ([`referee/`](../referee/README.md)) derives the metric and its
+  Christoffel symbols and confirms that it solves the Einstein-Maxwell
+  equations. The Rust code matches to 10⁻¹⁰
+  ([`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs)).
+- **One hole of mass m.** The light-ring test checks that at circumference
+  radius 2m the metric gives a tangential ray just the acceleration it needs
+  to stay on a circle. The oracle traces rays to find the boundary between
+  capture and escape (critical impact parameter 4m) and compares the bending
+  angle of escaping rays with the exact integral
+  ([`charged_holes.rs`](../crates/oracle/tests/charged_holes.rs)).
+- **The GPU** must agree with the oracle on which hole swallows each ray, or
+  that none does, in 13 views of two holes and one of three. Where a pixel
+  differs, a ray within one pixel of it must give the GPU's answer
+  ([`gpu_charged_holes.rs`](../crates/render/tests/gpu_charged_holes.rs)).
+
 ## The error atlas
 
 The comparison above judges four stills. The error atlas asks where the f32
@@ -449,7 +474,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 796.2 ms |
+| Oracle render time (18 CPU threads) | 650.6 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -575,12 +600,12 @@ residual does not depend on where the sky is:
 <!-- generated:begin performance -->
 | Image | Rays | GPU step tolerance | GPU column (fastest of 5) | GPU rays per second |
 |---|---:|---:|---:|---:|
-| 320×180 | 57600 | 10⁻⁶ | 3.4 ms | 16.8 million |
-| 960×540 | 518400 | 5.0×10⁻⁷ | 12.3 ms | 42.1 million |
-| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 48.2 ms | 43.0 million |
-| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 184.6 ms | 44.9 million |
+| 320×180 | 57600 | 10⁻⁶ | 2.9 ms | 19.5 million |
+| 960×540 | 518400 | 5.0×10⁻⁷ | 11.9 ms | 43.7 million |
+| 1920×1080 | 2073600 | 1.7×10⁻⁷ | 47.4 ms | 43.8 million |
+| 3840×2160 | 8294400 | 1.2×10⁻⁷ | 180.8 ms | 45.9 million |
 
-The f64 oracle renders the 320×180 image in 386.4 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
+The f64 oracle renders the 320×180 image in 578.1 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
@@ -594,7 +619,7 @@ dispatch runs long
 enough for a browser to kill it, whatever the scene.
 
 <!-- generated:begin laptop-estimate -->
-**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 130 to 250 ms there (4 to 8 frames per second), and a 960×540 frame roughly 33 to 63 ms (16 to 30 frames per second): on the slower of them even half of full-HD resolution stays below real time (24 frames per second).
+**On an average laptop.** These times were measured on the Apple M5 Pro (Metal). A cross-vendor GPU compute benchmark, Geekbench 6 OpenCL, scores it about 87 000 ([Notebookcheck](https://www.notebookcheck.net/Apple-M5-Pro-gets-thrashed-by-Nvidia-RTX-5060-Laptop-in-OpenCL-benchmark-despite-impressive-generational-improvements.1244783.0.html)), AMD's Radeon 780M about 32 000 and Intel's Iris Xe G7 about 17 000 ([NanoReview](https://nanoreview.net/en/gpu-compare/radeon-780m-vs-intel-iris-xe-graphics-g7-96eu)): typical laptop GPUs are 2.7 to 5.1 times slower. Scaled by those ratios, a full-HD frame of this scene would take roughly 130 to 240 ms there (4 to 8 frames per second), and a 960×540 frame roughly 32 to 61 ms (16 to 31 frames per second): on the slower of them even half of full-HD resolution stays below real time (24 frames per second).
 <!-- generated:end laptop-estimate -->
 
 This is an estimate of how fast such a GPU traces, not a measurement: the
@@ -673,7 +698,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-20 from commit [`ab68a8c1c79f`](https://github.com/ungerik/warp-sim/commit/ab68a8c1c79f39e7fb0dc5b272cd191ba94f7342) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-28 from commit [`0cc55b8fa412`](https://github.com/ungerik/warp-sim/commit/0cc55b8fa412d2f12e654df8850c079aa16d208d) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -684,15 +709,15 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | Path | Git tree |
 |---|---|
 | `crates/metric-compiler` | `e3d9ab4c1fe38918717a584bb539f32e727c95ea` |
-| `crates/metric` | `db9751f5beab9931bc504da33bec647a5c80de25` |
+| `crates/metric` | `8a23a0909cc5293ee1453f3cf18ee28186b1405e` |
 | `crates/geodesic` | `9f7809be687f3e76135e8585f1498094ccc5758b` |
-| `crates/oracle` | `5592fa5de8331a31a85977b803bd28db439ef16b` |
-| `crates/render` | `f9aa6bc43c7f0def6f6d6db7be6bee3daedfecd2` |
-| `crates/diff` | `0bad212b4108a8a8c668bfa22e5e81fc5b287a93` |
-| `crates/scene` | `23bcf094b1ae08622abd6bbff41bc7d18595ebfe` |
+| `crates/oracle` | `99bd8924e056d42535f0a2e8c5ece8bc2c52eba7` |
+| `crates/render` | `f73071e3384420478ab1e6e940dec73e5731bebd` |
+| `crates/diff` | `ca8057d60f60cb5ceaad04fc6a753d05a4243d48` |
+| `crates/scene` | `5975e23f95d6c83d803fb545c968becbd214873b` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `21ffd402ce98148b50d92abbef0e1044347f1ec4` |
+| `Cargo.lock` | `527e57229ddfc1a8ab0814c085ed562e8a67089a` |
 
 </details>
 <!-- generated:end provenance -->
@@ -721,15 +746,24 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 - Hairer, E., Nørsett, S. P., & Wanner, G. (1993). *Solving Ordinary
   Differential Equations I: Nonstiff Problems*. Springer.
   [doi:10.1007/978-3-540-78862-1](https://doi.org/10.1007/978-3-540-78862-1)
+- Hartle, J. B., & Hawking, S. W. (1972). Solutions of the Einstein-Maxwell
+  equations with many black holes. *Communications in Mathematical Physics*
+  26, 87–101. [doi:10.1007/BF01645696](https://doi.org/10.1007/BF01645696)
 - Johnson, M. D., Lupsasca, A., Strominger, A., et al. (2020). Universal
   interferometric signatures of a black hole's photon ring. *Science
   Advances* 6, eaaz1310.
   [doi:10.1126/sciadv.aaz1310](https://doi.org/10.1126/sciadv.aaz1310)
+- Majumdar, S. D. (1947). A class of exact solutions of Einstein's field
+  equations. *Physical Review* 72, 390–398.
+  [doi:10.1103/PhysRev.72.390](https://doi.org/10.1103/PhysRev.72.390)
 - Müller, T., & Grave, F. (2009). Catalogue of Spacetimes.
   [arXiv:0904.4184](https://arxiv.org/abs/0904.4184)
 - Müller, T., & Weiskopf, D. (2011). Detailed study of null and time-like
   geodesics in the Alcubierre warp spacetime.
   [arXiv:1107.5650](https://arxiv.org/abs/1107.5650)
+- Papapetrou, A. (1947). A static solution of the equations of the gravitational
+  field for an arbitrary charge-distribution. *Proceedings of the Royal Irish
+  Academy A* 51, 191–204. [INSPIRE 4126](https://inspirehep.net/literature/4126)
 - Synge, J. L. (1966). The escape of photons from gravitationally intense
   stars. *Monthly Notices of the Royal Astronomical Society* 131, 463–466.
   [doi:10.1093/mnras/131.3.463](https://doi.org/10.1093/mnras/131.3.463)

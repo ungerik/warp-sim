@@ -31,6 +31,7 @@ const RULES: &[Rule] = &[
     entity_ids,
     black_hole_count,
     black_hole_parameters,
+    crate::charged_holes::charged_black_holes,
     environment_entities,
     environment_parameters,
     hull_parameters,
