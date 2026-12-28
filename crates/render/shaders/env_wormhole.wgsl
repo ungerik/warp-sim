@@ -645,7 +645,8 @@ fn banded_giant(place: vec3f, d: vec3f, limit: f32, footprint: f32, joint: f32) 
         }
         // Clouds are seen through more air towards the limb.
         let clouds = giant_clouds(n, width / max(slant, 0.15));
-        let limb = pow(1.0 - slant, 3.0);
+        // Not below 0, where pow is undefined: slant may round to above 1.
+        let limb = pow(max(1.0 - slant, 0.0), 3.0);
         light = 1.7 * lit * mix(clouds * (0.35 + 0.65 * slant), vec3f(0.16, 0.36, 0.44), 0.5 * limb);
         // Warm where the sun sets.
         light *= mix(vec3f(1.0, 0.52, 0.30), vec3f(1.0), smoothstep(-0.05, 0.30, sun));

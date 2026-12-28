@@ -348,6 +348,8 @@ pub fn render_slice_rgba(slice: &SliceOverlay, min_side: u32) -> (u32, u32, Vec<
 pub fn geodesic_ray_color(class: &str) -> [u8; 4] {
     match class.to_ascii_lowercase().as_str() {
         "sky" => [80, 210, 255, 255],
+        // Through a wormhole, to the sky of the other side.
+        "far_sky" => [150, 140, 255, 255],
         "trapped" => [255, 190, 60, 255],
         "captured" => [240, 75, 75, 255],
         _ => [230, 80, 230, 255],
@@ -508,6 +510,7 @@ mod tests {
     #[test]
     fn geodesic_colors_match_lowercase_layer_names() {
         assert_eq!(geodesic_ray_color("sky"), [80, 210, 255, 255]);
+        assert_eq!(geodesic_ray_color("far_sky"), [150, 140, 255, 255]);
         assert_eq!(geodesic_ray_color("trapped"), [255, 190, 60, 255]);
         assert_eq!(geodesic_ray_color("captured"), [240, 75, 75, 255]);
         assert_eq!(geodesic_ray_color("max_steps"), [230, 80, 230, 255]);

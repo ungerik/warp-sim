@@ -239,12 +239,13 @@ fn metric_leaves_region(x: vec4f, k: vec4f, far: bool) -> bool {
 //   Kerr      the observer at rest sees space stretched by 1/√(1 − f) along
 //             l⃗, g = η + f l l the Kerr-Schild form with l = (1, l⃗):
 //             d⃗_KS = d + (√(1 − f) − 1)(d·l⃗) l⃗, dᵗ = f (d·l⃗)/√(1 − f)
+//             (so far out that f rounds to 0 the space is flat: no 0/0)
 fn metric_change_region(x: vec4f, k: vec4f) -> Sheet {
     let e = scene.entities[WORMHOLE_SLOT];
     if (at_hole) {
         let g = metric_at(x).g[0];
         let f = g.x + 1.0;
-        let l = g.yzw / f;
+        let l = g.yzw / select(1.0, f, f > 0.0);
         let d = normalize(k.yzw + (1.0 / sqrt(1.0 - f) - 1.0) * dot(k.yzw, l) * l);
         let energy = abs(dot(g, k)) / sqrt(1.0 - f);
         at_hole = false;
@@ -264,7 +265,7 @@ fn metric_change_region(x: vec4f, k: vec4f) -> Sheet {
     let there = vec4f(x.x, r * n - e.p2.xyz);
     let g = metric_at(there).g[0];
     let f = g.x + 1.0;
-    let l = g.yzw / f;
+    let l = g.yzw / select(1.0, f, f > 0.0);
     let root = sqrt(1.0 - f);
     let along = dot(d, l);
     let energy = abs(k.x);

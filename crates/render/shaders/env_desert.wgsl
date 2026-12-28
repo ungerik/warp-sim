@@ -61,7 +61,6 @@
 // of the far ground showing sky): a shading, the ray's last act, is bounded
 // by them.
 
-
 // No wormhole in this environment's scenes.
 fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
     return vec3f(0.0);

@@ -767,7 +767,7 @@ fn shot(
             width,
             height,
         },
-        r_sky: 1000.0 * w.throat_radius,
+        r_sky: (1000.0 * w.throat_radius).max(2.0 * radius),
         sky: render::Sky::Stars,
         desert: None,
         voyage: None,
@@ -951,4 +951,23 @@ fn no_edge_of_the_blur_lies_in_the_sky_ahead() {
         inside > 0.4 * outside && outside > 0.4 * inside,
         "{inside} against {outside}"
     );
+}
+
+/// So far from the black hole that its pull rounds to nothing in f32, the
+/// hand-over of the camera's rays to its space divides nothing by nothing: no
+/// ray is lost.
+#[test]
+fn a_camera_far_beyond_the_black_hole_loses_no_ray() {
+    let Some(r) = renderer() else { return };
+    let shot = shot(
+        r,
+        film_wormhole(0.01, WormholeSide::Far),
+        render::Destination::BlackHole,
+        [-1e8, 0.0, 0.0],
+        [-1.0, 0.0],
+        0.767,
+        (32, 18),
+    );
+    let lost = |c: &&TerminationClass| **c != TerminationClass::FarSky;
+    assert_eq!(shot.classes.iter().find(lost), None);
 }

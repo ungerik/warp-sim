@@ -919,6 +919,7 @@ static SAMPLE_UNIT_DIRECTIONS: LazyLock<[Vec3; 70]> = LazyLock::new(|| {
     }
     dirs
 });
+
 /// Whether `x` lies behind a wormhole's throat in the chart of the scene's
 /// side: no point of that side, only of the metric's continuation, which the
 /// stages of a crossing ray's step use ([`MetricProvider::change_sheet`]).

@@ -85,9 +85,10 @@ pub fn default_half_extent(scene: &Scene) -> f64 {
     }
     if let Some(w) = scene.wormhole() {
         // Out to where the mouth has opened: no point of the scene's side
-        // lies nearer than the throat.
+        // lies nearer than the throat. The largest box the analyses take
+        // (1e4) still holds a throat of thousands of units.
         let reach = w.throat_radius + w.metric().half_length() + 12.0 * w.throat_radius;
-        return reach.clamp(4.0, 2000.0);
+        return reach.clamp(4.0, 1e4);
     }
     let lobes = scene.flat_slice_lobes();
     if !lobes.is_empty() {
@@ -423,7 +424,11 @@ mod tests {
     #[test]
     fn inspects_a_wormhole_from_outside_its_throat() {
         let demo = include_str!("../../../site/public/demo/wormhole.json");
-        for scale in [1.0, 100.0] {
+        // 9³ cells of 2.9 throat radii: the one at the centre lies in the
+        // throat. The largest wormhole fills more of the largest box: its
+        // cells are 0.83 radii wide, and the centre's six neighbours lie in
+        // the throat too.
+        for (scale, cells) in [(1.0, 728), (100.0, 728), (3000.0, 722)] {
             let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
             for field in ["throat_radius", "tunnel_length", "lensing_width"] {
                 let v = json["entities"][0][field].as_f64().unwrap();
@@ -433,14 +438,12 @@ mod tests {
             json["sky"]["r_sky"] = (1000.0 * scale).into();
             let (scene, rev) = scene::parse_with_revision(&json.to_string()).unwrap();
             assert_eq!(metric_kind_label(&scene), "wormhole");
-            // 9³ cells of 2.9 throat radii: the one at the centre lies in
-            // the throat.
             let report = inspect_physics(&scene, &rev.to_string(), None, 9).unwrap();
-            assert_eq!(report.mode_a.exotic_budget.valid_cells, 728, "{scale}");
+            assert_eq!(report.mode_a.exotic_budget.valid_cells, cells, "{scale}");
             let geo = trace_geodesics(&scene, &rev.to_string(), None, 3, 0.0, true).unwrap();
             for ray in &geo.report.null_rays {
                 let from = metric::spatial_norm(&ray.samples[0].x);
-                assert!(from > 10.0 * scale, "{scale}: a ray starts at {from}");
+                assert!(from > 4.0 * scale, "{scale}: a ray starts at {from}");
                 assert!(ray.min_radius > 0.999 * scale, "{scale}: {ray:?}");
             }
         }
