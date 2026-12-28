@@ -453,15 +453,19 @@ changes on the way, where, and who can tell
   Schwarzschild's black hole with the radius r replaced by √(l² + a²), so space
   narrows to a throat 2πa around instead of a point. With m = 0 it is the Ellis
   wormhole.
-- **What the width a does:** up to a = 2m the throat lies behind the horizon,
-  and nothing about it shows. Above 2m no horizon is left, and the dark disc
-  becomes a window on the far side's sky. The disc keeps its size until
-  a = 3m, because its edge is set by the ring on which light circles, 2π·3m
-  around, and not by the horizon.
+- **What the width a does:** up to a = 2m the throat lies behind the horizon:
+  the disc stays black and keeps its size, though starlight passing by outside
+  is bent slightly differently (the page's table lists it). Above 2m no horizon
+  is left, and the dark disc becomes a window on the far side's sky. The disc
+  keeps its size until a = 3m, because its edge is set by the ring on which
+  light circles, 2π·3m around, and not by the horizon. Beyond 3m the throat
+  itself is the light ring and the window grows with a (Tsukamoto 2021,
+  [arXiv:2011.03932](https://arxiv.org/abs/2011.03932),
+  [doi:10.1103/PhysRevD.103.024033](https://doi.org/10.1103/PhysRevD.103.024033)).
 
-| a = 2m: a tunnel behind the horizon, and nothing to see | a = 2.01m: the horizon is gone |
-|---|---|
-| ![A black disc in a starry sky, edged by thin arcs of light](site/public/demo/hole-to-wormhole-one-way.png) | ![The same disc, now filled with the reddish clouds of the far side's sky in many rings](site/public/demo/hole-to-wormhole-open.png) |
+| a = 2m: a tunnel behind the horizon, still a black disc | a = 2.01m: the horizon is gone, same size | a = 3.6m: wide wormhole, the window grows |
+|---|---|---|
+| ![A black disc in a starry sky, edged by thin arcs of light](site/public/demo/hole-to-wormhole-one-way.png) | ![The same disc, now filled with the reddish clouds of the far side's sky in many rings](site/public/demo/hole-to-wormhole-open.png) | ![The same view, the window a little larger, with a larger image of the far side's reddish clouds and a small spiral galaxy in the middle](site/public/demo/hole-to-wormhole-wide.png) |
 
 - **Three ways to see it, in one figure:** follow the light of any pixel on a
   map of the tunnel; drop in a flashing beacon and watch it on the map and in
@@ -469,32 +473,48 @@ changes on the way, where, and who can tell
   table lists what can and cannot be measured from outside. A second figure
   draws space as a river that flows inwards, faster than light inside a
   horizon (Hamilton & Lisle 2008,
-  [arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060)).
+  [arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060)). Both the river
+  figure and the beacon play at 4 m of river time per second; experiments
+  longer than 144 m (widths just above 2 m) are wound forward so that they end
+  within 36 s.
 - **The beacon** ([`metric::beacon`](crates/metric/src/beacon.rs)) falls with
-  the river and tries to fly back at 98 % of light speed. It is drawn where a
-  ray meets it in space *and* time, so its place, its delay, its colour and the
-  beat of its flashes follow from the metric. One thing is not to scale: its
-  brightness falls as g^1.1 with the frequency shift g instead of g⁴, or it
-  would be too dim to see at the throat.
+  the river, turns round 5 m beyond the throat and tries to fly back at 98 % of
+  light speed. It is drawn where a ray meets it in space *and* time, so its
+  place, its delay, its colour and the beat of its flashes follow from the
+  metric. Brightness and deep-red colour are not to scale: its brightness falls
+  as g^1.1 with the frequency shift g instead of g⁴ (or it would be too dim to
+  see at the throat), the brightening on the way back stops at g = 2.5, and its
+  colour stops at 1700 K (deep orange), where a real lamp would go on into the
+  infrared.
 
-| a = 1.2m: the beacon's last light, at the horizon | a = 2.5m: the beacon beyond the throat |
+| a = 1.2m: the beacon's last light, from just before the horizon | a = 2.5m: the beacon beyond the throat, already flying back |
 |---|---|
-| ![The black disc with a small, dim orange glow on it](site/public/demo/hole-to-wormhole-beacon-lost.png) | ![The window with the beacon as a small white glow in it](site/public/demo/hole-to-wormhole-beacon-through.png) |
+| ![A dim orange glow close to the middle of the black disc](site/public/demo/hole-to-wormhole-beacon-lost.png) | ![The window with the far side's clouds, a small bluish-white glow below the spiral galaxy, and thin golden arcs near the left and right edges](site/public/demo/hole-to-wormhole-beacon-through.png) |
+
+Left: the dim orange glow close to the middle of the black disc is all that
+remains; the beacon itself is long gone. Right: the beacon is the small
+bluish-white glow just below the small spiral galaxy, and the thin golden arcs
+near the window's left and right edge are the beacon too, by light that went
+round the throat.
 
 - **Checks:** the metric matches the published line element symbolically
   (SymPy). The f64 oracle finds the disc's edge where the light ring's formula
   puts it, on both sides of a = 2m and 3m, and its rays leave where a separate
   quadrature says ([`crates/oracle/tests/wormhole.rs`](crates/oracle/tests/wormhole.rs)).
   The GPU column agrees with the oracle, and shows the beacon within a pixel of
-  where separately traced light from it arrives
+  where separately traced light from it arrives (also on its way back), and its
+  second image, by light that went the other way round, within two pixels
   ([`crates/render/tests/gpu_wormhole.rs`](crates/render/tests/gpu_wormhole.rs)).
   It is labelled a *preview* until it has rows on the validation page.
 - **Not rendered:** throats between 2m and 2.01m, through which light takes
-  too long; the scene is refused with that reason.
+  too long; the scene is refused with that reason. On the page, a = 0 is drawn
+  as a throat of 0.01 m, far behind the horizon where no pixel can show it.
 
 In a scene file it is a `wormhole` entity with `"shape": "black_bounce"`, a
-`mass`, and optionally a `beacon` (where it is dropped, and the time since). The
-stills are the GPU column of [`site/public/demo`](site/public/demo)
+`mass`, and optionally a `beacon` (where it is dropped, and the time since). A
+camera placed between the light rings of an open black bounce (throat 2.01 to
+3 m) sees light that circles for ever as black (trapped) pixels. The stills are
+the GPU column of [`site/public/demo`](site/public/demo)
 (`hole-to-wormhole*.json`), checked by the same two tests as Demo 1's.
 
 ### Demo 6: The S4 hover test
@@ -654,6 +674,7 @@ npm run build && npx vite preview
 | Wheel or pinch, `+` / `-`, `[` / `]` | Magnify (field of view 20°–70°, up to 50° while comparing) |
 | `Space`, `Home` | Play or pause the beacon, return to the plain black hole |
 | Controls below the picture | **Follow the light**, **Drop a beacon** (play / pause, drop another, time, flashes sent and seen) or **Compare with a plain black hole**; **Tunnel width a** (0–4 m); **Black hole**, **Tunnel inside**, **One-way wormhole**, **Two-way wormhole**, **Wide wormhole**; field of view |
+| Controls below the second figure (space as a river) | Play / pause, **Drop another beacon**, flashes sent and seen, **Tunnel width a** (0–4 m), and the five kinds (**Black hole**, **Tunnel inside**, **One-way wormhole**, **Two-way wormhole**, **Wide wormhole**) |
 
 #### Demo 6 (S4 hover test)
 
@@ -674,14 +695,16 @@ picture reports which is shown.
 The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
-until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1, 4
-and 5), the scene's revision id and the key legend.
+until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1, 4 and
+5, and **From black hole to wormhole**, where it is disabled while comparing),
+the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
   steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
-  **Two black holes at once**, and 30 for Demos 4, 5 and 6, the flowing-space
-  lattice and the gravitational waves. The page automatically enlarges the
-  preview while your GPU keeps up and shrinks it when previews have to wait.
+  **Two black holes at once**, and 30 for Demos 4, 5 and 6, **From black hole
+  to wormhole**, the flowing-space lattice and the gravitational waves. The page
+  automatically enlarges the preview while your GPU keeps up and shrinks it when
+  previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
   centre in Demo 4, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).
@@ -927,7 +950,7 @@ the release on `main` but uploads nothing.
 
 | Crate | Role |
 |---|---|
-| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), far-zone wave of an orbiting pair (reference only), wormholes, coarse bounds, cubic B-spline sampled backend, WGSL function set |
+| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), far-zone wave of an orbiting pair (reference only), wormholes (including the black bounce and its falling beacon's way), coarse bounds, cubic B-spline sampled backend, WGSL function set |
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |

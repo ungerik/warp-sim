@@ -94,6 +94,11 @@ warp-sim preset
 warp-sim preset papoose --set entities[bubble].clock_rate=0.5
 ```
 
+On a wormhole, `warp-sim inspect` ends with an error if no cell of the sampling
+box lies beyond the throat, because there is nothing to inspect; this also
+applies when `--slice` or `--geodesics` are requested in the same call. The MCP
+tools `render_slice` and `trace_geodesics` are not affected.
+
 Try `warp-sim diff preset:two-black-holes` to compare the paths of light
 behind the [coloured shadows](../README.md#two-black-holes-at-once).
 Both `diff` and the MCP call `diff_oracle` use the numbered grid and count
