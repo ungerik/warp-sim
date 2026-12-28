@@ -112,6 +112,10 @@ What the GPU suite covers:
   outshine the receding one while the film look keeps them even; a camera in
   the disk's plane sees both halves alike
   ([`crates/render/tests/gpu.rs`](../crates/render/tests/gpu.rs)).
+- **Gravitational-wave lattice:** GPU colours and drawn dot positions against
+  the f64 reference (`metric::binary_wave`), no sky tint from a camera in the
+  orbital plane, and rays passing between small distant stand-in holes
+  ([`crates/render/tests/gpu_lattice_wave.rs`](../crates/render/tests/gpu_lattice_wave.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
 
@@ -167,7 +171,9 @@ npx playwright test         # browser tests without a GPU
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
   the two-black-holes demo's sliders, camera limits, presets and their
   stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
-  presets (each checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
+  presets (each checked by the WASM scene validator), the gravitational wave's
+  wavelength, strain and pitch, its shrinking orbit, playback, and controls
+  (checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -335,6 +341,9 @@ What they verify:
 - **Flowing-space lattice:** the lattice renders live; switching to **Flow
   along edges** and toggling **Flat space (no gravity)** each create a new
   revision that renders without falling back.
+- **Gravitational wave:** the wave renders live; moving the holes apart
+  creates a new revision, and a shrinking orbit plays to its stop at 6 M
+  without falling back.
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

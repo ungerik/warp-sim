@@ -207,8 +207,9 @@ Two equal black holes circle each other and send a wave of stretched and
 squeezed space outward through one layer of the same cubes
 ([`site/gravitational-wave.html`](site/gravitational-wave.html)). Orange marks
 places where distances around the pair are stretched, blue where they are
-squeezed. The pair looks the same after half a turn, so the wave has two arms
-and repeats twice per orbit.
+squeezed; the colour shows distances around the pair only, while up-and-down
+distances in the layer change the opposite way. The pair looks the same after
+half a turn, so the wave has two arms and repeats twice per orbit.
 
 ![A layer of cubes made of glowing lines around two small black holes; orange and blue bands wind outward as a two-armed spiral and the cube edges sway with them](site/public/demo/gravitational-wave.png)
 
@@ -217,7 +218,10 @@ The wave is the quadrupole formula (Flanagan & Hughes 2005,
 leading order far from the pair. For total mass M and separation d the strain
 above the orbit at distance r is h = M²/(d r), and the wavelength is π/Ω with
 Ω² = M/d³. At d = 10 M that is a wavelength of 99 M and a strain of 0.1 % one
-wavelength out. It fades only as 1/r, as the paler rim shows:
+wavelength out. It fades only as 1/r; seen from above, the colour gets paler
+outward as the wave weakens, though it is nearly full within about half a
+wavelength of the pair and the drawing also fades out the outermost fifth of
+the lattice:
 
 ![The lattice from above: a two-armed spiral of orange and blue bands, paler towards the rim](site/public/demo/gravitational-wave-above.png)
 
@@ -228,6 +232,10 @@ beyond these formulas. The bands near the centre were sent out last, by the
 fastest orbit, and are the narrowest:
 
 ![The lattice from above after the orbit has shrunk to 6 M: many bands, narrowest near the centre](site/public/demo/gravitational-wave-inspiral.png)
+
+The **Sound** switch plays the wave's pitch for two holes of ten suns each while
+the orbit runs (about 100 Hz at 10 M apart, rising as a shrinking orbit speeds
+up).
 
 The demo is a *preview*, painted by the GPU column only, and simplifies:
 
@@ -243,8 +251,8 @@ The demo is a *preview*, painted by the GPU column only, and simplifies:
 - **It is a snapshot** at one instant, not what a camera would photograph.
 - **The lattice leaves a gap** of one wavelength/2π around the pair, where the
   formula does not hold.
-- **The holes are stand-ins**, black balls of each hole's horizon radius, and
-  light is not bent.
+- **The holes are stand-ins**, black balls of each hole's horizon radius with a
+  glowing rim so that they can be found, and light is not bent.
 
 The formulas and their tests are in
 [`binary_wave.rs`](crates/metric/src/binary_wave.rs): among them, that the energy
@@ -252,7 +260,8 @@ the wave carries through a sphere is the energy the shrinking orbit loses. A GPU
 test compares the picture's colours and drawn positions with them. The stills
 render from [`gravitational-wave.json`](site/public/demo/gravitational-wave.json),
 [`-above`](site/public/demo/gravitational-wave-above.json) and
-[`-inspiral`](site/public/demo/gravitational-wave-inspiral.json).
+[`-inspiral`](site/public/demo/gravitational-wave-inspiral.json), and are checked
+by the same two tests as Demo 1's.
 
 ### Demo 6: The S4 hover test
 
@@ -377,6 +386,14 @@ npm run build && npx vite preview
 | `Space` | Play or pause the flow |
 | Controls below the picture | Play / pause and restart (from the straight grid) buttons, a timeline scrubber (in **Single collapse**), preset views (**3/4 view**, **Grid tunnel**, **Inside the lattice**, **Photon sphere**, **Far overview**), **Continuous river**, **Single collapse** or **Flow along edges**, **Flat space (no gravity)**, **River-speed colours (v/c)**, **Numbered 10° sky grid**, **Cube size** (4–12 M), **Dots per edge** (8–36), **Spin a/M** (0–0.95), **Flow speed** (0–3 M/s), field of view (30°–120°) |
 
+#### Gravitational waves
+
+| Input | Action |
+|---|---|
+| Drag, wheel, keys | As in Demo 1: orbit the pair, look around, move closer or farther (30–1500 M) |
+| `Space` | Play or pause the orbit |
+| Controls below the picture | Play / pause button, timeline scrubber, preset views (**3/4 view**, **From above**, **Among the cubes**, **The pair**), **Distance between the holes** (6–12 M, or 7–12 M when shrinking), **Wave drawn larger by** (0–120×, lowered where the lattice would come near folding), **Let the orbit shrink as the wave carries energy away**, **Sound while the orbit runs (the pitch of two holes of 10 suns each)**, **Playback speed** (5–120 M/s), **Cube size** (12–30 M), field of view (30°–100°), **Colour by stretch (orange) and squeeze (blue)**, **Undisturbed lattice, faint, for comparison**, **Numbered 10° sky grid** |
+
 #### Demo 6 (S4 hover test)
 
 | Input | Action |
@@ -401,9 +418,9 @@ until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
   steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
-  **Two black holes at once**, and 30 for Demos 4 and 6 and the flowing-space
-  lattice. The page automatically enlarges the preview while your GPU keeps up
-  and shrinks it when previews have to wait.
+  **Two black holes at once**, and 30 for Demos 4 and 6, the flowing-space
+  lattice and the gravitational waves. The page automatically enlarges the
+  preview while your GPU keeps up and shrinks it when previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
   centre in Demo 4, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).
@@ -646,7 +663,7 @@ the release on `main` but uploads nothing.
 
 | Crate | Role |
 |---|---|
-| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), coarse bounds, cubic B-spline sampled backend, WGSL function set |
+| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), far-zone wave of an orbiting pair (reference only), coarse bounds, cubic B-spline sampled backend, WGSL function set |
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
