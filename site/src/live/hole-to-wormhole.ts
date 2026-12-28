@@ -79,6 +79,8 @@ export function clampBounceView(view: BounceView): BounceView {
     // Only the beacon has a time: the others need no experiment run for them.
     time: view.mode === 'beacon' ? clamp(view.time, 0, durationOf(throat)) : 0,
     divider: clamp(view.divider, 0, 1),
+    // The plain black hole beside it is a still of the painted skies.
+    gridSky: view.gridSky && view.mode !== 'compare',
     pick: view.pick && { x: clamp(view.pick.x, 0, 1), y: clamp(view.pick.y, 0, 1) },
   };
 }

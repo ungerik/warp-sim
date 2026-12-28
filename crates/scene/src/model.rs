@@ -464,7 +464,8 @@ pub enum WormholeDestination {
     BlackHole,
 }
 
-/// A traversable wormhole with its throat at the origin.
+/// A wormhole with its throat at the origin, traversable unless it is a
+/// `BlackBounce` with a horizon.
 ///
 /// Each side of the throat has its own copy of the scene's coordinates, in
 /// which the throat is the sphere |x⃗| = `throat_radius` and a point's

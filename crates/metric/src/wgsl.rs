@@ -29,6 +29,9 @@ pub fn wormhole_metric_wgsl() -> &'static str {
     &MODULE
 }
 
+/// The code of a black bounce's shape in a wormhole's p0.w.
+const BLACK_BOUNCE_SHAPE: f32 = 2.0;
+
 /// The metric module of a black bounce ([`crate::BlackBounce`]):
 /// [`wormhole_metric_wgsl`] with its `BOUNCE` constant set.
 pub fn black_bounce_metric_wgsl() -> &'static str {
@@ -239,7 +242,7 @@ impl SceneParams {
                         lensing_mass,
                     } => (1.0, half_length, lensing_mass),
                     // The chart's orientation is ks_sign's.
-                    WormholeShape::BlackBounce { mass, .. } => (2.0, 0.0, mass),
+                    WormholeShape::BlackBounce { mass, .. } => (BLACK_BOUNCE_SHAPE, 0.0, mass),
                 };
                 assert!(
                     (w.throat_radius as f32).is_normal()
@@ -290,30 +293,24 @@ impl SceneParams {
     /// Whether these are a black bounce's, which has a module of its own
     /// ([`black_bounce_metric_wgsl`]).
     pub fn is_black_bounce(&self) -> bool {
-        self.entities[0].kind == ENTITY_WORMHOLE && self.entities[0].p0[3] == 2.0
+        self.entities[0].kind == ENTITY_WORMHOLE && self.entities[0].p0[3] == BLACK_BOUNCE_SHAPE
     }
 
     /// A black bounce's parameters with the way of a lamp falling in, in the
     /// slots behind the wormhole's: the first's p0 = (time of the first
-    /// sample, spacing, times it was dropped and came back) and p1 = (its
+    /// sample, spacing, times it was dropped and came back; all from the
+    /// camera's present, like the rays' τ) and p1 = (its
     /// direction from the centre, the radius of its core), then two samples
-    /// (l, own time) a vector. `now` is the camera's time, `direction` a unit
-    /// vector.
+    /// (l, own time) a vector. `direction` is a unit vector.
     pub fn with_beacon(
         mut self,
         way: &crate::beacon::BeaconWay,
         direction: [f64; 3],
-        now: f64,
         core: f64,
     ) -> Self {
         debug_assert_eq!(self.entities[0].kind, ENTITY_WORMHOLE);
         let head = [
-            [
-                now + way.start,
-                way.spacing,
-                now + way.life[0],
-                (now + way.life[1]).min(1e30),
-            ],
+            [way.start, way.spacing, way.life[0], way.life[1].min(1e30)],
             [direction[0], direction[1], direction[2], core],
         ];
         let vectors = head.into_iter().chain(

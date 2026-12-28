@@ -312,7 +312,7 @@ fn scene_params_pack_the_beacon() {
     });
     let way = metric::beacon::beacon_way(&bounce, 7.0, 9.0, 20.0);
     let p = SceneParams::new(&metric, TracingDirection::BackwardNull, 1e4, 0.01, [0; 32])
-        .with_beacon(&way, [0.6, 0.8, 0.0], 5.0, 0.16);
+        .with_beacon(&way, [0.6, 0.8, 0.0], 0.16);
     assert_eq!(p.entity_count, 1);
     assert_eq!(p.entities[0].p0, [2.5, 0.0, 1.0, 2.0]);
     let vectors: Vec<[f32; 4]> = p.entities[1..]
@@ -321,7 +321,7 @@ fn scene_params_pack_the_beacon() {
         .collect();
     assert_eq!(
         vectors[0],
-        [(5.0 + way.start) as f32, way.spacing as f32, -15.0, 1e30]
+        [way.start as f32, way.spacing as f32, -20.0, 1e30]
     );
     assert_eq!(vectors[1], [0.6, 0.8, 0.0, 0.16]);
     assert_eq!(vectors.len(), 2 + metric::beacon::SAMPLES / 2);

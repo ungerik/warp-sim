@@ -164,13 +164,18 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
             );
         }
     }
+    // The beacon glows before every sky, the numbered grid too.
+    if scene.wormhole().is_some_and(|w| w.beacon.is_some()) {
+        gpu_only.push("wormhole.beacon".to_owned());
+        non_gr.push(
+            "wormhole.beacon (brightness follows g^1.1 instead of g^4, colour stops at 1700 K)"
+                .to_owned(),
+        );
+    }
     if let Some(wormhole) = scene.wormhole()
         && scene.sky.pattern == scene::SkyPattern::Stars
     {
         gpu_only.push("wormhole (the painted skies of its two universes)".to_owned());
-        if wormhole.beacon.is_some() {
-            gpu_only.push("wormhole.beacon (the falling lamp)".to_owned());
-        }
         match wormhole.destination {
             scene::WormholeDestination::GasGiant => {
                 gpu_only.push("wormhole.destination (the gas giant and its moon)".to_owned());

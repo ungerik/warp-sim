@@ -1136,7 +1136,9 @@ fn way_back(hole: &metric::BlackBounce, camera: f64, b: f64) -> Vec<[f64; 3]> {
 
 /// The falling lamp is seen where the light it sent out arrives from: the ray
 /// that meets it, found by trying rays and comparing times, points at the
-/// centre of the glow; and nothing is seen before the first light arrives.
+/// centre of the glow; and nothing is seen before the first light arrives. On
+/// its way back it flies almost as fast as that light, and the picture is
+/// still one round glow, without a stray pixel.
 #[test]
 fn the_falling_lamp_is_where_its_light_comes_from() {
     let Some(r) = renderer() else { return };
@@ -1149,6 +1151,10 @@ fn the_falling_lamp_is_where_its_light_comes_from() {
         (2.5, 8.0),
         (2.5, 30.0),
         (2.5, 44.0),
+        // Seen on its way back: beyond the throat, in it, and on our side.
+        (2.5, 75.6),
+        (2.5, 77.7),
+        (2.5, 80.6),
         (3.5, 40.0),
     ] {
         let hole = metric::BlackBounce {
@@ -1234,10 +1240,13 @@ fn the_falling_lamp_is_where_its_light_comes_from() {
                     .sum()
             })
             .collect();
-        // Its middle on one side of the picture: that of the pixels at least
-        // half as bright as the brightest there.
-        let middle = |right: bool| {
-            let side = |i: usize| (i as u32 % width >= width / 2) == right;
+        // Its middle within some columns: that of the pixels at least half as
+        // bright as the brightest there. Right of the picture's middle the
+        // window's rim is left out: there lie the images by light that went
+        // round once more, thinner than a pixel.
+        let rim = width / 2 + 165;
+        let middle = |columns: std::ops::Range<u32>| {
+            let side = |i: usize| columns.contains(&(i as u32 % width));
             let most = (0..glow.len())
                 .filter(|&i| side(i))
                 .map(|i| glow[i])
@@ -1277,10 +1286,20 @@ fn the_falling_lamp_is_where_its_light_comes_from() {
             );
             continue;
         }
+        let least = 0.3 * middle(width / 2..rim).0;
+        let bright = |x: u32, y: u32| glow[(y * width + x) as usize] > least;
+        let strays = (1..height - 1)
+            .flat_map(|y| (width / 2..rim).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let near = (y - 1..=y + 1).flat_map(|j| (x - 1..=x + 1).map(move |i| (i, j)));
+                bright(x, y) && near.filter(|&(i, j)| bright(i, j)).count() < 4
+            })
+            .count();
+        assert_eq!(strays, 0, "a = {throat}, t = {time}: stray pixels");
         let mut seen = 0;
         for (right, angle) in [(true, lean), (false, std::f64::consts::TAU - lean)] {
-            let (most, x, y) = middle(right);
-            if most < 0.2 {
+            let half = if right { width / 2..rim } else { 0..width / 2 };
+            if middle(half.clone()).0 < 0.2 {
                 continue;
             }
             let (mut lo, mut hi) = (0.0, 7.0);
@@ -1294,6 +1313,15 @@ fn the_falling_lamp_is_where_its_light_comes_from() {
             }
             let sine = lo * hole.lapse_squared(camera).sqrt() / throat.hypot(camera);
             let want = sine / (1.0 - sine * sine).sqrt() / tan_half_fov * 0.5 * f64::from(height);
+            // Left of the middle more than one image can be seen at once, one
+            // for every time round the hole: only the one meant here counts.
+            let (most, x, y) = middle(if right {
+                half
+            } else {
+                let near = (0.5 * f64::from(width) - want) as u32;
+                near.saturating_sub(12)..near + 12
+            });
+            assert!(most > 0.1, "a = {throat}, t = {time}: no glow near {want}");
             eprintln!(
                 "a = {throat}, t = {time}: seen at ({x:.2}, {y:.2}) px, its light from {want:.2}"
             );

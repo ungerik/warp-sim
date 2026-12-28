@@ -341,7 +341,6 @@ impl Beacon {
         params.with_beacon(
             &way,
             self.from.map(|v| v / from),
-            camera.position[0],
             metric::beacon::CORE_RADIUS * bounce.mass,
         )
     }
@@ -1489,6 +1488,32 @@ pub(crate) mod tests {
         });
         j.validate().unwrap();
         assert_eq!(j.render_params().disk_hole, [1.0, 0.6, 0.0, 0.0]);
+    }
+
+    /// The beacon's times count from the camera's present, as the rays' τ do,
+    /// whatever the scene calls that moment.
+    #[test]
+    fn a_beacon_is_packed_alike_at_every_camera_time() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 2.5,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 1.0,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        j.beacon = Some(Beacon {
+            from: [10.0, 2.0, 0.0],
+            time: 24.0,
+        });
+        j.validate().unwrap();
+        let packed = j.scene_params();
+        // Dropped 24 before the camera's present.
+        assert_eq!(packed.entities[1].p0[2], -24.0);
+        j.camera.position[0] = 50.0;
+        assert_eq!(j.scene_params().entities, packed.entities);
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

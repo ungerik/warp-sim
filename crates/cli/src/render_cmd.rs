@@ -361,11 +361,6 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             reporter.line(format_args!(
                 "wormhole: the skies on its two sides (two planets and the Milky Way; {far}) are painted, not observed; the rays that bend them are the oracle's too"
             ));
-            if inputs.beacon.is_some() {
-                reporter.line(
-                    "beacon: painted by the GPU column only, along rays the oracle traces too; its brightness is compressed (g^1.1 instead of g^4), its place, delay, colour shift and rhythm are not",
-                );
-            }
             if inputs.destination == Destination::BlackHole {
                 reporter.line(
                     "destination: the black hole and its accretion disk (shifted by the Doppler effect and gravity) are the GPU column's only: beyond the mouth's surroundings it traces the rays on through the hole's Kerr metric; the oracle traces the wormhole alone",
@@ -375,6 +370,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
     } else if inputs.sky.image().is_some() {
         reporter.line(
             "sky: a picture, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
+        );
+    }
+    if inputs.beacon.is_some() {
+        reporter.line(
+            "beacon: painted by the GPU column only, along rays the oracle traces too; its brightness is compressed (g^1.1 instead of g^4) and its colour stops at that of 1700 K, its place, delay and rhythm are the metric's",
         );
     }
     if let Some(disk) = &inputs.disk {

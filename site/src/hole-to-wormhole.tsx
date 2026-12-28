@@ -49,8 +49,8 @@ function Page() {
         caption={
           <>
             What a camera sees that hovers near the hole. Over the right half of its picture (on a
-            narrow screen, below it) lies a map of the space it looks into, with the light rays that make the picture&rsquo;s dashed
-            middle row. Lengths are in units of <code>m</code>, the hole&rsquo;s mass as a
+            narrow screen, below it) lies a map of the space it looks into, with some of the light
+            rays that make the dashed middle row of the picture. Lengths are in units of <code>m</code>, the hole&rsquo;s mass as a
             length: 1.5&thinsp;km for the Sun&rsquo;s mass. The camera hovers where a circle round
             the hole is <code>2&pi; &middot; 20 m</code> long. The skies are painted, the light&rsquo;s way
             is computed. This page is a <strong>preview</strong>.
@@ -65,7 +65,7 @@ function Page() {
         <strong>horizon</strong>, where a circle round the hole is <code>2&pi; &middot; 2 m</code>{' '}
         long. No light climbs out through it. As long as the throat is narrower than that, the throat
         lies <strong>behind</strong> the horizon. The tunnel is there, and it leads
-        somewhere, but nothing it does can show.
+        somewhere, but nothing that happens in it can show.
       </p>
       <Still
         name="hole-to-wormhole-one-way"
@@ -91,7 +91,8 @@ function Page() {
         circle. Aimed closer than that, light goes in; aimed wider, it comes back
         out. The light ring is <code>2&pi; &middot; 3 m</code> long whatever <code>a</code> is,
         until the throat itself reaches that width. From there on the throat is the light ring, and the
-        window grows with it:
+        window grows with it (Tsukamoto 2021,{' '}
+        <a href="https://arxiv.org/abs/2011.03932">arXiv:2011.03932</a>):
       </p>
       <Still
         name="hole-to-wormhole-wide"
@@ -113,8 +114,9 @@ function Page() {
         With a horizon, the river outruns light, and the beacon&rsquo;s later flashes are carried
         down the tunnel although they are sent <strong>up</strong>. Beyond the throat the river slows down
         again and the beacon is unharmed, but it is on the far side for good. Without a horizon the
-        river runs fast through the throat, but slower than light, and all flashes arrive, late
-        and reddened. Between <code>a = 2 m</code> and about <code>2.08 m</code> there is a curious
+        river runs fast through the throat, but slower than light, and all flashes arrive: those
+        sent on the way in late and reddened, those sent on the way back bluer and in quick
+        succession, because the beacon flies close behind its own light. Between <code>a = 2 m</code> and about <code>2.08 m</code> there is a curious
         gap: light gets back, but the beacon, which flies at 98&thinsp;% of light speed, does
         not.
       </p>
@@ -124,24 +126,27 @@ function Page() {
       </p>
       <Still
         name="hole-to-wormhole-beacon-lost"
-        alt="The black disc with a small, dim orange glow on it, right of its middle."
+        alt="The black disc with a small, dim orange glow on it, close to its middle."
       >
         <code>a = 1.2 m</code>. The beacon has long passed the throat and come out in the other
-        universe. What you see is its last light from this side: it hangs at the horizon, redder
-        and fainter with every flash.
+        universe. What you see is light it sent just before it crossed the horizon: it seems to
+        hang there, redder and fainter with every flash.
       </Still>
       <Still
         name="hole-to-wormhole-beacon-through"
-        alt="The window with the far side's reddish clouds and, right of its middle, the beacon as a small white glow."
+        alt="The window with the far side's reddish clouds. Just below the small spiral galaxy at its middle, the beacon is a small bluish-white glow; near the window's left and right edge stand thin golden arcs."
       >
-        <code>a = 2.5 m</code>. The same beacon beyond the throat, seen through the window.
+        <code>a = 2.5 m</code>. The same beacon beyond the throat, seen through the window. It
+        has turned round and is flying towards you, so its light is bluish. The thin golden arcs
+        near the left and right edge are the beacon too, by light that went round the throat.
       </Still>
       <p>
         One thing is touched up in these pictures. Light that climbs out of such a place loses
         so much energy that a real lamp at the throat would be thousands of times dimmer than the
         one you dropped, and you would miss the moment that matters. So the beacon&rsquo;s brightness
-        falls off more gently than it should. Where it is seen, when, its colour shift and the
-        rhythm of its flashes are the metric&rsquo;s own.
+        falls off more gently than it should. Its colour also stops at a deep orange, where a real
+        lamp would go on to infrared and vanish from sight. Where it is seen, when, its colour up
+        to that point and the rhythm of its flashes are the metric&rsquo;s own.
       </p>
       <h2>What can you tell from outside?</h2>
       <p>
@@ -150,8 +155,10 @@ function Page() {
         exception is how strongly light is bent on its way past, and that differs by little. The things
         that do change, the throat and what
         becomes of those who fall in, are hidden behind the horizon. This is a real problem for
-        astronomers: a black disc of the right size, as in the Event Horizon Telescope&rsquo;s pictures,
-        does not by itself prove a singularity. Quite different objects can cast exactly the same
+        astronomers: a dark disc of the right size, as in the Event Horizon Telescope&rsquo;s
+        picture of M87* (2019,{' '}
+        <a href="https://doi.org/10.3847/2041-8213/ab0ec7">doi:10.3847/2041-8213/ab0ec7</a>), does
+        not by itself prove a singularity. Quite different objects can cast exactly the same
         shadow (Lima Junior et al. 2021,{' '}
         <a href="https://arxiv.org/abs/2102.07034">arXiv:2102.07034</a>). Switch the figure to{' '}
         <strong>Compare with a plain black hole</strong> and drag the line across to see how small the
@@ -206,7 +213,9 @@ function Page() {
       </p>
       <p>
         One gap: throats between <code>2 m</code> and <code>2.01 m</code> cannot be rendered.
-        There the river comes so close to light speed that light takes almost for ever to get through.
+        There the river comes so close to light speed that light takes almost for ever to get
+        through. And <code>a = 0</code>, the plain black hole, is drawn with a throat of{' '}
+        <code>0.01 m</code>, far behind the horizon, where no pixel can show it.
       </p>
       <p>
         Next door: fly <a href="wormhole.html">through a wormhole</a> that has no gravity of its

@@ -85,6 +85,7 @@ fn job_in(metric: Analytic, size: [u32; 2], fov_deg: f64, turn: f64, image: &Sky
         disk: None,
         lattice: None,
         destination: Default::default(),
+        beacon: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),

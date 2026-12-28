@@ -72,7 +72,7 @@ function Overlay({ view }: { view: BounceView }) {
     return (
       <div className="warp-bounce-compare" aria-hidden="true" style={{ '--divider': share } as React.CSSProperties}>
         <div className="warp-bounce-plain">
-          {!view.gridSky && <img src={PLAIN_STILL} alt="" style={{ transform: `scale(${zoom})` }} />}
+          <img src={PLAIN_STILL} alt="" style={{ transform: `scale(${zoom})` }} />
         </div>
         <span className="warp-bounce-divider" />
         <span className="warp-bounce-tag" data-side="plain">
@@ -207,7 +207,9 @@ function Lead(props: ControlProps<BounceView>) {
       {view.mode === 'compare' && (
         <p className="warp-bounce-story">
           Left of the line the plain black hole, right of it yours, seen by the same camera. Drag the line across the
-          picture: outside the disc the sky only shifts a little, because the same mass bends the light nearly the same way.
+          picture: {view.throat <= 2
+            ? 'outside the disc the sky only shifts a little, because the same mass bends the light nearly the same way.'
+            : 'outside the window the sky shifts too, the more the wider the tunnel, because the tunnel’s shape bends light as well as the mass.'}
         </p>
       )}
       <Dial
@@ -354,7 +356,7 @@ export const holeToWormhole: CameraModel<BounceView> = {
   sceneLegend: 'Measurements and camera',
   sceneControls: (props) => <Panels {...props} />,
   diagnostics: ({ view, steer }) => (
-    <Switch checked={view.gridSky} onChange={(gridSky) => steer((v) => clampBounceView({ ...v, gridSky }))}>
+    <Switch checked={view.gridSky} disabled={view.mode === 'compare'} onChange={(gridSky) => steer((v) => clampBounceView({ ...v, gridSky }))}>
       Numbered grid skies (as in the validation figures)
     </Switch>
   ),

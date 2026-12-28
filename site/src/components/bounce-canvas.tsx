@@ -161,15 +161,18 @@ const RAY_REACH = 24;
 const TURN = 0.42;
 const SLANT = 0.36;
 
-/** The rays drawn, by how far from the centre they are aimed. */
+/** The rays drawn, those of them that lie in the picture, by how far from the centre they are aimed. */
 const AIMS = [0.6, 1.8, 3, 4.1, 4.9, 5.5, 6.4, 7.5, 8.8].flatMap((b) => [-b, b]);
 
-const fans = new Map<number, TracedRay[]>();
+const fans = new Map<number, (TracedRay & { angle: number })[]>();
 
-function fanFor(a: number): TracedRay[] {
+function fanFor(a: number) {
   let fan = fans.get(a);
   if (!fan) {
-    fan = AIMS.map((b) => traceRay(a, CAMERA_RHO, sightAngle(b, CAMERA_RHO), RAY_REACH));
+    fan = AIMS.map((b) => {
+      const angle = sightAngle(b, CAMERA_RHO);
+      return { ...traceRay(a, CAMERA_RHO, angle, RAY_REACH), angle };
+    });
     if (fans.size >= 8) fans.delete(fans.keys().next().value as number);
     fans.set(a, fan);
   }
@@ -246,7 +249,10 @@ function paintMap(g: CanvasRenderingContext2D, width: number, height: number, vi
       line([[l, phi], [tail, phi]], speed > 1 ? COLOURS.horizon : '#b9d0ff', 1.5, speed > 1 ? 0.9 : 0.2 + 0.6 * speed);
     }
   } else {
+    // Of the picture's middle row, from its left edge to its right one.
+    const [left, right] = [0, 1].map((x) => angleAt(view, { x, y: 0.5 }));
     for (const ray of fanFor(a)) {
+      if (ray.angle < left || ray.angle > right) continue;
       line(ray.points, COLOURS[ray.origin], 1.5, picked ? 0.35 : ray.origin === 'none' ? 0.6 : 0.85);
     }
   }

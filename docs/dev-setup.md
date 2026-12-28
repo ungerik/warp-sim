@@ -321,7 +321,9 @@ done
 rm -f site/public/demo/wormhole*.probes.json
 ```
 
-The same goes for the stills of the hole-to-wormhole page: use
+The same goes for the stills of the hole-to-wormhole page, two of which also
+change with the beacon's way
+([`crates/metric/src/beacon.rs`](../crates/metric/src/beacon.rs)): use
 `hole-to-wormhole*` instead of `wormhole*` in both commands. Its
 `hole-to-wormhole-plain.png` is also the plain black hole that the page lays
 over the live picture to compare, so its camera must stay the page's own

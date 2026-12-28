@@ -128,6 +128,15 @@ impl Wormhole {
         }
     }
 
+    /// What the reports call this spacetime.
+    pub fn kind_name(&self) -> &'static str {
+        match self.black_bounce() {
+            Some(b) if b.has_horizon() => "black_bounce (black hole)",
+            Some(_) => "black_bounce (wormhole)",
+            None => "wormhole",
+        }
+    }
+
     /// The scene's unit of length: ρ, or the mass of a black bounce, whose
     /// throat may be as narrow as it likes.
     pub fn length_unit(&self) -> f64 {

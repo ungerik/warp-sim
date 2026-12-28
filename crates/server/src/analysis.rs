@@ -378,11 +378,7 @@ pub fn metric_kind_label(scene: &Scene) -> String {
         let holes = scene.charged_black_holes().count();
         format!("majumdar_papapetrou ({holes} holes)")
     } else if let Some(w) = scene.wormhole() {
-        match w.metric().black_bounce() {
-            Some(b) if b.has_horizon() => "black_bounce (black hole)".to_owned(),
-            Some(_) => "black_bounce (wormhole)".to_owned(),
-            None => "wormhole".to_owned(),
-        }
+        w.metric().kind_name().to_owned()
     } else if scene.flat_slice().is_some() {
         "flat_slice".to_owned()
     } else {

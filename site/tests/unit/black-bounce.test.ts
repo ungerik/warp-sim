@@ -2,12 +2,17 @@
 // rays on the map, the bending in the table, and the beacon's experiment,
 // against closed formulas and against each other.
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   beaconAt,
   criticalImpact,
   deflection,
+  FLASH_PERIOD,
   flashAt,
   horizonAt,
   lightRingRadius,
@@ -21,8 +26,10 @@ import {
   sphere,
   story,
   traceRay,
+  TURNS_AT,
 } from '../../src/live/black-bounce';
 
+const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CAMERA = 20;
 const DROP = 9;
 
@@ -115,16 +122,45 @@ describe('the river and the beacon', () => {
     expect(lightTime(1, 1, CAMERA)).toBeUndefined();
   });
 
-  it('has a story for every moment, and none that says it is seen on the far side behind a horizon', () => {
+  it('has a story for every moment, and none that shows the far side behind a horizon', () => {
     for (const r of REGIMES) {
       const run = runExperiment(r.at, DROP, CAMERA);
       for (let t = 0; t <= run.duration; t += 0.5) {
         const text = story(run, t);
         expect(text.length).toBeGreaterThan(20);
-        if (horizonAt(r.at) !== undefined) expect(text).not.toContain('you still see it');
+        if (horizonAt(r.at) !== undefined) expect(text).not.toContain('through the window');
       }
     }
     expect(story(runExperiment(2.05, DROP, CAMERA), 100)).toContain('the beacon does not');
+  });
+
+  it('tells what the camera sees only once the light of it has arrived', () => {
+    const run = runExperiment(2.5, DROP, CAMERA);
+    // The last flash sent on our side and the first beyond the throat.
+    const beyond = run.flashes.findIndex((f) => f.from < 0);
+    expect(run.sees.crossing).toBeGreaterThan(run.flashes[beyond - 1].seen!);
+    expect(run.sees.crossing).toBeLessThan(run.flashes[beyond].seen!);
+    // The beacon is long home before the camera sees it pass the throat's far side and turn.
+    expect(run.crossed!).toBeLessThan(15);
+    expect(run.sees.crossing).toBeGreaterThan(60);
+    expect(story(run, run.crossed! + 1)).toContain('You do not see it there yet');
+    expect(story(run, run.sees.crossing + 1)).toContain('shows it beyond the throat');
+    expect(story(run, run.sees.turn + 1)).toContain('shows it flying back');
+    // Its flashes on the way back arrive bluer than those from the same places on the way in.
+    const [down, up] = [run.flashes[beyond], run.flashes.find((f) => f.sent > run.turned! && f.from > run.flashes[beyond].from)!];
+    expect(up.shift).toBeGreaterThan(down.shift);
+    expect(runExperiment(1.2, DROP, CAMERA).sees).toEqual({ crossing: Infinity, turn: Infinity, home: Infinity });
+  });
+
+  // metric::beacon, by which the renderer moves its beacon.
+  it('flies by the renderer’s rules', () => {
+    const rust = readFileSync(join(site, '..', 'crates/metric/src/beacon.rs'), 'utf8');
+    const number = (name: string) => Number(new RegExp(`${name}: f64 = (.*);`).exec(rust)![1]);
+    expect({ RETURN_SPEED, TURNS_AT, FLASH_PERIOD }).toEqual({
+      RETURN_SPEED: number('RETURN_SPEED'),
+      TURNS_AT: number('TURNS_AT'),
+      FLASH_PERIOD: number('FLASH_PERIOD'),
+    });
   });
 });
 

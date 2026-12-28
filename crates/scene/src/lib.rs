@@ -107,7 +107,8 @@
 //! `shape` is `interstellar`, `ellis`, which has neither a `tunnel_length`
 //! nor a `lensing_width`, or `black_bounce` (the hole-to-wormhole demo), which has a
 //! `mass` instead and is a black hole while the throat's radius is at most
-//! twice that; `camera_side` (default `near`) is `near` or `far`.
+//! twice that. Its throat is 0.005 to 20 masses wide, but not between 2 and
+//! 2.01, where light takes too long to get through; `camera_side` (default `near`) is `near` or `far`.
 //! `destination` is what waits on the far side, painted by the GPU column only:
 //! `deep_sky` (the default), `gas_giant`, `nebula` or `black_hole`, whose rays
 //! that column traces on through the hole's curved space. A black bounce has

@@ -433,7 +433,7 @@ pub fn geodesics_and_particles_core(
         Analytic::ChargedHoles(holes) => {
             format!("majumdar_papapetrou ({} holes)", holes.holes().len())
         }
-        Analytic::Wormhole(_) => "wormhole".to_owned(),
+        Analytic::Wormhole(w) => w.kind_name().to_owned(),
         Analytic::Minkowski => "minkowski".to_owned(),
     };
 

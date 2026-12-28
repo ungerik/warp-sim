@@ -70,7 +70,8 @@ function Page() {
         <a href="gravitational-wave.html">the gravitational wave of two orbiting black holes</a> (a
         spiral of stretching and squeezing through the same lattice),{' '}
         <a href="wormhole.html">through a wormhole</a> (into another universe, and a look back at
-        this one),{' '}
+        this one), <a href="hole-to-wormhole.html">from black hole to wormhole</a> (one slider
+        that opens a tunnel in the hole),{' '}
         <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed and beyond
         toward a spiral galaxy, and coming to a stop), and <a href="s4.html">the S4 hover test</a>,
         a disc over the desert at Papoose Lake as Bob Lazar describes it, inside a warp bubble you

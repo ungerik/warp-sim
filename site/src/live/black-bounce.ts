@@ -153,6 +153,10 @@ export interface Experiment {
   end: number;
   /** When it turned round, if it did. */
   turned: number | undefined;
+  /** When it passed the throat, if it did. */
+  crossed: number | undefined;
+  /** When the camera sees it pass the throat, turn round and, if it does, come home: never beyond a horizon. */
+  sees: { crossing: number; turn: number; home: number };
   /** How long the page shows it. */
   duration: number;
   /**
@@ -200,6 +204,7 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
   const flashes: Flash[] = [];
   let [l, u, tau, next] = [start, 0, 0, 0];
   let turned: number | undefined;
+  let crossed: number | undefined;
   let ending: Ending = 'away';
   const eyeSpeed = riverSpeed(eye, a);
   let i = 0;
@@ -223,6 +228,7 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
       break;
     }
     way.push(l);
+    if (l <= 0 && crossed === undefined) crossed = (i + 1) * STEP;
     if (u === 0 && l < -TURNS_AT) {
       u = RETURN_SPEED;
       turned = (i + 1) * STEP;
@@ -235,6 +241,11 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
   const end = Math.min(i + 1, LONGEST / STEP) * STEP;
   const lastSeen = flashes.reduce((t, f) => (f.seen !== undefined && f.seen > t ? f.seen : t), 0);
   const duration = ending === 'home' ? Math.min(Math.ceil(Math.max(end, lastSeen) + 4), LONGEST) : horizonAt(a) !== undefined ? 70 : 110;
+  // When light sent from `from` at `sent` reaches the camera.
+  const arrival = (sent: number | undefined, from: number) => {
+    const light = sent === undefined ? undefined : lightTime(a, from, eye);
+    return light === undefined ? Infinity : sent! + light;
+  };
   // The chart's time runs along the camera's sightline as
   // dt = dT − v/f dl (without a horizon) or dT − v/(1 − v) dl (with one).
   const behind = (at: number) => {
@@ -249,6 +260,12 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
     ending,
     end,
     turned,
+    crossed,
+    sees: {
+      crossing: arrival(crossed, 0),
+      turn: arrival(turned, -TURNS_AT),
+      home: ending === 'home' ? arrival(end, start) : Infinity,
+    },
     duration,
     clock: integral(behind, start, eye, a),
   };
@@ -276,35 +293,50 @@ export function flashAt(run: Experiment, flash: Flash, time: number, camera: num
   return l;
 }
 
+/**
+ * What the camera sees of a beacon that is through a throat without a
+ * horizon: not where it is, but where it was when the light arriving now
+ * left it.
+ */
+function sight({ sees }: Experiment, time: number): string {
+  if (time < sees.crossing) {
+    return 'You do not see it there yet: light from the throat makes slow headway against the river, and what reaches you now still shows it falling on our side.';
+  }
+  if (time < sees.turn) return 'What reaches you now shows it beyond the throat, through the window.';
+  if (time < sees.home) {
+    return 'What reaches you now shows it flying back, its flashes bluer and closer together than on its way in.';
+  }
+  return 'You could follow it the whole way, through the window.';
+}
+
 /** What is happening to the beacon at `time`, for a reader. */
 export function story(run: Experiment, time: number): string {
   const { a, ending, end, turned } = run;
   const horizon = horizonAt(a);
   const l = beaconAt(run, time);
   if (ending === 'crushed' && time >= end) {
-    return 'The beacon ended at the singularity. You never see that: to you it reddens, fades and seems to stop at the horizon.';
+    return 'The beacon ended at the singularity. You never see that: its light reddens, fades and seems to stop just outside the horizon.';
   }
-  if (ending === 'home' && time >= end) {
-    return 'The beacon is back. The river of space never reaches light speed here, so the beacon and its light can both swim against it. You could follow it the whole way, through the window.';
-  }
-  if (turned !== undefined && time >= turned) {
-    if (horizon !== undefined && time - turned > 6) {
-      return 'The beacon came out on the far side unharmed and flies back at 98 % of light speed, but it cannot get through: the river comes out of the horizon faster than light. One way. You see none of this: the last flashes to reach you were sent before it crossed the horizon on our side.';
+  if (horizon !== undefined) {
+    if (turned !== undefined && time >= turned) {
+      return time - turned > 6
+        ? 'The beacon came out on the far side unharmed and flies back at 98 % of light speed, but it cannot get through: the river comes out of the horizon faster than light. One way. You see none of this: the last flashes to reach you were sent before it crossed the horizon on our side.'
+        : 'The beacon has turned round on the far side and flies back against the river at 98 % of light speed. All you get to see is its last light from our side, still arriving.';
     }
-    if (horizon === undefined && RETURN_SPEED <= riverSpeed(0, a) && time - turned > 6) {
-      return 'At this width the river through the throat is slower than light but still faster than the beacon can fly. Light gets back to you, the beacon does not.';
+    if (Math.abs(l) < horizon) {
+      return 'The beacon is inside the horizon. The river is faster than light here and carries even its flashes down. You never see it here: the light still on its way to you left before the horizon, and arrives ever later, redder and fainter.';
     }
-    return horizon === undefined
-      ? 'The beacon has turned round and flies back against the river at 98 % of light speed. You see all this later, because its light takes time to get to you.'
-      : 'The beacon has turned round on the far side and flies back against the river at 98 % of light speed. All you get to see is its last light from our side, still arriving.';
-  }
-  if (horizon !== undefined && Math.abs(l) < horizon) {
-    return 'The beacon is inside the horizon. The river is faster than light here and carries even its flashes down. To you it seems to hang at the horizon, ever redder and fainter.';
-  }
-  if (l < 0) {
-    return horizon === undefined
-      ? 'The beacon is on the far side, and you still see it, through the window.'
-      : 'The beacon is on the far side. None of its flashes from there will ever reach you.';
+    if (l < 0) return 'The beacon is on the far side. None of its flashes from there will ever reach you.';
+  } else {
+    if (ending === 'home' && time >= end) {
+      return `The beacon is back. The river of space never reaches light speed here, so the beacon and its light can both swim against it. ${sight(run, time)}`;
+    }
+    if (turned !== undefined && time >= turned) {
+      return RETURN_SPEED <= riverSpeed(0, a) && time - turned > 6
+        ? `At this width the river through the throat is slower than light but still faster than the beacon can fly. Its light gets back to you, the beacon does not. ${sight(run, time)}`
+        : `The beacon has turned round and flies back against the river at 98 % of light speed. ${sight(run, time)}`;
+    }
+    if (l < 0) return `The beacon is on the far side. ${sight(run, time)}`;
   }
   return 'The beacon falls with the river of space. Its flashes climb to you against the current, so they arrive further apart and redder.';
 }

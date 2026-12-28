@@ -28,12 +28,18 @@ pub const FLASH_PERIOD: f64 = 2.0;
 pub const CORE_RADIUS: f64 = 0.16;
 /// The largest time after the drop a scene may ask for, in masses.
 pub const LONGEST_TIME: f64 = 1000.0;
-/// Points of its way handed to the shader, and the time they span, in masses:
-/// from the moment whose light reaches the camera now back to one whose light
-/// has circled the hole on its way.
+/// Points of its way handed to the shader.
 pub const SAMPLES: usize = 52;
-const SPAN_BEFORE: f64 = 30.0;
-const SPAN_AFTER: f64 = 2.0;
+/// The time they span, in masses, around the moment whose straight light
+/// reaches the camera now. They start at the moment whose straight light came
+/// `DETOUR` ago, about once round the light ring (2π·3√3): light that went the
+/// other way round the hole shows the lamp as it was then or later. They end
+/// at the lamp's present, but no more than `SPAN_AFTER` on. Neither is a fixed
+/// part of its way, for on its way back it is almost as fast as its light: the
+/// camera sees much of it at once, and light from one side of its glow left
+/// much later than from the other.
+const DETOUR: f64 = 33.0;
+const SPAN_AFTER: f64 = 34.0;
 /// The step of the river's time, in masses.
 const STEP: f64 = 0.01;
 
@@ -55,8 +61,9 @@ pub struct BeaconWay {
     /// The first sample's time and the spacing.
     pub start: f64,
     pub spacing: f64,
-    /// (l, own time) at the samples; beyond the ends of its life the first
-    /// and last place it was.
+    /// (l, own time) at the samples. Beyond the drop and the homecoming it
+    /// goes on as it flew there: a sudden stop would be a kink in the way,
+    /// and `life` says when there is something to see.
     pub samples: [[f64; 2]; SAMPLES],
     /// When it was dropped and when it came back to where it was dropped
     /// (infinite if it has not by then).
@@ -118,16 +125,36 @@ pub fn beacon_events(bounce: &BlackBounce, from: f64, until: f64) -> (Vec<Beacon
 }
 
 /// The chart's time light takes from l on the beacon's radius to `camera`, both
-/// on the straight line through the throat.
+/// on the straight line through the throat: outwards while the beacon is
+/// deeper than the camera, inwards while it is still further out.
 fn light_time(bounce: &BlackBounce, l: f64, camera: f64) -> f64 {
-    if bounce.has_horizon() {
+    let horizon = bounce.horizon();
+    if horizon.is_some() && l <= camera {
         // The outgoing chart's own rays: dl/dt = 1.
         return camera - l;
     }
-    let steps = 200;
-    let h = (camera - l) / f64::from(steps);
+    // Even steps of s, which are short in l where light is slowest: at the
+    // horizon (l = horizon + eˢ), or at the throat (l = a sinh s).
+    let a = bounce.throat;
+    let s_of = |l: f64| match horizon {
+        Some(h) => (l - h).ln(),
+        None => (l / a).asinh(),
+    };
+    let (from, to) = (s_of(l.min(camera)), s_of(l.max(camera)));
+    let steps = 400;
+    let ds = (to - from) / f64::from(steps);
     (0..steps)
-        .map(|i| h / bounce.lapse_squared(l + (f64::from(i) + 0.5) * h))
+        .map(|i| {
+            let s = from + (f64::from(i) + 0.5) * ds;
+            match horizon {
+                // Inward light of the outgoing chart: dt/dl = −(1 + v²)/f.
+                Some(h) => {
+                    let f = bounce.lapse_squared(h + s.exp());
+                    ds * s.exp() * (2.0 - f) / f
+                }
+                None => ds * a * s.cosh() / bounce.lapse_squared(a * s.sinh()),
+            }
+        })
         .sum()
 }
 
@@ -138,20 +165,27 @@ pub fn beacon_way(bounce: &BlackBounce, from: f64, camera: f64, time: f64) -> Be
     let (events, home) = beacon_events(bounce, from, time);
     // The event whose light arrives now, by bisection: arrival times grow
     // along the way.
-    let seen = events.partition_point(|e| e.t + light_time(bounce, e.l, camera) < time);
-    let seen = events[seen.min(events.len() - 1)].t;
-    let start = seen - SPAN_BEFORE * m;
-    let spacing = (SPAN_BEFORE + SPAN_AFTER) * m / (SAMPLES - 1) as f64;
+    let sent = |arrival: f64| {
+        let i = events.partition_point(|e| e.t + light_time(bounce, e.l, camera) < arrival);
+        events[i.min(events.len() - 1)].t
+    };
+    let start = sent(time - DETOUR * m) - 2.0 * m;
+    let end = (events[events.len() - 1].t + 2.0 * m).min(sent(time) + SPAN_AFTER * m);
+    let spacing = (end - start) / (SAMPLES - 1) as f64;
+    // (l, own time) at t on the line through two events.
+    let on = |a: BeaconEvent, b: BeaconEvent, t: f64| {
+        let s = (t - a.t) / (b.t - a.t);
+        [a.l + s * (b.l - a.l), a.tau + s * (b.tau - a.tau)]
+    };
     let samples = std::array::from_fn(|i| {
         let t = start + i as f64 * spacing;
         let next = events.partition_point(|e| e.t < t);
         match (next.checked_sub(1).map(|i| events[i]), events.get(next)) {
-            (None, Some(e)) => [e.l, e.tau],
-            (Some(a), Some(b)) => {
-                let s = (t - a.t) / (b.t - a.t);
-                [a.l + s * (b.l - a.l), a.tau + s * (b.tau - a.tau)]
-            }
+            (None, _) if events.len() > 1 => on(events[0], events[1], t),
+            (Some(a), Some(b)) => on(a, *b, t),
+            (Some(a), None) if home => on(events[events.len() - 2], a, t),
             (Some(a), None) => [a.l, a.tau],
+            (None, Some(e)) => [e.l, e.tau],
             (None, None) => unreachable!("the way starts with the drop"),
         }
     });
@@ -227,19 +261,60 @@ mod tests {
         }
     }
 
-    /// The samples hold the moment whose light arrives now near their end.
+    /// Light obeys g(k, k) = 0 in the chart, both ways, and the steps resolve
+    /// how slow it is at the throat of a tunnel just wide enough.
+    #[test]
+    fn light_time_is_that_of_null_rays() {
+        for throat in [0.01, 1.0, 2.0, 2.01, 2.5, 3.5] {
+            let b = bounce(throat);
+            for (l, camera) in [(4.0, 20.0), (3.0, 100.0), (80.0, 5.0), (20.0, 3.0)] {
+                // From a little further on, the light needs that much less.
+                let on = 1e-3 * f64::signum(camera - l);
+                let dt = light_time(&b, l, camera) - light_time(&b, l + on, camera);
+                let p = b.potential(l + 0.5 * on);
+                let ds2 = -p.f.v * dt * dt + 2.0 * p.p.v * dt * on + p.q.v * on * on;
+                assert!(dt > 0.0, "a = {throat}, {l} to {camera}: {dt}");
+                assert!(
+                    ds2.abs() < 2e-3 * p.q.v * on * on,
+                    "a = {throat}, {l} to {camera}: {ds2}"
+                );
+            }
+        }
+        for (l, camera) in [(-5.0, 20.0), (-5.0, 100.0), (-3.0, 300.0)] {
+            let b = bounce(2.01);
+            let steps = 2_000_000;
+            let h = (camera - l) / f64::from(steps);
+            let fine: f64 = (0..steps)
+                .map(|i| h / b.lapse_squared(l + (f64::from(i) + 0.5) * h))
+                .sum();
+            let got = light_time(&b, l, camera);
+            assert!((got - fine).abs() < 1e-3 * fine, "{got} vs {fine}");
+        }
+    }
+
+    /// The samples hold the moment whose light arrives now, also for a camera
+    /// far away or closer in than the drop, and all of the way back that
+    /// follows it.
     #[test]
     fn the_samples_span_what_the_camera_sees_now() {
-        for (throat, time) in [(1.0, 40.0), (2.05, 90.0), (2.5, 45.0)] {
+        for (throat, from, camera, time) in [
+            (1.0, 6.5, 7.5, 40.0),
+            (2.05, 6.5, 7.5, 90.0),
+            (2.5, 6.5, 7.5, 45.0),
+            (2.01, 6.5, 100.0, 330.0),
+            (1.0, 80.0, 5.0, 200.0),
+            (2.5, 80.0, 5.0, 200.0),
+        ] {
             let b = bounce(throat);
-            let way = beacon_way(&b, 6.5, 7.5, time);
+            let way = beacon_way(&b, from, camera, time);
             let at = |i: usize| way.start + i as f64 * way.spacing;
-            let late = |i: usize| at(i) + light_time(&b, way.samples[i][0], 7.5);
-            assert!(
-                late(SAMPLES - 1) > 0.0 && late(SAMPLES - 8) < 0.0,
-                "a = {throat}"
-            );
+            let late = |i: usize| at(i) + light_time(&b, way.samples[i][0], camera);
+            assert!(late(SAMPLES - 1) > 0.0 && late(0) < 0.0, "a = {throat}");
             assert_eq!(way.life[0], -time);
         }
+        // Seen while it turns round, at 90; home by then.
+        let way = beacon_way(&bounce(2.5), 6.147, 17.344, 90.5);
+        let last = way.start + (SAMPLES - 1) as f64 * way.spacing;
+        assert!(way.life[1] < 0.0 && last > way.life[1], "{way:?}");
     }
 }

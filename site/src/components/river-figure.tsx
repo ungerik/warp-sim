@@ -18,18 +18,16 @@ import {
   story,
 } from '../live/black-bounce';
 import { useBrowserValue } from '../hydration';
+import { DROP_RHO, PACE } from '../live/hole-to-wormhole';
 import { mediaMatches } from '../live/lattice';
 import { COLOURS, Drawing, flashColour, FlashStrip, grainAt, scattered, streamOf, write } from './bounce-canvas';
 import { Dial, PlayPauseIcon, ValuesPending } from './widgets';
 import './hole-to-wormhole.css';
 
-/** The ship hovers where the circumference is 2π times this, and drops the beacon a little below. */
+/** The ship hovers where the circumference is 2π times this, and drops the beacon a little below, at DROP_RHO. */
 const SHIP = 9.6;
-const DROP = 9;
 /** The drawing reaches this far from the throat. */
 const REACH = 11;
-/** Units of m of the river's time in a second. */
-const PACE = 4;
 
 function paint(g: CanvasRenderingContext2D, width: number, height: number, run: Experiment, time: number) {
   const a = run.a;
@@ -189,7 +187,7 @@ export function RiverFigure() {
   // Where the prerendered page and a reader who wants no motion stand: the beacon under way.
   const [time, setTime] = useState(17);
   const [playing, setPlaying] = useState(false);
-  const [run, setRun] = useState(() => runExperiment(1.2, DROP, SHIP));
+  const [run, setRun] = useState(() => runExperiment(1.2, DROP_RHO, SHIP));
   const figure = useRef<HTMLElement>(null);
   const kindsId = useId();
   const kind = regimeOf(a);
@@ -237,7 +235,7 @@ export function RiverFigure() {
 
   const widen = (width: number) => {
     setA(width);
-    setRun(runExperiment(width, DROP, SHIP));
+    setRun(runExperiment(width, DROP_RHO, SHIP));
     // A new tunnel, a new beacon.
     if (mediaMatches('(prefers-reduced-motion: reduce)')) return;
     started.current = true;
