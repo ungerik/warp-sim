@@ -524,6 +524,14 @@ impl<M: MetricProvider> MetricProvider for BoundedProvider<M> {
         self.inner.trapped_at_horizon(x, k, energy)
     }
 
+    fn change_sheet(&self, x: &Vec4, k: &Vec4) -> Option<(Vec4, Vec4)> {
+        self.inner.change_sheet(x, k)
+    }
+
+    fn starts_on_far_side(&self) -> bool {
+        self.inner.starts_on_far_side()
+    }
+
     fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {
         self.inner.flat_in_box(min, max, time)
     }

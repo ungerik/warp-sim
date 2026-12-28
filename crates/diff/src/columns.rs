@@ -14,10 +14,10 @@ use render::environment::{
     papoose_terrain, sun_direction,
 };
 use render::{
-    CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode, LatticeWave, Sky,
-    Voyage,
+    CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
+    LatticeWave, Sky, Voyage,
 };
-use scene::{Doors, RevisionId, Scene, SkyPattern};
+use scene::{Doors, RevisionId, Scene, SkyPattern, WormholeDestination};
 
 use crate::acceptance::Geometry;
 
@@ -42,6 +42,9 @@ pub struct JobInputs {
     pub disk: Option<Disk>,
     /// 3D cubic space-lattice overlay, painted by the GPU column only.
     pub lattice: Option<Lattice>,
+    /// What waits on a wormhole's far side, shown by the GPU column only: the
+    /// oracle traces the wormhole alone.
+    pub destination: Destination,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -171,6 +174,14 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         voyage,
         disk: disk_inputs(scene),
         lattice,
+        destination: scene
+            .wormhole()
+            .map_or(Destination::default(), |w| match w.destination {
+                WormholeDestination::Nebula => Destination::Nebula,
+                WormholeDestination::DeepSky => Destination::DeepSky,
+                WormholeDestination::GasGiant => Destination::GasGiant,
+                WormholeDestination::BlackHole => Destination::BlackHole,
+            }),
     }
 }
 
@@ -312,6 +323,7 @@ pub fn gpu_job(
         voyage: inputs.voyage,
         disk: inputs.disk,
         lattice: inputs.lattice,
+        destination: inputs.destination,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -340,6 +352,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         voyage: None,
         disk: None,
         lattice: None,
+        destination: Default::default(),
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -372,7 +385,7 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
                     / (3.0 * (1.0 + crate::acceptance::EPSILON_CRIT))
             }
             // No photon sphere to mask.
-            Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
+            Analytic::Minkowski | Analytic::FlatSlice(_) | Analytic::Wormhole(_) => 0.0,
         },
     }
 }

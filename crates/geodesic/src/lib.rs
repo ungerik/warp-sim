@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 ///    │  ├─ !in_domain(x) ........................ OUT_OF_DOMAIN
 ///    │  ├─ constraint drift > tolerance ......... NULL_DRIFT_EXCEEDED
 ///    │  ├─ r < r_h(1 − δ) ....................... CAPTURED
-///    │  ├─ |x| ≥ r_sky, moving outward .......... SKY (exit direction recorded)
+///    │  ├─ |x| ≥ r_sky, moving outward .......... SKY (exit direction recorded),
+///    │  │                                         or FAR_SKY beyond a wormhole
 ///    │  ├─ trap rule: time in the trap region ... TRAPPED (a warp bubble's
 ///    │  │  > budget, or hugging a horizon         dark core or horizon)
 ///    │  ├─ |h| below the underflow floor ........ STEP_UNDERFLOW
@@ -74,11 +75,14 @@ pub enum TerminationClass {
     /// Hit the ground of the scene's environment (render only, Showcase
     /// Demo 6).
     Ground = 11,
+    /// Crossed the sky sphere outward on the far side of a wormhole
+    /// (Showcase Demo 5): SKY, in the other universe.
+    FarSky = 12,
 }
 
 impl TerminationClass {
     /// All classes, in code order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Active,
         Self::Sky,
         Self::Captured,
@@ -91,6 +95,7 @@ impl TerminationClass {
         Self::Cancelled,
         Self::Trapped,
         Self::Ground,
+        Self::FarSky,
     ];
 
     /// The diagnostics-texture code.
@@ -101,6 +106,12 @@ impl TerminationClass {
     /// The class for a diagnostics-texture code.
     pub fn from_code(code: u32) -> Option<Self> {
         Self::ALL.into_iter().find(|class| class.code() == code)
+    }
+
+    /// Whether the ray left for the stars, on either side of a wormhole: it
+    /// has an exit direction and a sky colour.
+    pub fn is_sky(self) -> bool {
+        matches!(self, Self::Sky | Self::FarSky)
     }
 
     /// Whether the ray has finished (anything but ACTIVE).
@@ -119,7 +130,7 @@ mod tests {
             assert_eq!(TerminationClass::from_code(class.code()), Some(class));
         }
         let codes: Vec<u32> = TerminationClass::ALL.iter().map(|c| c.code()).collect();
-        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-        assert_eq!(TerminationClass::from_code(12), None);
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(TerminationClass::from_code(13), None);
     }
 }

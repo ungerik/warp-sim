@@ -318,6 +318,25 @@ pub fn scene_schema_json() -> Value {
                     "dots_per_edge": "u32 in 4..=48 (default 20)",
                     "wave": "only with flow_mode \"wave\": { total_mass > 0, <= 100 (default 1.0), separation in [6, 100] * total_mass (default 10.0), magnification in [0, 0.4 * (d / total_mass)^2.5] with d the smallest separation, so at most 126 at the default separation but 35 with inspiral (default 60.0, so set it when inspiral is true), slab in [0, 1e4]: half thickness of the drawn layer around the orbital plane, 0 = whole sphere (default 0.0); use at least spacing / 2, where the first horizontal sheets lie, or only upright edges show, reference: bool, faint undisturbed grid (default true), inspiral: bool, let the orbit shrink to 6 * total_mass (default false) }"
                 }
+            },
+            "wormhole": {
+                "description": "Static traversable wormhole at the origin joining two universes, each with its own sky: a pixel's class is sky where its light comes from the near side's stars and far_sky where it comes from the far side's. It is the scene's whole spacetime: no other entity may share its scene. Each side has its own copy of the coordinates: |x| = throat_radius is the throat and |x| - throat_radius the distance from it; the far side's are mirrored along x, so a flight along the x axis from (d, 0, 0) on the near side runs straight on to (-d, 0, 0) on the far side. A traced geodesic's samples switch to the other side's coordinates where it crosses the throat.",
+                "fields": {
+                    "kind": "wormhole",
+                    "id": "optional unique string",
+                    "shape": "\"ellis\" (Ellis 1973: circumference radius sqrt(throat_radius^2 + distance^2)) | \"interstellar\" (James, von Tunzelmann, Franklin & Thorne 2015: a tunnel of constant radius, then a mouth that opens over lensing_width)",
+                    "throat_radius": "f64 > 0",
+                    "tunnel_length": format!("f64, interstellar only and required there: 0 or {} to {} throat radii", scene::WORMHOLE_PROPORTIONS.start(), scene::WORMHOLE_PROPORTIONS.end()),
+                    "lensing_width": format!("f64, interstellar only and required there: {} to {} throat radii; how much wider than the throat the mouth is where its embedding leans at 45 degrees", scene::WORMHOLE_PROPORTIONS.start(), scene::WORMHOLE_PROPORTIONS.end()),
+                    "camera_side": "\"near\" (default) | \"far\", the side camera.position is given on",
+                    "destination": format!(
+                        "what waits on the far side, under star skies (GPU column only; the numbered grid and the oracle show the wormhole alone): \"deep_sky\" (default; stars and two small nebulae) | \"gas_giant\" (radius {}, centre {:?}) | \"black_hole\" (Kerr, mass {}, a/M {}, with an accretion disk shifted by the Doppler effect and gravity, centre {:?}) | \"nebula\" (glowing gas and a spiral galaxy); lengths and places in throat radii, in the far side's coordinates",
+                        metric::destination::GAS_GIANT_RADIUS, metric::destination::GAS_GIANT_AT,
+                        metric::destination::BLACK_HOLE_MASS,
+                        metric::destination::BLACK_HOLE_SPIN / metric::destination::BLACK_HOLE_MASS,
+                        metric::destination::BLACK_HOLE_AT
+                    )
+                }
             }
         },
         "camera": {

@@ -27,6 +27,7 @@ const ENTITY_NONE: u32 = 0u;
 const ENTITY_SCHWARZSCHILD: u32 = 1u;
 const ENTITY_WARP_BUBBLE: u32 = 2u;
 const ENTITY_KERR: u32 = 3u;
+const ENTITY_WORMHOLE: u32 = 5u;
 
 struct EntityParams {
     kind: u32,
@@ -475,6 +476,115 @@ pub fn emit_wgsl_provider_module(
     out
 }
 
+/// The part of the provider contract that is the same for every module of one
+/// source at rest, without warp bubbles, a flowing background or a wormhole:
+/// what `integrator.wgsl` asks beyond the metric itself, its validity, horizon
+/// and flat-space step. A function added to
+/// `crates/metric/shaders/metric.wgsl` for the integrator needs its default
+/// here.
+pub const WGSL_LONE_SOURCE_DEFAULTS: &str = r#"
+// Read only on the path for warp bubbles.
+const TRAP_BLUESHIFT: f32 = 1e3;
+
+fn has_bubbles() -> bool {
+    return false;
+}
+
+fn bubble_alpha_beta(x: vec4f) -> vec4f {
+    return vec4f(1.0f, 0.0f, 0.0f, 0.0f);
+}
+
+fn metric_in_domain(x: vec4f) -> bool {
+    return true;
+}
+
+fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    return -1.0f;
+}
+
+fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    return -1.0f;
+}
+
+fn metric_trap_budget() -> f32 {
+    return 0.0f;
+}
+
+fn metric_in_trap_region(x: vec4f) -> bool {
+    return false;
+}
+
+fn metric_captor(x: vec4f) -> u32 {
+    return 0u;
+}
+
+fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
+    return false;
+}
+
+fn has_bg_shift() -> bool {
+    return false;
+}
+
+fn metric_exit_direction(k: vec4f) -> vec3f {
+    return normalize(k.yzw);
+}
+
+fn metric_frequency_shift(k: vec4f) -> f32 {
+    return 1.0f / max(-k.x, 1e-30f);
+}
+
+fn metric_subluminal_margin() -> f32 {
+    return 0.0f;
+}
+
+struct HamRHS {
+    dx: vec4f,
+    dn: vec3f,
+    alpha: f32,
+    denom: f32,
+    in_bubble: bool,
+}
+
+fn bubble_ham_rhs(x: vec4f, n: vec3f) -> HamRHS {
+    return HamRHS(vec4f(-1.0f, n), vec3f(0.0f), 1.0f, 1.0f, false);
+}
+
+fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {
+    return NO_STEP_CAP;
+}
+
+// One region of space, without a throat to pass.
+const WORMHOLE: bool = false;
+const FAR_HOLE: bool = false;
+var<private> at_hole: bool = false;
+
+struct Sheet {
+    x: vec4f,
+    k: vec4f,
+}
+
+fn metric_starts_far() -> bool {
+    return false;
+}
+
+fn metric_leaves_sheet(x: vec4f) -> bool {
+    return false;
+}
+
+fn metric_change_sheet(x: vec4f, k: vec4f) -> Sheet {
+    return Sheet(x, k);
+}
+
+fn metric_leaves_region(x: vec4f, k: vec4f, far: bool) -> bool {
+    return false;
+}
+
+fn metric_change_region(x: vec4f, k: vec4f) -> Sheet {
+    return Sheet(x, k);
+}
+"#;
+
 /// Emits a focused single-metric WGSL provider module (useful for isolated
 /// instruction-count, compile-time, and GPU throughput benchmarking of one
 /// compiled metric without dispatch overhead from other entity kinds).
@@ -526,14 +636,6 @@ fn has_source() -> bool {{
     return scene.entity_count > 0u && scene.entities[0].kind == {kind_const};
 }}
 
-fn has_bubbles() -> bool {{
-    return false;
-}}
-
-fn bubble_alpha_beta(x: vec4f) -> vec4f {{
-    return vec4f(1.0f, 0.0f, 0.0f, 0.0f);
-}}
-
 fn metric_at(x: vec4f) -> Metric {{
     if (!has_source()) {{
         return Metric(ETA, ETA);
@@ -550,68 +652,13 @@ fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {{
 
 {horizon_check}
 
-fn metric_in_domain(x: vec4f) -> bool {{
-    return true;
-}}
-
 fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {{
     if (has_source()) {{ return -1.0f; }}
     return NO_STEP_CAP;
 }}
-
-fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {{
-    return -1.0f;
-}}
-
-fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {{
-    return -1.0f;
-}}
-
-fn metric_trap_budget() -> f32 {{
-    return 0.0f;
-}}
-
-fn metric_in_trap_region(x: vec4f) -> bool {{
-    return false;
-}}
-
-fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {{
-    return false;
-}}
-
-fn has_bg_shift() -> bool {{
-    return false;
-}}
-
-fn metric_exit_direction(k: vec4f) -> vec3f {{
-    return normalize(k.yzw);
-}}
-
-fn metric_frequency_shift(k: vec4f) -> f32 {{
-    return 1.0f / max(-k.x, 1e-30f);
-}}
-
-fn metric_subluminal_margin() -> f32 {{
-    return 0.0f;
-}}
-
-struct HamRHS {{
-    dx: vec4f,
-    dn: vec3f,
-    alpha: f32,
-    denom: f32,
-    in_bubble: bool,
-}}
-
-fn bubble_ham_rhs(x: vec4f, n: vec3f) -> HamRHS {{
-    return HamRHS(vec4f(-1.0f, n), vec3f(0.0f), 1.0f, 1.0f, false);
-}}
-
-fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {{
-    return NO_STEP_CAP;
-}}
 "#
     );
+    out.push_str(WGSL_LONE_SOURCE_DEFAULTS);
 
     out
 }

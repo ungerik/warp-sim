@@ -173,7 +173,8 @@ npx playwright test         # browser tests without a GPU
   stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
   presets (each checked by the WASM scene validator), the gravitational wave's
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
-  (checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
+  (checked by the WASM scene validator), the wormhole's flight, stops, shapes
+  and map (its scenes too), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -249,7 +250,11 @@ done
 
 After editing the flowing-space lattice's scene or its shader
 ([`crates/render/shaders/env_lattice.wgsl`](../crates/render/shaders/env_lattice.wgsl)),
-re-render its poster:
+re-render its poster (and likewise the wormhole's stills, every
+`site/public/demo/wormhole*.json`, after editing their scenes,
+[`env_wormhole.wgsl`](../crates/render/shaders/env_wormhole.wgsl) or
+[`accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl), which
+Demo 2's posters share):
 
 ```sh
 cargo run --release -p cli -- render site/public/demo/lattice.json -o target/demo/lattice.png
@@ -344,6 +349,9 @@ What they verify:
 - **Gravitational wave:** the wave renders live; moving the holes apart
   creates a new revision, and a shrinking orbit plays to its stop at 6 M
   without falling back.
+- **Wormhole:** the flight plays through the throat to the far side; the look
+  back from there, the Ellis wormhole, and the arrivals at the black hole and
+  the gas giant each render as a new revision without falling back.
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

@@ -266,6 +266,7 @@ pub fn trace_geodesics(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
+        .or_else(|| scene.wormhole().map(|w| w.throat_radius))
         .or_else(|| {
             scene
                 .charged_black_holes()

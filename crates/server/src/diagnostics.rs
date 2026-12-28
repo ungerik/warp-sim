@@ -30,6 +30,9 @@ pub struct PixelBBox {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassCounts {
     pub sky: u64,
+    /// The sky beyond a wormhole.
+    #[serde(default)]
+    pub far_sky: u64,
     pub captured: u64,
     pub hull: u64,
     pub ground: u64,
@@ -54,6 +57,7 @@ impl ClassCounts {
     fn record(&mut self, class: Option<TerminationClass>) {
         match class {
             Some(TerminationClass::Sky) => self.sky += 1,
+            Some(TerminationClass::FarSky) => self.far_sky += 1,
             Some(TerminationClass::Captured) => self.captured += 1,
             Some(TerminationClass::Hull) => self.hull += 1,
             Some(TerminationClass::Ground) => self.ground += 1,
@@ -156,6 +160,20 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
                 "lattice.wave (magnified, light not bent, stand-in holes on a Newtonian orbit)"
                     .to_owned(),
             );
+        }
+    }
+    if let Some(wormhole) = scene.wormhole()
+        && scene.sky.pattern == scene::SkyPattern::Stars
+    {
+        gpu_only.push("wormhole (the painted skies of its two universes)".to_owned());
+        match wormhole.destination {
+            scene::WormholeDestination::GasGiant => {
+                gpu_only.push("wormhole.destination (the gas giant and its moon)".to_owned());
+            }
+            scene::WormholeDestination::BlackHole => gpu_only.push(
+                "wormhole.destination (the black hole's bending of light and its disk)".to_owned(),
+            ),
+            _ => {}
         }
     }
     if let Some(v) = scene.voyage() {
@@ -460,5 +478,44 @@ mod tests {
         let layers = scene_honesty(&wave).active_non_gr_layers;
         assert_eq!(layers.len(), 1);
         assert!(layers[0].starts_with("lattice.wave"), "{layers:?}");
+    }
+
+    /// Only the GPU column has the black hole beyond a wormhole, whose disk
+    /// is the physical one: no non-GR layer.
+    #[test]
+    fn a_wormholes_black_hole_is_reported_as_a_gpu_only_layer() {
+        let honesty = |destination: &str, pattern: &str| {
+            let scene = serde_json::json!({
+                "schema_version": 1, "name": "wormhole",
+                "entities": [{"kind": "wormhole", "shape": "ellis", "throat_radius": 1.0,
+                              "destination": destination}],
+                "camera": {"model": "pinhole", "time": 0.0, "position": [5.0, 0.0, 0.0],
+                           "look_at": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                           "vertical_fov_deg": 60.0, "width": 8, "height": 8},
+                "sky": {"r_sky": 1000.0, "pattern": pattern}
+            });
+            scene_honesty(&scene::parse(&scene.to_string()).expect("wormhole scene"))
+        };
+        let skies = "wormhole (the painted skies of its two universes)";
+        assert_eq!(
+            honesty("nebula", "stars").gpu_only_layers,
+            ["sky.stars", skies]
+        );
+        let hole = honesty("black_hole", "stars");
+        assert_eq!(
+            hole.gpu_only_layers,
+            [
+                "sky.stars",
+                skies,
+                "wormhole.destination (the black hole's bending of light and its disk)"
+            ]
+        );
+        assert!(hole.active_non_gr_layers.is_empty());
+        // The numbered grids show the wormhole alone.
+        assert!(
+            honesty("black_hole", "numbered_grid")
+                .gpu_only_layers
+                .is_empty()
+        );
     }
 }

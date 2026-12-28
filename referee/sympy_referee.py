@@ -60,6 +60,9 @@ def load_metric(defn: dict):
     namespace = {str(s): s for s in (*coords, *params)}
     namespace["sqrt"] = sp.sqrt
     namespace["tanh"] = sp.tanh
+    namespace["atan"] = sp.atan
+    namespace["log"] = sp.log
+    namespace["pi"] = sp.pi
     for name, expr in defn["definitions"].items():
         namespace[name] = sp.sympify(expr, locals=namespace)
     index = {str(c): i for i, c in enumerate(coords)}
@@ -304,6 +307,41 @@ def check_majumdar_papapetrou(defn: dict, coords, params, g, namespace) -> None:
             )
 
 
+def check_wormhole(defn: dict, coords, params, g, namespace) -> None:
+    """The metric strings, pulled back to spherical coordinates (t, R, theta,
+    phi) on the chart, are diag(−1, 1, r², r² sin² theta): the line element
+    −dt² + dl² + r(l)² dΩ² with dR = ± dl."""
+    T, x, y, z = coords
+    R, theta, phi = sp.symbols("R_ theta phi", positive=True)
+    spherical = {
+        x: R * sp.sin(theta) * sp.cos(phi),
+        y: R * sp.sin(theta) * sp.sin(phi),
+        z: R * sp.cos(theta),
+    }
+    new = (T, R, theta, phi)
+    jacobian = sp.Matrix([[sp.diff(old, n) for n in new] for old in (T, *spherical.values())])
+    radius = {sp.sqrt(x**2 + y**2 + z**2): R}
+    a, b = (namespace[name].subs(radius) for name in "AB")
+    r = namespace["r"].subs(radius)
+    # The strings are A δ_ij + B x_i x_j, checked first, so that the pullback
+    # below stays small enough to simplify.
+    xs = (x, y, z)
+    for i in range(3):
+        for j in range(3):
+            want = namespace["A"] * (1 if i == j else 0) + namespace["B"] * xs[i] * xs[j]
+            if sp.simplify(g[i + 1, j + 1] - want) != 0 or g[0, i + 1] != 0 or g[0, 0] != -1:
+                raise SystemExit(f"{defn['name']}: metric strings are not A δ_ij + B x_i x_j")
+    A, B = sp.symbols("A_ B_")
+    block = sp.diag(-1, A, A, A)
+    for i in range(3):
+        for j in range(3):
+            block[i + 1, j + 1] += B * xs[i] * xs[j]
+    pulled = sp.simplify(jacobian.T * block.subs(spherical) * jacobian).subs({A: a, B: b})
+    diff = sp.simplify(pulled - sp.diag(-1, 1, r**2, r**2 * sp.sin(theta) ** 2))
+    if diff != sp.zeros(4, 4):
+        raise SystemExit(f"{defn['name']}: differs from the wormhole line element:\n{diff}")
+
+
 def check_anchor(defn: dict, coords, params, g, namespace) -> None:
     kind = defn.get("anchor", {}).get("kind")
     if kind == "adm":
@@ -312,6 +350,8 @@ def check_anchor(defn: dict, coords, params, g, namespace) -> None:
         check_majumdar_papapetrou(defn, coords, params, g, namespace)
     elif kind == "kerr_schild":
         check_kerr_schild(defn, coords, params, g, namespace)
+    elif kind == "wormhole":
+        check_wormhole(defn, coords, params, g, namespace)
     else:
         check_against_catalogue(defn, coords, params, g)
 
@@ -341,6 +381,31 @@ def sample_points(rng: random.Random, mass: Fraction):
             if n2 > Fraction(1, 100):
                 break
         scale = r / Fraction(round(float(n2) ** 0.5 * 10**9), 10**9)
+        xyz = [Fraction(round(c * scale * 10**6), 10**6) for c in d]
+        t = Fraction(rng.randint(-5000, 5000), 100)
+        k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
+        points.append(([t, *xyz], k))
+    return points
+
+
+def wormhole_points(rng: random.Random, pset: dict):
+    """Deterministic exact sample points outside the tunnel of a wormhole:
+    distances l from the throat up to 60 throat radii (side 1), or the part
+    of the continuation below the throat down to R = rho/2 (side −1), half of
+    them within one opening length M of the tunnel's edge."""
+    rho, a, m = (Fraction(pset[key]) for key in ("rho", "a", "M"))
+    side = int(pset["side"])
+    points = []
+    while len(points) < POINTS_PER_SET:
+        reach = m if len(points) % 2 == 0 else 60 * rho
+        if side < 0:
+            reach = min(reach, rho / 2 - a)
+        radius = rho + side * (a + reach * Fraction(rng.randint(10, 1000), 1000))
+        d = [Fraction(rng.randint(-1000, 1000), 1000) for _ in range(3)]
+        n2 = sum(c * c for c in d)
+        if n2 <= Fraction(1, 100):
+            continue
+        scale = radius / Fraction(round(float(n2) ** 0.5 * 10**9), 10**9)
         xyz = [Fraction(round(c * scale * 10**6), 10**6) for c in d]
         t = Fraction(rng.randint(-5000, 5000), 100)
         k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
@@ -437,6 +502,8 @@ def evaluate(defn: dict, coords, params, g) -> dict:
         rng = random.Random(SEED + set_index)
         if defn.get("anchor", {}).get("kind") == "adm":
             samples = bubble_points(rng, pset, defn.get("heart_dimples", {}))
+        elif defn.get("anchor", {}).get("kind") == "wormhole":
+            samples = wormhole_points(rng, pset)
         else:
             samples = sample_points(rng, Fraction(pset[str(params[0])]))
         points = []
@@ -481,7 +548,7 @@ def build(path: Path) -> tuple[str, str]:
             "the metric equals the ADM line element symbolically, and each parameter set marked "
             "alcubierre equals Alcubierre's metric (arXiv:gr-qc/0009013)"
         )
-    elif defn.get("anchor", {}).get("kind") in ("kerr_schild", "majumdar_papapetrou"):
+    elif defn.get("anchor", {}).get("kind") in ("kerr_schild", "majumdar_papapetrou", "wormhole"):
         fixture["anchor_link"] = defn["anchor"]["source"]
     else:
         fixture["catalogue_link"] = (

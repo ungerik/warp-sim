@@ -1,0 +1,31 @@
+{
+  "name": "wormhole_ellis",
+  "description": "Ellis wormhole ds^2 = -dt^2 + dl^2 + (rho^2 + l^2)(dtheta^2 + sin^2 theta dphi^2) in the Cartesian chart through the throat, x = R n with R = rho + l on one sheet: g_ij = A delta_ij + B x_i x_j, A = (r/R)^2, B = (1 - A)/R^2. side = 1 beyond the throat (R > rho), side = -1 the continuation below it that a step across the throat uses (R < rho, l < 0). G = c = 1, signature (-,+,+,+). Written by hand in crates/metric/src/wormhole.rs and crates/metric/shaders/metric.wgsl.",
+  "coordinates": ["t", "x", "y", "z"],
+  "parameters": ["rho", "a", "M", "side"],
+  "definitions": {
+    "R": "sqrt(x**2 + y**2 + z**2)",
+    "l": "R - rho",
+    "r": "sqrt(rho**2 + l**2)",
+    "A": "r**2 / R**2",
+    "B": "(1 - A) / R**2"
+  },
+  "metric": {
+    "tt": "-1",
+    "xx": "A + B * x * x",
+    "xy": "B * x * y",
+    "xz": "B * x * z",
+    "yy": "A + B * y * y",
+    "yz": "B * y * z",
+    "zz": "A + B * z * z"
+  },
+  "anchor": {
+    "kind": "wormhole",
+    "source": "Ellis 1973 (doi:10.1063/1.1666161) and Morris & Thorne 1988 (doi:10.1119/1.15620): in spherical coordinates (l, theta, phi) the strings are the line element -dt^2 + dl^2 + r(l)^2 dOmega^2 symbolically"
+  },
+  "parameter_sets": [
+    {"rho": "1", "a": "0", "M": "1", "side": "1"},
+    {"rho": "7/3", "a": "0", "M": "1", "side": "1"},
+    {"rho": "7/3", "a": "0", "M": "1", "side": "-1"}
+  ]
+}

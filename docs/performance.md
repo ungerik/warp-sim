@@ -754,6 +754,24 @@ Prototypes of 2026-11-21 that did not earn their place:
 - **A lower reach for Papoose's trees**, 12.5 m for Joshua trees of 7 m
   instead of the 16.5 m a saguaro needs: 1%, within the noise.
 
+## A step limit must end where its region does (wormhole, 2026-12-27)
+
+A scene with a black hole beyond a wormhole limits each step so that a ray lands
+on the edge of the ball around the mouth, where it changes metrics
+(`region_step_cap` in [`metric.wgsl`](../crates/metric/shaders/metric.wgsl)). On
+the near side, which has no such edge, rays farther out than the ball's radius
+kept a limit of a hundredth of the throat's radius all the way to the sky: up to
+99,303 steps for a ray that now takes at most 81. The picture was the same, only
+slow, so no image test could see it. `rays_go_on_from_the_wormhole_to_the_black_hole`
+([`gpu_wormhole.rs`](../crates/render/tests/gpu_wormhole.rs)) now fails when a
+ray takes 1000 steps. Look at the largest step count, not the mean, after adding
+a step limit.
+
+The live view compiles the integrator with the black hole in the background after
+it has opened (`shader::companion_job`), so choosing that destination costs no
+visible pause: the longest gap between frames was 17 ms in Chrome on an Apple
+M-series GPU.
+
 ## Persistent warm engine (`warp-sim batch` and `warp-sim mcp`)
 
 Measured locally on Apple Silicon (Metal) via `WARP_GPU_TESTS=1 cargo test -p server --test warm_gpu -- --nocapture`

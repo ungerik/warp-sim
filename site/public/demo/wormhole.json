@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "name": "wormhole",
+  "entities": [
+    {
+      "kind": "wormhole",
+      "id": "wormhole",
+      "shape": "interstellar",
+      "throat_radius": 1.0,
+      "tunnel_length": 0.02,
+      "lensing_width": 0.2,
+      "camera_side": "near",
+      "destination": "gas_giant"
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      5.0,
+      0.0,
+      0.0
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 75.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 1000.0,
+    "pattern": "stars"
+  }
+}

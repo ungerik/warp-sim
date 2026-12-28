@@ -54,6 +54,21 @@ fn lattice() -> Module {
     ))
 }
 
+fn wormhole() -> Module {
+    validated(&shader::integrator_source(
+        metric::wgsl::wormhole_metric_wgsl(),
+        &shader::wormhole_environment(),
+    ))
+}
+
+/// The wormhole's integrator with a black hole on the far side.
+fn wormhole_to_hole() -> Module {
+    validated(&shader::integrator_source(
+        metric::wgsl::wormhole_to_hole_metric_wgsl(),
+        &shader::wormhole_environment(),
+    ))
+}
+
 fn probe() -> Module {
     validated(&shader::probe_source(METRIC_WGSL))
 }
@@ -233,6 +248,13 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut lat = entry_points(&lattice());
     lat.sort();
     assert_eq!(lat, want);
+    // So does the wormhole's, over its own variant of the metric module.
+    let mut worm = entry_points(&wormhole());
+    worm.sort();
+    assert_eq!(worm, want);
+    let mut worm = entry_points(&wormhole_to_hole());
+    worm.sort();
+    assert_eq!(worm, want);
     let mut desert = entry_points(&desert());
     desert.sort();
     let mut want: Vec<_> = [
@@ -563,6 +585,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::Cancelled, "CLASS_CANCELLED"),
         (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
+        (TerminationClass::FarSky, "CLASS_FAR_SKY"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
     for (class, name) in names {
@@ -708,6 +731,20 @@ fn no_call_passes_aliased_pointers() {
         (
             "integrator (desert)",
             shader::integrator_source(METRIC_WGSL, &shader::desert_environment()),
+        ),
+        (
+            "integrator (wormhole)",
+            shader::integrator_source(
+                metric::wgsl::wormhole_metric_wgsl(),
+                &shader::wormhole_environment(),
+            ),
+        ),
+        (
+            "integrator (wormhole to a black hole)",
+            shader::integrator_source(
+                metric::wgsl::wormhole_to_hole_metric_wgsl(),
+                &shader::wormhole_environment(),
+            ),
         ),
         ("atmosphere tables", shader::atmosphere_luts_source()),
         ("probe", shader::probe_source(METRIC_WGSL)),
@@ -990,6 +1027,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         voyage: None,
         disk: None,
         lattice: None,
+        destination: Default::default(),
         revision: [0; 32],
     };
     let layer = Layer {
@@ -1014,6 +1052,20 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         }),
         ..base.clone()
     };
+    let wormhole_job = render::GpuJob {
+        metric: metric::Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 1.0,
+            shape: metric::WormholeShape::Ellis,
+            side: metric::WormholeSide::Near,
+        }),
+        ..base.clone()
+    };
+    // The live view compiles the other wormhole integrator ahead.
+    let hole_job = shader::companion_job(&wormhole_job).expect("a companion");
+    assert!(hole_job.leads_to_hole() && !wormhole_job.leads_to_hole());
+    let back = shader::companion_job(&hole_job).expect("a companion");
+    assert_eq!(shader::prewarm_modules(&back).0, "wormhole");
+    assert!(shader::companion_job(&base).is_none());
     use shader::{DENSITY_MAP_LAYOUT, DESERT_LAYOUT, FRAME_LAYOUT, REVISION_LAYOUT};
     let known_layouts = [
         FRAME_LAYOUT,
@@ -1023,6 +1075,16 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
     ];
     for (expected_key, expected_integrator_layouts, job) in [
         ("stars", &[FRAME_LAYOUT, REVISION_LAYOUT][..], &base),
+        (
+            "wormhole",
+            &[FRAME_LAYOUT, REVISION_LAYOUT][..],
+            &wormhole_job,
+        ),
+        (
+            "wormhole-to-hole",
+            &[FRAME_LAYOUT, REVISION_LAYOUT][..],
+            &hole_job,
+        ),
         (
             "desert",
             &[FRAME_LAYOUT, REVISION_LAYOUT, DESERT_LAYOUT][..],

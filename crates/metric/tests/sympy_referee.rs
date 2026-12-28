@@ -2,8 +2,8 @@
 //! metric, inverse, Christoffel symbols and geodesic acceleration agree with
 //! SymPy's evaluation of the metric strings in referee/metrics/ to a relative
 //! 1e-10: Schwarzschild in both Kerr-Schild orientations, and the flat-slice
-//! warp bubbles (flow only, clocks only, both, two overlapping), and one to
-//! three extremally charged holes at rest. Each fixture
+//! warp bubbles (flow only, clocks only, both, two overlapping), one to
+//! three extremally charged holes at rest, and the two wormholes. Each fixture
 //! is keyed by the SHA-256 of its metric definition file, so a changed metric
 //! string without a regenerated fixture fails here
 //! (`python referee/sympy_referee.py`).
@@ -13,7 +13,8 @@ use std::path::PathBuf;
 
 use metric::{
     BubbleShape, ChargedHole, Christoffel, FlatSlice, Kerr, KerrSchildOrientation,
-    MajumdarPapapetrou, MetricProvider, Schwarzschild, WarpBubble,
+    MajumdarPapapetrou, MetricProvider, Schwarzschild, WarpBubble, Wormhole, WormholeShape,
+    WormholeSide,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -233,6 +234,46 @@ fn charged_holes_match_sympy_referee() {
         }
     }
     assert!(checked >= 48, "only {checked} points checked");
+}
+
+#[derive(Deserialize)]
+struct WormholeSet {
+    rho: String,
+    a: String,
+    #[serde(rename = "M")]
+    mass: String,
+    side: String,
+    points: Vec<Point>,
+}
+
+/// Both wormhole shapes, beyond the throat and in the continuation below it
+/// that the step across the throat uses.
+#[test]
+fn wormholes_match_sympy_referee() {
+    for (name, least) in [("wormhole_ellis", 48), ("wormhole_interstellar", 64)] {
+        let fixture: Fixture<WormholeSet> = fixture(name);
+        let mut checked = 0;
+        for set in &fixture.parameter_sets {
+            let metric = Wormhole {
+                throat_radius: rational(&set.rho),
+                shape: if name == "wormhole_ellis" {
+                    WormholeShape::Ellis
+                } else {
+                    WormholeShape::Interstellar {
+                        half_length: rational(&set.a),
+                        lensing_mass: rational(&set.mass),
+                    }
+                },
+                side: WormholeSide::Near,
+            };
+            for (i, p) in set.points.iter().enumerate() {
+                let label = format!("{name} rho={} side={} point {i}", set.rho, set.side);
+                check_point(&label, &metric, p);
+                checked += 1;
+            }
+        }
+        assert!(checked >= least, "{name}: only {checked} points checked");
+    }
 }
 
 /// The bubble fixture `name`, its two bubbles with `shapes`, against the

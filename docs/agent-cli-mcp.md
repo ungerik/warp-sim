@@ -5,7 +5,8 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 [`crates/server`](../crates/server/src/lib.rs).
 
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
-across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`)
+across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`,
+`wormhole`, and `wormhole_to_hole` for a black hole beyond it)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
 warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
 GPU renders run one at a time on that engine (each can hold gigabytes of GPU
@@ -151,7 +152,7 @@ carrying a non-loopback `Origin` header is rejected with `403 Forbidden` (no
 | `render_batch` | Warm multi-view / parameter sweep with labelled contact sheet PNG + per-variant diagnostics |
 | `inspect_physics` | Mode A exotic energy budget, energy condition margins, ADM identity, horizon/Hawking readout, chronology & reliability gauge |
 | `render_slice` | 2D pure-GR scalar field slice (`clock_rate`, `lapse`, `shift_speed`, `kretschmann`, `wec_min_margin`, etc.) as stats JSON + PNG |
-| `trace_geodesics` | Equatorial null geodesic bundle + timelike `test_particle_set` traces as JSON + 2D trajectory plot PNG |
+| `trace_geodesics` | Equatorial null geodesic bundle + timelike `test_particle_set` traces as JSON + 2D trajectory plot PNG (in a wormhole scene, a ray's samples switch to the far side's mirrored coordinates where it crosses the throat) |
 | `diff_oracle` | Pixel-by-pixel GPU f32 vs CPU f64 oracle acceptance check over the spacetime & numbered-grid sky + displacement heatmap PNG |
 | `get_scene_preset` | Return any bundled scene preset JSON with optional patches applied |
 | `list_presets` | List all bundled starter and demo scene presets |

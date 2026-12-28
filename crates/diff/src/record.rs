@@ -1,6 +1,5 @@
 //! Column three's rays in column one's record format.
 
-use geodesic::TerminationClass;
 use metric::{Analytic, TracingDirection};
 use oracle::PixelRecord;
 use render::GpuRay;
@@ -24,7 +23,7 @@ pub fn gpu_record(ray: &GpuRay, metric: &Analytic, t_camera: f64) -> Result<Pixe
         f64::from(ray.x[3]),
     ];
     let k = ray.k.map(f64::from);
-    let (exit_direction, frequency_ratio) = if class == TerminationClass::Sky {
+    let (exit_direction, frequency_ratio) = if class.is_sky() {
         let provider = metric.provider(TracingDirection::BackwardNull);
         oracle::sky_observables(&provider, &x, &k)
     } else {

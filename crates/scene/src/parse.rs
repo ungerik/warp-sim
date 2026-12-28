@@ -18,6 +18,7 @@ use crate::error::{Issue, ROOT_PATH};
 use crate::model::{
     BlackHole, Camera, ChargedBlackHole, Entity, Environment, Hull, LapseLobe, Lattice,
     OracleSettings, SCHEMA_VERSION, Scene, ShiftLobe, Sky, TestParticleSet, Voyage, WarpBubble,
+    Wormhole,
 };
 
 /// Top-level fields of schema version 1.
@@ -257,6 +258,7 @@ fn entity(index: usize, item: &Value, issues: &mut Vec<Issue>) -> Option<Entity>
         "charged_black_hole" => {
             block::<ChargedBlackHole>(&rest, &path, issues).map(Entity::ChargedBlackHole)
         }
+        "wormhole" => block::<Wormhole>(&rest, &path, issues).map(Entity::Wormhole),
         unknown => {
             issues.push(Issue::new(
                 format!("{path}.kind"),

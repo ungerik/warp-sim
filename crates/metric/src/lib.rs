@@ -9,13 +9,15 @@
 //! with the milestone-2 metric compiler; milestone 1 has no tier-2 consumer.
 //!
 //! Units are geometric (G = c = 1), signature (−,+,+,+), coordinates
-//! x^μ = (t, x, y, z) in one global chart.
+//! x^μ = (t, x, y, z) in one global chart (a wormhole's has two sheets, one
+//! per side of its throat).
 //!
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
 pub mod binary_wave;
 pub mod bounds;
+pub mod destination;
 pub mod flat_slice;
 mod kerr;
 mod majumdar_papapetrou;
@@ -23,6 +25,7 @@ mod minkowski;
 pub mod sampled;
 mod schwarzschild;
 pub mod wgsl;
+mod wormhole;
 
 pub use binary_wave::BinaryWave;
 pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
@@ -42,6 +45,7 @@ pub use sampled::{
 };
 pub use schwarzschild::Schwarzschild;
 pub use wgsl::{MAX_SKY_RADIUS, MIN_LENGTH};
+pub use wormhole::{LENSING_WIDTH_OVER_M, Wormhole, WormholeShape, WormholeSide};
 
 /// A null tolerance (how far `g(k, k)` may drift from 0) must be at least
 /// this multiple of the step tolerance, max(rtol, atol): the scene validator
@@ -180,6 +184,23 @@ pub trait MetricProvider {
         false
     }
 
+    /// Where a ray that stepped to `x` with momentum `k` goes on, for a
+    /// provider whose chart has two sheets glued along a surface (a
+    /// wormhole's two sides, joined at the throat): the position and
+    /// momentum on the other sheet once the ray has passed the surface,
+    /// `None` while it has not. The integrators ask after every accepted
+    /// step and keep count of the side: a ray that leaves on the far one
+    /// ends FAR_SKY.
+    fn change_sheet(&self, _x: &Vec4, _k: &Vec4) -> Option<(Vec4, Vec4)> {
+        None
+    }
+
+    /// Whether the coordinates rays start with (the camera's) are on the far
+    /// sheet of a two-sheeted chart.
+    fn starts_on_far_side(&self) -> bool {
+        false
+    }
+
     /// Unit exit direction on the external celestial sphere for a ray leaving
     /// the sky sphere with 4-momentum `k`. Default is the normalised spatial
     /// part `k⃗ / |k⃗|`; a comoving metric with asymptotic shift β_∞ subtracts
@@ -268,6 +289,9 @@ pub enum Analytic {
     /// Extremally charged black holes at rest at any positions (the
     /// Majumdar–Papapetrou solution).
     ChargedHoles(MajumdarPapapetrou),
+    /// A wormhole between two flat universes, its throat at the spatial
+    /// origin (Showcase Demo 5).
+    Wormhole(Wormhole),
 }
 
 impl Analytic {
@@ -298,6 +322,7 @@ impl Analytic {
             // directions.
             Self::FlatSlice(bubbles) => AnalyticProvider::FlatSlice(bubbles),
             Self::ChargedHoles(holes) => AnalyticProvider::ChargedHoles(holes),
+            Self::Wormhole(wormhole) => AnalyticProvider::Wormhole(wormhole),
         }
     }
 }
@@ -314,6 +339,7 @@ pub enum AnalyticProvider {
     Kerr(Kerr),
     FlatSlice(FlatSlice),
     ChargedHoles(MajumdarPapapetrou),
+    Wormhole(Wormhole),
 }
 
 macro_rules! dispatch {
@@ -324,6 +350,7 @@ macro_rules! dispatch {
             AnalyticProvider::Kerr($p) => $e,
             AnalyticProvider::FlatSlice($p) => $e,
             AnalyticProvider::ChargedHoles($p) => $e,
+            AnalyticProvider::Wormhole($p) => $e,
         }
     };
 }
@@ -364,6 +391,12 @@ impl MetricProvider for AnalyticProvider {
     }
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         dispatch!(self, p => p.trapped_at_horizon(x, k, energy))
+    }
+    fn change_sheet(&self, x: &Vec4, k: &Vec4) -> Option<(Vec4, Vec4)> {
+        dispatch!(self, p => p.change_sheet(x, k))
+    }
+    fn starts_on_far_side(&self) -> bool {
+        dispatch!(self, p => p.starts_on_far_side())
     }
     fn sky_direction(&self, k: &Vec4) -> [f64; 3] {
         dispatch!(self, p => p.sky_direction(k))

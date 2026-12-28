@@ -136,11 +136,11 @@ fn wrong_schema_version_is_rejected_alone() {
 
 #[test]
 fn unknown_entity_kind_names_the_path_and_known_kinds() {
-    let json = with(|v| v["entities"][0]["kind"] = json!("wormhole"));
+    let json = with(|v| v["entities"][0]["kind"] = json!("white_hole"));
     assert_only_issue(
         &json,
         "entities[0] (bh).kind",
-        "unknown entity kind `wormhole`",
+        "unknown entity kind `white_hole`",
     );
     assert_only_issue(&json, "entities[0] (bh).kind", "known kinds: `black_hole`");
 
@@ -275,7 +275,7 @@ fn missing_required_fields_are_named() {
 #[test]
 fn errors_in_separate_blocks_are_all_reported() {
     let json = with(|v| {
-        v["entities"][0]["kind"] = json!("wormhole");
+        v["entities"][0]["kind"] = json!("white_hole");
         v["camera"]["focus"] = json!(1.0);
         v["oracle"]["order"] = json!(8);
         v["colour"] = json!("red");

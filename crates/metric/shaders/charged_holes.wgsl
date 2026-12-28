@@ -27,6 +27,9 @@ const ENTITY_CHARGED_HOLE: u32 = 4u;
 const CHARGED_STEP_OVER_DISTANCE: f32 = 0.5;
 
 fn has_charged_holes() -> bool {
+    if (WORMHOLE) {
+        return false;
+    }
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_CHARGED_HOLE;
 }
 

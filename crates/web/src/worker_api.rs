@@ -120,7 +120,7 @@ pub fn render_oracle_tile_core(
         max_steps = max_steps.max(rec.steps);
         total_steps += u64::from(rec.steps);
         match rec.class {
-            TerminationClass::Sky => sky_count += 1,
+            c if c.is_sky() => sky_count += 1,
             TerminationClass::Captured => captured_count += 1,
             TerminationClass::Trapped => trapped_count += 1,
             c if is_failure(c) => failure_count += 1,
@@ -225,7 +225,7 @@ pub fn render_diff_tile_core(
             heatmap.extend_from_slice(&[232, 62, 232, 255]);
             continue;
         }
-        if a.class != TerminationClass::Sky {
+        if !a.class.is_sky() {
             // Matching non-sky (captured/trapped) interior: dark slate.
             heatmap.extend_from_slice(&[18, 24, 38, 255]);
             continue;
@@ -361,6 +361,7 @@ pub fn geodesics_and_particles_core(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
+        .or_else(|| scene.wormhole().map(|w| w.throat_radius))
         .or_else(|| {
             scene
                 .charged_black_holes()
@@ -432,6 +433,7 @@ pub fn geodesics_and_particles_core(
         Analytic::ChargedHoles(holes) => {
             format!("majumdar_papapetrou ({} holes)", holes.holes().len())
         }
+        Analytic::Wormhole(_) => "wormhole".to_owned(),
         Analytic::Minkowski => "minkowski".to_owned(),
     };
 

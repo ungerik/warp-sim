@@ -117,6 +117,7 @@ pub fn settled(class: TerminationClass) -> bool {
     matches!(
         class,
         TerminationClass::Sky
+            | TerminationClass::FarSky
             | TerminationClass::Captured
             | TerminationClass::Hull
             | TerminationClass::Ground
@@ -406,7 +407,7 @@ fn compare_fates(
                 c.flips.judged += 1;
             }
             Outcome::ClassFlip
-        } else if o.class == TerminationClass::Sky {
+        } else if o.class.is_sky() {
             let w = geometry.width as usize;
             let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
             let angle = angle_between(&o.exit_direction, &g.exit_direction);
@@ -463,7 +464,7 @@ pub fn sky_relative(
         .iter()
         .zip(gpu)
         .map(|(o, g)| {
-            if o.class == TerminationClass::Sky && g.class == TerminationClass::Sky {
+            if o.class.is_sky() && g.class == o.class {
                 relative(field(g), field(o))
             } else {
                 f64::NAN
@@ -1127,7 +1128,7 @@ mod tests {
         assert!(c.accepted());
     }
 
-    // Value: protects=settled() for every class: the scene's ends (SKY, CAPTURED, HULL, GROUND, TRAPPED) settle, the integration's failures, an unfinished ray and a cancelled one do not, so the same class in both columns agrees for the first and counts failed for the rest; fails_when=a class moves between the lists (GROUND unsettled fails every desert pixel, ACTIVE settled lets an unfinished render pass); why_new=state-matrix review: no test reached settled() with GROUND, OUT_OF_DOMAIN, INVALID_METRIC, ACTIVE or CANCELLED; seam=none; no_claim=which classes each column can produce
+    // Value: protects=settled() for every class: the scene's ends (SKY, FAR_SKY, CAPTURED, HULL, GROUND, TRAPPED) settle, the integration's failures, an unfinished ray and a cancelled one do not, so the same class in both columns agrees for the first and counts failed for the rest; fails_when=a class moves between the lists (GROUND unsettled fails every desert pixel, ACTIVE settled lets an unfinished render pass); why_new=state-matrix review: no test reached settled() with GROUND, OUT_OF_DOMAIN, INVALID_METRIC, ACTIVE or CANCELLED; seam=none; no_claim=which classes each column can produce
     #[test]
     fn only_the_scenes_ends_are_settled() {
         use TerminationClass::*;
@@ -1138,13 +1139,13 @@ mod tests {
             mass: 0.0,
         };
         for class in TerminationClass::ALL {
-            let ends = matches!(class, Sky | Captured | Hull | Ground | Trapped);
+            let ends = matches!(class, Sky | FarSky | Captured | Hull | Ground | Trapped);
             assert_eq!(settled(class), ends, "{class:?}");
             let r = record(class, [1.0, 0.0, 0.0], 5.0);
             let (c, outcomes) =
                 compare_records(&g, std::slice::from_ref(&r), std::slice::from_ref(&r));
             let expected = match class {
-                Sky => Outcome::Sky(0.0),
+                Sky | FarSky => Outcome::Sky(0.0),
                 _ if ends => Outcome::Agree,
                 _ => Outcome::Failed,
             };

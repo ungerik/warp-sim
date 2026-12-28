@@ -14,7 +14,7 @@
 //! warp-sim diff <scene.json|-|preset:NAME> [--heatmap PNG]
 //! warp-sim schema
 //! warp-sim preset [NAME] [--set PATH=VALUE]...
-//! warp-sim mcp [--http 127.0.0.1:7337] [--warmup stars,desert,voyage,lattice]
+//! warp-sim mcp [--http 127.0.0.1:7337] [--warmup stars,desert,voyage,lattice,wormhole,wormhole_to_hole]
 //! ```
 //!
 //! With a GPU adapter (and without `--oracle-only`), `render` first renders

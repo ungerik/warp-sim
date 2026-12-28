@@ -484,6 +484,7 @@ fn class_name(class: TerminationClass) -> &'static str {
     match class {
         TerminationClass::Active => "active",
         TerminationClass::Sky => "sky",
+        TerminationClass::FarSky => "far_sky",
         TerminationClass::Captured => "captured",
         TerminationClass::Trapped => "trapped",
         TerminationClass::Hull => "hull",

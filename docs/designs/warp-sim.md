@@ -244,7 +244,7 @@ Guards: each hand-written metric passes the SymPy referee before it renders; eac
 
 ## Open Questions
 
-- Wormhole chart for Demo 5: the integrator's global Cartesian chart covers one asymptotic region, and the Ellis and Dneg wormholes need a chart through the throat: proper radial distance l ∈ ℝ as in James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)), with the polar-axis singularity to handle, or two Cartesian patches glued at the throat with a crossing rule like a brick face.
+- Wormhole chart for Demo 5 (resolved 2026-12-27, T18: the second option, two Cartesian sheets |x⃗| = ρ + |l| glued at the throat; a ray whose accepted step ends inside |x⃗| = ρ is reflected onto the other sheet, mirrored along x so a flight along the axis runs on straight): the integrator's global Cartesian chart covers one asymptotic region, and the Ellis and Dneg wormholes need a chart through the throat: proper radial distance l ∈ ℝ as in James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)), with the polar-axis singularity to handle, or two Cartesian patches glued at the throat with a crossing rule like a brick face.
 - Star panorama for the showcase sky: a CC BY or public-domain all-sky map (ESO, NASA SVS), recorded with its licence like the hull assets. T14 shipped a procedural star field with a Milky Way instead (`"pattern": "stars"`); a photo map stays possible later.
 
 - Which three or four Lazar configurations to encode first, given the 1989, 1991 and 2019 accounts contradict each other; and what geometry class, if any, yields "sky where the hull is" from below (cloaking-type routing, not positive or negative mass lensing).
@@ -1210,9 +1210,10 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Surfaced by: R15; D13 (scrub determinism)
   - Files: crates/metric/src/alcubierre.rs, crates/metric/shaders/, referee/, crates/scene/src/model.rs, crates/web/src/live.rs, site/
   - Verify: SymPy fixture match at 1e-10 (and the Catalogue of Spacetimes closed form); velocity 0 reproduces flat space; Playwright (local): scrubbing to a time twice gives the same frame
-- [ ] **T18 (P1, human: ~2 weeks / CC: ~1.5 h)** — metric + geodesic + render — Showcase Demo 5, wormhole: Ellis and the Interstellar (Dneg) wormhole with a sky on each side, on a chart through the throat (Open Questions), "preview" label until milestone 4
+- [x] **T18 (P1, human: ~2 weeks / CC: ~1.5 h)** — metric + geodesic + render — Showcase Demo 5, wormhole: Ellis and the Interstellar (Dneg) wormhole with a sky on each side, on a chart through the throat (Open Questions), "preview" label until milestone 4
   - Surfaced by: R15
   - Files: crates/metric/src/wormhole.rs, crates/geodesic/src/*, crates/render/shaders/, crates/scene/src/model.rs, referee/, site/
+  - Shipped 2026-12-27 on `wormhole.html`: a flight through the throat with a painted sky on each side, on two Cartesian sheets glued at the throat. Checked by SymPy against the two published line elements, by the oracle against a quadrature and Tsukamoto's deflection, and GPU against oracle; still open for milestone 4: rows on the validation page, the figures of James et al., an oracle still. The far side is the reader's choice of three painted skies, a gas giant, or a Kerr black hole with the physically shifted disk; for the hole the GPU column joins the two metrics at a sphere about eight throat radii from the mouth (each leaves the other's pull out), checked against an f64 trace of both
   - Verify: SymPy fixture match (Catalogue of Spacetimes, Morris-Thorne); Ellis deflection against Tsukamoto on probe rays as a follow-up row, not a gate
 - [ ] **T19 (P1, human: ~3 days / CC: ~20 min)** — site — Showcase demo gallery: the site's front page, a scene picker over Demos 1–6 with each demo's sliders and labels, one live canvas at a time
   - Surfaced by: R15

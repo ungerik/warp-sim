@@ -7,12 +7,52 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::{Analytic, KerrSchildOrientation, TracingDirection};
+use crate::{Analytic, KerrSchildOrientation, TracingDirection, WormholeShape, WormholeSide};
 
 /// The metric module: Minkowski, Schwarzschild, Kerr (milestone 2), and
 /// N-entity warp bubbles on a flat slice, generated at build time by
 /// `metric-compiler` from single symbolic definitions.
 pub const METRIC_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/metric.wgsl"));
+
+/// The line of `shaders/metric.wgsl` that leaves the wormhole out.
+const WITHOUT_WORMHOLE: &str = "const WORMHOLE: bool = false;";
+
+/// The metric module of a wormhole scene (Showcase Demo 5): [`METRIC_WGSL`]
+/// with its `WORMHOLE` constant set, which switches every other metric off
+/// and the wormhole on. A constant rather than a test of the scene
+/// parameters, so that neither costs the other's rays anything.
+pub fn wormhole_metric_wgsl() -> &'static str {
+    static MODULE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        assert_eq!(METRIC_WGSL.matches(WITHOUT_WORMHOLE).count(), 1);
+        METRIC_WGSL.replace(WITHOUT_WORMHOLE, "const WORMHOLE: bool = true;")
+    });
+    &MODULE
+}
+
+/// The metric module of a wormhole that leads to a black hole:
+/// [`wormhole_metric_wgsl`] with the Kerr metric beyond a ball around the far
+/// mouth (`FAR_HOLE`). Its scene parameters are
+/// [`SceneParams::with_far_hole`]'s.
+pub fn wormhole_to_hole_metric_wgsl() -> &'static str {
+    static MODULE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut module = wormhole_metric_wgsl().to_owned();
+        for (off, on) in [
+            (
+                "const FAR_HOLE: bool = false;",
+                "const FAR_HOLE: bool = true;",
+            ),
+            (
+                "const WORMHOLE_SLOT: u32 = 0u;",
+                "const WORMHOLE_SLOT: u32 = 1u;",
+            ),
+        ] {
+            assert_eq!(module.matches(off).count(), 1);
+            module = module.replace(off, on);
+        }
+        module
+    });
+    &MODULE
+}
 
 /// The hand-written half of [`METRIC_WGSL`]: provider dispatch, validity,
 /// horizon, step-cap and trap-rule helpers, after the charged holes' kernels
@@ -48,6 +88,7 @@ pub const ENTITY_KERR: u32 = 3;
 /// An extremally charged hole of the Majumdar–Papapetrou spacetime:
 /// `p0` = (x, y, z, mass), `p1.x` = its capture radius.
 pub const ENTITY_CHARGED_HOLE: u32 = 4;
+pub const ENTITY_WORMHOLE: u32 = 5;
 
 /// One metric source, mirroring WGSL `EntityParams` (80 bytes).
 #[repr(C)]
@@ -176,8 +217,82 @@ impl SceneParams {
                     };
                 }
             }
+            Analytic::Wormhole(w) => {
+                let (shape, half_length, mass) = match w.shape {
+                    WormholeShape::Ellis => (0.0, 0.0, w.throat_radius),
+                    WormholeShape::Interstellar {
+                        half_length,
+                        lensing_mass,
+                    } => (1.0, half_length, lensing_mass),
+                };
+                assert!(
+                    (w.throat_radius as f32).is_normal()
+                        && (half_length as f32).is_finite()
+                        && (mass as f32).is_normal(),
+                    "wormhole {w:?} has no normal f32 value"
+                );
+                let far = if w.side == WormholeSide::Far {
+                    1.0
+                } else {
+                    0.0
+                };
+                params.entity_count = 1;
+                params.entities[0] = EntityParams {
+                    kind: ENTITY_WORMHOLE,
+                    p0: [
+                        w.throat_radius as f32,
+                        half_length as f32,
+                        mass as f32,
+                        shape,
+                    ],
+                    p1: [far, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                };
+            }
             Analytic::Minkowski => {}
         }
         params
+    }
+
+    /// A wormhole's parameters with the far side's `destination` (a code of
+    /// `env_wormhole.wgsl`) and the place of its body, if it has one, in
+    /// throat radii.
+    pub fn with_destination(mut self, destination: u32, at: [f64; 3]) -> Self {
+        let e = &mut self.entities[0];
+        debug_assert_eq!(e.kind, ENTITY_WORMHOLE);
+        let rho = f64::from(e.p0[0]);
+        e.p1[1] = destination as f32;
+        e.p2 = [
+            (at[0] * rho) as f32,
+            (at[1] * rho) as f32,
+            (at[2] * rho) as f32,
+            0.0,
+        ];
+        self
+    }
+
+    /// [`Self::with_destination`] for [`wormhole_to_hole_metric_wgsl`]: the
+    /// hole of `mass` and `spin` (lengths of the scene) becomes entity 0 and
+    /// `wormhole` entity 1, with the edge of its ball.
+    pub fn with_far_hole(
+        mut self,
+        wormhole: &crate::Wormhole,
+        destination: u32,
+        at: [f64; 3],
+        mass: f64,
+        spin: f64,
+    ) -> Self {
+        self = self.with_destination(destination, at);
+        let (radius, circumference) = wormhole.far_ball();
+        self.entities[0].p1[2] = radius as f32;
+        self.entities[0].p1[3] = circumference as f32;
+        self.entities[1] = self.entities[0];
+        self.entities[0] = EntityParams {
+            kind: ENTITY_KERR,
+            p0: [mass as f32, spin as f32, 0.0, 0.0],
+            ..Default::default()
+        };
+        self.entity_count = 2;
+        self
     }
 }

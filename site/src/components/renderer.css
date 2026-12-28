@@ -2,6 +2,13 @@
   margin: 1.5rem 0;
 }
 
+/* A still on its own, without a live canvas. */
+.warp-figure > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 /* Retry moves focus to the figure; a keyboard reader sees where it went. */
 .warp-figure:focus-visible {
   outline: 2px solid currentColor;

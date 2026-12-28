@@ -22,8 +22,8 @@ pub use builtins::{
 };
 pub use emit_rust::{emit_rust_composed_adm, emit_rust_metric};
 pub use emit_wgsl::{
-    WGSL_PROVIDER_HEADER, emit_wgsl_composed_adm_fns, emit_wgsl_metric_fns,
-    emit_wgsl_provider_module, emit_wgsl_single_provider,
+    WGSL_LONE_SOURCE_DEFAULTS, WGSL_PROVIDER_HEADER, emit_wgsl_composed_adm_fns,
+    emit_wgsl_metric_fns, emit_wgsl_provider_module, emit_wgsl_single_provider,
 };
 pub use expr::{
     BinOp, CmpOp, CompileError, CompileLimits, Coord, Expr, ExprGraph, ExprId, LetBinding, LetId,

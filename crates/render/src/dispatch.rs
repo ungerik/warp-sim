@@ -899,6 +899,16 @@ impl Session {
                 };
                 (integrator, Some(group), density_map)
             }
+            None if job.leads_to_hole() => (
+                self.renderer.wormhole_to_hole_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
+            None if matches!(job.metric, metric::Analytic::Wormhole(_)) => (
+                self.renderer.wormhole_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
             None if job.voyage.is_some() => (
                 self.renderer.voyage_integrator().clone(),
                 None,
