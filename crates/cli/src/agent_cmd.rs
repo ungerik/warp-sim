@@ -79,7 +79,8 @@ pub struct SceneOverrides {
     /// Override camera vertical field of view in degrees.
     #[arg(long, value_name = "DEG")]
     pub fov: Option<f64>,
-    /// Directory containing Papoose terrain assets (`<hash>.png`).
+    /// Directory containing the scene's assets: Papoose terrain (`<hash>.png`)
+    /// or a sky picture (`<hash>.png`, `.jpg` or `.jpeg`).
     #[arg(long, value_name = "DIR")]
     pub assets_dir: Option<PathBuf>,
 }
@@ -801,7 +802,7 @@ fn write_json_stdout<T: serde::Serialize>(value: &T) -> Result<(), CliError> {
         .map_err(|e| CliError::runtime("writing JSON to stdout", e))
 }
 
-fn map_engine_err(err: EngineError) -> CliError {
+pub fn map_engine_err(err: EngineError) -> CliError {
     match err {
         EngineError::InvalidScene { file, issues } => CliError::InvalidScene { file, issues },
         EngineError::Usage(msg) => CliError::Usage(msg),

@@ -7,7 +7,9 @@ use std::path::Path;
 
 pub use diff::columns::{JobInputs, chosen_gpu_job, gpu_record, inputs, oracle_job};
 use scene::RevisionId;
+use server::io_util::read_sky_image;
 
+use crate::agent_cmd::map_engine_err;
 use crate::error::CliError;
 use crate::files;
 
@@ -41,7 +43,8 @@ pub fn load<S>(
         diff::columns::load_terrain(&mut inputs, &assets).map_err(invalid)?;
     }
     if let Some(image) = inputs.sky.image() {
-        let assets = files::read_sky_image(&files::assets_dir(path), &image.asset)?;
+        let assets =
+            read_sky_image(Some(&files::assets_dir(path)), &image.asset).map_err(map_engine_err)?;
         diff::columns::load_sky_image(&mut inputs, &assets).map_err(invalid)?;
     }
     let source = build(&inputs, revision).map_err(invalid)?;

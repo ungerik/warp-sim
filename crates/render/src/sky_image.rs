@@ -149,8 +149,9 @@ impl SkyPixels {
     }
 
     /// The next coarser level: each texel the mean, in linear light, of the
-    /// 2 × 2 texels it covers (of 2 × 1 or 1 × 2 along a side one texel
-    /// long). `None` for a 1 × 1 picture.
+    /// part of the picture it covers ([`covered`]): 2 × 2 texels, or along
+    /// an odd side three, the outer ones in part, so no column or row is
+    /// left out. `None` for a 1 × 1 picture.
     fn halved(&self, codec: &SrgbCodec) -> Option<Self> {
         if self.width == 1 && self.height == 1 {
             return None;
@@ -158,22 +159,24 @@ impl SkyPixels {
         let (width, height) = ((self.width / 2).max(1), (self.height / 2).max(1));
         let mut rgba = vec![255u8; 4 * width as usize * height as usize];
         let stride = 4 * self.width as usize;
-        for y in 0..height as usize {
-            let y0 = (2 * y).min(self.height as usize - 1);
-            let y1 = (2 * y + 1).min(self.height as usize - 1);
-            for x in 0..width as usize {
-                let x0 = (2 * x).min(self.width as usize - 1);
-                let x1 = (2 * x + 1).min(self.width as usize - 1);
-                for channel in 0..3 {
-                    let at = |row: usize, column: usize| {
-                        u32::from(
-                            codec.linear
-                                [usize::from(self.rgba[row * stride + 4 * column + channel])],
-                        )
-                    };
-                    let sum = at(y0, x0) + at(y0, x1) + at(y1, x0) + at(y1, x1);
-                    rgba[4 * (y * width as usize + x) + channel] =
-                        codec.srgb[((sum + 2) / 4) as usize];
+        let (columns, rows) = (covered(self.width), covered(self.height));
+        for (y, row) in rows.iter().enumerate() {
+            for (x, column) in columns.iter().enumerate() {
+                let mut sum = [0u64; 3];
+                let mut whole = 0u64;
+                for &(sy, wy) in row.iter().filter(|(_, weight)| *weight > 0) {
+                    for &(sx, wx) in column.iter().filter(|(_, weight)| *weight > 0) {
+                        let weight = wy * wx;
+                        whole += weight;
+                        let at = sy * stride + 4 * sx;
+                        for (sum, &byte) in sum.iter_mut().zip(&self.rgba[at..at + 3]) {
+                            *sum += weight * u64::from(codec.linear[usize::from(byte)]);
+                        }
+                    }
+                }
+                let to = 4 * (y * width as usize + x);
+                for (channel, sum) in sum.iter().enumerate() {
+                    rgba[to + channel] = codec.srgb[((sum + whole / 2) / whole) as usize];
                 }
             }
         }
@@ -197,6 +200,31 @@ impl SkyPixels {
         let first = levels.iter().position(fits).unwrap_or(levels.len() - 1);
         levels.split_off(first)
     }
+}
+
+/// For each of the `side / 2` texels (at least one) of the next coarser
+/// level along a side of `side` texels: the texels it covers, and how much of
+/// each, in units that are the same for the whole side.
+fn covered(side: u32) -> Vec<[(usize, u64); 3]> {
+    let half = side as usize / 2;
+    if half == 0 {
+        return vec![[(0, 1), (0, 0), (0, 0)]];
+    }
+    (0..half)
+        .map(|i| {
+            if side.is_multiple_of(2) {
+                [(2 * i, 1), (2 * i + 1, 1), (0, 0)]
+            } else {
+                // Each covers 2 + 1/half texels: in units of 1/half, the rest
+                // of its first one, its second one and the start of its third.
+                [
+                    (2 * i, (half - i) as u64),
+                    (2 * i + 1, half as u64),
+                    (2 * i + 2, (i + 1) as u64),
+                ]
+            }
+        })
+        .collect()
 }
 
 /// sRGB bytes to 16-bit linear light and back, as tables.
@@ -249,8 +277,21 @@ fn decode_png(bytes: &[u8]) -> Result<SkyPixels, String> {
     let mut data = vec![0u8; size];
     let frame = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
     data.truncate(frame.buffer_size());
+    // A transparent picture lies over black, as on the page (sky-photo.ts):
+    // what a file hides under its transparent parts is not shown.
+    let over_black = |c: u8, alpha: u8| ((u32::from(c) * u32::from(alpha) + 127) / 255) as u8;
     let rgba: Vec<u8> = match frame.color_type {
-        png::ColorType::Rgba => data,
+        png::ColorType::Rgba => {
+            for p in data.as_chunks_mut::<4>().0 {
+                *p = [
+                    over_black(p[0], p[3]),
+                    over_black(p[1], p[3]),
+                    over_black(p[2], p[3]),
+                    255,
+                ];
+            }
+            data
+        }
         png::ColorType::Rgb => data
             .as_chunks::<3>()
             .0
@@ -262,7 +303,10 @@ fn decode_png(bytes: &[u8]) -> Result<SkyPixels, String> {
             .as_chunks::<2>()
             .0
             .iter()
-            .flat_map(|p| [p[0], p[0], p[0], 255])
+            .flat_map(|p| {
+                let c = over_black(p[0], p[1]);
+                [c, c, c, 255]
+            })
             .collect(),
         png::ColorType::Indexed => return Err("the PNG's palette did not expand".to_owned()),
     };
@@ -737,6 +781,38 @@ mod tests {
                 assert_eq!(texel, &[188, 188, 188, 255], "{level:?}");
             }
         }
+    }
+
+    /// An odd side leaves no texel out: the last one of three counts like the
+    /// other two, and a wide photo's right-hand edge reaches the coarsest
+    /// level.
+    #[test]
+    fn odd_sides_average_every_texel() {
+        let row = |values: &[u8]| {
+            let rgba = values.iter().flat_map(|&v| [v, v, v, 255]).collect();
+            SkyPixels::new(values.len() as u32, 1, rgba).unwrap()
+        };
+        // A third of the light: sRGB 156.
+        for lit in [[255, 0, 0], [0, 255, 0], [0, 0, 255]] {
+            let levels = row(&lit).levels(u32::MAX);
+            assert_eq!(levels[1].rgba, [156, 156, 156, 255], "{lit:?}");
+        }
+        // 1920 halves to 15, then 7, 3 and 1: the right half is half the light.
+        let half: Vec<u8> = (0..1920).map(|x| if x < 960 { 0 } else { 255 }).collect();
+        let last = row(&half).levels(u32::MAX).pop().unwrap();
+        assert!(last.rgba[0].abs_diff(188) <= 1, "{:?}", last.rgba);
+    }
+
+    /// What a PNG hides under its transparent parts stays hidden: it lies
+    /// over black, as the page draws it.
+    #[test]
+    fn a_transparent_png_lies_over_black() {
+        let rgba = vec![255, 255, 255, 0, 200, 100, 50, 128, 9, 8, 7, 255];
+        let picture = SkyPixels::new(3, 1, rgba).unwrap();
+        assert_eq!(
+            SkyPixels::decode(&png_of(&picture)).unwrap().rgba,
+            [0, 0, 0, 255, 100, 50, 25, 255, 9, 8, 7, 255]
+        );
     }
 
     /// A picture wider than the device's largest texture starts at the

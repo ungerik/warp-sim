@@ -110,7 +110,8 @@ pub struct SceneInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_json: Option<Value>,
     /// Optional explicit directory holding `assets/<hash>.png` (or the `assets`
-    /// directory itself) for Papoose terrain grids.
+    /// directory itself) for Papoose terrain grids and sky pictures (these
+    /// also as `.jpg` or `.jpeg`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets_dir: Option<PathBuf>,
     /// Ordered dotted/bracketed patches applied before validation.

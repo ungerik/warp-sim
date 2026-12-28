@@ -911,7 +911,7 @@ fn scene_input_properties() -> Value {
         },
         "assets_dir": {
             "type": "string",
-            "description": "Optional directory holding Papoose terrain assets (<hash>.png)."
+            "description": "Optional directory holding the scene's assets: Papoose terrain (<hash>.png) or a sky picture (<hash>.png, .jpg or .jpeg)."
         },
         "patches": {
             "description": "Object of path->value patches or ordered array of [path, value] pairs applied before validation (e.g. {\"entities[bubble].clock_rate\": 0.25}). Set a key/element to null to remove it."

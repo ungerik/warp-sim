@@ -15,8 +15,7 @@
 //! name on trust here: the page hands over pixels, not the file.
 //!
 //! Nothing in this module, or behind it, can reach the network or the
-//! browser's storage: pictures are wasm memory, gone with the page or with
-//! [`forget_sky_pictures`].
+//! browser's storage: pictures are wasm memory, gone with the page.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -67,13 +66,6 @@ fn keep(name: String, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), Stri
     Ok(())
 }
 
-/// Drops every picture the page handed over. A view that still shows one
-/// keeps it until its next update.
-#[wasm_bindgen]
-pub fn forget_sky_pictures() {
-    PICTURES.with_borrow_mut(Vec::clear);
-}
-
 /// Gives the inputs' picture sky, if they have one, the picture the page
 /// handed over under its name, or else the file of that name among the
 /// view's `assets` (in a browser a PNG only: the page decodes the rest).
@@ -113,11 +105,10 @@ mod tests {
 
     /// A scene renders the picture the page handed over under the name it
     /// gives, the preview and the full image the same one; a name the page
-    /// gave nothing for is a scene error; the third picture drops the
-    /// first; and nothing is left after the reader's picture is forgotten.
+    /// gave nothing for is a scene error; and the third picture drops
+    /// the first.
     #[test]
     fn a_scene_shows_the_picture_the_page_handed_over() {
-        forget_sky_pictures();
         let name = |i: u8| sky_picture_name(&[i]);
         let jobs = |i: u8| live_jobs(&scene(&name(i)), Some(10_000), &Grounds::default());
         assert!(jobs(1).unwrap_err().contains("sky.pattern.image.asset"));
@@ -136,8 +127,5 @@ mod tests {
         assert!(jobs(1).is_err());
         assert!(jobs(3).is_ok());
         assert!(keep(name(4), 2, 2, vec![0; 4]).is_err());
-
-        forget_sky_pictures();
-        assert!(jobs(3).is_err());
     }
 }

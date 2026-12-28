@@ -47,6 +47,7 @@ const RULES: &[Rule] = &[
     camera_view,
     camera_image,
     camera_placement,
+    sky_image,
     sky_radius,
     oracle_settings,
 ];
@@ -1463,7 +1464,6 @@ fn sky_image(draft: &Draft, issues: &mut Vec<Issue>) {
 }
 
 fn sky_radius(draft: &Draft, issues: &mut Vec<Issue>) {
-    sky_image(draft, issues);
     let Some(sky) = &draft.sky else {
         return;
     };

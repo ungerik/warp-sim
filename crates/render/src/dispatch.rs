@@ -360,6 +360,8 @@ pub struct Session {
     /// What a picture sky's rays trace into, made when the first revision
     /// with a picture sky is pinned ([`crate::sky_image`]).
     sky_image: Option<SkyImageTarget>,
+    /// The revision whose rays that target holds.
+    sky_image_of: Option<Generation>,
     /// Optional eye-adaptation buffer shared by [`crate::LiveRender`] across
     /// preview resizes and full-res refinement.
     shared_exposure: Option<wgpu::Buffer>,
@@ -668,6 +670,7 @@ impl Session {
             shades: None,
             voyage_post: None,
             sky_image: None,
+            sky_image_of: None,
             shared_exposure,
             post_dt_sec: 0.0,
             batch_size,
@@ -1086,9 +1089,6 @@ impl Session {
             if let Some(vp) = &self.voyage_post {
                 vp.clear(&mut encoder);
             }
-            if let Some(target) = &self.sky_image {
-                clear_texture(&mut encoder, target.pending());
-            }
             self.renderer.queue.submit([encoder.finish()]);
             Ok(generation)
         })
@@ -1204,7 +1204,16 @@ impl Session {
             pinned.post_flags.is_some(),
             pinned.sky_image().is_some(),
         );
+        let traces_picture = pinned.sky_image().is_some();
         let mut encoder = self.renderer.encoder();
+        // The picture pass reads the rows beside a batch: none may hold rays
+        // of an earlier revision.
+        if traces_picture
+            && self.sky_image_of != Some(assignment.generation)
+            && let Some(target) = &self.sky_image
+        {
+            clear_texture(&mut encoder, target.pending());
+        }
         encoder.clear_buffer(&self.qstate, 0, None);
         {
             let mut compute = encoder.begin_compute_pass(&Default::default());
@@ -1216,6 +1225,9 @@ impl Session {
         }
         encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
         self.renderer.queue.submit([encoder.finish()]);
+        if traces_picture {
+            self.sky_image_of = Some(assignment.generation);
+        }
         self.in_flight = Some(InFlight {
             assignment,
             range,

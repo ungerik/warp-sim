@@ -12,7 +12,8 @@
 //! page's list (`site/src/live/sky-photo.ts`) and the scenes' posters are then
 //! due (`docs/dev-setup.md`, "Posters and terrain assets", says how).
 //! Without `WARP_SIM_UPDATE_DOCS` it checks that the committed pictures are
-//! still what the renderer draws.
+//! still what the renderer draws, and that `validate` and `render` find a
+//! scene's picture beside it.
 
 mod common;
 
@@ -195,6 +196,37 @@ fn a_scene_with_a_picture_sky_validates_on_the_picture_beside_it() {
     let name = blake3::hash(note).to_hex().to_string();
     std::fs::write(assets.join(format!("{name}.jpg")), note).unwrap();
     refused(&validate(&name), &name);
+}
+
+/// `warp-sim render` draws the picture beside the scene file: a daylight
+/// photo fills the sky that the stars leave dark.
+#[test]
+fn a_render_shows_the_picture_beside_the_scene() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let dir = common::TempDir::new("sky-render");
+    let mean_blue = |scene: &str, extra: &[&str]| {
+        let png = dir.path().join("sky.png");
+        let output = common::run(
+            common::warp_sim()
+                .arg("render")
+                .arg(demo_dir().join(scene))
+                .args(["--gpu-only", "--width", "96", "--height", "54"])
+                .args(extra)
+                .arg("-o")
+                .arg(&png),
+        );
+        common::assert_exit(&output, 0);
+        let shown = SkyPixels::decode(&std::fs::read(&png).unwrap()).unwrap();
+        assert_eq!((shown.width(), shown.height()), (96, 54));
+        let blue = shown.rgba().chunks(4).map(|p| f64::from(p[2]));
+        blue.sum::<f64>() / f64::from(96 * 54)
+    };
+    let photo = mean_blue("photo-sky/photo.json", &[]);
+    let stars = mean_blue("photo-sky/photo.json", &["--set", "sky.pattern=stars"]);
+    assert!(photo > stars + 60.0, "{photo} against {stars}");
 }
 
 /// The committed pictures are the project's own renders of its desert, at a

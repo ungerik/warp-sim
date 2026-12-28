@@ -10,8 +10,9 @@
 // PRIVACY. No function in this file, and none of the photo sky's component,
 // sends, stores or logs a reader's picture. The browser test
 // tests/e2e/photo-sky.spec.ts watches the network and the page's storage
-// while a picture is chosen, dropped and saved. The built-in pictures are the
-// site's own files, fetched like any other.
+// while a picture is chosen and saved, another is dropped, and the webcam
+// runs. The built-in pictures are the site's own files, fetched like any
+// other.
 
 import { loadWasm } from './engine';
 import { type SceneFile, sceneFor, type View } from './view';
@@ -151,12 +152,25 @@ export async function wasmStore(): Promise<PictureStore> {
   };
 }
 
-/** Hands an image file to the renderer; the picture it became, its projection guessed from its shape. */
-export async function takeFile(file: Blob, store: PictureStore): Promise<SkyPicture> {
+/** An image file read, but not yet with the renderer. */
+export interface ReadPicture {
+  /** Its projection is guessed from its shape. */
+  picture: SkyPicture;
+  /**
+   * Hands it to the renderer, which keeps few pictures: only for one that is
+   * shown next, or it pushes out the one that is on screen.
+   */
+  keep(): void;
+}
+
+/** Reads an image file. */
+export async function readPicture(file: Blob, store: PictureStore): Promise<ReadPicture> {
   const pixels = await decodePicture(file);
   const asset = store.name(new Uint8Array(await file.arrayBuffer()));
-  store.set(asset, pixels);
-  return { asset, projection: guessProjection(pixels.width, pixels.height) };
+  return {
+    picture: { asset, projection: guessProjection(pixels.width, pixels.height) },
+    keep: () => store.set(asset, pixels),
+  };
 }
 
 /** The widest webcam frame handed over: a new one comes many times a second. */

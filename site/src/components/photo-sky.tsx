@@ -11,10 +11,12 @@
 // Where the reader's picture goes, and that it goes nowhere else:
 // live/sky-photo.ts. The webcam runs only after a click, and stops at the
 // next one, when another sky is chosen, when a picture is saved, when the
-// figure scrolls out of view, and when the page is hidden or left; its last
-// frame stays as the sky. The numbered grid only covers it: the webcam stays
-// on behind it, its button says so, and its picture is live again when the
-// grid is switched off.
+// whole figure is out of view or has failed, and when the page is hidden or
+// left; its last frame stays as the sky. It stays on, its button saying so,
+// while no frame of it is read: with the picture scrolled out of view but
+// the controls below it still in view, and behind the numbered grid. Its
+// picture is live again when the reader scrolls back or switches the grid
+// off.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -29,8 +31,9 @@ import {
   photoSceneFor,
   type PhotoView,
   type PictureStore,
+  type ReadPicture,
+  readPicture,
   type SkyPicture,
-  takeFile,
   takeFrame,
   wasmStore,
 } from '../live/sky-photo';
@@ -67,7 +70,16 @@ export interface PhotoSkyProps extends ControlProps<PhotoView> {
   store?: () => Promise<PictureStore>;
 }
 
-export function PhotoSkyControls({ view, file, steer, tick, live, engine, store = wasmStore }: PhotoSkyProps) {
+export function PhotoSkyControls({
+  view,
+  steer,
+  tick,
+  live,
+  usable,
+  file,
+  engine,
+  store = wasmStore,
+}: PhotoSkyProps) {
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   /** The reader's own picture and its file, so its button goes back to it. */
@@ -81,8 +93,14 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
   /** Counts the reader's choices: a slower earlier one does not overtake a later. */
   const choice = useRef(0);
   /** What the listeners and the webcam's loop, set up once, need of the last render. */
-  const latest = useRef({ steer, tick, live, gridSky: false, usable: false });
-  latest.current = { steer, tick, live, gridSky: view.gridSky, usable: file !== undefined };
+  const latest = useRef({ steer, tick, live, usable, gridSky: false });
+  latest.current = { steer, tick, live, usable, gridSky: view.gridSky };
+  /**
+   * The numbered grid that was on when the webcam was asked for: its picture
+   * replaces that one. A grid switched on since covers it.
+   */
+  const replacesGrid = useRef(false);
+  if (!view.gridSky) replacesGrid.current = false;
 
   const shown = view.gridSky ? undefined : view.picture;
   const showsOwn = own !== undefined && shown?.asset === own.picture.asset;
@@ -100,12 +118,13 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
 
   /** Turns to the picture `load` gives, unless the reader chose another meanwhile. */
   const choose = useCallback(
-    async (load: () => Promise<{ picture: SkyPicture; own?: Blob }>, elevationDeg?: number) => {
+    async (load: () => Promise<ReadPicture & { own?: Blob }>, elevationDeg?: number) => {
       const mine = begin();
       setReading(true);
       try {
         const chosen = await load();
         if (mine !== choice.current) return;
+        chosen.keep();
         if (chosen.own) setOwn({ picture: chosen.picture, file: chosen.own });
         latest.current.steer((v) => facing(v, chosen.picture, elevationDeg));
       } catch (err) {
@@ -122,8 +141,8 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
   const chooseFile = useCallback(
     (picked: Blob, projection?: SkyPicture['projection']) =>
       choose(async () => {
-        const taken = await takeFile(picked, await store());
-        return { picture: { ...taken, projection: projection ?? taken.projection }, own: picked };
+        const { picture, keep } = await readPicture(picked, await store());
+        return { picture: { ...picture, projection: projection ?? picture.projection }, keep, own: picked };
       }),
     [choose, store],
   );
@@ -132,7 +151,8 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
     choose(async () => {
       const reply = await fetch(builtInUrl(asset));
       if (!reply.ok) throw new PictureError(`The site did not send the picture (HTTP ${reply.status}).`);
-      return { picture: { ...(await takeFile(await reply.blob(), await store())), projection } };
+      const { picture, keep } = await readPicture(await reply.blob(), await store());
+      return { picture: { ...picture, projection }, keep };
     }, elevationDeg);
 
   // A picture dropped onto the figure. Elsewhere on the page the browser
@@ -145,7 +165,7 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
     const over = (e: DragEvent) => {
       if (!holdsFile(e)) return;
       e.preventDefault();
-      mark(latest.current.usable);
+      mark(latest.current.usable ?? false);
     };
     const leave = (e: DragEvent) => {
       if (!(e.relatedTarget instanceof Node && figure.contains(e.relatedTarget))) mark(false);
@@ -183,7 +203,12 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
       stopCamera.current = undefined;
       setCamera('off');
     };
+    const fail = (err: unknown, otherwise: string) => {
+      stop();
+      setProblem(err instanceof PictureError ? err.message : otherwise);
+    };
     stopCamera.current = stop;
+    replacesGrid.current = latest.current.gridSky;
     setCamera('starting');
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -212,48 +237,67 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
       const next = () => {
         if (ended) return;
         const began = performance.now();
-        // Behind the numbered grid no frame is read: none would be seen.
-        if (video.videoWidth > 0 && (first || !latest.current.gridSky)) {
-          const picture = takeFrame(video, pictures);
-          if (first) latest.current.steer((v) => facing(v, picture));
-          else if (!latest.current.tick((v) => ({ ...v, picture }))) stop();
-          first = false;
+        // No frame is read that would not be seen: with the picture out of
+        // view, or behind the numbered grid.
+        const { live, gridSky } = latest.current;
+        const seen = live && !(gridSky && !replacesGrid.current);
+        if (seen && video.videoWidth > 0) {
+          try {
+            const picture = takeFrame(video, pictures);
+            if (first) latest.current.steer((v) => facing(v, picture));
+            else if (!latest.current.tick((v) => ({ ...v, picture }))) stop();
+            first = false;
+          } catch (err) {
+            fail(err, 'The webcam was switched off: its picture could not be read.');
+          }
         }
         if (!ended) timer = setTimeout(next, Math.max(0, 1000 / WEBCAM_FPS - (performance.now() - began)));
       };
       next();
     } catch (err) {
       if (ended) return;
-      stop();
-      setProblem(
-        err instanceof PictureError
-          ? err.message
-          : err instanceof DOMException && err.name === 'NotAllowedError'
-            ? 'The webcam stays off: the browser was not allowed to use it.'
-            : 'No webcam could be started.',
+      const refused = err instanceof DOMException && err.name === 'NotAllowedError';
+      fail(
+        err,
+        refused
+          ? 'The webcam stays off: the browser was not allowed to use it.'
+          : 'No webcam could be started.',
       );
     }
   };
 
-  // The camera is never on with the figure out of sight: it stops when the
-  // picture leaves the view, when the page is hidden or left, and with these
-  // controls.
+  // The camera is never on with the button that stops it out of reach: it
+  // stops when the figure fails or leaves the view as a whole, when the page
+  // is hidden or left, and with these controls.
   useEffect(() => {
-    if (!live) stopCamera.current?.();
-  }, [live]);
+    if (!usable) stopCamera.current?.();
+  }, [usable]);
   useEffect(() => {
     const stop = () => stopCamera.current?.();
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => !entry.isIntersecting)) stop();
+    });
+    const figure = root.current?.closest('figure');
+    if (figure) observer.observe(figure);
     const hidden = () => {
       if (document.hidden) stop();
     };
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', stop);
     return () => {
+      observer.disconnect();
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pagehide', stop);
       stop();
     };
   }, []);
+
+  /** The view being rendered now, which `view` follows a render later. */
+  const viewNow = () => {
+    let now: PhotoView | undefined;
+    latest.current.tick((v) => (now = v));
+    return JSON.stringify(now);
+  };
 
   const save = async () => {
     // A webcam's picture is never complete: its last frame is saved.
@@ -261,16 +305,23 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
     setSaving(true);
     setProblem('');
     const end = performance.now() + SAVE_TIMEOUT_MS;
+    const wanted = viewNow();
+    let problem = 'The picture could not be saved. Keep it in view until it is complete, then try again.';
     let picture: Blob | undefined;
     try {
       while (!(picture = await engine.capture()) && latest.current.live && performance.now() < end) {
         await new Promise((next) => setTimeout(next, 50));
+        // Another view is not the picture the reader asked for.
+        if (viewNow() !== wanted) {
+          problem = 'The view changed before its picture was complete, so nothing was saved. Try again.';
+          break;
+        }
       }
     } catch {
       // The GPU failed: the figure says so.
     }
     if (picture) download(picture, SAVED_NAME);
-    else setProblem('The picture could not be saved. Keep it in view until it is complete, then try again.');
+    else setProblem(problem);
     setSaving(false);
   };
 
@@ -330,7 +381,8 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
           type="button"
           className="ui-btn"
           aria-pressed={camera !== 'off'}
-          disabled={!live}
+          // It can be stopped while the picture is out of view, not started.
+          disabled={!live && camera === 'off'}
           onClick={() => (stopCamera.current ? stopCamera.current() : void startCamera())}
         >
           {camera === 'on' ? 'Stop webcam' : camera === 'starting' ? 'Starting webcam…' : 'Webcam'}

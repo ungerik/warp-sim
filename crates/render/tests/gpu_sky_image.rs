@@ -7,7 +7,8 @@
 //! - the filter: close to the edge of the shadow, where one pixel covers
 //!   the sky many times over, the image is near the mean of many rays per
 //!   pixel, and hardly changes when the camera turns by half a pixel;
-//! - how the image is cut into batches does not show.
+//! - how the image is cut into batches does not show, nor do the rays of the
+//!   picture before.
 //!
 //! With `WARP_SIM_UPDATE_DOCS=1` the filter test also writes
 //! `docs/photo-sky/ring.png`, the figure of README's photo-sky section.
@@ -20,8 +21,8 @@ use geodesic::TerminationClass;
 use metric::{Analytic, ChargedHole, MajumdarPapapetrou};
 use oracle::{Camera, Job, Settings};
 use render::{
-    CameraRays, GpuJob, GpuSettings, Renderer, SessionOptions, Sky, SkyImage, SkyPixels,
-    SkyProjection,
+    CameraRays, EditPolicy, GpuJob, GpuSettings, Renderer, SessionOptions, Sky, SkyImage,
+    SkyPixels, SkyProjection,
 };
 
 fn renderer() -> Option<&'static Renderer> {
@@ -224,6 +225,39 @@ fn batches_do_not_show_in_a_picture_sky() {
     for batch in [64, 1000, 160 * 7] {
         let (cut, _) = render(r, &job, Some(batch));
         assert!(whole == cut, "batches of {batch} pixels show");
+    }
+}
+
+/// A revision with another picture, published over a finished image, repaints
+/// the pixels it has traced and no others: the rows beside its first batch
+/// keep the old picture, not the new one where the old rays went.
+#[test]
+fn a_new_picture_shows_only_where_its_own_rays_ended() {
+    let Some(r) = renderer() else { return };
+    let plain = |colour: [u8; 4]| {
+        let pixels = SkyPixels::new(4, 2, colour.repeat(8)).unwrap();
+        job([64, 36], 60.0, 0.0, &image(pixels, SkyProjection::Panorama))
+    };
+    let (red, mut blue) = (plain([255, 0, 0, 255]), plain([0, 0, 255, 255]));
+    blue.revision = [8; 32];
+    for policy in [EditPolicy::Finish, EditPolicy::Cancel] {
+        let options = SessionOptions {
+            batch_size: Some(64 * 4),
+            ..Default::default()
+        };
+        let mut session = r.session(&red, options).unwrap();
+        while !session.step().unwrap().done {}
+        session.publish(&blue, policy).unwrap();
+        // The first batch to end is four rows of sky.
+        let new = loop {
+            let progress = session.step().unwrap();
+            let shown = session.read_frame().unwrap().rgba;
+            let new = shown.chunks(4).filter(|p| p[2] == 255).count();
+            if new > 0 || progress.done {
+                break new;
+            }
+        };
+        assert_eq!(new, 64 * 4, "{policy:?}");
     }
 }
 

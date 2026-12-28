@@ -1,7 +1,8 @@
 // The photo sky without a browser's decoder or a GPU: how a picture's shape
 // decides its size and its projection, how it gets into the scene, that the
-// built-in pictures are the files the site ships, the webcam's off switch in
-// the moments a browser test cannot time, and when a picture can be saved.
+// built-in pictures are the files the site ships, and the moments a browser
+// test cannot time: the webcam's off switch and what it shows when, a
+// picture overtaken by the next choice, and when a picture can be saved.
 // Choosing, dropping, saving and the network: tests/e2e/photo-sky.spec.ts.
 
 import { readFileSync } from 'node:fs';
@@ -9,11 +10,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { photoBlackHole, PhotoSkyControls, PRIVACY_NOTE } from '../../src/components/photoSky';
+import { photoBlackHole, PhotoSkyControls, PRIVACY_NOTE } from '../../src/components/photo-sky';
 import { NO_WORLD } from '../../src/live/camera';
-import { capturing } from '../../src/live/capture';
+import { capturing, type CapturingEngine } from '../../src/live/capture';
 import {
   BUILT_IN,
   facing,
@@ -27,6 +28,7 @@ import {
 } from '../../src/live/sky-photo';
 import { type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
 import { FakeEngine, settle } from './fakes';
+import { intersect } from './setup';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (path: string) => readFileSync(join(site, path));
@@ -107,15 +109,38 @@ describe('a picture', () => {
   });
 });
 
-describe('the webcam', () => {
+describe('the controls', () => {
+  const asset = 'ab'.repeat(32);
+  let name = asset;
+  /** Fails the next frame's hand-over to the renderer, if set. */
+  let storeError: Error | undefined;
+  const set = vi.fn(() => {
+    if (storeError) throw storeError;
+  });
+  const store: PictureStore = { name: () => name, set };
+
+  beforeEach(() => {
+    name = asset;
+    storeError = undefined;
+    set.mockClear();
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(4);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(2);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillRect() {},
+      setTransform() {},
+      drawImage() {},
+      getImageData: () => ({ data: new Uint8ClampedArray(32) }),
+    } as unknown as null);
+  });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  const store: PictureStore = { name: () => 'ab'.repeat(32), set: () => {} };
-  /** The controls over a webcam that is granted when the test says so. */
-  function controls() {
+  /** The controls in a figure that keeps its view, over a webcam that is granted when the test says so. */
+  function controls(engine: CapturingEngine = capturing(new FakeEngine())) {
     const track = { stop: vi.fn(), addEventListener: vi.fn() };
     let grant = () => {};
     let refuse = (_: unknown) => {};
@@ -127,55 +152,192 @@ describe('the webcam', () => {
         }),
     );
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia } }));
-    const steer = vi.fn();
-    const element = (live: boolean) => (
-      <PhotoSkyControls
-        view={opening}
-        file={base}
-        steer={steer}
-        tick={() => true}
-        live={live}
-        world={NO_WORLD}
-        engine={capturing(new FakeEngine())}
-        store={async () => store}
-      />
+    let view = opening;
+    let state = { live: true, usable: true };
+    const move = (next: (v: PhotoView) => PhotoView) => {
+      view = next(view);
+      return true;
+    };
+    const steer = vi.fn(move);
+    const tick = vi.fn(move);
+    const element = () => (
+      <figure>
+        <PhotoSkyControls
+          {...state}
+          view={view}
+          file={base}
+          steer={steer}
+          tick={tick}
+          world={NO_WORLD}
+          engine={engine}
+          store={async () => store}
+        />
+      </figure>
     );
-    const view = render(element(true));
-    return { track, getUserMedia, steer, view, element, grant: () => grant(), refuse: (e: unknown) => refuse(e) };
+    const page = render(element());
+    /** Lets `ms` pass and renders the view as it is then. */
+    const pass = async (ms = 0) => {
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, ms));
+        await settle();
+      });
+      page.rerender(element());
+    };
+    return {
+      track,
+      getUserMedia,
+      steer,
+      tick,
+      pass,
+      view: () => view,
+      set: async (next: Partial<typeof state> & { view?: Partial<PhotoView> }) => {
+        const { view: moved, ...rest } = next;
+        view = { ...view, ...moved };
+        state = { ...state, ...rest };
+        page.rerender(element());
+        await pass();
+      },
+      figure: page.container.querySelector('figure')!,
+      grant: async () => {
+        grant();
+        await pass();
+      },
+      refuse: async (e: unknown) => {
+        refuse(e);
+        await pass();
+      },
+    };
   }
-  const click = (name: string) =>
+  const button = (label: string) => screen.getByRole('button', { name: label }) as HTMLButtonElement;
+  const click = (label: string) =>
     act(async () => {
-      fireEvent.click(screen.getByRole('button', { name }));
+      fireEvent.click(button(label));
       await settle();
     });
 
-  it('asks only on a click, and goes off again when it is granted after the reader gave up', async () => {
-    const c = controls();
-    expect(screen.getByText(PRIVACY_NOTE, { exact: false })).toBeTruthy();
-    expect(c.getUserMedia).not.toHaveBeenCalled();
-    await click('Webcam');
-    expect(c.getUserMedia).toHaveBeenCalledTimes(1);
-    // The figure left the view while the browser was still asking.
-    c.view.rerender(c.element(false));
-    expect(screen.getByRole('button', { name: 'Webcam' })).toBeTruthy();
-    expect(c.track.stop).not.toHaveBeenCalled();
-    await act(async () => {
-      c.grant();
-      await settle();
+  describe('of the webcam', () => {
+    it('ask only on a click, and switch it off again when it is granted after the reader gave up', async () => {
+      const c = controls();
+      expect(screen.getByText(PRIVACY_NOTE, { exact: false })).toBeTruthy();
+      expect(c.getUserMedia).not.toHaveBeenCalled();
+      await click('Webcam');
+      expect(c.getUserMedia).toHaveBeenCalledTimes(1);
+      // The figure left the view while the browser was still asking.
+      act(() => intersect(c.figure, false));
+      expect(button('Webcam')).toBeTruthy();
+      expect(c.track.stop).not.toHaveBeenCalled();
+      await c.grant();
+      expect(c.track.stop).toHaveBeenCalled();
+      expect(c.steer).not.toHaveBeenCalled();
     });
-    expect(c.track.stop).toHaveBeenCalled();
-    expect(c.steer).not.toHaveBeenCalled();
+
+    it('say so when it is refused', async () => {
+      const c = controls();
+      await click('Webcam');
+      await c.refuse(new DOMException('no', 'NotAllowedError'));
+      expect(screen.getByRole('status').textContent).toContain('not allowed');
+      expect(button('Webcam')).toBeTruthy();
+    });
+
+    it('keep it on, reading no frame, while only the picture is out of view', async () => {
+      const c = controls();
+      await click('Webcam');
+      await c.grant();
+      expect(c.view().picture?.asset).toBe(asset);
+      await c.set({ live: false });
+      const frames = set.mock.calls.length;
+      await c.pass(200);
+      expect(set.mock.calls.length).toBe(frames);
+      expect(c.track.stop).not.toHaveBeenCalled();
+      expect(button('Stop webcam').disabled).toBe(false);
+      await c.set({ live: true });
+      await c.pass(200);
+      expect(set.mock.calls.length).toBeGreaterThan(frames);
+      // The figure fails: its controls, the stop button too, are disabled.
+      await c.set({ live: false, usable: false });
+      expect(c.track.stop).toHaveBeenCalled();
+      expect(button('Webcam').disabled).toBe(true);
+    });
+
+    it('replace a numbered grid that was on before, and stay behind one switched on since', async () => {
+      const c = controls();
+      await c.set({ view: { gridSky: true } });
+      await click('Webcam');
+      await c.grant();
+      expect(c.view().gridSky).toBe(false);
+      await click('Stop webcam');
+      set.mockClear();
+
+      // Switched on while the browser is asking.
+      await click('Webcam');
+      await c.set({ view: { gridSky: true } });
+      await c.grant();
+      await c.pass(200);
+      expect(c.view().gridSky).toBe(true);
+      expect(set).not.toHaveBeenCalled();
+      expect(button('Stop webcam')).toBeTruthy();
+      await c.set({ view: { gridSky: false } });
+      await c.pass(200);
+      expect(set).toHaveBeenCalled();
+    });
+
+    it('switch it off, and say so, when a later frame cannot be handed over', async () => {
+      const c = controls();
+      await click('Webcam');
+      await c.grant();
+      storeError = new Error('out of memory');
+      await c.pass(200);
+      expect(c.track.stop).toHaveBeenCalled();
+      expect(button('Webcam')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toContain('switched off');
+    });
   });
 
-  it('says so when it is refused', async () => {
+  it('hand over no picture that a later choice has overtaken', async () => {
     const c = controls();
-    await click('Webcam');
-    await act(async () => {
-      c.refuse(new DOMException('no', 'NotAllowedError'));
-      await settle();
-    });
-    expect(screen.getByRole('status').textContent).toContain('not allowed');
-    expect(screen.getByRole('button', { name: 'Webcam' })).toBeTruthy();
+    const decoded: (() => void)[] = [];
+    const bitmap = { width: 4, height: 2, close() {} };
+    vi.stubGlobal('createImageBitmap', () => new Promise((done) => decoded.push(() => done(bitmap))));
+    const input = screen.getByLabelText('Choose a picture for the sky');
+    const pick = async () => {
+      const file = new File(['x'], 'x.png');
+      file.arrayBuffer = async () => new ArrayBuffer(1);
+      fireEvent.change(input, { target: { files: [file] } });
+      await c.pass();
+    };
+    await pick();
+    await pick();
+    name = 'cd'.repeat(32);
+    decoded[1]();
+    await c.pass();
+    expect(c.view().picture?.asset).toBe(name);
+    decoded[0]();
+    await c.pass();
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('save the picture that was on screen, not one of a later view', async () => {
+    let picture: Blob | undefined;
+    const engine = { ...capturing(new FakeEngine()), capture: async () => picture };
+    const url = { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() };
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), url));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const c = controls(engine);
+    await click('Save picture');
+    await c.set({ view: { azimuthDeg: 12 } });
+    picture = new Blob(['png']);
+    await c.pass(120);
+    expect(url.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByRole('status').textContent).toContain('The view changed');
+
+    picture = undefined;
+    await click('Save picture');
+    await c.pass(120);
+    expect(button('Saving…').disabled).toBe(true);
+    picture = new Blob(['png']);
+    await c.pass(120);
+    expect(url.createObjectURL).toHaveBeenCalledWith(picture);
+    expect(button('Save picture').disabled).toBe(false);
   });
 });
 

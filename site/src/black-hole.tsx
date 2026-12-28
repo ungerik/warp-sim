@@ -6,7 +6,7 @@ import { StrictMode } from 'react';
 
 import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
-import { photoBlackHole, photoEngine } from './components/photoSky';
+import { photoBlackHole, photoEngine } from './components/photo-sky';
 import { Renderer } from './components/Renderer';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';

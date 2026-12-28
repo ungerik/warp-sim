@@ -1,8 +1,9 @@
 // Demo 1 with the reader's own picture as its sky, on a real GPU (local only,
 // WARP_GPU_TESTS=1, decision D7 B): a chosen, a dropped and a webcam picture
-// each become the sky; a picture sends nothing over the network and leaves
-// nothing in the browser's storage; the webcam starts only on a click and
-// stops when the page is hidden; and "Save picture" saves the picture shown.
+// each become the sky; none of the three sends anything over the network or
+// leaves anything in the browser's storage; the webcam starts only on a click
+// and stops when the page is hidden or the figure is out of view; and "Save
+// picture" saves the picture shown.
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -50,15 +51,54 @@ async function meanColour(page: Page): Promise<number[]> {
   }, `data:image/png;base64,${shot.toString('base64')}`);
 }
 
-test('a chosen picture becomes the sky, and nothing of it leaves the page', async ({ page }) => {
-  const opening = await open(page);
-  const dark = await meanColour(page);
-  // The whole page is loaded: from here on any request is the picture's doing.
+/**
+ * Watches the network of a page loaded in full, on which any further request
+ * is a picture's doing. The function it gives checks that there was none, and
+ * that nothing is in the page's storage.
+ */
+async function watched(page: Page): Promise<() => Promise<void>> {
   await page.waitForLoadState('networkidle');
   const requests: Request[] = [];
   const sockets: string[] = [];
   page.on('request', (request) => requests.push(request));
   page.on('websocket', (socket) => sockets.push(socket.url()));
+  return async () => {
+    // `meanColour` reads its screenshot from a data: URL and a save its blob:
+    // URL; neither leaves the browser. Nothing else was asked of anyone.
+    const sent = requests.filter((request) => !/^(blob|data):/.test(request.url()));
+    expect(sent.map((request) => `${request.method()} ${request.url()}`)).toEqual([]);
+    expect(sockets).toEqual([]);
+    const stored = await page.evaluate(async () => {
+      const files: string[] = [];
+      for await (const name of (await navigator.storage.getDirectory()).keys()) files.push(name);
+      return {
+        local: localStorage.length,
+        session: sessionStorage.length,
+        databases: (await indexedDB.databases()).length,
+        caches: (await caches.keys()).length,
+        files,
+        workers: (await navigator.serviceWorker.getRegistrations()).length,
+        cookies: document.cookie,
+        url: location.search + location.hash,
+      };
+    });
+    expect(stored).toEqual({
+      local: 0,
+      session: 0,
+      databases: 0,
+      caches: 0,
+      files: [],
+      workers: 0,
+      cookies: '',
+      url: '',
+    });
+  };
+}
+
+test('a chosen picture becomes the sky, and nothing of it leaves the page', async ({ page }) => {
+  const opening = await open(page);
+  const dark = await meanColour(page);
+  const nothingLeft = await watched(page);
 
   await pick(page, photo);
   const first = await next(page, opening);
@@ -83,41 +123,14 @@ test('a chosen picture becomes the sky, and nothing of it leaves the page', asyn
   const [saved] = await Promise.all([page.waitForEvent('download'), button(page, 'Save picture').click()]);
   expect(saved.url()).toMatch(/^blob:/);
 
-  // `meanColour` reads its screenshot from a data: URL and a save its blob:
-  // URL; neither leaves the browser. Nothing else was asked of anyone.
-  const sent = requests.filter((request) => !/^(blob|data):/.test(request.url()));
-  expect(sent.map((request) => `${request.method()} ${request.url()}`)).toEqual([]);
-  expect(sockets).toEqual([]);
-  const stored = await page.evaluate(async () => {
-    const files: string[] = [];
-    for await (const name of (await navigator.storage.getDirectory()).keys()) files.push(name);
-    return {
-      local: localStorage.length,
-      session: sessionStorage.length,
-      databases: (await indexedDB.databases()).length,
-      caches: (await caches.keys()).length,
-      files,
-      workers: (await navigator.serviceWorker.getRegistrations()).length,
-      cookies: document.cookie,
-      url: location.search + location.hash,
-    };
-  });
-  expect(stored).toEqual({
-    local: 0,
-    session: 0,
-    databases: 0,
-    caches: 0,
-    files: [],
-    workers: 0,
-    cookies: '',
-    url: '',
-  });
+  await nothingLeft();
 });
 
 test('a picture dropped onto the figure becomes the sky; a file that is none is refused in words', async ({
   page,
 }) => {
   const opening = await open(page);
+  const nothingLeft = await watched(page);
   const drop = async (bytes: Buffer, name: string, type: string) => {
     const data = await page.evaluateHandle(
       ([base64, name, type]) => {
@@ -153,6 +166,7 @@ test('a picture dropped onto the figure becomes the sky; a file that is none is 
   expect(await next(page, stars)).toBe(opening);
   await button(page, 'Your picture…').click();
   expect(await next(page, opening)).toBe(dropped);
+  await nothingLeft();
 });
 
 test('Save picture saves the picture on screen, at the size it is rendered', async ({ page }) => {
@@ -184,7 +198,7 @@ test('Save picture saves the picture on screen, at the size it is rendered', asy
   await expect(button(page, 'Save picture')).toBeEnabled();
 });
 
-test('the webcam starts on a click, moves the sky, and stops when the page is hidden', async ({ page }) => {
+test('the webcam starts on a click, moves the sky, and stops when the page is hidden or the figure out of view', async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { cameras: MediaStreamTrack[]; asked: number; hide(): void };
     w.cameras = [];
@@ -208,6 +222,7 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
     page.evaluate(() => (window as unknown as Cameras).cameras.map((t) => `${t.kind} ${t.readyState}`));
   const opening = await open(page);
   expect(await page.evaluate(() => (window as unknown as Cameras).asked)).toBe(0);
+  const nothingLeft = await watched(page);
 
   await button(page, 'Webcam').click();
   await expect(button(page, 'Stop webcam')).toBeVisible();
@@ -246,13 +261,22 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
   await expect(button(page, 'Stop webcam')).toBeVisible();
   expect(await states()).toEqual(['video ended', 'video live']);
 
-  // Scrolled out of view it stops too, and so it does with another sky.
+  // It stops with another sky, and once the whole figure is out of view;
+  // with only the picture scrolled away its controls keep it on.
   await button(page, 'Stars').click();
   await expect(button(page, 'Webcam')).toBeVisible();
   expect(await states()).toEqual(['video ended', 'video ended']);
   await next(page, last);
   await button(page, 'Webcam').click();
   await expect(button(page, 'Stop webcam')).toBeVisible();
+  // Before the next figure comes into view and fetches its scene.
+  await nothingLeft();
+  const canvas = demo(page).locator('canvas');
+  await expect(canvas).toHaveCount(1);
+  await demo(page).evaluate((figure) => window.scrollBy(0, figure.getBoundingClientRect().bottom - 60));
+  await expect(canvas).toHaveCount(0);
+  await expect(button(page, 'Stop webcam')).toBeEnabled();
+  expect(await states()).toEqual(['video ended', 'video ended', 'video live']);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect.poll(states).toEqual(['video ended', 'video ended', 'video ended']);
 });
