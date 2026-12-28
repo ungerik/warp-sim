@@ -133,6 +133,8 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
         gpu_only.push("environment (ground, hull, sky)".to_owned());
     } else if scene.sky.pattern == scene::SkyPattern::Stars {
         gpu_only.push("sky.stars".to_owned());
+    } else if scene.sky.pattern == scene::SkyPattern::Captor {
+        gpu_only.push("sky.captor (stars; shadows in false colours by hole)".to_owned());
     }
     if let Some(hull) = scene.hull()
         && hull.corona

@@ -47,6 +47,15 @@ impl Scene {
         })
     }
 
+    /// The scene's extremally charged black holes, in file order: the holes
+    /// of a Majumdar–Papapetrou spacetime.
+    pub fn charged_black_holes(&self) -> impl Iterator<Item = &ChargedBlackHole> {
+        self.entities.iter().filter_map(|entity| match entity {
+            Entity::ChargedBlackHole(hole) => Some(hole),
+            _ => None,
+        })
+    }
+
     /// The scene's hull, if it has one (at most one).
     pub fn hull(&self) -> Option<&Hull> {
         self.entities.iter().find_map(|entity| match entity {
@@ -139,9 +148,19 @@ impl Scene {
 
     /// The scene's analytic spacetime: a black hole is Schwarzschild at
     /// spin 0 and Kerr (physical spin `spin × mass`) otherwise, warp bubbles
-    /// and lobes (or a voyage's comoving frame) a flat slice, and nothing
-    /// Minkowski.
+    /// and lobes (or a voyage's comoving frame) a flat slice, charged black
+    /// holes the Majumdar–Papapetrou spacetime, and nothing Minkowski.
     pub fn analytic(&self) -> metric::Analytic {
+        let charged: Vec<metric::ChargedHole> = self
+            .charged_black_holes()
+            .map(ChargedBlackHole::metric)
+            .collect();
+        if !charged.is_empty() {
+            return metric::Analytic::ChargedHoles(
+                metric::MajumdarPapapetrou::new(&charged)
+                    .expect("the validator built this spacetime"),
+            );
+        }
         match (self.black_hole(), self.flat_slice()) {
             (Some(bh), _) if bh.spin == 0.0 => metric::Analytic::Schwarzschild { mass: bh.mass },
             (Some(bh), _) => metric::Analytic::Kerr {
@@ -189,6 +208,12 @@ pub enum Entity {
     /// space around a black hole (or flat space), with particles flowing into
     /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`.
     Lattice(Lattice),
+    /// `"kind": "charged_black_hole"`: one of up to four black holes that
+    /// each carry as much electric charge as their mass allows and so stay
+    /// at rest at any positions (the Majumdar–Papapetrou solution,
+    /// `metric::MajumdarPapapetrou`). A scene with one holds nothing else
+    /// but more of them.
+    ChargedBlackHole(ChargedBlackHole),
 }
 
 impl Entity {
@@ -203,6 +228,7 @@ impl Entity {
         "lapse_lobe",
         "test_particle_set",
         "lattice",
+        "charged_black_hole",
     ];
 
     /// The optional, scene-unique `id`.
@@ -217,6 +243,7 @@ impl Entity {
             Self::LapseLobe(lobe) => lobe.id.as_deref(),
             Self::TestParticleSet(set) => set.id.as_deref(),
             Self::Lattice(lattice) => lattice.id.as_deref(),
+            Self::ChargedBlackHole(hole) => hole.id.as_deref(),
         }
     }
 }
@@ -593,6 +620,36 @@ impl BlackHole {
     }
 }
 
+/// A black hole with the largest electric charge its mass allows (|Q| = M),
+/// at rest anywhere. Several of them repel each other electrically exactly
+/// as strongly as they attract each other gravitationally, so they stay
+/// where they are, and the spacetime around them is the exact
+/// Majumdar–Papapetrou solution (`metric::MajumdarPapapetrou`). Real black
+/// holes carry no such charge: this is a model that bends light much like a
+/// real pair frozen at one instant.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargedBlackHole {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Mass M (and charge) in geometric units; finite and positive.
+    pub mass: f64,
+    /// The point the hole's horizon is squeezed into in the solution's
+    /// isotropic coordinates.
+    pub position: [f64; 3],
+}
+
+impl ChargedBlackHole {
+    /// The metric's parameters of this hole.
+    pub fn metric(&self) -> metric::ChargedHole {
+        metric::ChargedHole {
+            position: self.position,
+            mass: self.mass,
+        }
+    }
+}
+
 /// A geometrically thin, opaque-ish accretion disk in the black hole's
 /// equatorial plane (`z = 0`), its gas on circular orbits turning with the
 /// hole. Radii are Boyer-Lindquist radii in the scene's unit of length.
@@ -806,6 +863,11 @@ pub enum SkyPattern {
     /// demo scenes. Only the GPU column paints it; the oracle paints the
     /// numbered grid, its validation sky, whatever the pattern.
     Stars,
+    /// The star field, with each shadow in the colour of the charged black
+    /// hole that swallowed the light (`metric::Analytic::captor`,
+    /// `oracle::sky::captor_color`): false colours that tell the shadows of
+    /// several holes apart. Only the GPU column paints it, like the stars.
+    Captor,
 }
 
 /// CPU oracle settings. Every field may be omitted; the defaults equal

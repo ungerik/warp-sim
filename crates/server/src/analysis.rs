@@ -76,6 +76,13 @@ pub fn default_half_extent(scene: &Scene) -> f64 {
     if let Some(bh) = scene.black_hole() {
         return (bh.mass * 12.0).clamp(4.0, 500.0);
     }
+    if let Some(reach) = scene
+        .charged_black_holes()
+        .map(|hole| hole.position.iter().map(|c| c * c).sum::<f64>().sqrt() + 12.0 * hole.mass)
+        .reduce(f64::max)
+    {
+        return reach.clamp(4.0, 500.0);
+    }
     let lobes = scene.flat_slice_lobes();
     if !lobes.is_empty() {
         let max_reach = lobes
@@ -123,6 +130,9 @@ pub fn inspect_physics(
     let grid = SliceGrid::cube(scene.camera.time, half, n);
     let scale = if let Some(bh) = scene.black_hole() {
         PhysicalScale::from_solar_masses(bh.mass)
+    } else if scene.charged_black_holes().next().is_some() {
+        // The holes' masses are in one unit of mass: take it as the Sun's.
+        PhysicalScale::from_solar_masses(1.0)
     } else {
         PhysicalScale::METRES
     };
@@ -258,6 +268,12 @@ pub fn trace_geodesics(
         .map(|bh| bh.mass)
         .or_else(|| {
             scene
+                .charged_black_holes()
+                .map(|hole| hole.mass)
+                .reduce(f64::min)
+        })
+        .or_else(|| {
+            scene
                 .flat_slice_lobes()
                 .iter()
                 .map(|b| b.radius)
@@ -348,6 +364,9 @@ pub fn metric_kind_label(scene: &Scene) -> String {
         } else {
             format!("kerr (a/M = {:.3})", bh.spin)
         }
+    } else if scene.charged_black_holes().next().is_some() {
+        let holes = scene.charged_black_holes().count();
+        format!("majumdar_papapetrou ({holes} holes)")
     } else if scene.flat_slice().is_some() {
         "flat_slice".to_owned()
     } else {

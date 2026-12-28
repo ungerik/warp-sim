@@ -52,7 +52,7 @@
 
 // The environment interface: what a ray ending SKY shows, by RenderParams.sky.
 fn env_sky(d: vec3f, g: f32) -> vec3f {
-    if (render.sky == SKY_STARS) {
+    if (render.sky == SKY_STARS || render.sky == SKY_CAPTOR) {
         return stars_sky(d, g);
     }
     return sky_color(d) / 255.0;

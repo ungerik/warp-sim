@@ -104,3 +104,14 @@ figcaption,
   background: #fff8e1;
   font-size: 0.95rem;
 }
+
+/* A still beside the prose that explains it (two-black-holes.tsx). */
+.warp-still {
+  margin: 1.5rem 0;
+}
+
+.warp-still > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}

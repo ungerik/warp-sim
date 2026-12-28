@@ -304,6 +304,9 @@ pub fn cost_diagnostics_core(
     let grid = SliceGrid::cube(scene.camera.time, half, n);
     let scale = if let Some(bh) = scene.black_hole() {
         PhysicalScale::from_solar_masses(bh.mass)
+    } else if scene.charged_black_holes().next().is_some() {
+        // The holes' masses are in one unit of mass: take it as the Sun's.
+        PhysicalScale::from_solar_masses(1.0)
     } else {
         PhysicalScale::METRES
     };
@@ -356,6 +359,12 @@ pub fn geodesics_and_particles_core(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
+        .or_else(|| {
+            scene
+                .charged_black_holes()
+                .map(|hole| hole.mass)
+                .reduce(f64::min)
+        })
         .or_else(|| {
             scene
                 .flat_slice_lobes()
@@ -418,6 +427,9 @@ pub fn geodesics_and_particles_core(
         Analytic::Schwarzschild { .. } => "schwarzschild".to_owned(),
         Analytic::Kerr { mass, spin } => format!("kerr (a/M = {:.3})", spin / mass),
         Analytic::FlatSlice(_) => "flat_slice".to_owned(),
+        Analytic::ChargedHoles(holes) => {
+            format!("majumdar_papapetrou ({} holes)", holes.holes().len())
+        }
         Analytic::Minkowski => "minkowski".to_owned(),
     };
 

@@ -73,6 +73,7 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         blackHole: fileURLToPath(new URL('./black-hole.html', import.meta.url)),
+        twoBlackHoles: fileURLToPath(new URL('./two-black-holes.html', import.meta.url)),
         lattice: fileURLToPath(new URL('./lattice.html', import.meta.url)),
         s4: fileURLToPath(new URL('./s4.html', import.meta.url)),
         voyage: fileURLToPath(new URL('./voyage.html', import.meta.url)),

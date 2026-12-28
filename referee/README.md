@@ -29,6 +29,11 @@ at published sources:
      rescaled by 2⁻²⁴ just as the Rust and WGSL implementations do. These are
      evaluated at 120 digits because SymPy differentiates `tanh` as `1 − tanh²`,
      which suffers cancellation at 40 digits deep inside a thin-walled bubble.
+   - The charged black holes at rest
+     ([`majumdar_papapetrou.json`](metrics/majumdar_papapetrou.json)) must have
+     a harmonic potential, solve the Einstein-Maxwell equations with the
+     electric potential 1/U, and reduce to the extremal Reissner-Nordström
+     black hole when only one hole is present.
 3. **Evaluated fixtures ([`fixtures/`](fixtures/)):** written as
    `fixtures/<name>.<hash>.json`, keyed by the first 16 hex digits of the
    metric file's SHA-256.

@@ -368,6 +368,24 @@ metric at the same inputs:</p>
 <tr><td>geodesic acceleration −Γ^μ_αβ k^α k^β</td><td>5.5×10⁻⁷</td></tr>
 </tbody></table>
 <!-- generated:end metric-probe -->
+<h3 id="charged-holes-at-rest">Charged holes at rest</h3>
+<p>The scenes on this page have one uncharged hole. The metric behind the
+<a href="https://github.com/ungerik/warp-sim/blob/main/README.md#two-black-holes-at-once">two-black-hole demo</a>, several extremally
+charged holes at rest, has its own checks, which are test gates and are not
+re-measured here:</p>
+<ul>
+<li><strong>SymPy</strong> (<a href="https://github.com/ungerik/warp-sim/blob/main/referee/README.md"><code>referee/</code></a>) derives the metric and its
+Christoffel symbols and confirms that it solves the Einstein-Maxwell
+equations. The Rust code matches to 10⁻¹⁰
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/tests/sympy_referee.rs"><code>sympy_referee.rs</code></a>).</li>
+<li><strong>One hole of mass m</strong> must have its light ring at circumference radius 2m
+and its critical impact parameter at 4m; the oracle finds both, and the
+exact bending angle (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/oracle/tests/charged_holes.rs"><code>charged_holes.rs</code></a>).</li>
+<li><strong>The GPU</strong> must agree with the oracle on which hole swallows each ray, or
+that none does, in 13 views of two holes and one of three. Where a pixel
+differs, a ray within one pixel of it must give the GPU's answer
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/render/tests/gpu_charged_holes.rs"><code>gpu_charged_holes.rs</code></a>).</li>
+</ul>
 <h2 id="the-error-atlas">The error atlas</h2>
 <p>The comparison above judges four stills. The error atlas asks where the f32
 renderer is weakest and how its error behaves there: one row per kind of

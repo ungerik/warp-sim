@@ -80,6 +80,20 @@ pub fn sky_color(d: &[f64; 3]) -> [u8; 4] {
     ]
 }
 
+/// The `captor` sky pattern's colour for a ray that hole `captor`
+/// (`metric::Analytic::captor`) swallowed; WGSL `captor_color`,
+/// integrator.wgsl. Holes beyond the fourth repeat the colours.
+pub fn captor_color(captor: usize) -> [u8; 4] {
+    const HOLES: [[u8; 3]; 4] = [
+        [240, 150, 40],
+        [60, 150, 235],
+        [120, 200, 90],
+        [220, 90, 170],
+    ];
+    let [r, g, b] = HOLES[captor % HOLES.len()];
+    [r, g, b, 255]
+}
+
 /// Flag colour of a terminal class other than SKY.
 pub fn class_color(class: TerminationClass) -> [u8; 4] {
     match class {

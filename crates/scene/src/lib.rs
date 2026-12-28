@@ -30,8 +30,10 @@
 //!
 //! `name`, `sky`, `oracle` (and any field inside `sky` and `oracle`) and an
 //! entity's `id` may be omitted; everything else is required. The sky
-//! `pattern` is `numbered_grid` (the default, the validation sky) or `stars`
-//! (the showcase's star field, painted by the GPU column only).
+//! `pattern` is `numbered_grid` (the default, the validation sky), `stars`
+//! (the showcase's star field) or `captor` (the same stars, and every shadow
+//! in the colour of the `charged_black_hole`, below, that swallowed the
+//! light); the last two are painted by the GPU column only.
 //!
 //! Showcase Demo 6 adds two entity kinds, painted by the GPU column only
 //! (the oracle traces the scene's spacetime past them: flat, or the warp
@@ -70,8 +72,20 @@
 //! A bubble's `shape` is `sphere` (the default, then left out of the
 //! canonical form) or `heart`, Lazar's heart-shaped field, dimpled on the
 //! axis against its flow.
+//!
+//! In place of a `black_hole`, one to four `charged_black_hole` entities
+//! stand at rest wherever they are put: the Majumdar–Papapetrou spacetime of
+//! black holes that each carry as much charge as their mass allows, so that
+//! electric repulsion balances gravity. No other entity may stand beside
+//! them:
+//!
+//! ```json
+//! { "kind": "charged_black_hole", "id": "left", "mass": 0.5,
+//!   "position": [-1.2, 0.0, 0.0] }
+//! ```
 
 mod canonical;
+mod charged_holes;
 mod error;
 mod model;
 mod parse;
@@ -79,12 +93,13 @@ mod revision;
 mod validate;
 
 pub(crate) use canonical::format_f64;
+pub use charged_holes::{MAX_CHARGED_HOLES, MIN_CAPTURE_OVER_COORDINATE};
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
-    AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, Doors, Entity, Environment, Hull,
-    HullShape, LapseLobe, Lattice, LatticeFlowMode, OracleSettings, ParticleMedium, SCHEMA_VERSION,
-    Scene, ShiftLobe, Site, Sky, SkyPattern, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid,
-    TestParticleSet, Voyage, WarpBubble,
+    AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors, Entity,
+    Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, OracleSettings,
+    ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyPattern, Sun,
+    TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};

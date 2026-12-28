@@ -58,6 +58,11 @@ pub const PRESET_ENTRIES: &[(&str, &str, &str)] = &[
         "Demo 2: Spinning Kerr black hole (a/M=0.6) with physically Doppler/gravitationally shifted accretion disk.",
     ),
     (
+        "two-black-holes",
+        "site/public/demo/two-black-holes.json",
+        "Two black holes at rest side by side (Majumdar-Papapetrou, extremally charged: a mathematical model, not astrophysical holes) in front of the star field. Set sky.pattern to captor to colour each shadow by the hole that swallowed the light.",
+    ),
+    (
         "schwarzschild-default",
         "fixtures/scenes/schwarzschild-default.json",
         "Milestone-1 validation Schwarzschild black hole with numbered 10-degree grid sky.",
@@ -278,6 +283,15 @@ pub fn scene_schema_json() -> Value {
                     "disk": "optional { inner_radius?: f64, outer_radius: f64, temperature: f64, film_look?: bool (default false; labelled non-GR layer: omits Doppler & gravitational shifts) }"
                 }
             },
+            "charged_black_hole": {
+                "description": format!("One of up to {} extremally charged black holes (|Q| = M) at rest: the exact Majumdar-Papapetrou solution, isotropic coordinates in which each horizon is a point. Real black holes carry no such charge; the model exists because these holes balance and stay at rest. Needs a scene without a black_hole, flat-slice lobes, environment, hull, voyage, test particles or lattice.", scene::MAX_CHARGED_HOLES),
+                "fields": {
+                    "kind": "charged_black_hole",
+                    "id": "optional unique string",
+                    "mass": "f64 > 0 (light ring at isotropic radius m, shadow radius 4 m far away)",
+                    "position": "[x, y, z] of the centre, distinct from the other holes' and outside the camera"
+                }
+            },
             "test_particle_set": {
                 "description": "Rake of timelike free-fall test particles for geodesic analysis (used by inspect --geodesics / trace_geodesics).",
                 "fields": {
@@ -317,7 +331,7 @@ pub fn scene_schema_json() -> Value {
         },
         "sky": {
             "r_sky": "f64 > 0 (default 10000.0; 200000.0 for S4 desert)",
-            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only)"
+            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only) | \"captor\" (GPU column only; the star sky with each shadow in the colour of the charged_black_hole that swallowed the light, false colours)"
         },
         "oracle": {
             "description": "Optional CPU f64 Dormand-Prince integrator settings.",

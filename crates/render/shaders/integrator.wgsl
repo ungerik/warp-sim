@@ -874,6 +874,17 @@ fn class_color(code: u32) -> vec3f {
     }
 }
 
+// The captor sky pattern's colour for a ray that hole `captor` swallowed
+// (oracle::sky::captor_color).
+fn captor_color(captor: u32) -> vec3f {
+    switch captor % 4u {
+        case 0u: { return vec3f(240.0, 150.0, 40.0) / 255.0; }
+        case 1u: { return vec3f(60.0, 150.0, 235.0) / 255.0; }
+        case 2u: { return vec3f(120.0, 200.0, 90.0) / 255.0; }
+        default: { return vec3f(220.0, 90.0, 170.0) / 255.0; }
+    }
+}
+
 // Terminates ray i of the batch with `class`: the image texel (sRGB values;
 // the grid's and the flag colours are 8-bit values / 255, so a readback
 // recovers the bytes exactly), the diagnostics
@@ -885,6 +896,8 @@ fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
         let d = metric_exit_direction((*ray).k);
         let g = metric_frequency_shift((*ray).k);
         colour = env_sky(d, g);
+    } else if (code == CLASS_CAPTURED && render.sky == SKY_CAPTOR) {
+        colour = captor_color(metric_captor((*ray).x));
     }
     finish_with(i, ray, code, colour);
 }

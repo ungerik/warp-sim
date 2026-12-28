@@ -368,6 +368,25 @@ metric at the same inputs:
 | geodesic acceleration −Γ^μ_αβ k^α k^β | 5.5×10⁻⁷ |
 <!-- generated:end metric-probe -->
 
+### Charged holes at rest
+
+The scenes on this page have one uncharged hole. The metric behind the
+[two-black-hole demo](../README.md#two-black-holes-at-once), several extremally
+charged holes at rest, has its own checks, which are test gates and are not
+re-measured here:
+
+- **SymPy** ([`referee/`](../referee/README.md)) derives the metric and its
+  Christoffel symbols and confirms that it solves the Einstein-Maxwell
+  equations. The Rust code matches to 10⁻¹⁰
+  ([`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs)).
+- **One hole of mass m** must have its light ring at circumference radius 2m
+  and its critical impact parameter at 4m; the oracle finds both, and the
+  exact bending angle ([`charged_holes.rs`](../crates/oracle/tests/charged_holes.rs)).
+- **The GPU** must agree with the oracle on which hole swallows each ray, or
+  that none does, in 13 views of two holes and one of three. Where a pixel
+  differs, a ray within one pixel of it must give the GPU's answer
+  ([`gpu_charged_holes.rs`](../crates/render/tests/gpu_charged_holes.rs)).
+
 ## The error atlas
 
 The comparison above judges four stills. The error atlas asks where the f32

@@ -400,15 +400,21 @@ pub fn parse_vec3(raw: &str) -> Result<[f64; 3], String> {
 }
 
 /// Removes all metric-curving entities (`warp_bubble`, `shift_lobe`,
-/// `lapse_lobe`, `black_hole`) from a scene JSON value to form the flat-space
-/// baseline.
+/// `lapse_lobe`, `black_hole`, `charged_black_hole`) from a scene JSON value to
+/// form the flat-space baseline.
 pub fn strip_warp_entities(root: &Value) -> Value {
     let mut flat = root.clone();
     if let Some(entities) = flat.get_mut("entities").and_then(Value::as_array_mut) {
         entities.retain(|e| {
             !matches!(
                 e.get("kind").and_then(Value::as_str),
-                Some("warp_bubble" | "shift_lobe" | "lapse_lobe" | "black_hole")
+                Some(
+                    "warp_bubble"
+                        | "shift_lobe"
+                        | "lapse_lobe"
+                        | "black_hole"
+                        | "charged_black_hole"
+                )
             )
         });
     }

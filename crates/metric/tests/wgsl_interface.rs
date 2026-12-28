@@ -267,6 +267,10 @@ fn entity_constants_match_rust() {
         metric::wgsl::ENTITY_WARP_BUBBLE
     );
     assert_eq!(value("ENTITY_KERR"), metric::wgsl::ENTITY_KERR);
+    assert_eq!(
+        value("ENTITY_CHARGED_HOLE"),
+        metric::wgsl::ENTITY_CHARGED_HOLE
+    );
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 
     // The bubble profile's cutoff, which the shader applies itself, and the

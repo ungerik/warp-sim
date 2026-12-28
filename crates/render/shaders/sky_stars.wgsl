@@ -92,6 +92,9 @@ fn sky_color(d: vec3f) -> vec3f {
 
 const SKY_GRID: u32 = 0u;
 const SKY_STARS: u32 = 1u;
+// The star sky, with every captured ray in the colour of the hole that
+// swallowed it (integrator.wgsl `captor_color`).
+const SKY_CAPTOR: u32 = 2u;
 
 const PI: f32 = 3.14159265;
 // The brightest magnitude class and the number of classes; class c holds

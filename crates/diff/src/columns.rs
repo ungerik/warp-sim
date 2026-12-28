@@ -103,6 +103,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
     let sky = match scene.sky.pattern {
         SkyPattern::NumberedGrid => Sky::NumberedGrid,
         SkyPattern::Stars => Sky::Stars,
+        SkyPattern::Captor => Sky::Captor,
     };
     let voyage = scene.voyage().map(|v| {
         let speed = (v.velocity[0] * v.velocity[0]
@@ -353,7 +354,9 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
                 metric::kerr_outer_photon_orbit_radius(mass, spin) / 3.0
             }
             // No photon sphere to mask.
-            Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
+            // Nor around the origin of several holes: each has its own
+            // light ring, none centred there.
+            Analytic::Minkowski | Analytic::FlatSlice(_) | Analytic::ChargedHoles(_) => 0.0,
         },
     }
 }

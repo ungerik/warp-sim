@@ -17,6 +17,7 @@
 pub mod bounds;
 pub mod flat_slice;
 mod kerr;
+mod majumdar_papapetrou;
 mod minkowski;
 pub mod sampled;
 mod schwarzschild;
@@ -27,6 +28,9 @@ pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubb
 pub use kerr::{
     Kerr, kerr_outer_photon_orbit_radius, kerr_prograde_isco_radius,
     kerr_prograde_photon_orbit_radius, kerr_radius,
+};
+pub use majumdar_papapetrou::{
+    CAPTURE_FRACTION, ChargedHole, ChargedHolesError, MAX_CHARGED_HOLES, MajumdarPapapetrou,
 };
 pub use minkowski::Minkowski;
 pub use sampled::{
@@ -259,9 +263,22 @@ pub enum Analytic {
     Kerr { mass: f64, spin: f64 },
     /// Warp bubbles on flat space (Showcase Demo 6).
     FlatSlice(FlatSlice),
+    /// Extremally charged black holes at rest at any positions (the
+    /// Majumdar–Papapetrou solution).
+    ChargedHoles(MajumdarPapapetrou),
 }
 
 impl Analytic {
+    /// For a ray that ended CAPTURED at `x`: the index of the hole that
+    /// swallowed it, in a spacetime with several
+    /// ([`MajumdarPapapetrou::captor`]); 0 for the one hole of the others.
+    pub fn captor(&self, x: &Vec4) -> usize {
+        match self {
+            Self::ChargedHoles(holes) => holes.captor(x),
+            _ => 0,
+        }
+    }
+
     /// The provider serving `direction`, in the chart that direction needs.
     pub fn provider(&self, direction: TracingDirection) -> AnalyticProvider {
         match *self {
@@ -278,6 +295,7 @@ impl Analytic {
             // Static and in Cartesian coordinates: one chart for both
             // directions.
             Self::FlatSlice(bubbles) => AnalyticProvider::FlatSlice(bubbles),
+            Self::ChargedHoles(holes) => AnalyticProvider::ChargedHoles(holes),
         }
     }
 }
@@ -293,6 +311,7 @@ pub enum AnalyticProvider {
     Schwarzschild(Schwarzschild),
     Kerr(Kerr),
     FlatSlice(FlatSlice),
+    ChargedHoles(MajumdarPapapetrou),
 }
 
 macro_rules! dispatch {
@@ -302,6 +321,7 @@ macro_rules! dispatch {
             AnalyticProvider::Schwarzschild($p) => $e,
             AnalyticProvider::Kerr($p) => $e,
             AnalyticProvider::FlatSlice($p) => $e,
+            AnalyticProvider::ChargedHoles($p) => $e,
         }
     };
 }

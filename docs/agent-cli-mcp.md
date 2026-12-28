@@ -17,7 +17,8 @@ memory), so concurrent MCP calls queue rather than render in parallel.
 
 Every scene-taking subcommand accepts a file path, `-` for stdin, or
 `preset:<name>` (e.g. `preset:papoose`, `preset:arizona`, `preset:warp-bubble`,
-`preset:voyage`, `preset:black-hole`, `preset:interstellar-physics`).
+`preset:voyage`, `preset:black-hole`, `preset:two-black-holes`,
+`preset:interstellar-physics`).
 
 ### Fast GPU-only renders with inline patches
 

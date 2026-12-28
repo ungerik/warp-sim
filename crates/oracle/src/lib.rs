@@ -178,6 +178,14 @@ impl Job {
                     )));
                 }
             }
+            Analytic::ChargedHoles(holes) => {
+                if let Some(hole) = holes.holes().iter().find(|hole| hole.mass < MIN_LENGTH) {
+                    return Err(JobError::Metric(format!(
+                        "a charged hole's mass must be at least {MIN_LENGTH:e}, got {}",
+                        hole.mass
+                    )));
+                }
+            }
             // FlatSlice::new validated the bubbles.
             Analytic::Schwarzschild { .. } | Analytic::Minkowski | Analytic::FlatSlice(_) => {}
         }
@@ -213,6 +221,7 @@ impl Job {
         match self.metric {
             Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => mass,
             Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
+            Analytic::ChargedHoles(holes) => holes.smallest_mass(),
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }

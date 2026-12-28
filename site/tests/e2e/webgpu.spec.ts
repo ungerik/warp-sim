@@ -680,3 +680,25 @@ test('Flowing space lattice: renders live, switches flow modes, and toggles flat
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 });
+
+test('Two black holes: renders live, moves the holes, and shows the shadows without colours', async ({ page }) => {
+  await page.goto('/two-black-holes.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const frame = figure.locator('.warp-orbit-frame');
+  const change = async (act: () => Promise<unknown>) => {
+    const before = (await figure.getAttribute('data-revision')) ?? '';
+    await act();
+    await frame.scrollIntoViewIfNeeded();
+    await expect(figure).not.toHaveAttribute('data-revision', before, { timeout: 20_000 });
+    await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+  };
+  await change(() => figure.getByRole('slider', { name: 'Distance between the holes' }).fill('0.2'));
+  await change(() => figure.getByRole('slider', { name: 'Blue hole’s share of the mass' }).fill('10'));
+  for (const preset of ['Along the line', 'Shadows in shadows', 'Nearly one', 'Far apart', 'Big and small']) {
+    await change(() => figure.getByRole('button', { name: preset }).click());
+  }
+  await change(() => figure.getByRole('button', { name: 'As the eye sees it' }).click());
+  await change(() => figure.getByRole('checkbox', { name: 'Flat space (no black holes)' }).click());
+});
