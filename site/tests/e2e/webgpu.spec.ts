@@ -947,8 +947,11 @@ async function endingShares(page: Page, figure: Locator): Promise<{ any: number;
 for (const [name, path, index] of [
   ['the black hole', 'black-hole', 0],
   ['the Interstellar view', 'black-hole', 1],
+  ['two black holes', 'two-black-holes', 0],
   ['the voyage', 'voyage', 0],
   ['the lattice', 'lattice', 0],
+  ['the gravitational wave', 'gravitational-wave', 0],
+  ['the wormhole', 'wormhole', 0],
   ['the desert', 's4', 0],
 ] as const) {
   test(`Debug layers: ${name} shows how every pixel's light ray ended, asked for in the address`, async ({ page }) => {

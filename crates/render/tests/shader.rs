@@ -583,6 +583,10 @@ fn debug_layer_codes_match_the_shader() {
     }
     let active = TerminationClass::Active.code();
     assert_eq!(u32_constant(&m, "CLASS_ACTIVE"), active);
+    assert_eq!(
+        u32_constant(&m, "ENDINGS"),
+        TerminationClass::ALL.len() as u32
+    );
 }
 
 // Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
@@ -695,6 +699,7 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "STATUS_CLASS_MASK"), STATUS_CLASS_MASK);
     assert_eq!(u32_constant(&m, "STATUS_REJECTED"), STATUS_REJECTED);
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
+    assert_eq!(u32_constant(&m, "STATUS_FAR_SIDE"), render::STATUS_FAR_SIDE);
     assert_eq!(u32_constant(&m, "STATUS_AT_HOLE"), render::STATUS_AT_HOLE);
 }
 
@@ -742,8 +747,13 @@ fn the_debug_layer_paints_endings_in_the_oracle_palette() {
         "four numbers, the ramp's anchors and a colour a class"
     );
     let colour = render::debug_layer::ending_colour;
+    assert_ne!(
+        colour(TerminationClass::Sky),
+        colour(TerminationClass::FarSky),
+        "the two skies share a colour"
+    );
     for class in TerminationClass::ALL {
-        if class == TerminationClass::Sky {
+        if class.is_sky() {
             continue;
         }
         assert_eq!(
@@ -752,6 +762,7 @@ fn the_debug_layer_paints_endings_in_the_oracle_palette() {
             "{class:?}"
         );
         assert_ne!(colour(class), colour(TerminationClass::Sky), "{class:?}");
+        assert_ne!(colour(class), colour(TerminationClass::FarSky), "{class:?}");
     }
 }
 

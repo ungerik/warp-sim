@@ -58,6 +58,7 @@ export interface Ending {
 /** How a ray can end. A ray cancelled by a newer view never stays in a picture. */
 export const ENDINGS: readonly Ending[] = [
   { codes: [1], name: 'sky', colour: [110, 170, 230] },
+  { codes: [12], name: 'other universe', colour: [130, 200, 155] },
   { codes: [2, 10], name: 'horizon, no way out', colour: [0, 0, 0] },
   { codes: [3], name: 'craft', colour: [128, 128, 128] },
   { codes: [11], name: 'ground, plants', colour: [139, 90, 43] },

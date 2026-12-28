@@ -491,7 +491,15 @@ impl GpuJob {
                 ..desert
             })
         };
-        let space = |job: &Self| (job.metric, job.r_sky, job.capture_delta, job.length_unit);
+        let space = |job: &Self| {
+            (
+                job.metric,
+                job.r_sky,
+                job.capture_delta,
+                job.length_unit,
+                job.leads_to_hole(),
+            )
+        };
         space(self) == space(other)
             && self.voyage.is_some() == other.voyage.is_some()
             && ground(self) == ground(other)

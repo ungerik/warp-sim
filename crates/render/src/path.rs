@@ -173,9 +173,18 @@ impl RayPath {
         let place = |ray: &GpuRay| std::array::from_fn(|c| f64::from(ray.x[c + 1]));
         let mut points: Vec<[f64; 3]> = self.rays.first().map(place).into_iter().collect();
         let mut steps = vec![0];
+        let chart = |ray: &GpuRay| (ray.on_far_side(), ray.at_far_hole());
+        let mut crossed_chart = false;
         // Each step's turn, and where it happened.
         let (mut turned, mut bent_at) = (0.0, [0.0; 3]);
         for pair in self.rays.windows(2) {
+            // Crossing a wormhole's throat or entering its far black hole's
+            // chart moves `x` into another coordinate space; stop the drawn
+            // line on the camera's side rather than jumping across charts.
+            if chart(&pair[1]) != chart(&pair[0]) {
+                crossed_chart = true;
+                break;
+            }
             let (from, to) = (place(&pair[0]), place(&pair[1]));
             let dt = f64::from(pair[1].x[0]) - f64::from(pair[0].x[0]);
             // dx/dt · Δt. Through a voyage's bubble the shader keeps fx per
@@ -208,14 +217,18 @@ impl RayPath {
             points.push(to);
             steps.push(points.len() - 1);
         }
-        let focus = match self.ending() {
-            TerminationClass::Sky if turned < STRAIGHT => None,
-            TerminationClass::Sky => {
+        let focus = if crossed_chart {
+            points.len().checked_sub(1)
+        } else if self.ending().is_sky() {
+            if turned < STRAIGHT {
+                None
+            } else {
                 let centre = bent_at.map(|c| c / turned);
                 let off = |p: &[f64; 3]| (0..3).map(|c| (p[c] - centre[c]).powi(2)).sum::<f64>();
                 (0..points.len()).min_by(|&a, &b| off(&points[a]).total_cmp(&off(&points[b])))
             }
-            _ => points.len().checked_sub(1),
+        } else {
+            points.len().checked_sub(1)
         };
         PathLine {
             points,
@@ -305,6 +318,27 @@ mod tests {
             ..straight
         };
         assert_eq!(hit.line().focus, Some(1), "what the ray hit");
+
+        // A ray crossing a wormhole's throat flips to the far sheet; the line
+        // stops on the camera's side and focuses where it entered the throat.
+        let mut far = ray(
+            2,
+            [2.0, -1.2, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            TerminationClass::FarSky,
+        );
+        far.status |= crate::STATUS_FAR_SIDE;
+        let wormhole = RayPath {
+            rays: vec![
+                ray(0, [0.0, 4.0, 0.0, 0.0], [-1.0, 0.0, 0.0], Active),
+                ray(1, [1.0, 1.5, 0.0, 0.0], [-1.0, 0.0, 0.0], Active),
+                far,
+            ],
+            last: far,
+        };
+        let through = wormhole.line();
+        assert_eq!(through.points, vec![[4.0, 0.0, 0.0], [1.5, 0.0, 0.0]]);
+        assert_eq!(through.focus, Some(1), "throat entry on the camera's side");
     }
 
     /// The recorded ray is the picture's own: it ends in the very state the

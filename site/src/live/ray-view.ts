@@ -189,6 +189,10 @@ export function outlinesOf(scene: SceneFile): Vec3[][] {
     ...entitiesOf<{ centre: Vec3; radius: number; shape?: string }>(scene, 'warp_bubble')
       .filter(({ shape }) => shape !== 'heart')
       .map(({ centre, radius }) => ({ centre, radii: [radius, radius, radius] as Vec3 })),
+    ...entitiesOf<{ throat_radius: number }>(scene, 'wormhole').map(({ throat_radius }) => ({
+      centre: ORIGIN,
+      radii: [throat_radius, throat_radius, throat_radius] as Vec3,
+    })),
   ];
   return bodies.flatMap(({ centre, radii }) =>
     [0, 1, 2].map((axis) =>

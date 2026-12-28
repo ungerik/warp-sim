@@ -90,6 +90,7 @@ pub struct DebugView {
 pub fn ending_colour(class: TerminationClass) -> [u8; 3] {
     match class {
         TerminationClass::Sky => [110, 170, 230],
+        TerminationClass::FarSky => [130, 200, 155],
         TerminationClass::Captured | TerminationClass::Trapped => [0, 0, 0],
         TerminationClass::Hull => [128, 128, 128],
         TerminationClass::MaxSteps => [255, 0, 255],

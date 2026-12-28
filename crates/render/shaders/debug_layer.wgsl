@@ -26,7 +26,7 @@ struct DebugLayer {
 @group(0) @binding(1) var<uniform> debug: DebugLayer;
 
 const RAMP_ANCHORS: u32 = 5u;
-const ENDINGS: u32 = 12u;
+const ENDINGS: u32 = 13u;
 const LAYER_STEPS: u32 = 0u;
 const LAYER_EVALUATIONS: u32 = 1u;
 const CLASS_ACTIVE: u32 = 0u;

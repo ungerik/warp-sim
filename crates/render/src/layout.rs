@@ -12,6 +12,9 @@ pub const STATUS_REJECTED: u32 = 0x100;
 /// `GpuRay::status` flag: the ray met its surface and waits, still active,
 /// for the environment's resumable shading (WGSL `STATUS_SHADING`).
 pub const STATUS_SHADING: u32 = 0x200;
+/// Status bit of a ray on the far side of a wormhole's throat
+/// (WGSL `STATUS_FAR_SIDE`).
+pub const STATUS_FAR_SIDE: u32 = 0x8000;
 /// Status bit of a ray in the space of the black hole a wormhole leads to,
 /// whose position is counted from the hole's centre (WGSL `STATUS_AT_HOLE`).
 pub const STATUS_AT_HOLE: u32 = 0x10000;
@@ -73,6 +76,11 @@ impl GpuRay {
     /// code the shader never writes.
     pub fn class(&self) -> Option<TerminationClass> {
         TerminationClass::from_code(self.status & STATUS_CLASS_MASK)
+    }
+
+    /// Whether the ray is on the far side of a wormhole's throat.
+    pub fn on_far_side(&self) -> bool {
+        self.status & STATUS_FAR_SIDE != 0
     }
 
     /// Whether the ray is in the space of the black hole a wormhole leads to:

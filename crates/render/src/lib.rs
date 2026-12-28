@@ -59,7 +59,7 @@ pub use job::{
     GpuSettings, JobError, LATTICE_CYCLE_T, Lattice, LatticeFlowMode, LatticeWave, MIN_TOLERANCE,
     Sky, TELESCOPE_SAMPLES, Telescope, VOYAGE_SAMPLES, Voyage,
 };
-pub use layout::{GpuRay, STATUS_AT_HOLE};
+pub use layout::{GpuRay, STATUS_AT_HOLE, STATUS_FAR_SIDE};
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};
 pub use path::{PathLine, PathRecorder, RayPath};
 pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
