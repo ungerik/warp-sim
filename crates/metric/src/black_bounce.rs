@@ -87,6 +87,26 @@ impl BlackBounce {
             .sqrt()
     }
 
+    /// The horizon's surface gravity, half of f's slope there: l/(8m²) at the
+    /// horizon's l, and so 0 where the horizon lies on the throat (a = 2m).
+    pub fn surface_gravity(&self) -> Option<f64> {
+        self.horizon().map(|l| l / (8.0 * self.mass * self.mass))
+    }
+
+    /// Whether light of energy `energy` and angular momentum `turn` at the
+    /// distance `l` from the throat can never leave: without a horizon, and
+    /// with a throat narrower than 3m, f/r² has a dip between the light rings
+    /// on its two sides, and light aimed to pass further from the centre than
+    /// the rings' 3√3 m swings to and fro in it for ever. The margin keeps
+    /// rays that pass a ring by a hair, and rounding, out of it.
+    pub fn is_caged(&self, l: f64, energy: f64, turn: f64) -> bool {
+        const MARGIN: f64 = 1e-6;
+        let critical = 27.0 * self.mass * self.mass * (1.0 + MARGIN);
+        !self.has_horizon()
+            && l.abs() < self.light_ring()
+            && turn * turn > critical * energy * energy
+    }
+
     /// The impact parameter below which a ray from far away does not come
     /// back: 3√3 m, or the throat's √(a³/(a − 2m)) once light circles there.
     pub fn critical_impact(&self) -> f64 {

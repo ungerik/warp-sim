@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  aimAt,
   beaconAt,
   criticalImpact,
   deflection,
@@ -115,11 +116,50 @@ describe('the river and the beacon', () => {
     const eye = Math.sqrt(CAMERA ** 2 - 2.5 ** 2);
     for (const f of run.flashes.slice(0, 8)) {
       expect(flashAt(run, f, f.sent - 0.01, CAMERA)).toBeUndefined();
-      expect(flashAt(run, f, f.sent, CAMERA)).toBe(f.from);
-      expect(flashAt(run, f, f.seen! - 0.1, CAMERA)!).toBeGreaterThan(eye - 0.2);
+      expect(flashAt(run, f, f.sent, CAMERA)).toEqual([f.from, 0]);
+      expect(flashAt(run, f, f.seen! - 0.1, CAMERA)![0]).toBeGreaterThan(eye - 0.2);
       expect(flashAt(run, f, f.seen!, CAMERA)).toBeUndefined();
     }
     expect(lightTime(1, 1, CAMERA)).toBeUndefined();
+  });
+
+  it('sends light to a camera beside the beacon’s way along the ray the map would draw', () => {
+    const lean = 0.24;
+    for (const [a, places] of [[0, [8, 3]], [1.2, [8, 2]], [2, [8, 0.5]], [2.5, [8.6, 1, 0, -5]], [3.6, [8, -5]]] as const) {
+      const eye = Math.sqrt(CAMERA ** 2 - a * a);
+      for (const from of places) {
+        const b = aimAt(a, from, eye, lean);
+        const { points } = traceRay(a, CAMERA, sightAngle(b, CAMERA), 24);
+        const next = points.findIndex(([l]) => l <= from);
+        const [[l0, phi0], [l1, phi1]] = [points[next - 1], points[next]];
+        expect(phi0 + ((from - l0) / (l1 - l0)) * (phi1 - phi0), `a = ${a}, l = ${from}`).toBeCloseTo(lean, 3);
+        // The longer way takes longer than the straight one.
+        expect(lightTime(a, from, eye, b)!).toBeGreaterThan(lightTime(a, from, eye)!);
+      }
+    }
+    // Both formulas are one where the way is straight.
+    expect(lightTime(2.5, -5, 19, 1e-9)).toBeCloseTo(lightTime(2.5, -5, 19)!, 6);
+  });
+
+  it('has the first flash seen when its light has come the way beside the centre', () => {
+    // From ρ = 9 to 20 past 0.24 radians: the integrals of dl and dφ over
+    // the ray, done elsewhere with other steps.
+    const first = runExperiment(2.5, DROP, CAMERA, 0.24).flashes[0];
+    expect(first.seen).toBeGreaterThan(runExperiment(2.5, DROP, CAMERA).flashes[0].seen! + 0.4);
+    expect(first.seen).toBeCloseTo(18.573, 2);
+    // Its place on the map ends in front of the camera.
+    const run = runExperiment(2.5, DROP, CAMERA, 0.24);
+    const [l, phi] = flashAt(run, run.flashes[0], run.flashes[0].seen! - 0.05, CAMERA)!;
+    expect(l).toBeGreaterThan(19.7);
+    expect(Math.abs(phi)).toBeLessThan(0.01);
+  });
+
+  it('is shown until the camera has seen how it ends, at every width there is', () => {
+    for (let i = 201; i <= 400; i += i < 220 ? 1 : 20) {
+      const run = runExperiment(i / 100, DROP, CAMERA, 0.24);
+      const end = i / 100 > 2 / RETURN_SPEED ** 2 ? run.sees.home : run.sees.turn;
+      expect(run.duration, `a = ${i / 100}`).toBeGreaterThan(end);
+    }
   });
 
   it('has a story for every moment, and none that shows the far side behind a horizon', () => {
@@ -132,6 +172,12 @@ describe('the river and the beacon', () => {
       }
     }
     expect(story(runExperiment(2.05, DROP, CAMERA), 100)).toContain('the beacon does not');
+    // At a = 2m the river reaches light speed, and nowhere more.
+    expect(riverSpeed(0, 2)).toBe(1);
+    const oneWay = runExperiment(2, DROP, CAMERA);
+    expect(story(oneWay, 60)).toContain('exactly at light speed');
+    expect(story(oneWay, 60)).not.toContain('faster than light');
+    expect(story(runExperiment(1.2, DROP, CAMERA), 60)).toContain('faster than light');
   });
 
   it('tells what the camera sees only once the light of it has arrived', () => {

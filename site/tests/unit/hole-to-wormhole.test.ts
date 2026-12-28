@@ -23,6 +23,7 @@ import {
   lookAside,
   moveBy,
   PACE,
+  paceOf,
   toggleBeacon,
   viewOfBounceScene,
   withMode,
@@ -72,6 +73,21 @@ describe('the picture and the map', () => {
     expect(lookAside(withMode(opening, 'compare'))).toBe(0);
   });
 
+  it('mean the same direction by it: the camera’s frame is the metric’s', () => {
+    // The scene's look_at as the renderer's camera reads it: lengths of the
+    // metric at the camera, in the rest space of the clock there.
+    for (const throat of [0, 1.2, 2, 2.5, 4]) {
+      const view = withThroat(opening, throat);
+      const { entities, camera } = JSON.parse(bounceSceneFor(demo, view, 640, 360));
+      const a = entities[0].throat_radius;
+      const [x] = camera.position;
+      const rho = Math.hypot(x - a, a);
+      const ahead = (x - camera.look_at[0]) / Math.sqrt(1 - 2 / rho);
+      const across = (camera.look_at[1] * rho) / x;
+      expect(Math.atan2(across, ahead), `a = ${throat}`).toBeCloseTo(lookAside(view), 9);
+    }
+  });
+
   it('follow the pixel pointed at to the sky it shows', () => {
     const centre = centreOf(opening);
     const at = (x: number, throat = 2.5) => pickedRay({ ...opening, throat, pick: { x, y: 0.5 } })?.origin;
@@ -109,6 +125,10 @@ describe('the controls', () => {
     const over = advance({ ...dropped, time: durationOf(2.5) - 0.01 }, 1);
     expect(over).toMatchObject({ time: durationOf(2.5), playing: false });
     expect(toggleBeacon(over)).toMatchObject({ time: 0, playing: true });
+    // Just above a = 2 m it is wound forward, to end while someone still looks.
+    expect(paceOf(durationOf(2.5))).toBe(PACE);
+    expect(durationOf(2.09)).toBeGreaterThan(300);
+    expect(durationOf(2.09) / paceOf(durationOf(2.09))).toBeCloseTo(36, 6);
     // Another tunnel, another beacon.
     expect(withThroat({ ...later, playing: false }, 1.2)).toMatchObject({ throat: 1.2, time: 0, playing: true });
   });

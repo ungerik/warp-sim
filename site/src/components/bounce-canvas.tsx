@@ -25,7 +25,6 @@ import {
   type BounceView,
   CAMERA_RHO,
   experimentFor,
-  LEAN,
 } from '../live/hole-to-wormhole';
 import { clamp } from '../live/math';
 
@@ -307,11 +306,11 @@ function paintMap(g: CanvasRenderingContext2D, width: number, height: number, vi
 function paintBeacon(g: CanvasRenderingContext2D, at: (l: number, phi: number) => [number, number], run: Experiment, time: number) {
   for (const flash of run.flashes) {
     if (flash.sent > time) break;
-    const l = flashAt(run, flash, time, CAMERA_RHO);
-    if (l === undefined || l < -REACH) continue;
+    const place = flashAt(run, flash, time, CAMERA_RHO);
+    if (!place || place[0] < -REACH) continue;
     g.beginPath();
     for (let i = -6; i <= 6; i++) {
-      const [x, y] = at(l, LEAN + i * 0.04);
+      const [x, y] = at(place[0], place[1] + i * 0.04);
       if (i === -6) g.moveTo(x, y);
       else g.lineTo(x, y);
     }
@@ -319,7 +318,7 @@ function paintBeacon(g: CanvasRenderingContext2D, at: (l: number, phi: number) =
     g.lineWidth = 3;
     g.stroke();
   }
-  const [x, y] = at(beaconAt(run, time), LEAN);
+  const [x, y] = at(beaconAt(run, time), run.lean);
   g.fillStyle = COLOURS.beacon;
   g.strokeStyle = '#000';
   g.lineWidth = 1.5;

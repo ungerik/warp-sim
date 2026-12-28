@@ -109,9 +109,11 @@ export function deflection(a: number, b: number): number {
 //
 // The river's time T is that of clocks that drift with it, in which
 //   ds² = −dT² + (dl + v dT)² + ρ² dΩ²:
-// something that moves at speed u through the river has dl/dT = u − v, and
-// light towards the camera dl/dT = 1 − v. The renderer moves its beacon by
-// the same rules (metric::beacon), in its own chart's time.
+// something that moves at speed u through the river has dl/dT = u − v. Light
+// of impact parameter b towards the camera has, with S = √(1 − f b²/ρ²),
+//   dl/dT = f S/(1 + v S),  dφ/dl = b/(ρ² S),
+// which is dl/dT = 1 − v for light straight outwards (b = 0). The renderer
+// moves its beacon by the same rules (metric::beacon), in its own chart's time.
 
 /** The beacon's speed through the river on its way back, in units of c (metric::beacon::RETURN_SPEED). */
 export const RETURN_SPEED = 0.98;
@@ -121,7 +123,7 @@ export const TURNS_AT = 5;
 export const FLASH_PERIOD = 2;
 const STEP = 0.01;
 /** The longest experiment the page runs, in river time. */
-export const LONGEST = 160;
+export const LONGEST = 400;
 
 export type Ending =
   /** It is back where it was dropped. */
@@ -140,10 +142,14 @@ export interface Flash {
   seen: number | undefined;
   /** The frequency it arrives with over the one it was sent with. */
   shift: number;
+  /** The impact parameter of its way to the camera. */
+  impact: number;
 }
 
 export interface Experiment {
   a: number;
+  /** How far beside the camera's line to the centre the beacon falls, in radians. */
+  lean: number;
   /** Where the beacon was at T = i × `step`. */
   way: Float64Array;
   step: number;
@@ -166,10 +172,9 @@ export interface Experiment {
   clock: number;
 }
 
-/** ∫ g dl from `from` to `to`, on steps that shrink towards the horizon, where g may be large. */
-function integral(g: (l: number) => number, from: number, to: number, a: number): number {
+/** ∫ g dl from `from` to `to`, on `n` steps that shrink towards the horizon, where g may be large. */
+function integral(g: (l: number) => number, from: number, to: number, a: number, n = 3000): number {
   const horizon = horizonAt(a);
-  const n = 3000;
   let sum = 0;
   if (horizon === undefined) {
     const h = (to - from) / n;
@@ -185,18 +190,47 @@ function integral(g: (l: number) => number, from: number, to: number, a: number)
   return sum;
 }
 
-/** When light sent towards a camera at `to` from `from` gets there, or undefined if it never does. */
-export function lightTime(a: number, from: number, to: number): number | undefined {
+/** S = √(1 − f b²/ρ²): how much of light's motion at `l` is along l, for the clock at rest there. */
+const outward = (l: number, a: number, b: number) => {
+  const rho = Math.max(sphere(l, a), 1e-9);
+  return Math.sqrt(Math.max(1 - (lapseSquared(rho) * b * b) / (rho * rho), 1e-6));
+};
+
+/** The angle light of impact parameter `b` sweeps around the centre from `from` out to `to`. */
+const sweep = (a: number, from: number, to: number, b: number) =>
+  integral((l) => b / (sphere(l, a) ** 2 * outward(l, a, b)), from, to, a, 400);
+
+/**
+ * The impact parameter with which light from `from` reaches a camera at `to`
+ * that stands `lean` radians to its side; `guess` is one near it.
+ */
+export function aimAt(a: number, from: number, to: number, lean: number, guess = 0): number {
+  if (lean === 0) return 0;
+  // Newton's steps on the sweep, which is nearly proportional to b.
+  let b = guess;
+  for (let i = 0; i < 12; i++) {
+    const miss = lean - sweep(a, from, to, b);
+    if (Math.abs(miss) < 1e-7) break;
+    const slope = (sweep(a, from, to, b + 1e-3) - sweep(a, from, to, b - 1e-3)) / 2e-3;
+    b += miss / slope;
+  }
+  return b;
+}
+
+/** How long light of impact parameter `b` takes from `from` to a camera at `to`, or undefined if it never gets there. */
+export function lightTime(a: number, from: number, to: number, b = 0): number | undefined {
   const horizon = horizonAt(a);
   if (horizon !== undefined && from <= horizon + 1e-6) return undefined;
-  return integral((l) => 1 / (1 - riverSpeed(l, a)), from, to, a);
+  if (b === 0) return integral((l) => 1 / (1 - riverSpeed(l, a)), from, to, a);
+  return integral((l) => (1 / outward(l, a, b) + riverSpeed(l, a)) / lapseSquared(sphere(l, a)), from, to, a);
 }
 
 /**
  * The whole experiment for tunnel width `a`: a beacon dropped where the
- * circumference is 2π × `drop`, watched from 2π × `camera`.
+ * circumference is 2π × `drop`, watched from 2π × `camera` by a camera `lean`
+ * radians beside its way.
  */
-export function runExperiment(a: number, drop: number, camera: number): Experiment {
+export function runExperiment(a: number, drop: number, camera: number, lean = 0): Experiment {
   const start = Math.sqrt(drop * drop - a * a);
   const eye = Math.sqrt(camera * camera - a * a);
   const pointlike = a < 1e-6;
@@ -207,15 +241,27 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
   let crossed: number | undefined;
   let ending: Ending = 'away';
   const eyeSpeed = riverSpeed(eye, a);
+  // Light's way from `from` to the camera: its impact parameter and time.
+  let impact = 0;
+  const toCamera = (from: number) => {
+    const horizon = horizonAt(a);
+    if (horizon !== undefined && from <= horizon + 1e-6) return undefined;
+    impact = aimAt(a, from, eye, lean, impact);
+    return lightTime(a, from, eye, impact);
+  };
   let i = 0;
   for (; i * STEP < LONGEST; i++) {
     if (tau >= next) {
-      const light = lightTime(a, l, eye);
+      const light = toCamera(l);
+      const v = riverSpeed(l, a);
+      // −k_T and k_l of its light, for a camera far away: 1 and (v + S)/f.
+      const outwards = light === undefined ? Infinity : (v + outward(l, a, impact)) / lapseSquared(sphere(l, a));
       flashes.push({
         sent: i * STEP,
         from: l,
         seen: light === undefined ? undefined : i * STEP + light,
-        shift: (Math.sqrt((1 + u) / (1 - u)) * Math.max(1 - riverSpeed(l, a), 0)) / Math.sqrt(1 - eyeSpeed ** 2),
+        shift: Math.sqrt(1 - u * u) / (1 + (v - u) * outwards) / Math.sqrt(1 - eyeSpeed ** 2),
+        impact: light === undefined ? 0 : impact,
       });
       next += FLASH_PERIOD;
     }
@@ -239,13 +285,21 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
     }
   }
   const end = Math.min(i + 1, LONGEST / STEP) * STEP;
-  const lastSeen = flashes.reduce((t, f) => (f.seen !== undefined && f.seen > t ? f.seen : t), 0);
-  const duration = ending === 'home' ? Math.min(Math.ceil(Math.max(end, lastSeen) + 4), LONGEST) : horizonAt(a) !== undefined ? 70 : 110;
   // When light sent from `from` at `sent` reaches the camera.
   const arrival = (sent: number | undefined, from: number) => {
-    const light = sent === undefined ? undefined : lightTime(a, from, eye);
+    const light = sent === undefined ? undefined : toCamera(from);
     return light === undefined ? Infinity : sent! + light;
   };
+  const sees = {
+    crossing: arrival(crossed, 0),
+    turn: arrival(turned, -TURNS_AT),
+    home: ending === 'home' ? arrival(end, start) : Infinity,
+  };
+  // Until the camera has seen how it ends: the beacon home, or, where it
+  // makes no headway, turned round and flying on the spot. Behind a horizon
+  // there is nothing more to see.
+  const last = ending === 'home' ? sees.home + 4 : horizonAt(a) !== undefined ? 70 : sees.turn + 20;
+  const duration = Math.min(Math.ceil(last), LONGEST);
   // The chart's time runs along the camera's sightline as
   // dt = dT − v/f dl (without a horizon) or dT − v/(1 − v) dl (with one).
   const behind = (at: number) => {
@@ -254,6 +308,7 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
   };
   return {
     a,
+    lean,
     way: Float64Array.from(way),
     step: STEP,
     flashes,
@@ -261,11 +316,7 @@ export function runExperiment(a: number, drop: number, camera: number): Experime
     end,
     turned,
     crossed,
-    sees: {
-      crossing: arrival(crossed, 0),
-      turn: arrival(turned, -TURNS_AT),
-      home: ending === 'home' ? arrival(end, start) : Infinity,
-    },
+    sees,
     duration,
     clock: integral(behind, start, eye, a),
   };
@@ -278,19 +329,32 @@ export function beaconAt(run: Experiment, time: number): number {
   return run.way[i] + (s - i) * (run.way[i + 1] - run.way[i]);
 }
 
-/** Where a flash is at `time` on its way to the camera: undefined before it is sent and once it is seen. */
-export function flashAt(run: Experiment, flash: Flash, time: number, camera: number): number | undefined {
+/**
+ * Where a flash is at `time` on its way to the camera, l and the angle around
+ * the centre from the camera: undefined before it is sent and once it is seen.
+ */
+export function flashAt(run: Experiment, flash: Flash, time: number, camera: number): readonly [number, number] | undefined {
   if (time < flash.sent || (flash.seen !== undefined && time >= flash.seen)) return undefined;
-  const eye = Math.sqrt(camera * camera - run.a * run.a);
+  const { a } = run;
+  const b = flash.impact;
+  const eye = Math.sqrt(camera * camera - a * a);
+  const speed = (at: number) => {
+    const v = riverSpeed(at, a);
+    const s = outward(at, a, b);
+    return b === 0 ? 1 - v : (lapseSquared(sphere(at, a)) * s) / (1 + v * s);
+  };
   let l = flash.from;
+  let phi = run.lean;
   const steps = Math.min(Math.ceil((time - flash.sent) / 0.05), 2000);
   const h = (time - flash.sent) / Math.max(steps, 1);
   for (let i = 0; i < steps; i++) {
-    const half = l + 0.5 * h * (1 - riverSpeed(l, run.a));
-    l += h * (1 - riverSpeed(half, run.a));
-    if (l >= eye || l < -40 || (run.a < 1e-6 && l < 0.05)) return undefined;
+    const half = l + 0.5 * h * speed(l);
+    const step = h * speed(half);
+    l += step;
+    phi -= (step * b) / (sphere(half, a) ** 2 * outward(half, a, b));
+    if (l >= eye || l < -40 || (a < 1e-6 && l < 0.05)) return undefined;
   }
-  return l;
+  return [l, phi];
 }
 
 /**
@@ -320,7 +384,11 @@ export function story(run: Experiment, time: number): string {
   if (horizon !== undefined) {
     if (turned !== undefined && time >= turned) {
       return time - turned > 6
-        ? 'The beacon came out on the far side unharmed and flies back at 98 % of light speed, but it cannot get through: the river comes out of the horizon faster than light. One way. You see none of this: the last flashes to reach you were sent before it crossed the horizon on our side.'
+        ? `The beacon came out on the far side unharmed and flies back at 98 % of light speed, but it cannot get through: ${
+            horizon > 0
+              ? 'the river comes out of the horizon faster than light'
+              : 'in the throat the river runs exactly at light speed, and nothing can swim against that'
+          }. One way. You see none of this: the last flashes to reach you were sent before it crossed the horizon on our side.`
         : 'The beacon has turned round on the far side and flies back against the river at 98 % of light speed. All you get to see is its last light from our side, still arriving.';
     }
     if (Math.abs(l) < horizon) {

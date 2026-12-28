@@ -1955,4 +1955,13 @@ fn a_black_bounce_refuses_what_it_cannot_be() {
         "must lie strictly outside the black bounce's horizon, 2.82",
     );
     scene::parse(&camera_at(2.85)).expect("a camera just outside");
+    // With a = 2m the horizon is the throat itself.
+    let at_throat =
+        |x: f64| bounce_with(2.0, move |v| v["camera"]["position"] = json!([x, 0.0, 0.0]));
+    assert_only_issue(
+        &at_throat(2.0),
+        "camera.position",
+        "must lie strictly outside the black bounce's horizon, 2",
+    );
+    scene::parse(&at_throat(2.1)).expect("a camera just outside");
 }

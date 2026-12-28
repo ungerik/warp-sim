@@ -48,8 +48,14 @@ export const CAMERA_RHO = 20;
 export const DROP_RHO = 9;
 /** How far beside the camera's line to the centre it falls, in radians. */
 export const LEAN = 0.24;
-/** Units of m of the river's time in a second. */
+/** Units of m of the river's time in a second, if the experiment is over in time. */
 export const PACE = 4;
+/** No experiment plays for longer than this many seconds. */
+const LONGEST_SHOW = 36;
+
+/** The pace of an experiment that lasts `duration`: just above a = 2 m light and beacon hardly get on, and it is wound forward. */
+export const paceOf = (duration: number) => Math.max(PACE, duration / LONGEST_SHOW);
+
 /** The scene format has no throat of no width: this one looks the same (BLACK_BOUNCE_THROATS). */
 export const LEAST_THROAT = 0.01;
 
@@ -91,7 +97,7 @@ const runs = new Map<number, Experiment>();
 export function experimentFor(throat: number): Experiment {
   let run = runs.get(throat);
   if (!run) {
-    run = runExperiment(throat, DROP_RHO, CAMERA_RHO);
+    run = runExperiment(throat, DROP_RHO, CAMERA_RHO, LEAN);
     if (runs.size >= 8) runs.delete(runs.keys().next().value as number);
     runs.set(throat, run);
   }
@@ -152,6 +158,14 @@ const tidy = (v: number) => (Math.abs(v) < 1e-12 ? 0 : Number(v.toPrecision(12))
 /** The coordinate |x⃗| = a + |l| of the scene where the circumference is 2πρ. */
 const radiusOf = (rho: number, a: number) => a + Math.sqrt(rho * rho - a * a);
 
+/**
+ * The angle in the scene's coordinates of a look `aside` of the centre. The
+ * renderer's camera measures as a clock at rest there does: lengths along the
+ * line to the centre are 1/√f of the coordinate's, those across it ρ/(a + |l|).
+ */
+const inCoordinates = (aside: number, a: number) =>
+  Math.atan((Math.tan(aside) * radiusOf(CAMERA_RHO, a)) / CAMERA_RHO / Math.sqrt(1 - 2 / CAMERA_RHO));
+
 /** The scene file `base` with the hole, the beacon and the camera of `view`. */
 export function bounceSceneFor(base: SceneFile, view: BounceView, width: number, height: number): string {
   const a = Math.max(view.throat, LEAST_THROAT);
@@ -166,7 +180,7 @@ export function bounceSceneFor(base: SceneFile, view: BounceView, width: number,
     }
   }
   const x = radiusOf(CAMERA_RHO, a);
-  const aside = lookAside(view);
+  const aside = inCoordinates(lookAside(view), a);
   return JSON.stringify({
     ...base,
     entities: [next],
@@ -206,7 +220,7 @@ export function withMode(view: BounceView, mode: Mode): BounceView {
 export function advance(view: BounceView, seconds: number): BounceView {
   if (!view.playing) return view;
   const end = durationOf(view.throat);
-  const time = Math.min(view.time + PACE * clamp(seconds, 0, 0.1), end);
+  const time = Math.min(view.time + paceOf(end) * clamp(seconds, 0, 0.1), end);
   return { ...view, time, playing: time < end };
 }
 

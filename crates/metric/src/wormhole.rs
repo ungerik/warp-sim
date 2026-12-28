@@ -368,6 +368,34 @@ impl MetricProvider for Wormhole {
         ))
     }
 
+    fn behind_throat(&self, x: &Vec4) -> bool {
+        spatial_norm(x) < self.throat_radius
+    }
+
+    fn horizon_gravity(&self) -> Option<f64> {
+        self.black_bounce().and_then(|b| b.surface_gravity())
+    }
+
+    /// Light a black bounce has caged ([`BlackBounce::is_caged`]): its angular
+    /// momentum is r² times the angular velocity |k⃗_⊥|/R.
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        let Some(b) = self.black_bounce() else {
+            return false;
+        };
+        let radius = spatial_norm(x);
+        let l = radius - self.throat_radius;
+        let v = (x[1] * k[1] + x[2] * k[2] + x[3] * k[3]) / radius;
+        let across = (1..4)
+            .map(|i| (k[i] - v * x[i] / radius).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        b.is_caged(
+            l,
+            energy,
+            self.at_radius(radius).r.powi(2) * across / radius,
+        )
+    }
+
     fn starts_on_far_side(&self) -> bool {
         self.side == WormholeSide::Far
     }

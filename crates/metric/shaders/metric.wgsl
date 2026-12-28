@@ -662,6 +662,18 @@ fn metric_in_trap_region(x: vec4f) -> bool {
 }
 
 fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
+    if (BOUNCE) {
+        // Light caged between the light rings (BlackBounce::is_caged).
+        let p = scene.entities[WORMHOLE_SLOT].p0;
+        let radius = length(x.yzw);
+        let l = radius - p.x;
+        if (bounce_has_horizon() || l * l >= (3.0 * p.z - p.x) * (3.0 * p.z + p.x)) {
+            return false;
+        }
+        let across = length(k.yzw - dot(x.yzw, k.yzw) / (radius * radius) * x.yzw);
+        let turn = (p.x * p.x + l * l) * across / (radius * p.z);
+        return turn * turn > 27.000027 * energy * energy;
+    }
     if (!has_bubbles() || metric_subluminal_margin() > 0.0) {
         return false;
     }

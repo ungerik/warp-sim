@@ -1523,9 +1523,10 @@ fn advance(
                         ray.min_radius = radius(y.x);
                         ray.status ^= STATUS_AT_HOLE;
                     }
-                    if (trap_budget > 0.0 && (ray.trapped > trap_budget
+                    if ((trap_budget > 0.0 && (ray.trapped > trap_budget
                         || (alpha2 * y.k.x * y.k.x > 1e5 * ray.energy * ray.energy
-                            && metric_trapped_at_horizon(y.x, y.k, ray.energy)))) {
+                            && metric_trapped_at_horizon(y.x, y.k, ray.energy))))
+                        || (BOUNCE && metric_trapped_at_horizon(y.x, y.k, ray.energy))) {
                         code = CLASS_TRAPPED;
                         break;
                     }

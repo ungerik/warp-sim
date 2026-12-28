@@ -558,6 +558,7 @@ fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {
 // One region of space, without a throat to pass.
 const WORMHOLE: bool = false;
 const FAR_HOLE: bool = false;
+const BOUNCE: bool = false;
 var<private> at_hole: bool = false;
 
 struct Sheet {

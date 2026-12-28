@@ -18,7 +18,7 @@ import {
   story,
 } from '../live/black-bounce';
 import { useBrowserValue } from '../hydration';
-import { DROP_RHO, PACE } from '../live/hole-to-wormhole';
+import { DROP_RHO, paceOf } from '../live/hole-to-wormhole';
 import { mediaMatches } from '../live/lattice';
 import { COLOURS, Drawing, flashColour, FlashStrip, grainAt, scattered, streamOf, write } from './bounce-canvas';
 import { Dial, PlayPauseIcon, ValuesPending } from './widgets';
@@ -114,8 +114,9 @@ function paint(g: CanvasRenderingContext2D, width: number, height: number, run: 
 
   for (const flash of run.flashes) {
     if (flash.sent > time) break;
-    const l = flashAt(run, flash, time, SHIP);
-    if (l === undefined || l < -REACH) continue;
+    const place = flashAt(run, flash, time, SHIP);
+    if (!place || place[0] < -REACH) continue;
+    const [l] = place;
     g.strokeStyle = flashColour(flash);
     g.lineWidth = 2.5;
     g.beginPath();
@@ -222,7 +223,7 @@ export function RiverFigure() {
     const step = (now: number) => {
       const seconds = Math.min((now - last) / 1000, 0.1);
       last = now;
-      setTime((t) => Math.min(t + PACE * seconds, run.duration));
+      setTime((t) => Math.min(t + paceOf(run.duration) * seconds, run.duration));
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -246,7 +247,7 @@ export function RiverFigure() {
     <figure ref={figure} className="warp-figure ui warp-river">
       <Drawing
         className="warp-river-canvas"
-        label={`Space flowing down the tunnel like a river, ${horizonAt(a) !== undefined ? 'faster than light between the horizons' : 'slower than light everywhere'}, with a beacon in it and its flashes climbing back to a ship. ${kind.name}, tunnel width ${a.toFixed(2)} m.`}
+        label={`Space flowing down the tunnel like a river, ${horizonAt(a) === undefined ? 'slower than light everywhere' : a === 2 ? 'at light speed in the throat and slower everywhere else' : a > 0 ? 'faster than light between the horizons' : 'faster than light inside the horizon'}, with a beacon in it and its flashes climbing back to a ship. ${kind.name}, tunnel width ${a.toFixed(2)} m.`}
         paint={(g, width, height) => paint(g, width, height, run, time)}
       />
       <div className="ui-lead warp-lead-controls">

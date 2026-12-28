@@ -528,6 +528,14 @@ impl<M: MetricProvider> MetricProvider for BoundedProvider<M> {
         self.inner.change_sheet(x, k)
     }
 
+    fn behind_throat(&self, x: &Vec4) -> bool {
+        self.inner.behind_throat(x)
+    }
+
+    fn horizon_gravity(&self) -> Option<f64> {
+        self.inner.horizon_gravity()
+    }
+
     fn starts_on_far_side(&self) -> bool {
         self.inner.starts_on_far_side()
     }

@@ -108,8 +108,10 @@ fn wgsl_wormholes_match_the_f64_metric() {
             for (w, e) in worst.iter_mut().zip(errors) {
                 *w = w.max(e);
             }
-            assert!(
-                s.valid && s.in_domain && !s.trapped_at_horizon,
+            assert!(s.valid && s.in_domain, "{shape:?} {x:?}");
+            assert_eq!(
+                s.trapped_at_horizon,
+                w.trapped_at_horizon(&x, &k, 1.0),
                 "{shape:?} {x:?}"
             );
             assert_eq!(
@@ -154,6 +156,10 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
         ),
         (bounce(0.4), WormholeSide::Near, 5.0, [-1.0, 0.1, 0.05]),
         (bounce(0.4), WormholeSide::Far, 3.0, [1.0, 0.0, 0.1]),
+        // Between the light rings, looking along the throat: caged light,
+        // and both skies beside it.
+        (bounce(0.4), WormholeSide::Near, 1.0, [0.0, 1.0, 0.0]),
+        (bounce(0.4), WormholeSide::Near, 1.4, [-0.2, 1.0, 0.0]),
         (
             bounce(1.0 / 3.5),
             WormholeSide::Near,
@@ -257,10 +263,15 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
         };
         let (mut judged, mut worst, mut moved, mut far, mut colours) = (0, 0.0_f64, 0, 0, 0);
         for (i, (o, g)) in tile.pixels.iter().zip(&gpu).enumerate() {
+            let caged = w
+                .black_bounce()
+                .is_some_and(|b| radius - 1.0 < b.light_ring());
             let hole = w.black_bounce().is_some_and(|b| b.has_horizon());
             for (column, class) in [("oracle", o.class), ("GPU", g.class)] {
                 assert!(
-                    class.is_sky() || (hole && class == TerminationClass::Captured),
+                    class.is_sky()
+                        || (hole && class == TerminationClass::Captured)
+                        || (caged && class == TerminationClass::Trapped),
                     "{w:?}: pixel {i} of the {column} ends {class:?}"
                 );
             }
@@ -283,8 +294,8 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
                 n.class != o.class
                     || angle(&n.exit_direction, &o.exit_direction) > 10.0 * pixel_angle
             });
+            judged += usize::from(!steep);
             if !steep && o.class.is_sky() {
-                judged += 1;
                 worst = worst.max(angle(&o.exit_direction, &g.exit_direction) / pixel_angle);
                 colours += usize::from(tile.rgba[i] != frame.rgba[4 * i..4 * i + 4]);
             }

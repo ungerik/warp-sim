@@ -1412,8 +1412,7 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
         && w.mass.is_some_and(|m| m.is_finite() && m > 0.0)
         && w.throat_radius.is_finite()
         && distance >= w.throat_radius
-        && let horizon = bounce_horizon(w)
-        && horizon > 0.0
+        && let Some(horizon) = w.metric().black_bounce().and_then(|b| b.horizon())
         && !(distance > w.throat_radius + horizon)
     {
         issues.push(Issue::new(

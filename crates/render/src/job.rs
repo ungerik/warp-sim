@@ -557,9 +557,9 @@ impl GpuJob {
                         return invalid("beacon", "falls into a black bounce only");
                     };
                     let from = spatial_norm(&[0.0, beacon.from[0], beacon.from[1], beacon.from[2]]);
-                    let time = beacon.time / bounce.mass;
+                    let longest = metric::beacon::LONGEST_TIME * bounce.mass;
                     if !(from - bounce.throat > bounce.horizon().unwrap_or(0.0) && from.is_finite())
-                        || !(0.0..=metric::beacon::LONGEST_TIME).contains(&time)
+                        || !(0.0..=longest).contains(&beacon.time)
                     {
                         return invalid(
                             "beacon",
@@ -1514,6 +1514,32 @@ pub(crate) mod tests {
         assert_eq!(packed.entities[1].p0[2], -24.0);
         j.camera.position[0] = 50.0;
         assert_eq!(j.scene_params().entities, packed.entities);
+    }
+
+    /// The longest time a scene may ask for is the renderer's longest too,
+    /// whatever the mass: 700 / 0.7 is a hair more than 1000.
+    #[test]
+    fn a_beacon_may_be_watched_as_long_as_a_scene_says() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 1.75,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 0.7,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        let at = |time| {
+            Some(Beacon {
+                from: [7.0, 1.0, 0.0],
+                time,
+            })
+        };
+        j.beacon = at(metric::beacon::LONGEST_TIME * 0.7);
+        j.validate().unwrap();
+        j.beacon = at(700.1);
+        assert!(j.validate().is_err());
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

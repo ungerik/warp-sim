@@ -381,6 +381,38 @@ fn a_black_bounces_disc_keeps_its_size() {
     }
 }
 
+/// From inside the light rings of an open black bounce, light aimed to pass
+/// further from the centre than 3√3 m circles for ever and is found out at
+/// once; all other light leaves, on the side it is aimed at.
+#[test]
+fn light_caged_between_the_rings_is_found_out() {
+    let critical = 27f64.sqrt();
+    for throat in [2.05, 2.5, 2.9] {
+        let w = bounce(throat);
+        let hole = w.black_bounce().expect("a black bounce");
+        for l in [0.02, 0.5 * hole.light_ring(), 0.9 * hole.light_ring()] {
+            let radius = throat + l;
+            let job = job(w, radius, 500.0);
+            // The largest impact parameter there is at this place.
+            let most = throat.hypot(l) / hole.lapse_squared(l).sqrt();
+            for share in [0.05, 0.5, 0.99] {
+                let b = critical + share * (most - critical);
+                let got = trace_ray(&job, bounce_ray(&w, radius, b));
+                assert_eq!(
+                    got.class,
+                    TerminationClass::Trapped,
+                    "a = {throat}, b = {b}"
+                );
+                assert!(got.steps < 10, "{} steps", got.steps);
+            }
+            for share in [0.0, 0.5, 0.99] {
+                let got = trace_ray(&job, bounce_ray(&w, radius, share * critical));
+                assert_eq!(got.class, TerminationClass::FarSky, "a = {throat}, l = {l}");
+            }
+        }
+    }
+}
+
 /// The rays of a black bounce leave where the quadrature says, bent outside
 /// it and, without a horizon, straight through to the other side.
 #[test]

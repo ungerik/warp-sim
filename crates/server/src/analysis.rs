@@ -421,6 +421,38 @@ mod tests {
         );
     }
 
+    /// The horizon of a black bounce is reported whether or not a cell lies
+    /// inside it, up to a = 2m, where it is the throat itself; and no cell
+    /// behind the throat is counted.
+    #[test]
+    fn a_black_bounces_horizon_is_reported() {
+        let demo = include_str!("../../../site/public/demo/hole-to-wormhole.json");
+        for (throat, gravity) in [
+            (0.01, Some(0.25)),
+            (1.2, Some(0.2)),
+            (2.0, Some(0.0)),
+            (2.5, None),
+        ] {
+            let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
+            json["entities"][0]["throat_radius"] = throat.into();
+            let (scene, rev) = scene::parse_with_revision(&json.to_string()).unwrap();
+            for n in [5, 9] {
+                let report = inspect_physics(&scene, &rev.to_string(), None, n).unwrap();
+                let horizon = report.mode_a.horizon;
+                assert_eq!(horizon.horizon_present, gravity.is_some(), "a = {throat}");
+                match (horizon.surface_gravity_geom, gravity) {
+                    (Some(got), Some(want)) => assert!((got - want).abs() < 1e-4, "{got}"),
+                    (got, want) => assert_eq!(got, want, "a = {throat}"),
+                }
+            }
+            if throat == 2.0 {
+                // The corners of this box lie √3 · 0.8 from the origin.
+                let inside = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5).unwrap();
+                assert_eq!(inside.mode_a.exotic_budget.valid_cells, 0);
+            }
+        }
+    }
+
     /// A wormhole is named, and looked at from beyond its throat whatever
     /// its size: no cell and no ray starts where its side has no point.
     #[test]
