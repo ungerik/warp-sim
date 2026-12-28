@@ -359,7 +359,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             "accretion disk: {look}, painted by the GPU column only; the oracle traces the same rays without it"
         ));
     }
-    if inputs.lattice.is_some() {
+    if inputs.lattice.is_some_and(|l| l.wave.is_some()) {
+        reporter.line(
+            "lattice: the dot-particle cube grid moved by the far-zone wave of an orbiting pair, magnified, painted by the GPU column only (light is not bent and the holes are stand-ins); the oracle traces flat space without it",
+        );
+    } else if inputs.lattice.is_some() {
         reporter.line(
             "lattice: the dot-particle cube grid and its flow, painted by the GPU column only (a visual model of the river picture, not a geodesic result); the oracle traces the same rays without it",
         );

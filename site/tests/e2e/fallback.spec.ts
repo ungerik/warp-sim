@@ -522,6 +522,7 @@ test('landing page presents the project and the five demos in order with loaded 
     { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
     { href: 'two-black-holes.html', img: 'demo/two-black-holes.png', title: /Two black holes at once/ },
     { href: 'lattice.html', img: 'demo/lattice.png', title: /Gravity as flowing space/ },
+    { href: 'gravitational-wave.html', img: 'demo/gravitational-wave.png', title: /Gravitational waves/ },
     { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
   ];
   for (let i = 0; i < expected.length; i += 1) {
@@ -599,6 +600,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/two-black-holes.html', current: 'Two black holes', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/lattice.html', current: 'Flowing space', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/gravitational-wave.html', current: 'Gravitational wave', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
     { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
@@ -609,6 +611,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { label: 'Black hole', href: 'black-hole.html' },
     { label: 'Two black holes', href: 'two-black-holes.html' },
     { label: 'Flowing space', href: 'lattice.html' },
+    { label: 'Gravitational wave', href: 'gravitational-wave.html' },
     { label: 'S4 hover', href: 's4.html' },
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },

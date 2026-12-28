@@ -201,6 +201,58 @@ flowing-space visualization by Alessandro Roussel.
 The still is the GPU column of [`site/public/demo/lattice.json`](site/public/demo/lattice.json),
 checked by the same two tests as Demo 1's.
 
+### Gravitational waves from two orbiting black holes
+
+Two equal black holes circle each other and send a wave of stretched and
+squeezed space outward through one layer of the same cubes
+([`site/gravitational-wave.html`](site/gravitational-wave.html)). Orange marks
+places where distances around the pair are stretched, blue where they are
+squeezed. The pair looks the same after half a turn, so the wave has two arms
+and repeats twice per orbit.
+
+![A layer of cubes made of glowing lines around two small black holes; orange and blue bands wind outward as a two-armed spiral and the cube edges sway with them](site/public/demo/gravitational-wave.png)
+
+The wave is the quadrupole formula (Flanagan & Hughes 2005,
+[arXiv:gr-qc/0501041](https://arxiv.org/abs/gr-qc/0501041), equation 4.23), the
+leading order far from the pair. For total mass M and separation d the strain
+above the orbit at distance r is h = M²/(d r), and the wavelength is π/Ω with
+Ω² = M/d³. At d = 10 M that is a wavelength of 99 M and a strain of 0.1 % one
+wavelength out. It fades only as 1/r, as the paler rim shows:
+
+![The lattice from above: a two-armed spiral of orange and blue bands, paler towards the rim](site/public/demo/gravitational-wave-above.png)
+
+**Let the orbit shrink** follows the energy the wave carries away (Peters 1964,
+[doi:10.1103/PhysRev.136.B1224](https://doi.org/10.1103/PhysRev.136.B1224)) down
+to a separation of 6 M, where the page stops: the last orbits and the merger are
+beyond these formulas. The bands near the centre were sent out last, by the
+fastest orbit, and are the narrowest:
+
+![The lattice from above after the orbit has shrunk to 6 M: many bands, narrowest near the centre](site/public/demo/gravitational-wave-inspiral.png)
+
+The demo is a *preview*, painted by the GPU column only, and simplifies:
+
+- **The wave is drawn larger** than it is, 60 times in the first two stills and
+  35 times in the third. The colours do not depend on the factor.
+- **The drawn positions are a choice.** Freely floating dots keep their
+  coordinates in the wave's simplest description; only distances change, and no
+  flat picture shows them all. Here the stretch between dots on the same sphere
+  around the pair is exactly half the strain, times the factor. The sway from one
+  sphere to the next is a side effect: the wave changes no distance along its
+  direction of travel.
+- **It is a snapshot** at one instant, not what a camera would photograph.
+- **The lattice leaves a gap** of one wavelength/2π around the pair, where the
+  formula does not hold.
+- **The holes are stand-ins**, black balls of each hole's horizon radius, and
+  light is not bent.
+
+The formulas and their tests are in
+[`binary_wave.rs`](crates/metric/src/binary_wave.rs): among them, that the energy
+the wave carries through a sphere is the energy the shrinking orbit loses. A GPU
+test compares the picture's colours and drawn positions with them. The stills
+render from [`gravitational-wave.json`](site/public/demo/gravitational-wave.json),
+[`-above`](site/public/demo/gravitational-wave-above.json) and
+[`-inspiral`](site/public/demo/gravitational-wave-inspiral.json).
+
 ### Demo 6: The S4 hover test
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
@@ -265,6 +317,8 @@ and Demo 2 (the Interstellar view),
 `http://localhost:5173/two-black-holes.html` for two black holes at once,
 `http://localhost:5173/lattice.html` for the flowing-space lattice (cubes
 of dot particles falling into a black hole),
+`http://localhost:5173/gravitational-wave.html` for the gravitational wave of
+two orbiting black holes,
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").

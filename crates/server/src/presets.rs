@@ -313,9 +313,10 @@ pub fn scene_schema_json() -> Value {
                     "spacing": "f64 in [1, 100], cube edge length (default 8.0)",
                     "extent": format!("f64 > spacing, < min(r_sky, 10000) and <= {} * spacing, outer radius of the lattice sphere (default 36.0)", scene::MAX_LATTICE_CELLS_PER_RADIUS),
                     "phase": "f64 with |phase| <= 1e6, flow time in units of M (default 0.0)",
-                    "flow_mode": "\"river\" (default; dots fall in at sqrt(2M/r)) | \"fall\" (grid nodes fall in from rest) | \"edge\" (dots stream along fixed edges)",
+                    "flow_mode": "\"river\" (default; dots fall in at sqrt(2M/r)) | \"fall\" (grid nodes fall in from rest) | \"edge\" (dots stream along fixed edges) | \"wave\" (the gravitational wave of two orbiting black holes, in flat space only; needs the wave block)",
                     "speed_color": "bool (default true; colour dots by inflow speed)",
-                    "dots_per_edge": "u32 in 4..=48 (default 20)"
+                    "dots_per_edge": "u32 in 4..=48 (default 20)",
+                    "wave": "only with flow_mode \"wave\": { total_mass (default 1.0), separation in [6, 100] * total_mass (default 10.0), magnification >= 0, bounded so the drawn lattice does not fold (default 60.0), slab: half thickness of the drawn layer around the orbital plane, 0 = whole sphere (default 0.0), reference: bool, faint undisturbed grid (default true), inspiral: bool, let the orbit shrink to 6 * total_mass (default false) }"
                 }
             }
         },

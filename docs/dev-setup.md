@@ -250,6 +250,15 @@ cargo run --release -p cli -- render site/public/demo/lattice.json -o target/dem
 cp target/demo/lattice.gpu.png site/public/demo/lattice.png
 ```
 
+The gravitational-wave demo's three stills come from the same shader and
+[`env_lattice_wave.wgsl`](../crates/render/shaders/env_lattice_wave.wgsl):
+
+```sh
+for name in gravitational-wave gravitational-wave-above gravitational-wave-inspiral; do
+  cargo run --release -p cli -- render --gpu-only site/public/demo/$name.json -o site/public/demo/$name.png
+done
+```
+
 What crawlers read without running the pages' JavaScript lives beside the
 icons in `site/public/`: `robots.txt`, `sitemap.xml` and
 [`llms.txt`](https://llmstxt.org/) (the site summarised for language

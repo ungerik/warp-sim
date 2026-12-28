@@ -1583,3 +1583,84 @@ fn lattice_refuses_what_it_cannot_share_a_scene_with() {
         "must be finite and in [-1e6, 1e6]",
     );
 }
+
+/// The lattice's wave mode takes the pair's block with its defaults, and
+/// refuses what the shader cannot draw or the formulas do not describe.
+#[test]
+fn a_lattice_wave_needs_flat_space_and_a_pair_the_formulas_describe() {
+    let lattice = |wave: serde_json::Value| {
+        with(|v| {
+            v["entities"] = json!([{
+                "kind": "lattice", "id": "grid", "flow_mode": "wave", "extent": 100.0,
+                "wave": wave
+            }]);
+        })
+    };
+    let scene = scene::parse(&lattice(json!({}))).expect("a wave with its defaults");
+    let wave = scene.lattice().unwrap().wave.clone().unwrap();
+    assert_eq!((wave.total_mass, wave.separation), (1.0, 10.0));
+    assert!(wave.reference && !wave.inspiral);
+
+    for (wave, field, message) in [
+        (
+            json!({ "total_mass": 0.0 }),
+            "wave.total_mass",
+            "must be finite and in [",
+        ),
+        (
+            json!({ "separation": 5.0 }),
+            "wave.separation",
+            "in [6.0, 100] times",
+        ),
+        (json!({ "slab": -1.0 }), "wave.slab", "in [0, 1e4]"),
+        (
+            json!({ "magnification": 500.0 }),
+            "wave.magnification",
+            "fold over itself",
+        ),
+        // Fine for a steady orbit, but the shrinking one grows steeper.
+        (
+            json!({ "magnification": 60.0, "inspiral": true }),
+            "wave.magnification",
+            "fold over itself",
+        ),
+        (
+            json!({ "separation": 30.0 }),
+            "extent",
+            "must be at least 164.3",
+        ),
+    ] {
+        assert_has_issue(
+            &lattice(wave),
+            &format!("entities[0] (grid).{field}"),
+            message,
+        );
+    }
+
+    let without = with(|v| {
+        v["entities"] = json!([{ "kind": "lattice", "id": "grid", "flow_mode": "wave" }]);
+    });
+    assert_has_issue(
+        &without,
+        "entities[0] (grid).wave",
+        "needs the orbiting pair",
+    );
+    let elsewhere = with(|v| {
+        v["entities"] = json!([{ "kind": "lattice", "id": "grid", "wave": {} }]);
+    });
+    assert_has_issue(
+        &elsewhere,
+        "entities[0] (grid).wave",
+        "only the wave flow mode",
+    );
+    let beside_a_hole = with(|v| {
+        v["entities"].as_array_mut().unwrap().push(
+            json!({ "kind": "lattice", "id": "grid", "flow_mode": "wave", "extent": 100.0, "wave": {} }),
+        );
+    });
+    assert_has_issue(
+        &beside_a_hole,
+        "entities[1] (grid).flow_mode",
+        "in flat space",
+    );
+}

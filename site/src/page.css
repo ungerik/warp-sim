@@ -95,6 +95,17 @@ figcaption,
   color: #555;
 }
 
+/* A still beside the paragraph it shows (gravitational-wave.tsx). */
+.page-figure {
+  margin: 1.25rem 0 1.6rem;
+}
+
+.page-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 /* A caveat the reader should not miss, set off from the prose around it
    (s4.tsx: the demo is a preliminary experiment). */
 .page-note {

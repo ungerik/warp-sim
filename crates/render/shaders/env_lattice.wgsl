@@ -582,6 +582,10 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
         return sums;
     }
     let d_w = chord / full_len;
+    if (u32(round(render.lattice_meta.z)) == LATTICE_MODE_WAVE) {
+        // The gravitational wave of an orbiting pair: env_lattice_wave.wgsl.
+        return wave_glow(p0, d_w, full_len, sums);
+    }
     let b_sph = dot(p0, d_w);
     let c_sph = dot(p0, p0) - extent * extent;
     let disc = b_sph * b_sph - c_sph;

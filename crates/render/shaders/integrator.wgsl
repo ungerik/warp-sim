@@ -239,6 +239,9 @@ struct RenderParams {
     lattice: vec4f,
     // Lattice gravity & style parameters: (mass, spin, mode_code, speed_color).
     lattice_meta: vec4f,
+    // The lattice's gravitational-wave mode (env_lattice_wave.wgsl):
+    // (separation, magnification, slab half thickness or 0, flags).
+    lattice_wave: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written

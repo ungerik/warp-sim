@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 
-export type SitePageId = 'home' | 'voyage' | 'black-hole' | 'two-black-holes' | 'lattice' | 's4' | 'engine' | 'editor';
+export type SitePageId = 'home' | 'voyage' | 'black-hole' | 'two-black-holes' | 'lattice' | 'gravitational-wave' | 's4' | 'engine' | 'editor';
 
 export interface SiteNavItem {
   id: Exclude<SitePageId, 'home'>;
@@ -18,6 +18,7 @@ export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
   { id: 'black-hole', href: 'black-hole.html', label: 'Black hole' },
   { id: 'two-black-holes', href: 'two-black-holes.html', label: 'Two black holes' },
   { id: 'lattice', href: 'lattice.html', label: 'Flowing space' },
+  { id: 'gravitational-wave', href: 'gravitational-wave.html', label: 'Gravitational wave' },
   { id: 's4', href: 's4.html', label: 'S4 hover' },
   { id: 'engine', href: 'engine.html', label: 'Engine' },
   { id: 'editor', href: 'editor.html', label: 'Editor' },

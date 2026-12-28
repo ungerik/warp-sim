@@ -14,6 +14,7 @@
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod binary_wave;
 pub mod bounds;
 pub mod flat_slice;
 mod kerr;
@@ -23,6 +24,7 @@ pub mod sampled;
 mod schwarzschild;
 pub mod wgsl;
 
+pub use binary_wave::BinaryWave;
 pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
 pub use kerr::{

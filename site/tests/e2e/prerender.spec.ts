@@ -14,6 +14,7 @@ const PAGES = [
   { path: 'black-hole.html', heading: 'Fly around a black hole' },
   { path: 'two-black-holes.html', heading: 'Two black holes at once' },
   { path: 'lattice.html', heading: 'Gravity as flowing space: cubes falling into a black hole' },
+  { path: 'gravitational-wave.html', heading: 'Gravitational waves from two orbiting black holes' },
   { path: 's4.html', heading: 'The S4 hover test' },
   { path: 'engine.html', heading: 'How the engine works' },
 ];
@@ -34,7 +35,7 @@ test('s4.html names no bubble before its scene file is read', async ({ request }
 
 // Value: protects=the prerendered figures show no number their scene does not have (the dials say "…" until the scene file is read, the voyage's telemetry is its poster's 2.0c), and the engine page's controls take no input before React has the page; fails_when=OrbitView stops marking its values pending, a dial ignores it, the voyage placeholder leaves the poster's speed, or an engine control is enabled in the HTML (a move before hydration was lost); why_new=review found the S4 dials at Hover's numbers, 2.02c on the voyage and engine input lost before hydration; seam=the built pages as the server sends them; no_claim=the values once the scene is read (orbit-view.test.tsx)
 test('the prerendered controls show no number the scene lacks and take no input early', async ({ request }) => {
-  for (const path of ['s4.html', 'voyage.html', 'black-hole.html', 'two-black-holes.html', 'lattice.html']) {
+  for (const path of ['s4.html', 'voyage.html', 'black-hole.html', 'two-black-holes.html', 'lattice.html', 'gravitational-wave.html']) {
     const html = await (await request.get(path)).text();
     const dials = [...html.matchAll(/<span class="ui-dial">[\s\S]*?aria-valuetext="([^"]*)"/g)].map((m) => m[1]);
     expect(dials.length, path).toBeGreaterThan(0);
