@@ -19,7 +19,8 @@ GPU renderer once it scrolls into view (one figure renders live at a time).
 ### Demo 1: Fly around a black hole
 
 A Schwarzschild black hole ([`site/black-hole.html`](site/black-hole.html)) in front of a procedural star field and Milky Way
-(`"pattern": "stars"`, painted by the GPU column only). You can orbit the hole,
+(`"pattern": "stars"`, painted by the GPU column only). It opens at a 75°
+vertical field of view. You can orbit the hole,
 move towards the horizon (never across it), jump to preset views, toggle flat
 space for comparison, or switch to the numbered 10° grid sky used in the
 validation figures.
@@ -36,10 +37,14 @@ checked by [`crates/web/tests/demo_files.rs`](crates/web/tests/demo_files.rs) an
 A star field shows that light bends; a place you know shows how. Under the
 picture you can swap the stars for a photo or a 360° panorama of your own
 (choose a file, or drop one onto the picture), for the webcam, or for one of
-two desert pictures this project rendered itself. The camera turns until the
-middle of the picture is straight behind the hole. What is there reaches you
-around every side of the hole at once, so it is drawn as a ring, the Einstein
-ring; inside it the whole sky appears once more, mirrored and squeezed towards
+two desert pictures this project rendered itself. For your own picture or the
+webcam, the camera turns until the middle of the picture is straight behind the
+hole (the two desert pictures turn to the same azimuth at elevations −6° and
++9° to frame the saucer and the mesa). What is straight behind the hole reaches
+you around every side of it at once, so it is drawn as a ring, the Einstein
+ring (Einstein 1936, *Science* 84, 506,
+[doi:10.1126/science.84.2188.506](https://doi.org/10.1126/science.84.2188.506));
+inside it the whole sky appears once more, mirrored and squeezed towards
 the shadow.
 
 ![The saucer of the S4 demo standing in the desert straight behind a black hole: its hull is drawn out into a ring around the black shadow, and inside the ring the desert and the sky appear a second time, upside down](site/public/demo/photo-sky/panorama.png)
@@ -52,8 +57,10 @@ that escapes the hole ends at one of its points. A 360° panorama
 `"projection": "panorama"`. An ordinary photo has not. It is laid across half
 the horizon, 180° wide at its own proportions, and repeated as in a mirror to
 the sides, above and below, so its edges always meet themselves:
-`"projection": "mirrored"`. The page takes a picture for a panorama when its
-width is twice its height within 2 %, and a switch corrects the guess.
+`"projection": "mirrored"` (a photo taller than wide therefore loses its top and
+bottom past the poles). A transparent picture lies over black. The page takes a
+picture for a panorama when its width is twice its height within 2 %, and a
+switch corrects the guess.
 
 **Why it does not shimmer.** Next to the shadow a single pixel's rays spread
 over a large part of the sky. Reading one point of the picture for each pixel
@@ -66,7 +73,7 @@ that patch (centre; trilinear, with 16× anisotropic filtering, in linear
 light). Where neighbours land in unrelated places, at the edge of the shadow,
 the pixel takes the average colour of the whole picture.
 
-![A close-up of the left half of the ring beside the shadow, three times. Left: speckled with single dark and light pixels. Centre: the same bands, smooth. Right: the same bands, smooth and slightly sharper](docs/photo-sky/ring.png)
+![A close-up of the desert panorama along the shadow's right edge, three times side by side. Left: speckled with single dark and light pixels. Centre: the same curved bands of blue sky and tan desert, smooth. Right: the same smooth bands, slightly sharper](docs/photo-sky/ring.png)
 
 Left: one point of the picture per pixel. Centre: the renderer. Right: the
 average of 64 rays per pixel, the result to aim for. In this region (7,036
@@ -78,27 +85,35 @@ pixel, the renderer's picture changes by 12.4 levels, the 64-ray picture by
 
 **Privacy.** Your picture stays on your device. The browser decodes it and
 hands the pixels to the renderer in the page's own memory; nothing is uploaded
-or stored, and the picture is gone when you close the page. The browser test
-[`site/tests/e2e/photo-sky.spec.ts`](site/tests/e2e/photo-sky.spec.ts) checks
-it: from the moment a picture is chosen the page makes no network request at
-all, and the browser's storage stays empty. The webcam starts only when you
-click its button, and stops when you click again, choose another sky, save a
-picture, scroll the picture out of view, or hide or leave the page. Behind the
-numbered grid it stays on, but no frame of it is read until the grid is
-switched off. **Save picture** writes what you see to a PNG file on your
-device.
+or stored, and the picture is gone when you close the page. The local GPU
+browser tests in
+[`site/tests/e2e/photo-sky.spec.ts`](site/tests/e2e/photo-sky.spec.ts)
+(`WARP_GPU_TESTS=1`, not run in CI) check that choosing, dropping or filming
+your own picture makes no network request and leaves the browser's storage
+empty (the two desert buttons fetch a JPEG from the site itself). The webcam
+starts only when you click its button, shows you mirrored left to right as a
+mirror does, and leaves its last frame as the sky when it ends. It ends on the
+next click, when you choose another sky or save a picture, when the whole
+figure (picture and all its controls) leaves the screen, when the figure fails,
+or when you hide or leave the page. If only the picture is scrolled away, or
+behind the numbered grid (whose switch sits at the bottom of the figure), it
+stays on—its button still says **Stop webcam**—but no frame is read until you
+scroll back or switch the grid off. **Save picture** writes what you see to a
+PNG file on your device.
 
 **On the command line.** A scene file names its picture by the BLAKE3 hash of
 the file, so the scene's revision id stays the identity of the image it makes.
-Put the picture (PNG or JPEG) as `<hash>.jpg` into a folder `assets/` beside
-the scene file ([`b3sum`](https://github.com/BLAKE3-team/BLAKE3) prints the
-hash) and name it in the scene:
+Put the picture (PNG or JPEG) as `<hash>.png`, `<hash>.jpg` or `<hash>.jpeg`
+into a folder `assets/` beside the scene file
+([`b3sum`](https://github.com/BLAKE3-team/BLAKE3) prints the hash) and name it
+in the scene:
 
 ```json
 "sky": { "pattern": { "image": { "asset": "<hash>", "projection": "panorama" } } }
 ```
 
-`warp-sim render --gpu-only scene.json -o picture.png` then renders it.
+`warp-sim render --gpu-only scene.json -o picture.png` then renders it. The
+webcam is a browser control only and has no scene-file equivalent.
 
 **What is simplified** (the picture sky is a *preview*):
 
@@ -109,10 +124,16 @@ hash) and name it in the scene:
 - `warp-sim render` takes the file's colours as sRGB and ignores a colour
   profile, such as the Display P3 of many phone photos; the page applies it,
   so the two can differ slightly in colour.
+- The page scales pictures over 16 million pixels or 8,192 pixels a side down,
+  while `warp-sim render` keeps them up to 16,384 pixels a side (and files up
+  to 256 MiB), so the two can differ in sharpness although their revision id is
+  the same.
 - Only the GPU column paints it. The oracle traces the same rays, but draws
   its numbered grid where the picture would be.
 - It cannot share a scene with an accretion disk, a desert, a craft, the
-  voyage, the dot lattice or a wormhole, which paint skies of their own.
+  voyage, the dot lattice or a wormhole: the picture is painted in its own pass
+  after the rays have ended, so nothing can lie in front of it yet, and a
+  wormhole paints its own two skies.
 
 The stills are the GPU column of
 [`panorama.json`](site/public/demo/photo-sky/panorama.json) and
@@ -507,8 +528,8 @@ npm run build && npx vite preview
 | `+` / `-` | Move closer / farther |
 | `[` / `]` | Narrower / wider field of view (works with Option/AltGr where the keyboard layout requires it; Ctrl/Cmd keep browser shortcuts) |
 | `Home` | Return to the starting view |
-| Controls below the picture | Preset views, field of view (30°–150°, whole degrees), **Flat space**, **Numbered grid sky** |
-| **Sky**: **Stars**, **Desert panorama**, **Desert photo**, **Your picture…** | What lies behind the hole; choosing a picture turns the camera to its middle. Dropping an image file onto the picture does the same as **Your picture…** |
+| Controls below the picture | Preset views, field of view (30°–150°, opening at 75°, whole degrees), **Flat space**, **Numbered grid sky** |
+| **Sky**: **Stars**, **Desert panorama**, **Desert photo**, **Your picture…** | What lies behind the hole; choosing your own picture turns the camera to its middle (the two desert pictures open at elevations −6° and +9°). Dropping an image file onto the picture does the same as **Your picture…** |
 | **It is a 360° panorama** | Whether your own picture covers the whole sky or is an ordinary photo |
 | **Webcam** / **Stop webcam** | Your webcam's picture as the sky, mirrored as in a mirror, until you stop it |
 | **Save picture** | Saves the finished picture as a PNG file |
