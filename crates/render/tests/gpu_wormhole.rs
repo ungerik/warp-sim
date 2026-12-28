@@ -1145,6 +1145,81 @@ fn way_back(hole: &metric::BlackBounce, camera: f64, b: f64) -> Vec<[f64; 3]> {
     way
 }
 
+/// Light caged between the light rings can still come from the lamp: a camera
+/// in the throat that looks along it sees the lamp fall by, one radian round.
+#[test]
+fn the_lamp_is_seen_round_the_throat() {
+    let Some(r) = renderer() else { return };
+    let throat = 2.5_f64;
+    let w = Wormhole {
+        throat_radius: throat,
+        shape: bounce(1.0),
+        side: WormholeSide::Near,
+    };
+    let oracle = Job::new(
+        Analytic::Wormhole(w),
+        Camera {
+            position: [0.0, throat, 0.0, 0.0],
+            forward: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 40.0,
+            width: 101,
+            height: 101,
+        },
+        Settings::default(),
+        [7; 32],
+    )
+    .expect("valid job");
+    let t = oracle.camera_tetrad();
+    // It falls through the throat a time after its drop at l = 0.6; light
+    // along the throat takes a/√f a radian.
+    let hole = w.black_bounce().expect("a black bounce");
+    let (events, _) = metric::beacon::beacon_events(&hole, 0.6, 20.0);
+    let falls = events.iter().find(|e| e.l <= 0.0).expect("it falls").t;
+    let time = falls + throat / hole.lapse_squared(0.0).sqrt();
+    let picture = |beacon| {
+        let job = GpuJob {
+            metric: *oracle.metric(),
+            camera: CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width: 101,
+                height: 101,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: Default::default(),
+            beacon,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [7; 32],
+            settings: GpuSettings::default(),
+        };
+        r.render(&job, SessionOptions::default(), |_| {})
+            .expect("render")
+            .rgba
+    };
+    let centre = 4 * (50 * 101 + 50);
+    let at = |rgba: &[u8]| rgba[centre..centre + 3].to_vec();
+    let from = [
+        (throat + 0.6) * 1f64.cos(),
+        (throat + 0.6) * 1f64.sin(),
+        0.0,
+    ];
+    assert_eq!(at(&picture(None)), [0, 0, 0], "caged light is black");
+    let lit = at(&picture(Some(render::Beacon { from, time })));
+    assert!(lit[0] > 60, "the lamp is not seen: {lit:?}");
+}
+
 /// The falling lamp is seen where the light it sent out arrives from: the ray
 /// that meets it, found by trying rays and comparing times, points at the
 /// centre of the glow; and nothing is seen before the first light arrives. On

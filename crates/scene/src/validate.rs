@@ -1472,6 +1472,23 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
             ));
         }
     }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.mass.is_some_and(|m| m.is_finite() && m > 0.0)
+        && w.throat_radius.is_finite()
+        && let Some(b) = w.metric().black_bounce()
+        && !b.has_horizon()
+        && !(w.throat_radius + b.light_ring() < sky.r_sky)
+    {
+        // Between them light circles for ever, unless a sky stood in its way.
+        issues.push(Issue::new(
+            "sky.r_sky",
+            format!(
+                "must exceed the reach of the black bounce's light rings, {}, got {}",
+                format_f64(w.throat_radius + b.light_ring()),
+                format_f64(sky.r_sky)
+            ),
+        ));
+    }
     if !(distance < sky.r_sky) {
         issues.push(Issue::new(
             "camera.position",

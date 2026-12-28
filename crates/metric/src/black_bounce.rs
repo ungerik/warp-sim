@@ -97,14 +97,20 @@ impl BlackBounce {
     /// distance `l` from the throat can never leave: without a horizon, and
     /// with a throat narrower than 3m, f/r² has a dip between the light rings
     /// on its two sides, and light aimed to pass further from the centre than
-    /// the rings' 3√3 m swings to and fro in it for ever. The margin keeps
-    /// rays that pass a ring by a hair, and rounding, out of it.
+    /// the rings' 3√3 m swings to and fro in it for ever. (A sky inside the
+    /// rings would be reached all the same; scenes have none there.) The
+    /// margin keeps rays that pass a ring by a hair, and rounding, out of it:
+    /// a millionth, or half the dip's depth where that is less.
     pub fn is_caged(&self, l: f64, energy: f64, turn: f64) -> bool {
-        const MARGIN: f64 = 1e-6;
-        let critical = 27.0 * self.mass * self.mass * (1.0 + MARGIN);
-        !self.has_horizon()
-            && l.abs() < self.light_ring()
-            && turn * turn > critical * energy * energy
+        if self.has_horizon() || l.abs() >= self.light_ring() {
+            return false;
+        }
+        let (a, m) = (self.throat, self.mass);
+        // The largest squared impact parameter there is in the dip, that of
+        // light along the throat, a³/(a − 2m), over 27m².
+        let depth = (a - 3.0 * m).powi(2) * (a + 6.0 * m) / (a - 2.0 * m);
+        let critical = 27.0 * m * m + (27e-6 * m * m).min(0.5 * depth);
+        turn * turn > critical * energy * energy
     }
 
     /// The impact parameter below which a ray from far away does not come

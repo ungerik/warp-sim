@@ -552,6 +552,15 @@ impl GpuJob {
                         "must be at least the wormhole's throat radius from the origin",
                     );
                 }
+                if let Some(b) = w.black_bounce()
+                    && !b.has_horizon()
+                    && !(w.throat_radius + b.light_ring() < self.r_sky)
+                {
+                    return invalid(
+                        "r_sky",
+                        "must exceed the reach of the black bounce's light rings",
+                    );
+                }
                 if w.black_bounce().is_some() && self.leads_to_hole() {
                     return invalid(
                         "destination",

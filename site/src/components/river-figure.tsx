@@ -270,6 +270,8 @@ export function RiverFigure() {
             aria-pressed={playing}
             aria-label={playing ? 'Pause the river' : 'Let the river flow'}
             onClick={() => {
+              // Whoever starts or stops it by hand has it from here on.
+              started.current = true;
               if (over) setTime(0);
               setPlaying(!playing);
             }}
@@ -281,6 +283,7 @@ export function RiverFigure() {
             className="ui-btn"
             disabled={!live}
             onClick={() => {
+              started.current = true;
               setTime(0);
               setPlaying(true);
             }}

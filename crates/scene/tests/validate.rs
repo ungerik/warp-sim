@@ -1964,4 +1964,17 @@ fn a_black_bounce_refuses_what_it_cannot_be() {
         "must lie strictly outside the black bounce's horizon, 2",
     );
     scene::parse(&at_throat(2.1)).expect("a camera just outside");
+    // The light rings of a = 2.5m reach to 2.5 + sqrt(9 - 6.25) = 4.16.
+    let under = |r_sky: f64| {
+        bounce_with(2.5, move |v| {
+            v["camera"]["position"] = json!([2.6, 0.0, 0.0]);
+            v["sky"]["r_sky"] = json!(r_sky);
+        })
+    };
+    assert_only_issue(
+        &under(4.1),
+        "sky.r_sky",
+        "must exceed the reach of the black bounce's light rings, 4.15",
+    );
+    scene::parse(&under(4.2)).expect("a sky just beyond them");
 }

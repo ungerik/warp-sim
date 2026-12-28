@@ -134,6 +134,14 @@ pub fn inspect_physics(
         ));
     }
     let half = half.clamp(1.0, 1e4);
+    if let Some(w) = scene.wormhole()
+        && half <= w.throat_radius
+    {
+        return Err(EngineError::Usage(format!(
+            "half_extent must exceed the wormhole's throat_radius {}, or the box's faces lie where its side has no space, got {half}",
+            w.throat_radius
+        )));
+    }
     let n = grid_n.clamp(5, 19);
     let provider = backward_provider_for_scene(scene);
     let grid = SliceGrid::cube(scene.camera.time, half, n);
@@ -446,9 +454,15 @@ mod tests {
                 }
             }
             if throat == 2.0 {
-                // The corners of this box lie √3 · 0.8 from the origin.
-                let inside = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5).unwrap();
-                assert_eq!(inside.mode_a.exotic_budget.valid_cells, 0);
+                // This box lies wholly behind the throat, the next one's
+                // corners do not: cells there count, those behind do not.
+                let inside = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5);
+                assert!(inside.is_err(), "{inside:?}");
+                let around = inspect_physics(&scene, &rev.to_string(), Some(2.1), 5).unwrap();
+                let budget = around.mode_a.exotic_budget;
+                // Centres at 0, ±0.84 and ±1.68: beyond 2 from the origin
+                // are those with two at 1.68, and with one and two at 0.84.
+                assert_eq!(budget.valid_cells, 8 + 36 + 24, "{budget:?}");
             }
         }
     }

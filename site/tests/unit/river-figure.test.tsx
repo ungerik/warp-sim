@@ -31,6 +31,17 @@ describe('the river of space', () => {
     expect(screen.getByRole('button', { name: 'Pause the river' })).toBeTruthy();
   });
 
+  it('stays paused by hand when more of it comes into view', () => {
+    lessMotion(false);
+    const { container } = render(<RiverFigure />);
+    const drawing = container.querySelector('canvas')!;
+    act(() => intersect(drawing, true, 0.1));
+    fireEvent.click(screen.getByRole('button', { name: 'Let the river flow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause the river' }));
+    act(() => intersect(drawing, true, 0.5));
+    expect(screen.queryByRole('button', { name: 'Pause the river' })).toBeNull();
+  });
+
   it('stays within the shorter experiment of another tunnel where motion is unwelcome', () => {
     lessMotion(true);
     const frames: FrameRequestCallback[] = [];

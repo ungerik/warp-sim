@@ -137,6 +137,8 @@ describe('the river and the beacon', () => {
         expect(lightTime(a, from, eye, b)!).toBeGreaterThan(lightTime(a, from, eye)!);
       }
     }
+    // Light too far off the centre turns back at the light ring.
+    expect(lightTime(2.5, 0, 20, 5.4)).toBeUndefined();
     // Both formulas are one where the way is straight.
     expect(lightTime(2.5, -5, 19, 1e-9)).toBeCloseTo(lightTime(2.5, -5, 19)!, 6);
   });
@@ -189,7 +191,8 @@ describe('the river and the beacon', () => {
     // The beacon is long home before the camera sees it pass the throat's far side and turn.
     expect(run.crossed!).toBeLessThan(15);
     expect(run.sees.crossing).toBeGreaterThan(60);
-    expect(story(run, run.crossed! + 1)).toContain('You do not see it there yet');
+    expect(story(run, run.crossed! + 1)).toContain('its first light is still on its way');
+    expect(story(run, run.flashes[0].seen! + 1)).toContain('You do not see it there yet');
     expect(story(run, run.sees.crossing + 1)).toContain('shows it beyond the throat');
     expect(story(run, run.sees.turn + 1)).toContain('shows it flying back');
     // Its flashes on the way back arrive bluer than those from the same places on the way in.

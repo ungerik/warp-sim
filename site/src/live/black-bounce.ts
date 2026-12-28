@@ -190,11 +190,14 @@ function integral(g: (l: number) => number, from: number, to: number, a: number,
   return sum;
 }
 
-/** S = √(1 − f b²/ρ²): how much of light's motion at `l` is along l, for the clock at rest there. */
-const outward = (l: number, a: number, b: number) => {
+/** S² = 1 − f b²/ρ²; below 0 where light of impact parameter b cannot be. */
+const outwardSquared = (l: number, a: number, b: number) => {
   const rho = Math.max(sphere(l, a), 1e-9);
-  return Math.sqrt(Math.max(1 - (lapseSquared(rho) * b * b) / (rho * rho), 1e-6));
+  return 1 - (lapseSquared(rho) * b * b) / (rho * rho);
 };
+
+/** S: how much of light's motion at `l` is along l, for the clock at rest there. */
+const outward = (l: number, a: number, b: number) => Math.sqrt(Math.max(outwardSquared(l, a, b), 1e-6));
 
 /** The angle light of impact parameter `b` sweeps around the centre from `from` out to `to`. */
 const sweep = (a: number, from: number, to: number, b: number) =>
@@ -222,7 +225,14 @@ export function lightTime(a: number, from: number, to: number, b = 0): number | 
   const horizon = horizonAt(a);
   if (horizon !== undefined && from <= horizon + 1e-6) return undefined;
   if (b === 0) return integral((l) => 1 / (1 - riverSpeed(l, a)), from, to, a);
-  return integral((l) => (1 / outward(l, a, b) + riverSpeed(l, a)) / lapseSquared(sphere(l, a)), from, to, a);
+  const time = integral(
+    (l) => (1 / Math.sqrt(outwardSquared(l, a, b)) + riverSpeed(l, a)) / lapseSquared(sphere(l, a)),
+    from,
+    to,
+    a,
+  );
+  // Not a number where it turns back on the way.
+  return Number.isNaN(time) ? undefined : time;
 }
 
 /**
@@ -362,13 +372,14 @@ export function flashAt(run: Experiment, flash: Flash, time: number, camera: num
  * horizon: not where it is, but where it was when the light arriving now
  * left it.
  */
-function sight({ sees }: Experiment, time: number): string {
+function sight({ sees, flashes }: Experiment, time: number): string {
+  if (time < (flashes[0].seen ?? Infinity)) return 'You have not even seen it fall yet: its first light is still on its way to you.';
   if (time < sees.crossing) {
     return 'You do not see it there yet: light from the throat makes slow headway against the river, and what reaches you now still shows it falling on our side.';
   }
   if (time < sees.turn) return 'What reaches you now shows it beyond the throat, through the window.';
   if (time < sees.home) {
-    return 'What reaches you now shows it flying back, its flashes bluer and closer together than on its way in.';
+    return 'What reaches you now shows it flying back. It flies after its own light, so its flashes are bluer and closer together than those from the same places on its way in.';
   }
   return 'You could follow it the whole way, through the window.';
 }

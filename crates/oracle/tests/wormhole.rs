@@ -413,6 +413,19 @@ fn light_caged_between_the_rings_is_found_out() {
     }
 }
 
+/// A throat hardly narrower than the light rings cages hardly any light, but
+/// that along the throat it still does.
+#[test]
+fn light_along_the_throat_is_caged_however_shallow_the_cage() {
+    for throat in [2.01, 2.5, 2.99, 2.999] {
+        let w = bounce(throat);
+        // A hair less, or rounding asks for the root of less than nothing.
+        let along = (throat.powi(3) / (throat - 2.0)).sqrt() * (1.0 - 1e-12);
+        let got = trace_ray(&job(w, throat, 500.0), bounce_ray(&w, throat, along));
+        assert_eq!(got.class, TerminationClass::Trapped, "a = {throat}");
+    }
+}
+
 /// The rays of a black bounce leave where the quadrature says, bent outside
 /// it and, without a horizon, straight through to the other side.
 #[test]

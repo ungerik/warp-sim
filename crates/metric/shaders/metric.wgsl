@@ -670,9 +670,15 @@ fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
         if (bounce_has_horizon() || l * l >= (3.0 * p.z - p.x) * (3.0 * p.z + p.x)) {
             return false;
         }
+        // A lamp may still come round: not before the ray is back at its drop.
+        if (has_beacon() && x.x > scene.entities[1].p0.z) {
+            return false;
+        }
         let across = length(k.yzw - dot(x.yzw, k.yzw) / (radius * radius) * x.yzw);
         let turn = (p.x * p.x + l * l) * across / (radius * p.z);
-        return turn * turn > 27.000027 * energy * energy;
+        let a = p.x / p.z;
+        let depth = (a - 3.0) * (a - 3.0) * (a + 6.0) / (a - 2.0);
+        return turn * turn > (27.0 + min(27e-6, 0.5 * depth)) * energy * energy;
     }
     if (!has_bubbles() || metric_subluminal_margin() > 0.0) {
         return false;

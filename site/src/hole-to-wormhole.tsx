@@ -115,8 +115,9 @@ function Page() {
         down the tunnel although they are sent <strong>up</strong>. Beyond the throat the river slows down
         again and the beacon is unharmed, but it is on the far side for good. Without a horizon the
         river runs fast through the throat, but slower than light, and all flashes arrive: those
-        sent on the way in late and reddened, those sent on the way back bluer and in quick
-        succession, because the beacon flies close behind its own light. Between <code>a = 2 m</code> and about <code>2.08 m</code> there is a curious
+        sent on the way in late and reddened, those sent on the way back bluer and closer together
+        than from the same places on the way in, because the beacon flies close behind its own
+        light. Between <code>a = 2 m</code> and about <code>2.08 m</code> there is a curious
         gap: light gets back, but the beacon, which flies at 98&thinsp;% of light speed, does
         not.
       </p>
