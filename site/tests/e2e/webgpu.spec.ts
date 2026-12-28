@@ -702,3 +702,28 @@ test('Two black holes: renders live, moves the holes, and shows the shadows with
   await change(() => figure.getByRole('button', { name: 'As the eye sees it' }).click());
   await change(() => figure.getByRole('checkbox', { name: 'Flat space (no black holes)' }).click());
 });
+
+test('Gravitational wave: renders live, moves the holes apart, and plays a shrinking orbit to its stop', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/gravitational-wave.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+
+  const frame = figure.locator('.warp-orbit-frame');
+  const rev0 = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('slider', { name: 'Distance between the holes' }).fill('12');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev0, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+
+  await figure.getByRole('checkbox', { name: /Let the orbit shrink/ }).click();
+  await figure.getByRole('slider', { name: /Distance between the holes/ }).fill('7');
+  await figure.getByRole('slider', { name: 'Playback speed' }).fill('120');
+  await figure.getByRole('button', { name: 'Play the orbit' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure.getByText('the formulas stop here')).toBeVisible({ timeout: 20_000 });
+  await expect(figure.getByRole('button', { name: 'Play the orbit' })).toBeVisible();
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});

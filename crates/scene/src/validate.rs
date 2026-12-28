@@ -19,8 +19,8 @@ pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
-    BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, ShiftLobe, Site,
-    TestParticleSet, Voyage, WarpBubble,
+    BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, LatticeFlowMode, ShiftLobe,
+    Site, TestParticleSet, Voyage, WarpBubble,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -177,6 +177,12 @@ pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
 /// one cell boundary at a time in a bounded loop; a chord across the whole
 /// sphere crosses at most about 3·2·32 boundaries, inside that bound.
 pub const MAX_LATTICE_CELLS_PER_RADIUS: f64 = 32.0;
+
+/// How strongly a lattice wave may be magnified: at 1 the drawn lattice would
+/// fold over itself where the wave is steepest
+/// (`metric::BinaryWave::max_shear`), and the shader's search for the dot
+/// behind a point of the picture needs some distance from that.
+pub const MAX_WAVE_FOLD: f64 = 0.6;
 
 /// A black hole's accretion disk: an inner edge outside the horizon, an
 /// outer edge beyond it and inside the sky, a temperature the GPU colours.
@@ -859,6 +865,114 @@ fn lattice_entities(draft: &Draft, issues: &mut Vec<Issue>) {
                 format!("must be in [4, 48], got {}", lattice.dots_per_edge),
             ));
         }
+        lattice_wave_issues(&path, lattice, issues);
+        if lattice.flow_mode == LatticeFlowMode::Wave
+            && let Some((hole, _)) = black_holes(draft).next()
+        {
+            issues.push(Issue::new(
+                format!("{path}.flow_mode"),
+                format!(
+                    "the wave of an orbiting pair is drawn in flat space, have {}",
+                    hole.path()
+                ),
+            ));
+        }
+    }
+}
+
+/// The issues of a lattice's `wave` block: there in the wave mode and only
+/// there, far enough apart for the formulas, and drawn without folding.
+fn lattice_wave_issues(path: &str, lattice: &Lattice, issues: &mut Vec<Issue>) {
+    let is_wave = lattice.flow_mode == LatticeFlowMode::Wave;
+    let Some(wave) = &lattice.wave else {
+        if is_wave {
+            issues.push(Issue::new(
+                format!("{path}.wave"),
+                "the wave flow mode needs the orbiting pair's block, {} for its defaults",
+            ));
+        }
+        return;
+    };
+    if !is_wave {
+        issues.push(Issue::new(
+            format!("{path}.wave"),
+            "only the wave flow mode has an orbiting pair",
+        ));
+        return;
+    }
+    let mut found = false;
+    let mut refuse = |field: &str, message: String| {
+        found = true;
+        issues.push(Issue::new(format!("{path}.wave.{field}"), message));
+    };
+    let mass = wave.total_mass;
+    if !(mass.is_finite() && (MIN_LENGTH..=100.0).contains(&mass)) {
+        refuse(
+            "total_mass",
+            format!(
+                "must be finite and in [{}, 100], got {}",
+                format_f64(MIN_LENGTH),
+                format_f64(mass)
+            ),
+        );
+    }
+    // A hair of tolerance: 6 * 0.1 is more than 0.6 in f64.
+    let closest = metric::binary_wave::LAST_SEPARATION * mass * (1.0 - 1e-12);
+    let farthest = 100.0 * mass * (1.0 + 1e-12);
+    if !(closest..=farthest).contains(&wave.separation) {
+        refuse(
+            "separation",
+            format!(
+                "must be finite and in [{}, 100] times total_mass, got {}",
+                format_f64(metric::binary_wave::LAST_SEPARATION),
+                format_f64(wave.separation)
+            ),
+        );
+    }
+    if !(wave.slab.is_finite() && (0.0..=1e4).contains(&wave.slab)) {
+        refuse(
+            "slab",
+            format!(
+                "must be finite and in [0, 1e4], got {}",
+                format_f64(wave.slab)
+            ),
+        );
+    }
+    if found {
+        return;
+    }
+    let source = wave.source();
+    let most = MAX_WAVE_FOLD / source.max_shear();
+    if !(wave.magnification.is_finite() && (0.0..=most).contains(&wave.magnification)) {
+        issues.push(Issue::new(
+            format!("{path}.wave.magnification"),
+            format!(
+                "must be finite and in [0, {most:.1}] for this orbit, past which the drawn lattice comes close to folding over itself, got {}",
+                format_f64(wave.magnification)
+            ),
+        ));
+    }
+    // Cubes longer than the wave cannot show it, and a pair small enough for
+    // that would also overflow the shader's f32 orbit.
+    let shortest = source.shortest_wavelength();
+    if lattice.spacing.is_finite() && lattice.spacing > shortest {
+        issues.push(Issue::new(
+            format!("{path}.spacing"),
+            format!(
+                "must be at most {shortest:.3} for this orbit, its shortest wavelength, got {}",
+                format_f64(lattice.spacing)
+            ),
+        ));
+    }
+    if lattice.extent.is_finite() && lattice.extent < 2.0 * source.near_zone_radius() {
+        issues.push(Issue::new(
+            format!("{path}.extent"),
+            format!(
+                "must be at least {:.1} for this orbit, twice the radius inside which the wave formula does not hold, got {}",
+                2.0 * source.near_zone_radius(),
+                format_f64(lattice.extent)
+            ),
+        ));
     }
 }
 

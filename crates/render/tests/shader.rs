@@ -155,6 +155,7 @@ fn render_and_batch_params_layouts_match_rust() {
             ("disk_hole", offset_of!(RenderParams, disk_hole)),
             ("lattice", offset_of!(RenderParams, lattice)),
             ("lattice_meta", offset_of!(RenderParams, lattice_meta)),
+            ("lattice_wave", offset_of!(RenderParams, lattice_wave)),
         ],
     );
     assert_layout(
@@ -485,10 +486,42 @@ fn lattice_mode_codes_match_the_shader() {
         (render::LatticeFlowMode::River, "LATTICE_MODE_RIVER"),
         (render::LatticeFlowMode::Fall, "LATTICE_MODE_FALL"),
         (render::LatticeFlowMode::Edge, "LATTICE_MODE_EDGE"),
+        (render::LatticeFlowMode::Wave, "LATTICE_MODE_WAVE"),
     ] {
         // The code travels as an f32 lane the shader rounds to u32.
         assert_eq!(mode.code(), u32_constant(&m, name) as f32, "{name}");
     }
+}
+
+// The wave's flags travel as an f32 bit set, and the shader stops a shrinking
+// orbit where the CPU's end time says it does.
+#[test]
+fn the_wave_flags_and_last_orbit_match_the_shader() {
+    let m = lattice();
+    let flags = |reference, inspiral, color| {
+        render::LatticeWave {
+            source: metric::BinaryWave {
+                total_mass: 1.0,
+                separation: 10.0,
+                inspiral,
+            },
+            magnification: 60.0,
+            slab: 0.0,
+            reference,
+        }
+        .flags(color)
+    };
+    for (got, name) in [
+        (flags(true, false, false), "WAVE_FLAG_REFERENCE"),
+        (flags(false, true, false), "WAVE_FLAG_INSPIRAL"),
+        (flags(false, false, true), "WAVE_FLAG_COLOR"),
+    ] {
+        assert_eq!(got, u32_constant(&m, name) as f32, "{name}");
+    }
+    assert_eq!(
+        f64::from(f32_constant(&m, "WAVE_LAST_SEPARATION")),
+        metric::binary_wave::LAST_SEPARATION
+    );
 }
 
 // Value: protects=the lattice's phase reduction on the CPU (Lattice::gpu_phase) uses the river period env_lattice.wgsl repeats with; fails_when=LATTICE_CYCLE_T changes on one side only, so a large river phase lands mid-cycle on another cube; why_new=gpu_phase is new; seam=naga's constants; no_claim=the edge period (job.rs tests)

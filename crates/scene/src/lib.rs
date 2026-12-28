@@ -97,7 +97,7 @@ pub use charged_holes::{MAX_CHARGED_HOLES, MIN_CAPTURE_OVER_COORDINATE};
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors, Entity,
-    Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, OracleSettings,
+    Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave, OracleSettings,
     ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyPattern, Sun,
     TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
 };
@@ -106,8 +106,8 @@ pub use revision::{ParseRevisionIdError, RevisionId};
 pub use validate::{
     ARIZONA_GRIDS, CLOCK_RATE_RANGE, DISK_TEMPERATURE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED,
     MAX_BUBBLES, MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_LATTICE_CELLS_PER_RADIUS,
-    MAX_PARTICLE_COUNT, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MIN_LENGTH,
-    NULL_TOLERANCE_FACTOR,
+    MAX_PARTICLE_COUNT, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD,
+    MIN_LENGTH, NULL_TOLERANCE_FACTOR,
 };
 
 /// Parses and validates a scene, filling in defaults.

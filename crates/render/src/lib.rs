@@ -51,7 +51,8 @@ pub use dispatch::{
 };
 pub use job::{
     CAMERA_DISTANCE_RANGE, CameraRays, DISK_TEMPERATURE_RANGE, Disk, GpuJob, GpuSettings, JobError,
-    LATTICE_CYCLE_T, Lattice, LatticeFlowMode, MIN_TOLERANCE, Sky, VOYAGE_SAMPLES, Voyage,
+    LATTICE_CYCLE_T, Lattice, LatticeFlowMode, LatticeWave, MIN_TOLERANCE, Sky, VOYAGE_SAMPLES,
+    Voyage,
 };
 pub use layout::GpuRay;
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};

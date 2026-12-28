@@ -99,6 +99,10 @@ pub const ENV_VOYAGE_WGSL: &str = include_str!("../shaders/env_voyage.wgsl");
 /// river speed, compiled only for lattice jobs.
 pub const ENV_LATTICE_WGSL: &str = include_str!("../shaders/env_lattice.wgsl");
 
+/// The lattice's gravitational-wave mode, which [`ENV_LATTICE_WGSL`] hands
+/// wave jobs to: part of the same environment.
+pub const ENV_LATTICE_WAVE_WGSL: &str = include_str!("../shaders/env_lattice_wave.wgsl");
+
 /// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
 /// the star sky runs inline in `advance`, using the coordinate-time integrator.
 const STILL_STARS_SKY_WGSL: &str = "\
@@ -123,9 +127,9 @@ pub fn voyage_environment() -> String {
 }
 
 /// The 3D cubic space-lattice environment: the star-sky piece and the lattice
-/// module ([`ENV_LATTICE_WGSL`]).
+/// modules ([`ENV_LATTICE_WGSL`], [`ENV_LATTICE_WAVE_WGSL`]).
 pub fn lattice_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}\n{ENV_LATTICE_WAVE_WGSL}")
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky

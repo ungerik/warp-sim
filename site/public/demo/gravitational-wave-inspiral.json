@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "name": "gravitational-wave-inspiral",
+  "entities": [
+    {
+      "kind": "lattice",
+      "id": "grid",
+      "spacing": 20.0,
+      "extent": 330.0,
+      "phase": 680.0,
+      "flow_mode": "wave",
+      "speed_color": true,
+      "dots_per_edge": 10,
+      "wave": {
+        "total_mass": 1.0,
+        "separation": 10.0,
+        "magnification": 35.0,
+        "slab": 10.0,
+        "reference": true,
+        "inspiral": true
+      }
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      0.0,
+      -55.7796753585,
+      637.5646067787
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 58.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

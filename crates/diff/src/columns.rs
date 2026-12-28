@@ -14,7 +14,8 @@ use render::environment::{
     papoose_terrain, sun_direction,
 };
 use render::{
-    CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode, Sky, Voyage,
+    CameraRays, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode, LatticeWave, Sky,
+    Voyage,
 };
 use scene::{Doors, RevisionId, Scene, SkyPattern};
 
@@ -150,9 +151,16 @@ pub fn inputs(scene: &Scene) -> JobInputs {
             scene::LatticeFlowMode::River => LatticeFlowMode::River,
             scene::LatticeFlowMode::Fall => LatticeFlowMode::Fall,
             scene::LatticeFlowMode::Edge => LatticeFlowMode::Edge,
+            scene::LatticeFlowMode::Wave => LatticeFlowMode::Wave,
         },
         speed_color: l.speed_color,
         dots_per_edge: l.dots_per_edge,
+        wave: l.wave.as_ref().map(|w| LatticeWave {
+            source: w.source(),
+            magnification: w.magnification,
+            slab: w.slab,
+            reference: w.reference,
+        }),
     });
     JobInputs {
         metric,
@@ -564,6 +572,21 @@ mod tests {
         let p = gpu.render_params();
         assert_eq!(p.lattice, [8.0, 36.0, 0.0, 20.0], "the scene defaults");
         assert_eq!(p.lattice_meta, [0.0, 0.0, 2.0, 1.0]);
+
+        // The wave of an orbiting pair: the block's fields, and its mass where
+        // the other modes have the hole's.
+        flat["entities"] = serde_json::json!([{
+            "kind": "lattice", "flow_mode": "wave", "extent": 100.0, "phase": 7.0,
+            "wave": { "total_mass": 2.0, "separation": 24.0, "magnification": 20.0,
+                      "slab": 4.0, "reference": false }
+        }]);
+        let job_inputs = inputs(&scene::parse(&flat.to_string()).unwrap());
+        let gpu = gpu_job(&job_inputs, revision, GpuSettings::default()).unwrap();
+        gpu.validate().unwrap();
+        let p = gpu.render_params();
+        assert_eq!(p.lattice, [8.0, 100.0, 7.0, 20.0]);
+        assert_eq!(p.lattice_meta, [2.0, 0.0, 3.0, 1.0]);
+        assert_eq!(p.lattice_wave, [24.0, 20.0, 4.0, 4.0], "colour is bit 4");
 
         // No lattice, all zeros: the shader's lattice stays off.
         let plain = scene::parse(&fixture("schwarzschild-default.json")).unwrap();

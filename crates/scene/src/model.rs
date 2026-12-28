@@ -206,7 +206,8 @@ pub enum Entity {
     TestParticleSet(TestParticleSet),
     /// `"kind": "lattice"`: a 3D cubic lattice of dot particles subdividing
     /// space around a black hole (or flat space), with particles flowing into
-    /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`.
+    /// gravity at the Gullstrand–Painlevé river speed `v = √(2M/r)`, or moved
+    /// by the gravitational wave of an orbiting pair.
     Lattice(Lattice),
     /// `"kind": "charged_black_hole"`: one of up to four black holes that
     /// each carry as much electric charge as their mass allows and so stay
@@ -275,7 +276,19 @@ fn default_lattice_dots_per_edge() -> u32 {
     20
 }
 
-/// How particles on the 3D cubic lattice visualize gravitational inflow.
+fn default_wave_mass() -> f64 {
+    1.0
+}
+
+fn default_wave_separation() -> f64 {
+    10.0
+}
+
+fn default_wave_magnification() -> f64 {
+    60.0
+}
+
+/// What moves the 3D cubic lattice: gravitational inflow, or a passing wave.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LatticeFlowMode {
@@ -292,6 +305,52 @@ pub enum LatticeFlowMode {
     /// with dot particles streaming along each edge toward the black hole at
     /// the Gullstrand–Painlevé river speed `v = √(2M/r)`.
     Edge,
+    /// The gravitational wave of two orbiting black holes, travelling outward
+    /// through the lattice in flat space; the lattice's `wave` block describes
+    /// the pair.
+    Wave,
+}
+
+/// Two equal black holes on a circular orbit in the x-y plane around the
+/// origin, and how the wave they send out is drawn in the lattice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatticeWave {
+    /// The pair's total mass M in scene units (default 1.0).
+    #[serde(default = "default_wave_mass")]
+    pub total_mass: f64,
+    /// The distance between the holes at `phase = 0`, at least 6 M
+    /// (default 10.0).
+    #[serde(default = "default_wave_separation")]
+    pub separation: f64,
+    /// How many times larger than it is the wave is drawn (default 60.0).
+    #[serde(default = "default_wave_magnification")]
+    pub magnification: f64,
+    /// Half the thickness of the layer of lattice drawn around the orbital
+    /// plane, or 0 (default) for the whole sphere. A layer's horizontal sheets
+    /// lie half a `spacing` above and below the plane and then every `spacing`,
+    /// so a layer thinner than half a `spacing` shows only upright edges.
+    #[serde(default)]
+    pub slab: f64,
+    /// Draw the undisturbed lattice faintly beside the moving one (default
+    /// true).
+    #[serde(default = "default_true")]
+    pub reference: bool,
+    /// Let the orbit shrink as the wave carries energy away, stopping at a
+    /// separation of 6 M (default false).
+    #[serde(default)]
+    pub inspiral: bool,
+}
+
+impl LatticeWave {
+    /// The pair and its wave.
+    pub fn source(&self) -> metric::BinaryWave {
+        metric::BinaryWave {
+            total_mass: self.total_mass,
+            separation: self.separation,
+            inspiral: self.inspiral,
+        }
+    }
 }
 
 /// 3D cubic lattice of glowing dot particles around a black hole (or flat
@@ -309,19 +368,26 @@ pub struct Lattice {
     #[serde(default = "default_lattice_extent")]
     pub extent: f64,
     /// Flow time coordinate t (in units of M) driving particle motion along
-    /// edges or radial river infall (default 0.0).
+    /// edges or radial river infall, or in the wave mode the time t in scene
+    /// units (default 0.0).
     #[serde(default)]
     pub phase: f64,
-    /// Particle motion mode: `river` (default), `fall` or `edge`.
+    /// Particle motion mode: `river` (default), `fall`, `edge` or `wave`.
     #[serde(default)]
     pub flow_mode: LatticeFlowMode,
     /// Colour particles by local Gullstrand–Painlevé inflow speed
-    /// `v/c = √(2M/r)` (default true).
+    /// `v/c = √(2M/r)`, or in the wave mode each place by how much the wave
+    /// stretches (warm) or squeezes (cool) distances around the pair there
+    /// (default true).
     #[serde(default = "default_true")]
     pub speed_color: bool,
     /// Nominal dot particle count per cube edge (default 20, range 4..=48).
     #[serde(default = "default_lattice_dots_per_edge")]
     pub dots_per_edge: u32,
+    /// The orbiting pair of the `wave` flow mode, which needs it; no other
+    /// mode has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<LatticeWave>,
 }
 
 /// Interstellar voyage surroundings for the relativistic & superluminal

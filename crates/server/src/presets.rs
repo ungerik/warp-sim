@@ -306,16 +306,17 @@ pub fn scene_schema_json() -> Value {
                 }
             },
             "lattice": {
-                "description": "3D cubic lattice of glowing dot particles that bends with the light rays and shows space flowing into the black hole at the Gullstrand-Painleve speed sqrt(2M/r) (GPU column only; a visual model of the river picture, not a geodesic result). At most one per scene; needs a black hole without a disk, or flat space; cannot share a scene with an environment, a voyage or flat-slice lobes.",
+                "description": "3D cubic lattice of glowing dot particles that bends with the light rays and shows space flowing into the black hole at the Gullstrand-Painleve speed sqrt(2M/r) (GPU column only; a visual model of the river picture, not a geodesic result). With flow_mode \"wave\" it instead shows, in flat space, the magnified far-zone gravitational wave of two orbiting black holes drawn as stand-ins, without bending light. At most one per scene; needs a black hole without a disk, or flat space; cannot share a scene with an environment, a voyage or flat-slice lobes.",
                 "fields": {
                     "kind": "lattice",
                     "id": "optional unique string",
-                    "spacing": "f64 in [1, 100], cube edge length (default 8.0)",
-                    "extent": format!("f64 > spacing, < min(r_sky, 10000) and <= {} * spacing, outer radius of the lattice sphere (default 36.0)", scene::MAX_LATTICE_CELLS_PER_RADIUS),
-                    "phase": "f64 with |phase| <= 1e6, flow time in units of M (default 0.0)",
-                    "flow_mode": "\"river\" (default; dots fall in at sqrt(2M/r)) | \"fall\" (grid nodes fall in from rest) | \"edge\" (dots stream along fixed edges)",
-                    "speed_color": "bool (default true; colour dots by inflow speed)",
-                    "dots_per_edge": "u32 in 4..=48 (default 20)"
+                    "spacing": "f64 in [1, 100], cube edge length (default 8.0); in the wave mode at most the shortest wavelength, pi * d * sqrt(d / total_mass) at the smallest separation d",
+                    "extent": format!("f64 > spacing, < min(r_sky, 10000) and <= {} * spacing, outer radius of the lattice sphere (default 36.0); in the wave mode at least separation * sqrt(separation / total_mass)", scene::MAX_LATTICE_CELLS_PER_RADIUS),
+                    "phase": "f64 with |phase| <= 1e6, flow time in units of M, or in the wave mode the time t in scene units (default 0.0)",
+                    "flow_mode": "\"river\" (default; dots fall in at sqrt(2M/r)) | \"fall\" (grid nodes fall in from rest) | \"edge\" (dots stream along fixed edges) | \"wave\" (the gravitational wave of two orbiting black holes, in flat space only; needs the wave block)",
+                    "speed_color": "bool (default true; colour dots by inflow speed, or in the wave mode places by how much the wave stretches (orange) or squeezes (blue) distances around the pair)",
+                    "dots_per_edge": "u32 in 4..=48 (default 20)",
+                    "wave": "only with flow_mode \"wave\": { total_mass > 0, <= 100 (default 1.0), separation in [6, 100] * total_mass (default 10.0), magnification in [0, 0.4 * (d / total_mass)^2.5] with d the smallest separation, so at most 126 at the default separation but 35 with inspiral (default 60.0, so set it when inspiral is true), slab in [0, 1e4]: half thickness of the drawn layer around the orbital plane, 0 = whole sphere (default 0.0); use at least spacing / 2, where the first horizontal sheets lie, or only upright edges show, reference: bool, faint undisturbed grid (default true), inspiral: bool, let the orbit shrink to 6 * total_mass (default false) }"
                 }
             }
         },

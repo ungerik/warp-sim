@@ -85,6 +85,18 @@ const DEMOS: readonly DemoCardSpec[] = [
     tags: ['3D dot lattice', 'v = c at horizon', 'Dynamic infall', 'Flat-space toggle'],
   },
   {
+    id: 'gravitational-wave',
+    href: 'gravitational-wave.html',
+    eyebrow: 'Preview · Quadrupole formula · Two equal black holes',
+    title: 'Gravitational waves from two orbiting black holes',
+    description:
+      'Two black holes circle each other and send a two-armed spiral of stretched and squeezed space outward through a lattice of cubes, at the speed of light. Move the holes closer, scrub time, or let the orbit shrink and hear the pitch rise.',
+    cta: 'Watch the wave travel →',
+    image: 'demo/gravitational-wave.png',
+    alt: 'A layer of cubes made of glowing lines around two small black holes, coloured in a two-armed spiral of orange and blue.',
+    tags: ['Two black holes', 'Stretch and squeeze', 'Shrinking orbit', 'Sound'],
+  },
+  {
     id: 's4',
     href: 's4.html',
     eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',

@@ -2,7 +2,7 @@
 //! parameter buffers.
 
 use metric::wgsl::SceneParams;
-use metric::{Analytic, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
+use metric::{Analytic, BinaryWave, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
 
 use crate::environment::Desert;
 use crate::layout::{
@@ -175,6 +175,8 @@ pub enum LatticeFlowMode {
     Fall,
     /// Fixed straight cubic lattice with dot particles streaming along edges.
     Edge,
+    /// The gravitational wave of an orbiting pair ([`LatticeWave`]).
+    Wave,
 }
 
 impl LatticeFlowMode {
@@ -184,7 +186,30 @@ impl LatticeFlowMode {
             Self::River => 0.0,
             Self::Fall => 1.0,
             Self::Edge => 2.0,
+            Self::Wave => 3.0,
         }
+    }
+}
+
+/// The orbiting pair whose gravitational wave moves the lattice, and how the
+/// wave is drawn (`shaders/env_lattice_wave.wgsl`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LatticeWave {
+    pub source: BinaryWave,
+    /// How many times larger than it is the wave is drawn.
+    pub magnification: f64,
+    /// Half the thickness of the layer of lattice drawn around the orbital
+    /// plane; 0 fills the whole sphere.
+    pub slab: f64,
+    /// Whether the undisturbed lattice is drawn faintly beside the moving one.
+    pub reference: bool,
+}
+
+impl LatticeWave {
+    /// `RenderParams.lattice_wave.w`: the WGSL `WAVE_FLAG_*` bits.
+    pub fn flags(&self, strain_color: bool) -> f32 {
+        let bit = |on: bool, bit: u8| if on { bit } else { 0 };
+        f32::from(bit(self.reference, 1) | bit(self.source.inspiral, 2) | bit(strain_color, 4))
     }
 }
 
@@ -200,10 +225,14 @@ pub struct Lattice {
     pub phase: f64,
     /// Particle motion mode.
     pub flow_mode: LatticeFlowMode,
-    /// Colour particles by local river speed `v/c = √(2M/r)`.
+    /// Colour particles by local river speed `v/c = √(2M/r)`, or in the wave
+    /// mode each place by how much the wave stretches distances around the
+    /// pair there.
     pub speed_color: bool,
     /// Nominal dot count per cube edge.
     pub dots_per_edge: u32,
+    /// The wave mode's source, in that mode only.
+    pub wave: Option<LatticeWave>,
 }
 
 /// The river's period in units of M: `env_lattice.wgsl`'s `LATTICE_CYCLE_T`,
@@ -216,8 +245,12 @@ impl Lattice {
     /// river repeats every `LATTICE_CYCLE_T · M` and the edge flow every dot
     /// spacing travelled at twice the dot step (`2 · spacing / dots_per_edge`);
     /// the fall happens once, so its phase is only held in `[0, cycle]`, as the
-    /// shader clamps it. Flat space (`mass` 0) has no flow and gets 0.
+    /// shader clamps it. Flat space (`mass` 0) has no flow and gets 0. A wave
+    /// repeats with its pair's orbit ([`BinaryWave::reduced_time`]).
     pub fn gpu_phase(&self, mass: f64) -> f32 {
+        if let Some(wave) = &self.wave {
+            return wave.source.reduced_time(self.phase) as f32;
+        }
         if mass <= 0.0 {
             return 0.0;
         }
@@ -225,6 +258,8 @@ impl Lattice {
         let phase = match self.flow_mode {
             LatticeFlowMode::River => self.phase.rem_euclid(cycle),
             LatticeFlowMode::Fall => self.phase.clamp(0.0, cycle),
+            // Reached only by an invalid job, a wave without its source.
+            LatticeFlowMode::Wave => 0.0,
             LatticeFlowMode::Edge => self
                 .phase
                 .rem_euclid(2.0 * self.spacing / f64::from(self.dots_per_edge)),
@@ -539,6 +574,41 @@ impl GpuJob {
             if !(4..=48).contains(&lattice.dots_per_edge) {
                 return invalid("lattice.dots_per_edge", "must be in 4..=48");
             }
+            if lattice.wave.is_some() != (lattice.flow_mode == LatticeFlowMode::Wave) {
+                return invalid(
+                    "lattice.wave",
+                    "the wave mode, and only it, needs an orbiting pair",
+                );
+            }
+            if let Some(wave) = &lattice.wave {
+                if !matches!(self.metric, Analytic::Minkowski) {
+                    return invalid("lattice.wave", "a wave is drawn in flat spacetime");
+                }
+                positive_f32("lattice.wave.total_mass", wave.source.total_mass)?;
+                positive_f32("lattice.wave.separation", wave.source.separation)?;
+                finite_f32("lattice.wave.magnification", wave.magnification)?;
+                finite_f32("lattice.wave.slab", wave.slab)?;
+                // Also keeps the shader's powers of the separation in f32 range.
+                if lattice.spacing > wave.source.shortest_wavelength() {
+                    return invalid(
+                        "lattice.wave.separation",
+                        "must give a wave no shorter than the lattice's cubes",
+                    );
+                }
+                // Past 1 the drawn lattice folds over itself and the shader
+                // cannot tell which dot a point of the picture belongs to.
+                if !(wave.magnification >= 0.0
+                    && wave.magnification * wave.source.max_shear() < 1.0)
+                {
+                    return invalid(
+                        "lattice.wave.magnification",
+                        "must be at least 0 and not fold the lattice over itself",
+                    );
+                }
+                if wave.slab < 0.0 {
+                    return invalid("lattice.wave.slab", "must be at least 0");
+                }
+            }
         }
         Ok(())
     }
@@ -622,6 +692,17 @@ impl GpuJob {
                     l.dots_per_edge as f32,
                 ]
             }),
+            lattice_wave: self.lattice.and_then(|l| l.wave.map(|w| (l, w))).map_or(
+                [0.0; 4],
+                |(l, w)| {
+                    [
+                        w.source.separation as f32,
+                        w.magnification as f32,
+                        w.slab as f32,
+                        w.flags(l.speed_color),
+                    ]
+                },
+            ),
             lattice_meta: match (self.lattice, &self.metric) {
                 (Some(l), Analytic::Schwarzschild { mass }) => [
                     *mass as f32,
@@ -636,7 +717,7 @@ impl GpuJob {
                     if l.speed_color { 1.0 } else { 0.0 },
                 ],
                 (Some(l), _) => [
-                    0.0,
+                    l.wave.map_or(0.0, |w| w.source.total_mass as f32),
                     0.0,
                     l.flow_mode.code(),
                     if l.speed_color { 1.0 } else { 0.0 },
@@ -762,7 +843,7 @@ pub(crate) mod tests {
     #[test]
     fn invalid_jobs_name_the_field() {
         type Edit = fn(&mut GpuJob);
-        let cases: [(&str, Edit); 40] = [
+        let cases: [(&str, Edit); 45] = [
             ("settings.rtol", |j| j.settings.rtol = 1e-9),
             ("settings.atol", |j| j.settings.atol = f64::NAN),
             ("settings.null_tolerance", |j| {
@@ -1004,6 +1085,48 @@ pub(crate) mod tests {
                     ..LATTICE
                 })
             }),
+            // A wave needs its pair, flat space and a lattice that does not fold.
+            ("lattice.wave", |j| {
+                j.lattice = Some(Lattice {
+                    flow_mode: LatticeFlowMode::Wave,
+                    ..LATTICE
+                })
+            }),
+            ("lattice.wave", |j| {
+                j.lattice = Some(Lattice {
+                    wave: Some(WAVE),
+                    ..LATTICE
+                })
+            }),
+            ("lattice.wave", |j| {
+                j.metric = Analytic::Schwarzschild { mass: 1.0 };
+                j.lattice = Some(WAVE_LATTICE);
+            }),
+            ("lattice.wave.magnification", |j| {
+                j.metric = Analytic::Minkowski;
+                j.lattice = Some(Lattice {
+                    wave: Some(LatticeWave {
+                        magnification: 1e3,
+                        ..WAVE
+                    }),
+                    ..WAVE_LATTICE
+                });
+            }),
+            ("lattice.wave.separation", |j| {
+                j.metric = Analytic::Minkowski;
+                j.lattice = Some(Lattice {
+                    spacing: 30.0,
+                    wave: Some(LatticeWave {
+                        source: BinaryWave {
+                            total_mass: 0.1,
+                            separation: 1.0,
+                            inspiral: false,
+                        },
+                        ..WAVE
+                    }),
+                    ..WAVE_LATTICE
+                });
+            }),
             ("camera", |j| j.camera.height = 0),
             ("camera.position", |j| j.camera.position[2] = -2e4),
             ("camera.position", |j| j.camera.position[1] = 1e39),
@@ -1026,7 +1149,56 @@ pub(crate) mod tests {
         flow_mode: LatticeFlowMode::River,
         speed_color: true,
         dots_per_edge: 20,
+        wave: None,
     };
+
+    /// A pair 10 M apart, its wave drawn 60 times larger.
+    const WAVE: LatticeWave = LatticeWave {
+        source: BinaryWave {
+            total_mass: 1.0,
+            separation: 10.0,
+            inspiral: false,
+        },
+        magnification: 60.0,
+        slab: 4.0,
+        reference: true,
+    };
+
+    const WAVE_LATTICE: Lattice = Lattice {
+        flow_mode: LatticeFlowMode::Wave,
+        wave: Some(WAVE),
+        ..LATTICE
+    };
+
+    /// A wave's time reaches the GPU reduced by its pair's orbit, though flat
+    /// space has no hole, and a shrinking orbit's held at its end.
+    #[test]
+    fn a_wave_keeps_its_time_in_flat_space() {
+        let mut j = job();
+        j.metric = Analytic::Minkowski;
+        let period = std::f64::consts::TAU / WAVE.source.omega();
+        j.lattice = Some(Lattice {
+            phase: 1000.0 * period + 25.0,
+            ..WAVE_LATTICE
+        });
+        j.validate().unwrap();
+        let p = j.render_params();
+        assert!((p.lattice[2] - 25.0).abs() < 1e-5, "{}", p.lattice[2]);
+        assert_eq!(p.lattice_meta, [1.0, 0.0, 3.0, 1.0]);
+        assert_eq!(p.lattice_wave, [10.0, 60.0, 4.0, 5.0]);
+
+        let mut inspiral = WAVE;
+        inspiral.source.inspiral = true;
+        inspiral.magnification = 30.0;
+        j.lattice = Some(Lattice {
+            phase: 1e6,
+            wave: Some(inspiral),
+            ..WAVE_LATTICE
+        });
+        j.validate().unwrap();
+        let end = inspiral.source.end_time();
+        assert!((f64::from(j.render_params().lattice[2]) - end).abs() < 1e-3);
+    }
 
     // Value: protects=a lattice's flow stays smooth at any phase the validator
     // accepts (|phase| <= 1e6): the shader's f32 phase is reduced by the mode's own
