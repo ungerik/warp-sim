@@ -157,6 +157,70 @@ only the GPU column paints it, and the oracle traces the same rays without it.
 The still is the GPU column of [`site/public/demo/interstellar.json`](site/public/demo/interstellar.json),
 checked by the same two tests as Demo 1's.
 
+### Our black hole beside the real image
+
+The black-hole page's third figure ([`site/black-hole.html`](site/black-hole.html)),
+below the Interstellar view: the Event Horizon Telescope's (EHT) published radio
+images of M87\* and Sagittarius A\*, each shown beside a `warp-sim` Kerr black
+hole at the same angular scale and 20 µas resolution:
+
+| Ours, blurred to 20 µas | The real image | Ours, no blur |
+|---|---|---|
+| ![A soft orange ring around a dark centre, brightest at the bottom](site/public/demo/telescope-m87.png) | ![The published image of M87*: a blurry orange ring with a few knots, brightest at the bottom](site/public/eht/m87.png) | ![A thin bright ring around a black disc, brightest at the bottom](site/public/demo/telescope-m87-sharp.png) |
+| ![A soft orange ring around a dark centre, brightest at the bottom](site/public/demo/telescope-sgr-a.png) | ![The published image of Sagittarius A*: a blurry orange ring with three brighter spots](site/public/eht/sgr-a.png) | ![A thin bright ring around a black disc, brightest at the bottom](site/public/demo/telescope-sgr-a-sharp.png) |
+
+Top: M87\*. Bottom: Sagittarius A\*. Every picture spans 128 microarcseconds
+(µas) with a 50 µas scale bar, north up and east to the left. Real images: EHT
+Collaboration, [M87\*](https://www.eso.org/public/images/eso1907a/) and
+[Sagittarius A\*](https://www.eso.org/public/images/eso2208-eht-mwa/), published
+by ESO under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cropped
+to 128 µas, resized to 720 × 720, and given the scale bar by
+[`scripts/eht_images.py`](scripts/eht_images.py)
+([credits](site/public/eht/CREDITS.txt)).
+
+- **What the ring measures:** strong lensing creates a dark shadow of angular
+  diameter ≈ 10.4 θ_g (for a non-spinning hole, `2√27 θ_g`, where
+  `θ_g = GM/(c²D)` is the angular gravitational radius; spin changes it by only
+  a few per cent), framed by a slightly wider bright emission ring. The EHT's
+  42 ± 3 µas ring for M87\* gave a mass of (6.5 ± 0.7) × 10⁹ Suns
+  ([doi:10.3847/2041-8213/ab1141](https://doi.org/10.3847/2041-8213/ab1141)),
+  confirming earlier stellar-dynamics measurements over gas-dynamics ones.
+- **How ours compares:** measuring the blurred images identically (twice the
+  mean distance from the ring centre to peak brightness) gives 38 µas in ours
+  vs. 39 µas in the published image for M87\*, and 53 µas vs. 51 µas for
+  Sagittarius A\* (EHT reported 51.8 ± 2.3 µas,
+  [doi:10.3847/2041-8213/ac6674](https://doi.org/10.3847/2041-8213/ac6674)). For
+  M87\* we feed in `θ_g = 3.8 µas` derived from the EHT ring itself, so the size
+  match is partly built in; for Sagittarius A\* we feed in `θ_g = 5.125 µas`
+  measured independently from orbiting stars (VLTI/GRAVITY), making it a genuine
+  size test. (A 20 µas blur shifts a ring's measured peak slightly inward
+  compared with EHT's visibility-domain model fits,
+  [doi:10.3847/2041-8213/ab0e85](https://doi.org/10.3847/2041-8213/ab0e85).)
+- **Why one side is brighter:** relativistic Doppler beaming boosts gas moving
+  towards us and dims gas moving away. In M87\*, the brighter southern side and
+  the jet's 17° tilt show that the black hole spins clockwise on the sky with
+  its spin axis pointing away from Earth
+  ([doi:10.3847/2041-8213/ab0f43](https://doi.org/10.3847/2041-8213/ab0f43));
+  matching that geometry lights up our southern side too.
+- **What is simplified:** the gas is a thin, flat, optically thin (transparent)
+  equatorial sheet that glows uniformly in its own rest frame, fades as `1/r⁴`
+  outward from the innermost stable circular orbit, and scales by `g⁴`
+  (bolometric relativistic beaming), after the analytic toy models of Gralla,
+  Holz & Wald 2019 ([arXiv:1906.00873](https://arxiv.org/abs/1906.00873),
+  [doi:10.1103/PhysRevD.100.024018](https://doi.org/10.1103/PhysRevD.100.024018)).
+  The instrument is modelled as a plain 20 µas Gaussian blur rather than sparse
+  interferometric reconstruction, and the false-colour map (`afmhot`) encodes
+  brightness only. Spin (`a/M = 0.80`) for both holes and Sagittarius A\*'s
+  viewing angle (10°) and sky orientation are our choices rather than
+  measurements. The radio gas is a *preview*: only the GPU column paints it.
+
+Any scene can enable this pass: add a `telescope` block to a black hole's `disk`
+with `gravitational_radius_uas` (`GM/(c²D)`), `beam_fwhm_uas` (Gaussian blur
+FWHM, 0 for none), and optionally `scale_bar_uas`, and `warp-sim render` writes
+the blurred false-colour image. The stills are the GPU column of the scene files
+beside them ([`telescope-m87.json`](site/public/demo/telescope-m87.json) and its
+siblings).
+
 ### Demo 4: Inside a warp bubble (near light speed and beyond)
 
 View from inside a spaceship's cockpit traveling through interstellar space toward a
@@ -558,7 +622,9 @@ provenance file beside the assets).
 
 The demos require a browser with WebGPU: Google Chrome or Microsoft Edge; Safari
 and Firefox only where WebGPU is enabled. Without WebGPU, each figure shows its
-still image with a red "No live rendering" label and no controls. A browser
+still image with a red "No live rendering" label and no live-rendering controls
+(the telescope comparison on `black-hole.html` still lets you switch between its
+project-rendered stills). A browser
 that draws WebGPU on the CPU (a software adapter such as SwiftShader), or a GPU
 that traces a figure's full image at under 4 frames a second, gets an amber
 "Slow GPU" warning under the figure, which stays for that figure
@@ -576,8 +642,9 @@ npm run dev      # serve the site at http://localhost:5173/
 
 Open `http://localhost:5173/` for the project overview and demo gallery,
 `http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
-`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole)
-and Demo 2 (the Interstellar view),
+`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole),
+Demo 2 (the Interstellar view), and our black hole beside the Event Horizon
+Telescope's images,
 `http://localhost:5173/two-black-holes.html` for two black holes at once,
 `http://localhost:5173/lattice.html` for the flowing-space lattice (cubes
 of dot particles falling into a black hole),
@@ -621,6 +688,12 @@ npm run build && npx vite preview
 |---|---|
 | Drag, wheel, keys | As in Demo 1: orbit, look around, move closer or farther (no nearer than just outside the spinning hole's ergosphere) |
 | Controls below the picture | **As in the film (no shifts)** or **As physics says (Doppler and gravitational shifts)**, first under the picture; preset views (**The film's camera**, **Edge on**, **From above**, **Close in**), field of view (10°–120°), **Spin a/M** (0–0.99) |
+
+#### Our black hole beside the real image (third figure on `black-hole.html`)
+
+| Input | Action |
+|---|---|
+| Controls below the pictures | **M87\*** or **Sagittarius A\***, **Show measured ring**, **EHT resolution (20 µas)** or **Perfect telescope**, **Blur (µas)** (0–40 µas), **Viewing angle** (1°–89° from the spin axis), **Spin a/M** (0–0.99). The view is fixed to Earth's vantage point, so dragging does nothing. Without WebGPU, the lead controls still switch between the project-rendered stills |
 
 #### Demo 4 (Warp bubble voyage)
 
@@ -987,3 +1060,7 @@ Exceptions:
 - [`fixtures/bruneton/`](fixtures/bruneton/README.md) holds samples of Eric
   Bruneton's precomputed tables under BSD-3-Clause; see
   [`fixtures/bruneton/LICENSE`](fixtures/bruneton/LICENSE).
+- [`site/public/eht/`](site/public/eht/CREDITS.txt) holds two images by the
+  Event Horizon Telescope Collaboration, published by ESO under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see
+  [`CREDITS.txt`](site/public/eht/CREDITS.txt) there for sources and changes.

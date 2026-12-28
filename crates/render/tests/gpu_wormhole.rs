@@ -659,6 +659,7 @@ fn the_far_black_holes_disk_is_the_physical_one() {
                 outer_radius: metric::destination::BLACK_HOLE_DISK_OUTER_RADIUS,
                 temperature: metric::destination::BLACK_HOLE_DISK_TEMPERATURE,
                 film_look: false,
+                telescope: None,
             }),
             destination: render::Destination::default(),
             beacon: None,

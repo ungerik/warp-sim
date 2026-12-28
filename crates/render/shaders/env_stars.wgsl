@@ -149,7 +149,12 @@ fn env_step_can_hit(x0: vec3f, x1: vec3f, sag: f32) -> bool {
 
 // Where in pixel (px, py) its ray goes; still scenes trace the centre
 // (0.5, 0.5) while voyage jobs apply R2 sub-pixel jitter across samples.
+// The telescope view's samples follow the same R2 sequence, the first
+// through the centre.
 fn env_pixel(px: u32, py: u32) -> vec2f {
+    if (render.disk_look == DISK_RADIO) {
+        return fract(vec2f(0.5) + f32(batch.sample) * vec2f(0.7548776662, 0.5698402910));
+    }
     return stars_pixel(px, py);
 }
 

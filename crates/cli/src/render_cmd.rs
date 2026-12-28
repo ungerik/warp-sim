@@ -57,8 +57,8 @@ pub struct RenderArgs {
     /// the PNG directly to `-o`. Ideal for rapid iterative exploration.
     #[arg(long, conflicts_with = "oracle_only")]
     pub gpu_only: bool,
-    /// Override anti-aliasing sample count on desert/voyage GPU scenes (1 for
-    /// fast previews, 16 for final stills).
+    /// Override anti-aliasing sample count on desert/voyage/telescope GPU
+    /// scenes (1 for fast previews, 16 for final stills).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
     pub samples: Option<u32>,
     /// Also measure the flat-space baseline (warp entities stripped) to report
@@ -378,7 +378,9 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         );
     }
     if let Some(disk) = &inputs.disk {
-        let look = if disk.film_look {
+        let look = if disk.telescope.is_some() {
+            "transparent radio-bright gas seen through a telescope's blur, in false colour (a toy model of the gas and of the instrument)"
+        } else if disk.film_look {
             "the film look, without its Doppler and gravitational shifts (a non-GR layer)"
         } else {
             "shifted by the Doppler effect and gravity"

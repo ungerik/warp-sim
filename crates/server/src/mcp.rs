@@ -962,7 +962,7 @@ fn tool_definitions() -> Value {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 64,
-                        "description": "Override AA sample count on desert/voyage GPU scenes (1 for fast exploration, 16 for final)."
+                        "description": "Override AA sample count on desert/voyage/telescope GPU scenes (1 for fast exploration, 16 for final)."
                     },
                     "compare_flat": {
                         "type": "boolean",

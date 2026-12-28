@@ -12,6 +12,7 @@ use crate::environment::{
 use crate::layout::{BatchParams, GpuRay, ProbeIn, ProbeOut, RenderParams};
 use crate::post::VoyagePostPipelines;
 use crate::staging::StagingRing;
+use crate::telescope::TelescopePipelines;
 use crate::{AdapterSummary, JobError, shader};
 
 /// Why a GPU render failed.
@@ -137,6 +138,9 @@ pub(crate) struct Pipelines {
     /// The picture pass (`sky_image.wgsl`), built the first time a picture
     /// sky renders.
     pub sky_image: Arc<OnceLock<crate::sky_image::SkyImagePipelines>>,
+    /// The telescope view's pipelines (`post_telescope.wgsl`), built lazily
+    /// on first use.
+    pub telescope: Arc<OnceLock<TelescopePipelines>>,
     /// The Milky Way's density map, filled by its own small module on first
     /// use: by the stars, or by a desert at night.
     pub density_map: Arc<OnceLock<wgpu::TextureView>>,
@@ -279,6 +283,7 @@ impl Pipelines {
             wormhole_to_hole: Default::default(),
             voyage_post: Default::default(),
             sky_image: Default::default(),
+            telescope: Default::default(),
             density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
@@ -491,6 +496,14 @@ impl Renderer {
         self.pipelines
             .voyage_post
             .get_or_init(|| VoyagePostPipelines::new(&self.device))
+    }
+
+    /// The telescope view's blur and colour pipelines, built lazily on first
+    /// use.
+    pub(crate) fn telescope_pipelines(&self) -> &TelescopePipelines {
+        self.pipelines
+            .telescope
+            .get_or_init(|| TelescopePipelines::new(&self.device))
     }
 
     /// The Milky Way's density map, filled on first use by a module of its

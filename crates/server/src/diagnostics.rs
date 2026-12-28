@@ -154,6 +154,11 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
         if disk.film_look {
             non_gr.push("black_hole.disk.film_look (no Doppler/gravitational shift)".to_owned());
         }
+        if disk.telescope.is_some() {
+            non_gr.push(
+                "black_hole.disk.telescope (toy gas, Gaussian beam, false colour)".to_owned(),
+            );
+        }
     }
     if let Some(lattice) = scene.lattice() {
         gpu_only.push("lattice (dot-particle cube grid)".to_owned());
@@ -526,6 +531,29 @@ mod tests {
             honesty("black_hole", "numbered_grid")
                 .gpu_only_layers
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_telescope_disk_is_reported_as_gpu_only_and_non_gr() {
+        let scene = scene::parse(include_str!("../../../site/public/demo/telescope-m87.json"))
+            .expect("telescope scene");
+        let honesty = scene_honesty(&scene);
+        assert!(
+            honesty
+                .gpu_only_layers
+                .iter()
+                .any(|l| l.starts_with("black_hole.disk")),
+            "{:?}",
+            honesty.gpu_only_layers
+        );
+        assert!(
+            honesty
+                .active_non_gr_layers
+                .iter()
+                .any(|l| l.starts_with("black_hole.disk.telescope")),
+            "{:?}",
+            honesty.active_non_gr_layers
         );
     }
 }

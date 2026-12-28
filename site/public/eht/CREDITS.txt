@@ -1,0 +1,30 @@
+The images in this folder were made by the Event Horizon Telescope
+Collaboration from radio observations. They are not warp-sim's work.
+
+m87.png
+  Title:   First Image of a Black Hole (M87*, observed April 2017)
+  Credit:  EHT Collaboration
+  Source:  https://www.eso.org/public/images/eso1907a/
+  File:    https://cdn.eso.org/images/large/eso1907a.jpg
+  Paper:   https://doi.org/10.3847/2041-8213/ab0ec7
+
+sgr-a.png
+  Title:   First image of our black hole (Sagittarius A*, observed April 2017)
+  Credit:  EHT Collaboration
+  Source:  https://www.eso.org/public/images/eso2208-eht-mwa/
+  File:    https://cdn.eso.org/images/large/eso2208-eht-mwa.jpg
+  Paper:   https://doi.org/10.3847/2041-8213/ac6674
+
+Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/, as stated on ESO's page on the
+use of its images, https://www.eso.org/public/outreach/copyright/ ("Unless
+specifically noted, the images, videos, and music distributed on the public
+ESO website [...] are licensed under a Creative Commons Attribution 4.0
+International License"). Read on 2026-12-28; neither image's page notes an
+exception.
+
+Changes: cropped to a square of 128 microarcseconds centred on the ring,
+resized to 720 × 720 pixels, and a white 50 microarcsecond scale bar drawn in
+the lower-left corner. The script that applies these changes is
+scripts/eht_images.py in https://github.com/ungerik/warp-sim.
+Neither ESO nor the EHT Collaboration endorses this site.

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "name": "telescope-m87",
+  "entities": [
+    {
+      "kind": "black_hole",
+      "id": "bh",
+      "mass": 1.0,
+      "spin": 0.8,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "disk": {
+        "outer_radius": 20.0,
+        "temperature": 4500.0,
+        "telescope": {
+          "gravitational_radius_uas": 3.8,
+          "beam_fwhm_uas": 20.0,
+          "scale_bar_uas": 50.0
+        }
+      }
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      0.0,
+      -58.474340945,
+      -191.260951193
+    ],
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.951056516,
+      0.295514421,
+      -0.090347825
+    ],
+    "vertical_fov_deg": 9.579070386,
+    "width": 720,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

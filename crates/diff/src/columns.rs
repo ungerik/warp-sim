@@ -209,6 +209,12 @@ fn disk_inputs(scene: &Scene) -> Option<Disk> {
         outer_radius: disk.outer_radius,
         temperature: disk.temperature,
         film_look: disk.film_look,
+        telescope: disk.telescope.as_ref().map(|t| render::Telescope {
+            gravitational_radius_uas: t.gravitational_radius_uas,
+            beam_fwhm_uas: t.beam_fwhm_uas,
+            scale_bar_uas: t.scale_bar_uas,
+            samples: render::TELESCOPE_SAMPLES,
+        }),
     })
 }
 
@@ -574,6 +580,25 @@ mod tests {
         assert_eq!(gpu.disk, Some(disk));
         let job = oracle_job(&job_inputs, revision).unwrap();
         assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
+
+        assert_eq!(disk.telescope, None);
+        // Its telescope reaches the job, with the stills' samples.
+        let seen = inputs(&scene(serde_json::json!({
+            "outer_radius": 40.0, "temperature": 4500.0,
+            "telescope": {"gravitational_radius_uas": 3.8, "beam_fwhm_uas": 20.0, "scale_bar_uas": 50.0}
+        })))
+        .disk
+        .and_then(|d| d.telescope)
+        .expect("the disk's telescope");
+        assert_eq!(
+            seen,
+            render::Telescope {
+                gravitational_radius_uas: 3.8,
+                beam_fwhm_uas: 20.0,
+                scale_bar_uas: Some(50.0),
+                samples: render::TELESCOPE_SAMPLES,
+            }
+        );
 
         // A given inner edge wins, and the physical look is the default.
         let given = inputs(&scene(serde_json::json!({

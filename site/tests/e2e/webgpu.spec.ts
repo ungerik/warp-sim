@@ -886,3 +886,29 @@ test('Hole to wormhole: the disc turns into a window past a = 2 m, a pixel is fo
   await blackAfter(() => figure.getByRole('button', { name: 'Compare with a plain black hole' }).click());
   await expect(figure.locator('.warp-bounce-plain img')).toBeVisible();
 });
+
+// Value: protects=the telescope figure on black-hole.html renders live once scrolled into view, its blur is the GPU's (a perfect telescope shows far more black than a blurred one), and each control settles on a new picture; fails_when=the telescope passes are missing in the WASM build or never run, leaving an empty or unblurred canvas; why_new=the figure moved to black-hole.html; seam=Chrome's WebGPU; no_claim=the blur's shape and the ring's size (crates/render/tests/gpu_telescope.rs)
+test('Telescope: renders live, and the blur, the angle and the black hole are revisions', async ({ page }) => {
+  await page.goto('/black-hole.html');
+  const figure = page.locator('figure.warp-telescope');
+  // One live canvas at a time: scroll the figure into view so it takes the slot.
+  await figure.locator('.warp-frame').first().scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const blurred = await blackShare(page, figure);
+  /** Runs `change`, waits for its picture, and gives the share of black in it. */
+  const after = async (change: () => Promise<void>) => {
+    const before = (await figure.getAttribute('data-revision')) ?? '';
+    await change();
+    await figure.locator('.warp-frame').first().scrollIntoViewIfNeeded();
+    await expect(figure).not.toHaveAttribute('data-revision', before, { timeout: 20_000 });
+    await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    return blackShare(page, figure);
+  };
+  const sharp = await after(() => figure.getByRole('button', { name: 'Perfect telescope' }).click());
+  console.log(`Telescope: black share ${blurred.toFixed(3)} blurred, ${sharp.toFixed(3)} sharp`);
+  expect(sharp).toBeGreaterThan(blurred + 0.1);
+  expect(sharp).toBeLessThan(0.99);
+  await after(() => figure.getByLabel('Viewing angle').fill('60'));
+  await after(() => figure.getByText('Sagittarius A*', { exact: true }).click());
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});

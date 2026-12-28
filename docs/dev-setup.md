@@ -121,6 +121,11 @@ What the GPU suite covers:
   outshine the receding one while the film look keeps them even; a camera in
   the disk's plane sees both halves alike
   ([`crates/render/tests/gpu.rs`](../crates/render/tests/gpu.rs)).
+- **Telescope view (`black-hole.html`):** angular scale and ring radii match
+  an independent Schwarzschild light-bending calculation; the GPU Gaussian
+  blur, peak normalisation, and `afmhot` colour scale match a separate `f64`
+  CPU implementation; and relativistic beaming makes the approaching side
+  brighter ([`crates/render/tests/gpu_telescope.rs`](../crates/render/tests/gpu_telescope.rs)).
 - **Gravitational-wave lattice:** GPU colours and drawn dot positions against
   the f64 reference (`metric::binary_wave`), no sky tint from a camera in the
   orbital plane, and rays passing between small distant stand-in holes
@@ -188,6 +193,7 @@ npx playwright test         # browser tests without a GPU
   overtaken choices and save capture), Demo 2's spin and look
   dials and the disk's inner edge (the prograde ISCO), Demo 6 walking
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
+  the telescope view's scenes, orientation on the sky, stills and image credit,
   the two-black-holes demo's sliders, camera limits, presets and their
   stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
   presets (each checked by the WASM scene validator), the gravitational wave's
@@ -284,6 +290,25 @@ install imagemagick`):
 scripts/favicon.sh
 ```
 
+After editing the telescope view's scenes, the accretion disk
+([`accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)) or the
+blur and colour scale
+([`post_telescope.wgsl`](../crates/render/shaders/post_telescope.wgsl)),
+re-render its four stills. The numbers in the scene files match those of
+[`site/src/live/telescope.ts`](../site/src/live/telescope.ts); a unit test
+compares the two:
+
+```sh
+for name in m87 m87-sharp sgr-a sgr-a-sharp; do
+  cargo run --release -p cli -- render --gpu-only site/public/demo/telescope-$name.json -o target/demo/telescope-$name.png
+  cp target/demo/telescope-$name.png site/public/demo/telescope-$name.png
+done
+```
+
+The published images beside them (`site/public/eht/`) are cut from ESO's files
+by [`scripts/eht_images.py`](../scripts/eht_images.py), whose docstring says how;
+`CREDITS.txt` there records their source and licence.
+
 After editing a scene of the two-black-holes demo, the star sky shader, the
 charged holes' metric
 ([`crates/metric/shaders/charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl))
@@ -297,7 +322,6 @@ for scene in two-black-holes two-black-holes/{as-the-eye-sees-it,along-the-line,
   cp target/demo/$scene.png site/public/demo/$scene.png
 done
 ```
-
 After editing the flowing-space lattice's scene or its shader
 ([`crates/render/shaders/env_lattice.wgsl`](../crates/render/shaders/env_lattice.wgsl)),
 re-render its poster:
@@ -415,6 +439,10 @@ What they verify:
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render
   as distinct revisions (with Omicron's horizon black under the craft) with no
   frame longer than 50 ms.
+- **Telescope view (`black-hole.html`):** the comparison figure renders live
+  once scrolled into view; removing the blur leaves far more of the frame
+  black; and changing the viewing angle or switching black holes each creates a
+  new revision that renders.
 - **Two black holes:** the pair renders live; moving the holes, every preset,
   the uncoloured picture and **Flat space** each create a new revision that
   renders without falling back.

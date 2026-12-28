@@ -868,7 +868,8 @@ impl ChargedBlackHole {
 /// column sees it at the shifted temperature g·T, g the Doppler and
 /// gravitational shift of the light between the orbiting gas and the
 /// camera. Painted by the GPU column only: the oracle traces the same rays
-/// without it.
+/// without it. With a `telescope` it is transparent radio-bright gas seen
+/// through a telescope's blur instead ([`Telescope`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccretionDisk {
@@ -886,8 +887,56 @@ pub struct AccretionDisk {
     /// The film look: the disk without its Doppler and gravitational shifts
     /// of colour and brightness, as the film Interstellar showed it (James
     /// et al. 2015, section 4.2). A labelled non-GR layer, off by default.
+    /// Cannot be combined with `telescope`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub film_look: bool,
+    /// The disk as a radio telescope images it, instead of the blackbody
+    /// sheet (see [`Telescope`]). Cannot be combined with `film_look: true`.
+    /// Left out of the canonical form when absent, so the revision ids of the
+    /// scenes before it are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telescope: Option<Telescope>,
+}
+
+/// The telescope view of an accretion disk: what an array of radio dishes
+/// such as the Event Horizon Telescope (EHT Collaboration 2019,
+/// doi:10.3847/2041-8213/ab0ec7) would show of the hole.
+///
+/// It changes two things, both labelled simplifications:
+///
+/// - **The gas.** Instead of an opaque blackbody sheet, the disk is
+///   transparent gas in the equatorial plane on circular orbits: each time a
+///   ray crosses the plane at radius r it collects (r_in / r)⁴ · g⁴ (with
+///   smooth inner and outer radial tapers), g the Doppler and gravitational
+///   shift of the light (the thin-disk toy model of Gralla, Holz & Wald 2019,
+///   arXiv:1906.00873, section III). The disk's `temperature` is still
+///   required and validated to [`crate::DISK_TEMPERATURE_RANGE`], though
+///   unused for radio emission, and the sky behind is black.
+/// - **The instrument.** The picture is blurred with a round Gaussian beam
+///   and shown in false colour, normalised to its brightest pixel. A real
+///   interferometer reconstructs its image from sparse measurements; a blur
+///   only stands in for its resolution.
+///
+/// Angles on the sky are in microarcseconds (µas). The camera stands in for
+/// a far observer: a pixel that sees the hole's centre plane at a distance b
+/// from the hole shows the sky at b / M · `gravitational_radius_uas`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Telescope {
+    /// The angle the hole's gravitational radius GM/c² spans on the sky,
+    /// θ_g = GM/(c²D) for a hole of mass M at distance D, in µas (3.8 for
+    /// M87*, EHT Collaboration 2019, doi:10.3847/2041-8213/ab1141). Must be
+    /// finite, positive, and representable as a normal `f32`.
+    pub gravitational_radius_uas: f64,
+    /// The beam: the full width at half maximum of the Gaussian blur, in
+    /// µas (about 20 for the EHT at 1.3 mm); 0 is a perfect telescope. Must
+    /// lie in `[0, MAX_TELESCOPE_BEAM_RADII * gravitational_radius_uas]`.
+    pub beam_fwhm_uas: f64,
+    /// A scale bar of this length in µas, drawn in the picture's lower left
+    /// corner; none when absent. When present, must be finite, positive,
+    /// representable as a normal `f32`, and fit within the rendered frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_bar_uas: Option<f64>,
 }
 
 /// A craft's hull: a solid of revolution about its local z axis, a surface
