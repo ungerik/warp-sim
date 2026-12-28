@@ -644,13 +644,27 @@ fn show(
     front: &mut Option<Front>,
 ) -> Result<(), RenderError> {
     let session = &preview.session;
-    let (image, diagnostics) = match front.take() {
+    let (old_image, old_diagnostics) = match front.take() {
         Some(old) => (Some(old.image), old.diagnostics),
         None => (None, None),
     };
-    let image = front_texture(renderer, image, session.image())?;
-    let diagnostics = match (session.diagnostics(), diagnostics) {
-        (Some(numbers), old) => Some(front_texture(renderer, old, numbers)?),
+    let image = match front_texture(renderer, old_image, session.image()) {
+        Ok(texture) => texture,
+        Err(err) => {
+            if let Some(texture) = old_diagnostics {
+                texture.destroy();
+            }
+            return Err(err);
+        }
+    };
+    let diagnostics = match (session.diagnostics(), old_diagnostics) {
+        (Some(numbers), old) => match front_texture(renderer, old, numbers) {
+            Ok(texture) => Some(texture),
+            Err(err) => {
+                image.destroy();
+                return Err(err);
+            }
+        },
         (None, old) => {
             if let Some(texture) = old {
                 texture.destroy();

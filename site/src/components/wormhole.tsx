@@ -428,5 +428,5 @@ export const wormhole: CameraModel<WormholeView> = {
     </Switch>
   ),
   debugNote:
-    'Rays through the throat into the other universe stop at the mouth when drawn from the side; the far black hole’s disk ends no ray.',
+    'Rays through the throat into the other universe stop at the mouth when drawn from the side; the far gas giant and black hole’s disk end no ray.',
 };

@@ -264,6 +264,12 @@ impl DebugPipeline {
         }
     }
 
+    /// Drops all cached bind groups and texture handles when no debug layer is
+    /// active, so destroyed diagnostics textures are not held on the host heap.
+    pub(crate) fn clear(&mut self) {
+        self.groups.clear();
+    }
+
     /// Draws `texture`, one of those [`DebugPipeline::prepare`] was given,
     /// over what `pass` has drawn.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, texture: &wgpu::Texture) {

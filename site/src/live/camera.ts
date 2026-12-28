@@ -77,6 +77,8 @@ export interface ControlProps<V> {
   usable?: boolean;
   /** The live figure's world, as the scene the view makes sees it. */
   world: World;
+  /** The scene JSON last sent to the renderer (including any orbited ray-inspection camera). */
+  scene?: () => string | undefined;
 }
 
 /** What a model's cards get: its controls' props and the camera's pieces to place. */

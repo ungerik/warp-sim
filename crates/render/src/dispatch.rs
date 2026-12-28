@@ -1062,10 +1062,13 @@ impl Session {
                 self.renderer.sky_picture(pixels);
             }
             if self.sky_image.is_none() {
+                // One texel where the session traces one pixel, matching
+                // `voyage_post`: a single-pixel recorder never resolves a full
+                // picture.
                 self.sky_image = Some(SkyImageTarget::new(
                     &self.renderer.device,
-                    self.width,
-                    self.height,
+                    self.image.width(),
+                    self.image.height(),
                 ));
             }
         }

@@ -118,10 +118,11 @@ fell into the hole (the rings).*
   centred chart (`STATUS_AT_HOLE`) are mapped back into the scene's wormhole
   coordinates.
 - **Where no camera can stand** there is no picture, and the lines are drawn
-  alone with the horizon, wormhole throat (and far-side body), or bubble's wall
-  in outline. That is so inside a hole, and all around the voyage's ship above
-  1 c: the scene is at rest with the ship, so space outside the bubble streams
-  past faster than light.
+  alone with the horizon (or charged black hole capture sphere), wormhole throat
+  (and far-side body), or spherical bubble's wall in outline (heart-shaped
+  bubbles are omitted). That is so inside a hole, and all around the voyage's
+  ship above 1 c: the scene is at rest with the ship, so space outside the
+  bubble streams past faster than light.
 
   ![Five light rays leaving a ship at the centre of its round bubble, each bent where it crosses the wall, on a dark background without a picture.](../debug-view/rays-alone.jpg)
 
@@ -139,7 +140,7 @@ fell into the hole (the rings).*
   page's desert figure. Needs a debug build of the shader that writes down
   the boxes one ray asked.
 - **Octree overlay:** wire-frame boxes around the hole or bubble, from
-  `web::space_tree`. It would look good, but shows a structure the renderer
+  `web`'s `scene_space_tree_json`. It would look good, but shows a structure the renderer
   does not have, so it needs that label, and it says nothing about the
   picture's cost. Last, if at all.
 

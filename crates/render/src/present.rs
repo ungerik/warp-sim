@@ -208,6 +208,10 @@ impl Presenter {
                     pipeline.prepare(&self.renderer, view, diagnostics.iter().copied().flatten());
                     Some(&*pipeline)
                 }
+                (None, Some(pipeline)) => {
+                    pipeline.clear();
+                    None
+                }
                 _ => None,
             };
             let mut kept = self.groups.lock().unwrap_or_else(|e| e.into_inner());

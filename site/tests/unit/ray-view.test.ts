@@ -212,7 +212,7 @@ describe('the lines in the picture', () => {
     }
   });
 
-  it('outlines charged black holes, wormhole throats, and far-side wormhole bodies', () => {
+  it('outlines charged black holes, wormhole throats, and far-side wormhole bodies in wormhole coordinates', () => {
     const pair = [
       { kind: 'charged_black_hole', position: [1, 0, 0], mass: 0.5 },
       { kind: 'charged_black_hole', position: [-1, 0, 0], mass: 0.5 },
@@ -222,11 +222,53 @@ describe('the lines in the picture', () => {
     const expectedR = (0.03 * 0.5) / (1 + 0.5 / 2);
     for (const p of pairCircles.slice(0, 3).flat()) expect(distance(p, [1, 0, 0])).toBeCloseTo(expectedR, 9);
 
-    const wh = [{ kind: 'wormhole', throat_radius: 2, camera_side: 'far', destination: 'black_hole' }];
-    const whCircles = outlinesOf({ ...scene, entities: wh } as unknown as SceneFile);
+    // Long tunnel (tunnel_length = 4, lensing_width = 0.2): far black hole at flat [-62, 0, -5]
+    // sits ~2.93 ρ farther out radially in wormhole chart coordinates (~[-64.92, 0, -5.235]).
+    const longWh = {
+      ...scene,
+      sky: { r_sky: 1000, pattern: 'stars' },
+      entities: [
+        {
+          kind: 'wormhole',
+          shape: 'interstellar',
+          throat_radius: 1,
+          tunnel_length: 4,
+          lensing_width: 0.2,
+          camera_side: 'far',
+          destination: 'black_hole',
+        },
+      ],
+    } as unknown as SceneFile;
+    const whCircles = outlinesOf(longWh);
     expect(whCircles).toHaveLength(6);
-    for (const p of whCircles.slice(0, 3).flat()) expect(Math.hypot(...p)).toBeCloseTo(2, 9);
-    for (const p of whCircles.slice(3).flat()) expect(distance(p, [-124, 0, -10])).toBeGreaterThan(2);
+    for (const p of whCircles.slice(0, 3).flat()) expect(Math.hypot(...p)).toBeCloseTo(1, 9);
+    const farHolePts = whCircles.slice(3).flat();
+    const meanX = farHolePts.reduce((s, p) => s + p[0], 0) / farHolePts.length;
+    const meanZ = farHolePts.reduce((s, p) => s + p[2], 0) / farHolePts.length;
+    expect(meanX).toBeCloseTo(-64.92, 1);
+    expect(meanZ).toBeCloseTo(-5.235, 1);
+
+    // Switching a wormhole-to-black-hole scene to numbered_grid removes the far black hole:
+    // changeOf must classify it as 'scene' and outlinesOf must omit the absent hole.
+    const gridWh = { ...longWh, sky: { r_sky: 1000, pattern: 'numbered_grid' } } as unknown as SceneFile;
+    expect(changeOf(JSON.stringify(longWh), JSON.stringify(gridWh))).toBe('scene');
+    expect(outlinesOf(gridWh)).toHaveLength(3);
+
+    // A ray crossing the far black hole's accretion disk 6 ρ from the centre (on the near side
+    // of the hole in flat coords, i.e. x_flat = -56, z_flat = -5 -> wormhole x ≈ -58.92, z ≈ -5.26)
+    // pivots on the disk in wormhole coordinates; under numbered_grid it does not pivot on a disk.
+    const diskRay: RayLine = {
+      points: [
+        [-58.92, 0, -3],
+        [-58.92, 0, -8],
+      ],
+      steps: [0, 1],
+      ending: 12,
+      focus: 1,
+    };
+    const diskPivot = pivotOf(diskRay, longWh);
+    expect(diskPivot[2]).toBeCloseTo(-5.25, 1);
+    expect(pivotOf(diskRay, gridWh)).toEqual([-58.92, 0, -8]);
 
     const waveA = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: true } }] });
     const waveB = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: false } }] });

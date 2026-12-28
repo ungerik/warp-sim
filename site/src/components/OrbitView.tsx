@@ -776,17 +776,30 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const tick = useCallback(
     (next: (v: V) => V): boolean => {
       const current = viewRef.current;
-      // Light rays hold for one moment: playback stops while any is drawn.
-      if (!current || !base.current || raysAsked.current + raysRef.current.length > 0) return false;
+      if (!current || !base.current) return false;
       const moved = next(current);
       if (moved === current) return true;
+      if (raysAsked.current + raysRef.current.length > 0) {
+        // Light rays hold for one moment: playback that moves the camera or
+        // space stops while any is drawn, while a look-only tick (such as a
+        // webcam sky frame) goes on with the rays kept.
+        const scene = (v: V) => model.sceneFor(base.current!, v, ...size.current, world.current);
+        const change = changeOf(scene(current), scene(moved));
+        if (change !== 'look' && change !== 'none') return false;
+        if (bareScene.current && rayFrame.current) {
+          bareScene.current = withFrame(scene(moved), rayFrame.current);
+          viewRef.current = moved;
+          setView(moved);
+          return true;
+        }
+      }
       const json = sceneOf(base.current, moved, size.current);
       if (json === sent.current && JSON.stringify(moved) === JSON.stringify(current)) return true;
       viewRef.current = moved;
       setView(moved);
       return json === sent.current || sendMove(current, json);
     },
-    [sceneOf, sendMove],
+    [model, sceneOf, sendMove],
   );
   const zoomBy = useCallback(
     (factor: number, file: SceneFile) => {
@@ -951,6 +964,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     live: active,
     usable,
     world: world.current,
+    scene: () => sent.current,
   };
   const fov = Math.round(shownView.fovDeg);
   const fovDial = (

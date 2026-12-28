@@ -1065,7 +1065,7 @@ the release on `main` but uploads nothing.
 | [`metric-compiler`](crates/metric-compiler) | Symbolic expression DAG + AD (`let_implicit` for Kerr-Schild radius) emitting f64 Rust & f32 WGSL |
 | [`cli`](crates/cli) | `warp-sim` native renderer and development harness |
 | [`server`](crates/server) | Warm GPU engine behind `warp-sim batch` and the local MCP server (`warp-sim mcp`, [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)) |
-| [`web`](crates/web) | WASM bindings: live WebGPU canvas, Web Worker f64 oracle/diff/diagnostics API, scene revision id |
+| [`web`](crates/web) | WASM bindings: live WebGPU canvas and debug layers, Web Worker f64 oracle/diff/diagnostics API, ray-tracing explainer figures, scene revision id |
 
 [`site/`](site/) holds the embeddable renderer component and explainer pages
 (Vite, React, TypeScript). [`referee/`](referee/README.md) holds the SymPy

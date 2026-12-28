@@ -76,6 +76,7 @@ export function PhotoSkyControls({
   tick,
   live,
   usable,
+  scene,
   file,
   engine,
   store = wasmStore,
@@ -93,8 +94,8 @@ export function PhotoSkyControls({
   /** Counts the reader's choices: a slower earlier one does not overtake a later. */
   const choice = useRef(0);
   /** What the listeners and the webcam's loop, set up once, need of the last render. */
-  const latest = useRef({ steer, tick, live, usable, gridSky: false });
-  latest.current = { steer, tick, live, usable, gridSky: view.gridSky };
+  const latest = useRef({ steer, tick, live, usable, scene, gridSky: false });
+  latest.current = { steer, tick, live, usable, scene, gridSky: view.gridSky };
   /**
    * The numbered grid that was on when the webcam was asked for: its picture
    * replaces that one. A grid switched on since covers it.
@@ -292,11 +293,11 @@ export function PhotoSkyControls({
     };
   }, []);
 
-  /** The view being rendered now, which `view` follows a render later. */
+  /** The view and rendered scene being traced now, which `view` follows a render later. */
   const viewNow = () => {
     let now: PhotoView | undefined;
     latest.current.tick((v) => (now = v));
-    return JSON.stringify(now);
+    return JSON.stringify([now, latest.current.scene?.()]);
   };
 
   const save = async () => {
