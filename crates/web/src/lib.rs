@@ -78,14 +78,16 @@ pub fn camera_distance_range() -> Vec<f64> {
 
 /// A recorded ray as JSON: `points` along it ([x, y, z] in scene units, from
 /// the camera to where it ended), `steps`, the points by index at which its
-/// integration steps start and end, `ending`, its termination class's code,
-/// and `focus`, the point by index to look at it from all sides, or null
-/// ([`render::PathLine`]).
+/// integration steps start and end, `taken`, how many steps it took in all
+/// (more than are drawn where it went through a wormhole), `ending`, its
+/// termination class's code, and `focus`, the point by index to look at it
+/// from all sides, or null ([`render::PathLine`]).
 pub fn ray_line_json(path: &render::RayPath) -> String {
     let line = path.line();
     serde_json::json!({
         "points": line.points,
         "steps": line.steps,
+        "taken": path.last.steps,
         "ending": path.ending().code(),
         "focus": line.focus,
     })

@@ -21,6 +21,7 @@ import {
   OWN_VIEW,
   openingNote,
   PENDING_NOTE,
+  RAYS_NOTE,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { DEFAULT_UNSUPPORTED_NOTE } from '../../src/components/Renderer';
@@ -369,7 +370,7 @@ describe('OrbitView', () => {
         fireEvent[`pointer${kind}`](frame, { pointerId: 1, clientX: x, clientY: y, buttons: 1, ...more });
       const click = async (x: number, y: number, end: number[]) => {
         const { position } = lastCamera(engine).camera;
-        const ray = { points: [position, end], steps: [0, 1], ending: 2, focus: 1 };
+        const ray = { points: [position, end], steps: [0, 1], taken: 7, ending: 2, focus: 1 };
         handle.lines.push(JSON.stringify(ray));
         await act(async () => {
           pointer('Down', x, y);
@@ -401,12 +402,15 @@ describe('OrbitView', () => {
       await click(80, 9, [1, 2, 0]);
       expect(handle.recorded).toEqual([[0.25, 0.5], [0.5, 0.1]]);
       expect([lines(), listed().length]).toEqual([2, 2]);
-      expect(listed()[0].textContent).toContain('1 step');
+      // All it took, not only those drawn: a wormhole's line ends at the throat.
+      expect(listed()[0].textContent).toContain('7 steps');
       // Clicks move nothing.
       expect(handle.updates).toEqual([]);
 
       await drag(-30, 10);
       const turned = lastCamera(engine).camera;
+      // The distance under the picture is still the model's own.
+      expect(screen.getByText(RAYS_NOTE)).toBeTruthy();
       expect(handle.recorded).toHaveLength(2);
       expect(turned.position).not.toEqual(start.position);
       expect(apart(turned.position, [1, 2, 0])).toBeCloseTo(apart(start.position, [1, 2, 0]), 9);
@@ -420,6 +424,7 @@ describe('OrbitView', () => {
 
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear the rays' })));
       expect(lines()).toBe(0);
+      expect(screen.queryByText(RAYS_NOTE)).toBeNull();
       expect(lastCamera(engine).camera).toEqual(start);
     });
 
@@ -493,7 +498,7 @@ describe('OrbitView', () => {
       await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
       await drag(30, 0);
       expect(handle.updates).toEqual([]);
-      handle.lines.push(JSON.stringify({ points: [position, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+      handle.lines.push(JSON.stringify({ points: [position, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
       await act(async () => {
         scheduler.tick();
         await settle();
@@ -526,7 +531,7 @@ describe('OrbitView', () => {
       const enter = () => act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
       const record = () =>
         act(async () => {
-          handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+          handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
           scheduler.tick();
           await settle();
         });
@@ -554,7 +559,7 @@ describe('OrbitView', () => {
       handle.refuses = () => true;
       await flat();
       expect(handle.forgotten).toBe(0);
-      handle.lines.push(JSON.stringify({ points: [[0, -20, 0], [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+      handle.lines.push(JSON.stringify({ points: [[0, -20, 0], [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
       await act(async () => {
         scheduler.tick();
         await settle();
@@ -576,7 +581,7 @@ describe('OrbitView', () => {
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
       handle.refuses = () => false;
       await act(async () => {
-        handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], ending: 2, focus: 1 }));
+        handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
         scheduler.tick();
         await settle();
       });

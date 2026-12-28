@@ -102,6 +102,7 @@ describe('what a ray is looked at from', () => {
   const ray = (points: Vec3[], focus: number | null): RayLine => ({
     points,
     steps: points.map((_, i) => i),
+    taken: points.length - 1,
     ending: 1,
     focus,
   });
@@ -114,6 +115,10 @@ describe('what a ray is looked at from', () => {
     expect(distance(along, scene.camera.position)).toBeCloseTo(
       distance(scene.camera.look_at, scene.camera.position),
       9,
+    );
+    // Through a wormhole from its very throat, a ray has no line: ahead.
+    pivotOf(ray([scene.camera.position], null), scene).forEach((c, i) =>
+      expect(c).toBeCloseTo(scene.camera.look_at[i], 9),
     );
   });
 
@@ -263,6 +268,7 @@ describe('the lines in the picture', () => {
         [-58.92, 0, -8],
       ],
       steps: [0, 1],
+      taken: 1,
       ending: 12,
       focus: 1,
     };

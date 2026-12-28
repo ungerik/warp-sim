@@ -30,9 +30,11 @@ const ROUNDS: u64 = 128;
 /// Submissions at once, so that the next is on its way while one is read.
 const SUBMISSIONS: usize = 2;
 
-/// The rounds after which a ray is given up: its shading may take many after
-/// its last step, but an ending always comes long before.
-const MAX_ROUNDS: u64 = 1 << 15;
+/// The rounds after which a ray is given up: more than twice the steps after
+/// which the shader ends it itself ([`crate::GpuSettings::max_steps`], 100 000),
+/// for the steps it refuses and the shading after the last one. One that winds
+/// through a long wormhole takes about 50 000.
+const MAX_ROUNDS: u64 = 1 << 18;
 
 /// The most the drawn line turns between two of its points, in radians.
 const MAX_TURN: f64 = 0.035;
@@ -50,9 +52,7 @@ pub struct PathRecorder {
     session: Session,
     ring: StagingRing,
     rounds: u64,
-    /// The wormhole of a scene whose far side holds a black hole, so rays in
-    /// the hole's region (`STATUS_AT_HOLE`) map back to the scene's wormhole
-    /// coordinates.
+    /// The scene's wormhole, if it has one ([`RayPath::wormhole`]).
     wormhole: Option<metric::Wormhole>,
     /// The ray at the camera and after each accepted step.
     rays: Vec<GpuRay>,
@@ -72,7 +72,7 @@ impl PathRecorder {
             ))
         })?;
         let wormhole = match job.metric {
-            metric::Analytic::Wormhole(w) if job.leads_to_hole() => Some(w),
+            metric::Analytic::Wormhole(w) => Some(w),
             _ => None,
         };
         Ok(Self {
@@ -155,8 +155,9 @@ pub struct RayPath {
     /// evaluations are not the picture's where a bent shadow was shaded:
     /// there neighbouring pixels share shadow rays, and this one has none.
     pub last: GpuRay,
-    /// The wormhole of a scene whose far side leads to a black hole, used to
-    /// convert `STATUS_AT_HOLE` coordinates back to the scene's wormhole frame.
+    /// The scene's wormhole, if it has one: the line of a ray that goes
+    /// through it ends on its throat, and `STATUS_AT_HOLE` coordinates, counted
+    /// from the black hole it may lead to, are converted back to its own.
     pub wormhole: Option<metric::Wormhole>,
 }
 
@@ -165,11 +166,14 @@ pub struct RayPath {
 pub struct PathLine {
     /// The points (x, y, z), from the camera to the ray's end.
     pub points: Vec<[f64; 3]>,
-    /// The points, by index, at which the ray's steps start and end.
+    /// The points, by index, at which the ray's steps start and end; the last
+    /// one of a line that ends on a wormhole's throat lies within a step.
     pub steps: Vec<usize>,
-    /// The point to look at the ray from all sides, by index: what it hit,
-    /// or, of a ray that reached the sky, where it was bent. None for one
-    /// that reached the sky all but straight.
+    /// The point to look at the ray from all sides, by index: what it hit, of
+    /// a ray that went through a wormhole where it entered the throat, or, of
+    /// one that reached the sky, where it was bent. None for one that reached
+    /// the sky all but straight, and where that point is the camera's own,
+    /// which cannot turn around itself.
     pub focus: Option<usize>,
 }
 
@@ -211,14 +215,22 @@ impl RayPath {
         let (mut turned, mut bent_at) = (0.0, [0.0; 3]);
         for pair in self.rays.windows(2) {
             // Crossing a wormhole's throat moves `x` into the other universe's
-            // sheet; stop the drawn line on the camera's side rather than
-            // jumping across sheets. Without a wormhole to invert `at_far_hole`,
-            // also stop on a region flip.
+            // sheet; stop the drawn line on the throat rather than jumping
+            // across sheets. Without a wormhole to invert `at_far_hole`, also
+            // stop on a region flip.
             let sheet_flip = pair[1].on_far_side() != pair[0].on_far_side();
             let unmapped_hole_flip =
                 self.wormhole.is_none() && pair[1].at_far_hole() != pair[0].at_far_hole();
             if sheet_flip || unmapped_hole_flip {
                 crossed_chart = true;
+                if sheet_flip && let Some(w) = self.wormhole {
+                    let (from, _) = place_and_rate(&pair[0], 0.0);
+                    let (beyond, _) = place_and_rate(&pair[1], 0.0);
+                    if let Some(entry) = throat_entry(w.throat_radius, from, beyond) {
+                        points.push(entry);
+                        steps.push(points.len() - 1);
+                    }
+                }
                 break;
             }
             let dt = f64::from(pair[1].x[0]) - f64::from(pair[0].x[0]);
@@ -260,9 +272,32 @@ impl RayPath {
         PathLine {
             points,
             steps,
-            focus,
+            focus: focus.filter(|&at| at > 0),
         }
     }
+}
+
+/// Where a step from `from` meets the throat, the sphere of radius `rho`, when
+/// it ends at `beyond` in the other side's coordinates. None where it starts on
+/// the throat already.
+fn throat_entry(rho: f64, from: [f64; 3], beyond: [f64; 3]) -> Option<[f64; 3]> {
+    let dot = |a: &[f64; 3], b: &[f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // An f32 position on the throat lies a rounding error off it.
+    if dot(&from, &from).sqrt() - rho <= 1e-6 * rho {
+        return None;
+    }
+    // The step's end in this side's coordinates: as far below the throat as it
+    // is beyond it on the other side, whose x axis is mirrored
+    // (`metric_change_sheet`, its own inverse).
+    let radius = dot(&beyond, &beyond).sqrt();
+    let scale = (2.0 * rho - radius) / radius;
+    let to = [-beyond[0] * scale, beyond[1] * scale, beyond[2] * scale];
+    let along: [f64; 3] = std::array::from_fn(|c| to[c] - from[c]);
+    let (a, b) = (dot(&along, &along), dot(&from, &along));
+    let c = dot(&from, &from) - rho * rho;
+    let s = (-b - (b * b - a * c).max(0.0).sqrt()) / a;
+    (s.is_finite() && (0.0..=1.0).contains(&s))
+        .then(|| std::array::from_fn(|c| from[c] + s * along[c]))
 }
 
 /// Inverse of `Wormhole::flat_place`: converts a position and tangent vector
@@ -400,7 +435,12 @@ mod tests {
         assert_eq!(hit.line().focus, Some(1), "what the ray hit");
 
         // A ray crossing a wormhole's throat flips to the far sheet; the line
-        // stops on the camera's side and focuses where it entered the throat.
+        // stops on the throat and focuses there.
+        let ellis = |side| metric::Wormhole {
+            throat_radius: 1.0,
+            shape: metric::WormholeShape::Ellis,
+            side,
+        };
         let mut far = ray(
             2,
             [2.0, -1.2, 0.0, 0.0],
@@ -415,19 +455,27 @@ mod tests {
                 far,
             ],
             last: far,
-            wormhole: None,
+            wormhole: Some(ellis(metric::WormholeSide::Near)),
         };
         let through = wormhole.line();
-        assert_eq!(through.points, vec![[4.0, 0.0, 0.0], [1.5, 0.0, 0.0]]);
-        assert_eq!(through.focus, Some(1), "throat entry on the camera's side");
+        assert_eq!(through.points[..2], [[4.0, 0.0, 0.0], [1.5, 0.0, 0.0]]);
+        assert!((through.points[2][0] - 1.0).abs() < 1e-6, "{through:?}");
+        assert_eq!(through.steps, [0, 1, 2]);
+        assert_eq!(through.focus, Some(2), "the throat");
+
+        // From a camera in the throat the first step is already through: there
+        // is no line, and only the camera itself to turn around.
+        let inside = RayPath {
+            rays: vec![ray(0, [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], Active), far],
+            ..wormhole
+        };
+        let nothing = inside.line();
+        assert_eq!(nothing.points, vec![[1.0, 0.0, 0.0]]);
+        assert_eq!(nothing.focus, None);
 
         // A camera beyond the wormhole's far_ball in the black hole's chart
         // (`STATUS_AT_HOLE`) maps back into the scene's wormhole coordinates.
-        let w = metric::Wormhole {
-            throat_radius: 1.0,
-            shape: metric::WormholeShape::Ellis,
-            side: metric::WormholeSide::Far,
-        };
+        let w = ellis(metric::WormholeSide::Far);
         let cam_w = [-37.0, 0.0, 0.0];
         let flat = w.flat_place(&[0.0, cam_w[0], cam_w[1], cam_w[2]]);
         let at = metric::destination::BLACK_HOLE_AT;

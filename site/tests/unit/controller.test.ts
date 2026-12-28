@@ -1663,7 +1663,7 @@ describe('FigureController debug layers', () => {
 });
 
 describe('FigureController light rays', () => {
-  const line = (ending: number) => JSON.stringify({ points: [[0, 0, 0]], steps: [0], ending, focus: null });
+  const line = (ending: number) => JSON.stringify({ points: [[0, 0, 0]], steps: [0], taken: 0, ending, focus: null });
   async function live() {
     const engine = new FakeEngine();
     const f = figure('a', engine);

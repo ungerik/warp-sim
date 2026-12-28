@@ -26,9 +26,14 @@ export interface RayLine {
   points: Vec3[];
   /** The points, by index, at which its steps start and end. */
   steps: number[];
+  /** How many steps it took in all: more than are drawn where it went through a wormhole. */
+  taken: number;
   /** Its termination class. */
   ending: number;
-  /** The point to turn around, by index; null for a ray that ran all but straight into the sky. */
+  /**
+   * The point to turn around, by index; null for a ray that ran all but
+   * straight into the sky, or where that point is the camera's own.
+   */
   focus: number | null;
 }
 

@@ -113,8 +113,10 @@ fell into the hole (the rings).*
   and the picture around it part. The interface says so.
 - **Wormhole coordinate transitions:** when a ray crosses a wormhole's throat
   into the other universe (`STATUS_FAR_SIDE`), the drawn line stops on the
-  camera's side and focuses on the mouth entry rather than jumping across
-  sheets. On the far side leading to a black hole, rays inside the hole's
+  throat, which the camera then turns around, rather than jumping across
+  sheets; the list still counts every step the ray took. From a camera in the
+  throat itself such a ray has no line, and the camera turns around the point
+  it looks at. On the far side leading to a black hole, rays inside the hole's
   centred chart (`STATUS_AT_HOLE`) are mapped back into the scene's wormhole
   coordinates.
 - **Where no camera can stand** there is no picture, and the lines are drawn

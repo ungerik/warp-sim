@@ -224,6 +224,12 @@ export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset abo
 /** The preset note after a move made while the picture is not live. */
 export const PENDING_NOTE = 'Shown once the picture is back in view.';
 
+/**
+ * The preset note while the camera is moved around the light rays: the
+ * model's readouts know only its own view, the one before that.
+ */
+export const RAYS_NOTE = 'Seen from beside the light rays: the numbers shown are of the view before.';
+
 /** The preset note before the reader first steers: where the figure opens. */
 export function openingNote(start?: View): string {
   return start
@@ -578,7 +584,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const ownNote = ownPreset && presets.find((p) => p.name === ownPreset)?.description;
   const longestNote = useMemo(
     () =>
-      [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
+      [OWN_VIEW, PENDING_NOTE, RAYS_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
         (a, b) => (b.length > a.length ? b : a),
       ),
     [model, presets, start],
@@ -1095,7 +1101,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                   line's height at every width. */}
               <p className="ui-note ui-keep warp-preset-note" data-keep={longestNote}>
                 <span aria-live="polite">
-                  {pending ? PENDING_NOTE : ownNote ? ownNote : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+                  {pending
+                    ? PENDING_NOTE
+                    : rayFrame.current
+                      ? RAYS_NOTE
+                      : ownNote
+                        ? ownNote
+                        : preset
+                          ? preset.description
+                          : steered
+                            ? OWN_VIEW
+                            : model.openingNote(start?.view)}
                 </span>
               </p>
               {model.leadNote?.(controlProps)}

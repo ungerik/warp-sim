@@ -124,8 +124,8 @@ export function RayControls({
           {rays.map((ray, index) => (
             <li key={index}>
               <Swatch colour={colourOf(index)} />
-              {endingOf(ray)?.name ?? 'unfinished'}, {ray.steps.length - 1}{' '}
-              {ray.steps.length === 2 ? 'step' : 'steps'}
+              {endingOf(ray)?.name ?? 'unfinished'}, {ray.taken}{' '}
+              {ray.taken === 1 ? 'step' : 'steps'}
             </li>
           ))}
         </ul>
