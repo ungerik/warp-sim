@@ -269,6 +269,8 @@ test('Demo 1: the page stays responsive while the reader drags', async ({ page }
   // Its switch is in the fold at the figure's end.
   await figure.locator('details.warp-fold > summary').click();
   await figure.getByLabel('Show FPS', { exact: true }).check();
+  // The fold is far enough below that the picture has left the screen.
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
   await expect(figure.locator('.warp-fps')).toContainText('idle: the picture is complete');
   expect(await figure.getAttribute('data-revision')).toBe(start);
   // The box keeps its size from the two lines at rest to the four while

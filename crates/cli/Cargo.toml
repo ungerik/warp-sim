@@ -33,3 +33,7 @@ thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+# Writes the photo sky's built-in pictures (tests/sky_pictures.rs).
+jpeg-encoder.workspace = true

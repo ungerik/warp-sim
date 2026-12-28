@@ -351,7 +351,12 @@ pub fn scene_schema_json() -> Value {
         },
         "sky": {
             "r_sky": "f64 > 0 (default 10000.0; 200000.0 for S4 desert)",
-            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only) | \"captor\" (GPU column only; the star sky with each shadow in the colour of the charged_black_hole that swallowed the light, false colours; needs a charged_black_hole)"
+            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only) | \"captor\" (GPU column only; the star sky with each shadow in the colour of the charged_black_hole that swallowed the light, false colours; needs a charged_black_hole) | {\"image\": {\"asset\": \"<hash>\", \"projection\": \"panorama\"}} (GPU column only; a picture of your own, its fields under pattern_image_fields)",
+            "pattern_image_fields": {
+                "asset": "string (required; the picture file's BLAKE3 hash, 64 lowercase hexadecimal digits: the file is <asset>.png, .jpg or .jpeg in the scene's assets directory)",
+                "projection": "\"panorama\" (360° equirectangular, 2:1) | \"mirrored\" (an ordinary photo over half the horizon, repeated mirrored) (required)",
+                "excludes": "black_hole.disk and the kinds hull, environment, voyage, lattice, wormhole"
+            }
         },
         "oracle": {
             "description": "Optional CPU f64 Dormand-Prince integrator settings.",
@@ -400,6 +405,37 @@ mod tests {
                 .contains("required")
         );
         assert!(schema["oracle"]["fields"]["null_tolerance"].is_string());
+    }
+
+    /// The schema names every sky pattern, and a picture sky as it describes
+    /// it is a valid scene, except beside what it says it excludes.
+    #[test]
+    fn the_schema_describes_the_sky_patterns() {
+        let sky = &scene_schema_json()["sky"];
+        let patterns = sky["pattern"].as_str().unwrap();
+        for name in ["numbered_grid", "stars", "captor", "image"] {
+            assert!(patterns.contains(&format!("\"{name}\"")), "{name}");
+        }
+        let projections = sky["pattern_image_fields"]["projection"].as_str().unwrap();
+        let mut scene: Value =
+            serde_json::from_str(include_str!("../../../site/public/demo/black-hole.json"))
+                .unwrap();
+        for projection in ["panorama", "mirrored"] {
+            assert!(projections.contains(&format!("\"{projection}\"")));
+            let image = json!({"asset": "0".repeat(64), "projection": projection});
+            scene["sky"]["pattern"] = json!({ "image": image });
+            scene::parse(&scene.to_string()).unwrap();
+        }
+        let entities = scene["entities"].as_array_mut().unwrap();
+        entities.push(json!({"kind": "lattice", "id": "dots"}));
+        let err = scene::parse(&scene.to_string()).unwrap_err();
+        assert!(
+            sky["pattern_image_fields"]["excludes"]
+                .as_str()
+                .unwrap()
+                .contains("lattice")
+        );
+        assert!(err.issues().iter().any(|i| i.message.contains("a lattice")));
     }
 
     // Value: protects=agents reading get_scene_schema see every entity kind a scene

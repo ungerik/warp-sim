@@ -73,6 +73,8 @@ export interface ControlProps<V> {
   tick(next: (view: V) => V): boolean;
   /** Whether the WebGPU canvas is currently live in view (active or done). */
   live?: boolean;
+  /** Whether the controls take moves: also with the picture off screen, but not once the figure failed. */
+  usable?: boolean;
   /** The live figure's world, as the scene the view makes sees it. */
   world: World;
 }

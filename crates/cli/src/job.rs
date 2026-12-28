@@ -7,7 +7,9 @@ use std::path::Path;
 
 pub use diff::columns::{JobInputs, chosen_gpu_job, gpu_record, inputs, oracle_job};
 use scene::RevisionId;
+use server::io_util::read_sky_image;
 
+use crate::agent_cmd::map_engine_err;
 use crate::error::CliError;
 use crate::files;
 
@@ -19,8 +21,8 @@ pub struct Loaded<S> {
 }
 
 /// Reads and validates the scene file at `path`, loads the terrain assets
-/// its environment names from `assets/` beside it, and builds its tile
-/// source with `build`: the checks `validate` and `render` share, so
+/// its environment names and the picture its sky names from `assets/`
+/// beside it, and builds its tile source with `build`: the checks `validate` and `render` share, so
 /// `validate` never accepts a scene `render` rejects. Every rejection, a
 /// missing or wrong asset included, is an invalid scene (exit 2) naming the
 /// file.
@@ -39,6 +41,11 @@ pub fn load<S>(
     if let Some(desert) = &inputs.desert {
         let assets = files::read_assets(&files::assets_dir(path), &desert.grids)?;
         diff::columns::load_terrain(&mut inputs, &assets).map_err(invalid)?;
+    }
+    if let Some(image) = inputs.sky.image() {
+        let assets =
+            read_sky_image(Some(&files::assets_dir(path)), &image.asset).map_err(map_engine_err)?;
+        diff::columns::load_sky_image(&mut inputs, &assets).map_err(invalid)?;
     }
     let source = build(&inputs, revision).map_err(invalid)?;
     Ok(Loaded {

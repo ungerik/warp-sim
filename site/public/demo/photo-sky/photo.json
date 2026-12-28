@@ -1,0 +1,48 @@
+{
+  "camera": {
+    "height": 720,
+    "look_at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "model": "pinhole",
+    "position": [
+      0.0,
+      -21.729143493093,
+      3.441558230885
+    ],
+    "time": 0.0,
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 75.0,
+    "width": 1280
+  },
+  "entities": [
+    {
+      "id": "bh",
+      "kind": "black_hole",
+      "mass": 1.0,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "spin": 0.0
+    }
+  ],
+  "name": "photo-sky-photo",
+  "schema_version": 1,
+  "sky": {
+    "pattern": {
+      "image": {
+        "asset": "88765f2df32c49ca5d56525b4ff6100c83052b88194f7fba6d3bd0a62f976314",
+        "projection": "mirrored"
+      }
+    },
+    "r_sky": 10000.0
+  }
+}

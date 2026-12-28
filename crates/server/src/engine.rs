@@ -19,7 +19,8 @@ use oracle::PixelRecord;
 use rayon::prelude::*;
 use render::environment::{Site, Terrain};
 use render::{
-    AdapterSummary, Frame, GpuJob, GpuRay, GpuSettings, RenderError, Renderer, SessionOptions,
+    AdapterSummary, Frame, GpuJob, GpuRay, GpuSettings, RenderError, Renderer, SessionOptions, Sky,
+    SkyImage,
 };
 use scene::{RevisionId, Scene};
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,9 @@ use crate::diagnostics::{
 };
 use crate::error::EngineError;
 use crate::image_io::{SheetTile, compose_contact_sheet, encode_png};
-use crate::io_util::{read_scene_file, read_terrain_assets, strip_utf8_bom, write_atomic_durable};
+use crate::io_util::{
+    read_scene_file, read_sky_image, read_terrain_assets, strip_utf8_bom, write_atomic_durable,
+};
 use crate::patch::{
     CameraOverride, MAX_GPU_COLUMN_PIXELS, PatchList, apply_camera_override, apply_patches,
     strip_warp_entities,
@@ -108,7 +111,8 @@ pub struct SceneInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_json: Option<Value>,
     /// Optional explicit directory holding `assets/<hash>.png` (or the `assets`
-    /// directory itself) for Papoose terrain grids.
+    /// directory itself) for Papoose terrain grids and sky pictures (these
+    /// also as `.jpg` or `.jpeg`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets_dir: Option<PathBuf>,
     /// Ordered dotted/bracketed patches applied before validation.
@@ -394,6 +398,8 @@ pub struct Engine {
     /// free for `status()`.
     render_lock: Mutex<()>,
     terrains: Mutex<TerrainCache>,
+    /// The newest sky picture, decoded.
+    sky_picture: Mutex<Option<SkyImage>>,
 }
 
 impl Engine {
@@ -405,6 +411,7 @@ impl Engine {
             gpu: Mutex::new(GpuState::default()),
             render_lock: Mutex::new(()),
             terrains: Mutex::new(TerrainCache::default()),
+            sky_picture: Mutex::new(None),
         }
     }
 
@@ -507,6 +514,7 @@ impl Engine {
         if inputs.desert.is_some() {
             self.attach_cached_terrain(&mut inputs, assets_dir.as_deref(), &source_path)?;
         }
+        self.attach_cached_sky_picture(&mut inputs, assets_dir.as_deref(), &source_path)?;
         columns::oracle_job(&inputs, revision).map_err(|issues| EngineError::InvalidScene {
             file: source_path.clone(),
             issues,
@@ -1205,6 +1213,38 @@ impl Engine {
         None
     }
 
+    /// Loads the picture of a picture sky. Its file is read and its hash
+    /// checked each time, but the pixels are the ones the scene before used
+    /// if it is the same picture: a batch of variants decodes it, and the
+    /// renderer uploads it (it knows a picture by its shared pixels), once.
+    fn attach_cached_sky_picture(
+        &self,
+        inputs: &mut JobInputs,
+        assets_dir: Option<&Path>,
+        source_path: &Path,
+    ) -> Result<(), EngineError> {
+        let Sky::Image(image) = &mut inputs.sky else {
+            return Ok(());
+        };
+        let assets = read_sky_image(assets_dir, &image.asset)?;
+        let mut newest = self.sky_picture.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(kept) = &*newest
+            && kept.asset == image.asset
+            && assets
+                .get(&image.asset)
+                .is_some_and(|bytes| blake3::hash(bytes).to_hex().as_str() == image.asset)
+        {
+            image.pixels = kept.pixels.clone();
+            return Ok(());
+        }
+        columns::load_sky_image(inputs, &assets).map_err(|issues| EngineError::InvalidScene {
+            file: source_path.to_owned(),
+            issues,
+        })?;
+        *newest = inputs.sky.image().cloned();
+        Ok(())
+    }
+
     fn attach_cached_terrain(
         &self,
         inputs: &mut JobInputs,
@@ -1509,6 +1549,56 @@ fn catching_panics<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two views of one picture sky share its pixels, so a batch of them
+    /// decodes and uploads the picture once; another picture replaces it.
+    /// The kept pixels stand in for no file that is missing or was changed.
+    #[test]
+    fn variants_of_a_scene_share_the_sky_picture() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/public/demo");
+        let engine = Engine::new(EngineConfig::default());
+        let pixels = |name: &str, fov: f64| {
+            let input = SceneInput {
+                scene_path: Some(demo.join(format!("photo-sky/{name}.json"))),
+                camera: CameraOverride {
+                    vertical_fov_deg: Some(fov),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let resolved = engine.resolve_scene(&input).unwrap();
+            resolved.inputs.sky.image().unwrap().pixels.clone().unwrap()
+        };
+        let photo = pixels("photo", 60.0);
+        assert!(Arc::ptr_eq(&photo, &pixels("photo", 40.0)));
+        assert!(!Arc::ptr_eq(&photo, &pixels("panorama", 40.0)));
+
+        let scene_path = demo.join("photo-sky/panorama.json");
+        let scene: Value = serde_json::from_slice(&std::fs::read(&scene_path).unwrap()).unwrap();
+        let name = scene["sky"]["pattern"]["image"]["asset"].as_str().unwrap();
+        let file = format!("{name}.jpg");
+        let assets =
+            std::env::temp_dir().join(format!("warp-sim-sky-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&assets).unwrap();
+        let resolved = || {
+            engine.resolve_scene(&SceneInput {
+                scene_path: Some(scene_path.clone()),
+                assets_dir: Some(assets.clone()),
+                ..Default::default()
+            })
+        };
+        let refused = |r: Result<_, _>| matches!(r, Err(EngineError::InvalidScene { .. }));
+        assert!(refused(resolved()), "missing");
+        std::fs::copy(
+            demo.join("photo-sky/assets").join(&file),
+            assets.join(&file),
+        )
+        .unwrap();
+        assert!(resolved().is_ok());
+        std::fs::write(assets.join(&file), b"another picture").unwrap();
+        assert!(refused(resolved()), "changed");
+        std::fs::remove_dir_all(&assets).unwrap();
+    }
 
     #[test]
     fn validates_strict_duplicate_keys_and_strips_bom() {

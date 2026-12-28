@@ -35,7 +35,8 @@ warp-sim render preset:papoose \
   -o candidate.png
 ```
 
-- `--gpu-only`: skips the double-precision CPU oracle (ideal for desert/hull/voyage scenes where terrain, hull, and sky are GPU-only).
+- `--gpu-only`: skips the double-precision CPU oracle (ideal for desert/hull/voyage and picture-sky scenes where terrain, hull, and sky are GPU-only; for a picture sky the oracle paints its numbered grid instead).
+- `--assets-dir DIR` (MCP field `assets_dir`): directory holding the scene's assets—Papoose terrain (`<hash>.png`) or a sky picture (`<hash>.png`, `.jpg` or `.jpeg`, up to 256 MiB and 16,384 px a side, BLAKE3-verified on every scene)—when not in `assets/` beside the scene file.
 - `--set PATH=VALUE` (repeatable): patches the scene JSON before validation; array elements can be addressed by numeric index (`entities[2].speed=0.5`) or entity `id` (`entities[bubble].clock_rate=0.25`). Setting a key or element to `null` removes it.
 - `--width`, `--height`, `--samples`, `--camera-pos X,Y,Z`, `--camera-look-at X,Y,Z`, `--camera-up X,Y,Z`, `--fov DEG`: quick view and quality overrides.
 - `--compare-flat`: renders the flat-space baseline (warp, black-hole and wormhole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).

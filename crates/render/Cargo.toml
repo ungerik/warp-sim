@@ -24,6 +24,11 @@ serde.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
 
+# JPEG sky pictures for the CLI and the server; in a browser the page
+# decodes the reader's picture, so the WebAssembly build carries no decoder.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zune-jpeg.workspace = true
+
 [dev-dependencies]
 # The GPU test judges with the acceptance definition itself (diff depends
 # on render; a dev-dependency may close the loop).

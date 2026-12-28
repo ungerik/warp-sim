@@ -68,7 +68,7 @@ describe('view', () => {
     expect(view.elevationDeg).toBeCloseTo(10, 9);
     expect(view.yawDeg).toBeCloseTo(0, 9);
     expect(view.pitchDeg).toBeCloseTo(0, 9);
-    expect(view.fovDeg).toBe(60);
+    expect(view.fovDeg).toBe(75);
     expect([view.flat, view.gridSky]).toEqual([false, false]);
     expect(viewOfScene(photonSphere).yawDeg).toBeCloseTo(90, 12);
   });
@@ -225,7 +225,7 @@ describe('view', () => {
     const start = viewOfScene(demo);
     const scene = JSON.parse(sceneFor(demo, start, 1408, 792)) as SceneFile;
     expect({ ...scene, camera: undefined }).toEqual({ ...demo, camera: undefined });
-    expect(scene.camera).toMatchObject({ width: 1408, height: 792, vertical_fov_deg: 60, model: 'pinhole' });
+    expect(scene.camera).toMatchObject({ width: 1408, height: 792, vertical_fov_deg: 75, model: 'pinhole' });
     expect(norm(scene.camera.position)).toBeCloseTo(20, 9);
     // The same view is the same text: one revision, not two.
     expect(sceneFor(demo, { ...start }, 1408, 792)).toBe(sceneFor(demo, start, 1408, 792));

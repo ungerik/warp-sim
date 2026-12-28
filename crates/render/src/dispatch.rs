@@ -44,6 +44,7 @@ use crate::layout::{BatchParams, GpuRay};
 use crate::post::VoyagePostTarget;
 use crate::schedule::{self, Assignment, EditPolicy, Generation, Schedule};
 use crate::shader::WORKGROUP_SIZE;
+use crate::sky_image::SkyImageTarget;
 use crate::staging::StagingRing;
 use crate::{GpuJob, RenderError, Renderer, Sky};
 
@@ -256,6 +257,15 @@ struct Pinned {
 }
 
 impl Pinned {
+    /// The revision's sky picture, if its sky is one: its batches trace
+    /// into the session's pending texture and the picture pass paints the
+    /// image ([`crate::sky_image`]).
+    fn sky_image(&self) -> Option<&crate::SkyImage> {
+        self.job.sky.image()
+    }
+}
+
+impl Pinned {
     /// Binds the revision's groups, and its environment's if it has one,
     /// after `frame_group` at `@group(0)`.
     fn bind(&self, compute: &mut wgpu::ComputePass<'_>, frame_group: &wgpu::BindGroup) {
@@ -347,6 +357,11 @@ pub struct Session {
     /// Linear-HDR post-processing target (accumulation, auto-exposure, bloom
     /// pyramid, diffraction spikes, tone mapping) for voyage star-sky jobs.
     voyage_post: Option<VoyagePostTarget>,
+    /// What a picture sky's rays trace into, made when the first revision
+    /// with a picture sky is pinned ([`crate::sky_image`]).
+    sky_image: Option<SkyImageTarget>,
+    /// The revision whose rays that target holds.
+    sky_image_of: Option<Generation>,
     /// Optional eye-adaptation buffer shared by [`crate::LiveRender`] across
     /// preview resizes and full-res refinement.
     shared_exposure: Option<wgpu::Buffer>,
@@ -654,6 +669,8 @@ impl Session {
             means: None,
             shades: None,
             voyage_post: None,
+            sky_image: None,
+            sky_image_of: None,
             shared_exposure,
             post_dt_sec: 0.0,
             batch_size,
@@ -946,6 +963,20 @@ impl Session {
             samples,
             post_flags,
         });
+        if let Some(image) = job.sky.image() {
+            // Uploaded now, not at the first batch's end: a picture the
+            // device cannot hold fails the publish, inside its error scope.
+            if let Some(pixels) = &image.pixels {
+                self.renderer.sky_picture(pixels);
+            }
+            if self.sky_image.is_none() {
+                self.sky_image = Some(SkyImageTarget::new(
+                    &self.renderer.device,
+                    self.width,
+                    self.height,
+                ));
+            }
+        }
         if is_voyage_star_sky(job) {
             let want_multi = job.voyage.as_ref().is_some_and(|v| v.samples > 1);
             let needs_new = self
@@ -1167,9 +1198,22 @@ impl Session {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
             });
         let pinned = self.pinned(assignment.generation);
-        let frame_group =
-            self.frame_group(&params, &pinned.density_map, pinned.post_flags.is_some());
+        let frame_group = self.frame_group(
+            &params,
+            &pinned.density_map,
+            pinned.post_flags.is_some(),
+            pinned.sky_image().is_some(),
+        );
+        let traces_picture = pinned.sky_image().is_some();
         let mut encoder = self.renderer.encoder();
+        // The picture pass reads the rows beside a batch: none may hold rays
+        // of an earlier revision.
+        if traces_picture
+            && self.sky_image_of != Some(assignment.generation)
+            && let Some(target) = &self.sky_image
+        {
+            clear_texture(&mut encoder, target.pending());
+        }
         encoder.clear_buffer(&self.qstate, 0, None);
         {
             let mut compute = encoder.begin_compute_pass(&Default::default());
@@ -1181,6 +1225,9 @@ impl Session {
         }
         encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
         self.renderer.queue.submit([encoder.finish()]);
+        if traces_picture {
+            self.sky_image_of = Some(assignment.generation);
+        }
         self.in_flight = Some(InFlight {
             assignment,
             range,
@@ -1200,9 +1247,15 @@ impl Session {
         params: &wgpu::Buffer,
         density_map: &wgpu::TextureView,
         use_voyage_post: bool,
+        use_sky_image: bool,
     ) -> wgpu::BindGroup {
         let renderer = &self.renderer;
-        let target_view = if use_voyage_post {
+        let target_view = if use_sky_image {
+            self.sky_image
+                .as_ref()
+                .expect("the pending texture is made when a picture sky is pinned")
+                .pending_view()
+        } else if use_voyage_post {
             self.voyage_post
                 .as_ref()
                 .expect("voyage post target pinned for voyage star-sky job")
@@ -1350,7 +1403,25 @@ impl Session {
                 );
             }
         }
+        // The picture pass, over the batch's rows and the rows beside them.
+        let mut picture_params = None;
+        if completed
+            && let Some(image) = self.pinned(flight.assignment.generation).sky_image()
+            && let Some(target) = &self.sky_image
+        {
+            picture_params = target.encode(
+                &self.renderer,
+                &mut encoder,
+                image,
+                &self.image_view,
+                flight.range.start,
+                count,
+            );
+        }
         let submission = self.renderer.queue.submit([encoder.finish()]);
+        if let Some(params) = picture_params {
+            params.destroy();
+        }
         if let (Some(ring), Some(s)) = (self.ray_ring.as_mut(), slot) {
             ring.submitted(s, flight.serial, bytes, submission);
             let pinned = self.pinned(flight.assignment.generation);
@@ -1566,6 +1637,9 @@ impl Drop for Session {
         self.diagnostics.destroy();
         if let Some(vp) = &self.voyage_post {
             vp.destroy();
+        }
+        if let Some(target) = &self.sky_image {
+            target.destroy();
         }
         for buffer in [
             &self.rays,

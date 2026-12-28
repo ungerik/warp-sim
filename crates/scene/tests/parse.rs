@@ -324,3 +324,49 @@ fn star_sky_is_accepted_as_its_own_revision() {
         scene::revision_id(&default_text()).unwrap()
     );
 }
+
+/// A picture sky names its picture by hash inside the pattern, so the
+/// picture is part of the revision id, while scenes without one keep the
+/// canonical form (and so the ids) they had before the picture sky existed.
+#[test]
+fn a_picture_sky_is_a_pattern_value_and_its_hash_is_in_the_revision() {
+    let picture = |asset: &str, projection: &str| {
+        with(|v| {
+            v["sky"]["pattern"] = json!({"image": {"asset": asset, "projection": projection}});
+        })
+    };
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let scene = scene::parse(&picture(&a, "panorama")).expect("a picture is a sky pattern");
+    assert_eq!(
+        scene.sky.pattern,
+        scene::SkyPattern::Image(scene::SkyImage {
+            asset: a.clone(),
+            projection: scene::SkyProjection::Panorama,
+        })
+    );
+    let id = |text: &str| scene::revision_id(text).unwrap();
+    assert_ne!(id(&picture(&a, "panorama")), id(&picture(&b, "panorama")));
+    assert_ne!(id(&picture(&a, "panorama")), id(&picture(&a, "mirrored")));
+    // The canonical form of a scene without a picture has no trace of it.
+    let canonical = scene::canonical_json(&default_text()).unwrap();
+    assert!(
+        canonical.contains(r#""pattern":"numbered_grid""#),
+        "{canonical}"
+    );
+    assert!(!canonical.contains("image"), "{canonical}");
+
+    assert_only_issue(
+        &picture("XYZ", "panorama"),
+        "sky.pattern.image.asset",
+        "BLAKE3",
+    );
+    assert!(scene::parse(&picture(&a, "fisheye")).is_err());
+    assert!(
+        scene::parse(&with(
+            |v| v["sky"]["pattern"] = json!({"image": {"asset": a}})
+        ))
+        .is_err(),
+        "the projection is required"
+    );
+}

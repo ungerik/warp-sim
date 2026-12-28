@@ -9,6 +9,7 @@ mod flow;
 mod jobs;
 #[cfg(target_arch = "wasm32")]
 mod live;
+mod sky;
 pub mod worker_api;
 
 pub use flow::{BUBBLE_FIELDS, STATIC_MARGIN, static_point};

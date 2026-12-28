@@ -131,6 +131,9 @@ pub(crate) struct Pipelines {
     /// Linear-HDR post-process pipelines (`post_voyage.wgsl`), built lazily on
     /// first voyage star-sky session so non-voyage scenes pay zero compile cost.
     pub voyage_post: Arc<OnceLock<VoyagePostPipelines>>,
+    /// The picture pass (`sky_image.wgsl`), built the first time a picture
+    /// sky renders.
+    pub sky_image: Arc<OnceLock<crate::sky_image::SkyImagePipelines>>,
     /// The Milky Way's density map, filled by its own small module on first
     /// use: by the stars, or by a desert at night.
     pub density_map: Arc<OnceLock<wgpu::TextureView>>,
@@ -170,6 +173,9 @@ pub struct Renderer {
     /// Terrains on the GPU, by the terrain they hold, while it lives: as
     /// many as the jobs hold (a page's `Grounds` keeps two).
     terrains: Arc<Mutex<Vec<KeptTerrain>>>,
+    /// Sky pictures on the GPU, by the pixels they hold, while those live
+    /// ([`Renderer::sky_picture`]).
+    pub(crate) sky_pictures: Arc<Mutex<Vec<crate::sky_image::KeptPicture>>>,
     /// Most recently baked plant grid (reused while camera stays within its
     /// margin and terrain/seed/doors match).
     plants: Arc<Mutex<Option<KeptPlants>>>,
@@ -267,6 +273,7 @@ impl Pipelines {
             wormhole: Default::default(),
             wormhole_to_hole: Default::default(),
             voyage_post: Default::default(),
+            sky_image: Default::default(),
             density_map: Default::default(),
             desert_layout: desert_layout(device),
             desert: Default::default(),
@@ -369,6 +376,7 @@ impl Renderer {
             no_density_map,
             no_shades,
             terrains: Default::default(),
+            sky_pictures: Default::default(),
             plants: Default::default(),
             atmosphere: Default::default(),
             handle: adapter,

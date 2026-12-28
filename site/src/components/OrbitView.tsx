@@ -253,7 +253,7 @@ const PLACEHOLDER: View = {
   elevationDeg: 10,
   yawDeg: 0,
   pitchDeg: 0,
-  fovDeg: 60,
+  fovDeg: 75,
   flat: false,
   gridSky: false,
 };
@@ -691,6 +691,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     steer,
     tick,
     live: active,
+    usable,
     world: world.current,
   };
   const fov = Math.round(shownView.fovDeg);

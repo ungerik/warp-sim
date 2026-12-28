@@ -39,6 +39,7 @@ mod present;
 mod probe;
 pub mod schedule;
 pub mod shader;
+pub mod sky_image;
 mod staging;
 
 pub use device::{
@@ -59,6 +60,7 @@ pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};
 pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;
 pub use schedule::{Assignment, EditPolicy, Generation};
+pub use sky_image::{SkyImage, SkyPixels, SkyProjection};
 
 /// What the CLI and the diff harness record about the GPU they ran on.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

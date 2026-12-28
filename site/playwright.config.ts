@@ -47,12 +47,19 @@ export default defineConfig({
       ? [
           {
             name: 'webgpu',
-            testMatch: /(webgpu|prerender)\.spec\.ts/,
+            testMatch: /(webgpu|photo-sky|prerender)\.spec\.ts/,
             use: {
               ...devices['Desktop Chrome'],
               deviceScaleFactor: 1,
               channel: 'chrome',
-              launchOptions: { args: ['--enable-unsafe-webgpu'] },
+              launchOptions: {
+                args: [
+                  '--enable-unsafe-webgpu',
+                  // A test picture in place of a webcam, granted unasked (photo-sky.spec.ts).
+                  '--use-fake-device-for-media-stream',
+                  '--use-fake-ui-for-media-stream',
+                ],
+              },
             },
           },
         ]

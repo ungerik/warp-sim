@@ -96,6 +96,15 @@ What the GPU suite covers:
   rays across the live canvas's camera range.
 - **Star sky:** verifying that the star sky changes no ray and that previews
   show the same stars as the full image, at the same brightness and positions.
+- **Picture sky (Demo 1):** every sky pixel shows the picture at its ray's exit
+  direction for panoramas and mirrored photos (behind one black hole or two
+  charged ones), batch boundaries and earlier revisions do not leak into new
+  pixels, and the anisotropic mip-chain filter keeps the strip beside the
+  shadow close to 64 rays per pixel without shimmering under half-pixel camera
+  turns ([`crates/render/tests/gpu_sky_image.rs`](../crates/render/tests/gpu_sky_image.rs));
+  the CLI renders picture skies and checks that the two built-in desert
+  pictures still match today's desert renders
+  ([`crates/cli/tests/sky_pictures.rs`](../crates/cli/tests/sky_pictures.rs)).
 - **Demo 6 environment and warp bubbles:** ground, hull, plants, and sky tables
   against analytic answers and Rust terrain; lensed shadow rays finding the sun
   and staying blocked by the hull (`env_probe` in
@@ -172,7 +181,9 @@ npx playwright test         # browser tests without a GPU
 
 - `npm test` (Vitest) covers the figure lifecycle and its labels (no WebGPU,
   a slow GPU), the slow-GPU detector, tile queue, the shared slider of the
-  widget kit, Demo 1 controls and preview budget, Demo 2's spin and look
+  widget kit, Demo 1 controls, preview budget and photo sky (picture sizing,
+  panorama detection, built-in scene assets, webcam start/stop and grid rules,
+  overtaken choices and save capture), Demo 2's spin and look
   dials and the disk's inner edge (the prograde ISCO), Demo 6 walking
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
   the two-black-holes demo's sliders, camera limits, presets and their
@@ -217,6 +228,36 @@ re-render its poster:
 cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/demo/black-hole.png
 cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
+
+After editing the scenes with a picture sky or their shaders
+([`sky_image.wgsl`](../crates/render/shaders/sky_image.wgsl),
+[`sky_image_code.wgsl`](../crates/render/shaders/sky_image_code.wgsl)),
+re-render their posters (the CLI reads the picture from `assets/` beside the
+scene file):
+
+```sh
+for name in panorama photo; do
+  cargo run --release -p cli -- render --gpu-only site/public/demo/photo-sky/$name.json -o target/demo/$name.png
+  cp target/demo/$name.png site/public/demo/photo-sky/$name.png
+done
+```
+
+The two pictures themselves are renders of Demo 6's desert. Changing Demo 6's
+desert scene or its shaders can make them outdated
+(`the_built_in_sky_pictures_are_the_projects_own_renders` in
+[`crates/cli/tests/sky_pictures.rs`](../crates/cli/tests/sky_pictures.rs) fails
+if they drift). This makes them
+again, names each by its BLAKE3 hash and writes the name into its scene file;
+then copy the names into `BUILT_IN` in
+[`site/src/live/sky-photo.ts`](../site/src/live/sky-photo.ts) (a unit test
+compares them) and re-render the posters as above:
+
+```sh
+WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p cli --test sky_pictures
+```
+
+The close-up of the ring in the README (`docs/photo-sky/ring.png`) comes from
+`WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p render --test gpu_sky_image`.
 
 After editing Demo 2's scene, the star sky shader or the accretion disk
 ([`crates/render/shaders/accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)),
@@ -344,6 +385,13 @@ What they verify:
 - **Demo 1:** every view change creates a new revision; identical cameras
   produce identical frames; dragging keeps the page painting with more than 45
   new pictures per second.
+- **Photo sky (Demo 1):** choosing, dropping or filming a picture (using
+  Chrome's simulated camera) replaces the sky while making no network request
+  and writing nothing to browser storage; panorama detection and its manual
+  switch, **Save picture**, and the webcam's stop rules (page hidden, another
+  sky, whole figure out of view, and staying on without reading frames behind
+  the numbered grid or when only the picture scrolls away)
+  ([`site/tests/e2e/photo-sky.spec.ts`](../site/tests/e2e/photo-sky.spec.ts)).
 - **Demo 2:** the disk renders live; the look switch sits first under the
   picture; switching to physics and moving the spin each create a new revision
   with a new picture, and the film's spin and look give back the first frame

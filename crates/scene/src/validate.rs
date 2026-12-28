@@ -23,8 +23,8 @@ use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
     BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, LatticeFlowMode, ShiftLobe,
-    Site, TestParticleSet, Voyage, WarpBubble, Wormhole, WormholeDestination, WormholeShape,
-    WormholeSide,
+    Site, SkyPattern, TestParticleSet, Voyage, WarpBubble, Wormhole, WormholeDestination,
+    WormholeShape, WormholeSide,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -47,6 +47,7 @@ const RULES: &[Rule] = &[
     camera_view,
     camera_image,
     camera_placement,
+    sky_image,
     sky_radius,
     oracle_settings,
 ];
@@ -356,12 +357,7 @@ fn environment_parameters(draft: &Draft, issues: &mut Vec<Issue>) {
         let mut previous: Option<(f64, u32)> = None;
         for (k, grid) in environment.terrain.iter().enumerate() {
             let at = format!("{path}.terrain[{k}]");
-            let hex = grid.asset.len() == 64
-                && grid
-                    .asset
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if !hex {
+            if !is_asset_hash(&grid.asset) {
                 issues.push(Issue::new(
                     format!("{at}.asset"),
                     "must be a BLAKE3 hash: 64 lowercase hexadecimal digits",
@@ -1416,6 +1412,55 @@ fn too_small(path: String, length: f64) -> Issue {
             format_f64(length)
         ),
     )
+}
+
+/// Whether `name` can name an asset file: a BLAKE3 hash as 64 lowercase
+/// hexadecimal digits.
+fn is_asset_hash(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A picture sky names its picture by hash, and shares its scene with
+/// nothing that paints over the sky in the GPU column's own pass: the
+/// picture is filtered after the rays end (`render::sky_image`), so an
+/// accretion disk, a lattice, a voyage or a desert cannot lie in front of
+/// it yet. A wormhole paints the two skies it joins itself.
+fn sky_image(draft: &Draft, issues: &mut Vec<Issue>) {
+    let Some(sky) = &draft.sky else {
+        return;
+    };
+    let SkyPattern::Image(image) = &sky.pattern else {
+        return;
+    };
+    if !is_asset_hash(&image.asset) {
+        issues.push(Issue::new(
+            "sky.pattern.image.asset",
+            "must be a BLAKE3 hash: 64 lowercase hexadecimal digits",
+        ));
+    }
+    for located in &draft.entities {
+        let what = match &located.entity {
+            Entity::BlackHole(bh) if bh.disk.is_some() => "an accretion disk",
+            Entity::Hull(_) => "a hull",
+            Entity::Environment(_) => "an environment",
+            Entity::Voyage(_) => "a voyage",
+            Entity::Lattice(_) => "a lattice",
+            Entity::Wormhole(_) => "a wormhole",
+            Entity::BlackHole(_)
+            | Entity::ChargedBlackHole(_)
+            | Entity::WarpBubble(_)
+            | Entity::ShiftLobe(_)
+            | Entity::LapseLobe(_)
+            | Entity::TestParticleSet(_) => continue,
+        };
+        issues.push(Issue::new(
+            located.path(),
+            format!("a picture sky (sky.pattern.image) cannot share a scene with {what} yet"),
+        ));
+    }
 }
 
 fn sky_radius(draft: &Draft, issues: &mut Vec<Issue>) {

@@ -6,6 +6,7 @@ import { StrictMode } from 'react';
 
 import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
+import { photoBlackHole, photoEngine } from './components/photo-sky';
 import { Renderer } from './components/Renderer';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteNav } from './components/SiteNav';
@@ -26,6 +27,8 @@ function Page() {
       </p>
       <OrbitView
         scene="demo/black-hole.json"
+        model={photoBlackHole}
+        engine={photoEngine}
         poster="demo/black-hole.png"
         width={1280}
         height={720}
@@ -39,6 +42,19 @@ function Page() {
           </>
         }
       />
+      <p>
+        <strong>Put something you know behind the hole.</strong> Under the picture you can swap the
+        stars for a photo of your room, your street or your face, and see what gravity does to it.
+        Your picture lies on the sky, infinitely far away and all around, so nothing in it is ever
+        in front of the hole. A 360° panorama fits the sky exactly; an ordinary photo covers half
+        the way round, and its mirror image the rest. The two desert pictures on offer were
+        rendered by this project.
+      </p>
+      <p>
+        This is a preview: the colours are the picture&rsquo;s own (close to the hole gravity would
+        shift them towards blue, which is left out), and only the fast renderer on the graphics
+        card draws picture skies, not yet the double-precision one that checks it.
+      </p>
       <p>
         Wherever you move it, the camera then hovers at that distance from the hole, which near
         the horizon takes a rocket: light from the whole sky crowds into a shrinking disc

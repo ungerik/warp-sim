@@ -10,6 +10,7 @@ import { type Connect, defineConfig, type Plugin } from 'vite';
 
 const TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
+  '.jpg': 'image/jpeg',
   '.json': 'application/json',
   '.png': 'image/png',
   '.txt': 'text/plain; charset=utf-8',

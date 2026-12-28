@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -42,6 +42,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 # f16 decoding only; std adds nothing the render crate uses.
 half = { version = "2.7", default-features = false }
+jpeg-encoder = "0.7"
 # The version web-sys 0.3.106 resolves; the live canvas names its scene errors.
 js-sys = "0.3.106"
 libc = "0.2"
@@ -67,6 +68,7 @@ web-sys = "0.3.106"
 # Pins wasm-bindgen =0.2.129; bump together with it.
 wasm-bindgen-test = "=0.3.79"
 wgpu = "30"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 
 [workspace.lints.clippy]
 # `!(x > 0.0)` rejects NaN as well as non-positive values; numerical code

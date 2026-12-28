@@ -93,6 +93,8 @@ fn every_demo_poster_is_todays_gpu_still() {
         let mut inputs = diff::columns::inputs(&scene);
         diff::columns::load_terrain(&mut inputs, &common::assets_beside(&path))
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
+        diff::columns::load_sky_image(&mut inputs, &common::assets_beside(&path))
+            .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
         let (job, _) = diff::columns::chosen_gpu_job(&inputs, revision)
             .unwrap_or_else(|issues| panic!("{}: {issues:?}", path.display()));
         // The render command's options: colours, no diagnostics.

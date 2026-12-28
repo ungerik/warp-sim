@@ -1742,6 +1742,16 @@ fn a_wormhole_refuses_what_it_cannot_be() {
         "entities[1] (twin)",
         "at most one wormhole per scene",
     );
+    // It paints the skies of both its sides itself.
+    assert_has_issue(
+        &wormhole_with(|v| {
+            v["sky"]["pattern"] = json!({
+                "image": { "asset": "ab".repeat(32), "projection": "panorama" }
+            });
+        }),
+        hole,
+        "a picture sky (sky.pattern.image) cannot share a scene with a wormhole yet",
+    );
     for (field, value, message) in [
         ("throat_radius", json!(0.0), "must be in (0,"),
         ("throat_radius", json!(-1.0), "must be in (0,"),

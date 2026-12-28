@@ -217,7 +217,8 @@ struct RenderParams {
     width: u32,
     height: u32,
     max_steps: u32,
-    // What SKY rays show: SKY_GRID, SKY_STARS or SKY_CAPTOR (render::Sky::code).
+    // What SKY rays show: SKY_GRID, SKY_STARS, SKY_CAPTOR or SKY_IMAGE
+    // (render::Sky::code).
     sky: u32,
     tan_half_fov: f32,
     aspect: f32,

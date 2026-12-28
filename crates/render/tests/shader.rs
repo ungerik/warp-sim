@@ -483,6 +483,11 @@ fn sky_codes_match_the_shader() {
     );
     assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
     assert_eq!(u32_constant(&m, "SKY_CAPTOR"), render::Sky::Captor.code());
+    let picture = render::SkyImage::named("", render::SkyProjection::Panorama);
+    assert_eq!(
+        u32_constant(&m, "SKY_IMAGE"),
+        render::Sky::Image(picture).code()
+    );
 }
 
 // Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
@@ -1151,4 +1156,49 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
             }
         }
     }
+}
+
+/// The picture pass (`render::sky_image`) validates, has the entry point
+/// the renderer names, binds what its layout provides, and reads the
+/// parameters as Rust writes them; and both of its sides read the same mark
+/// for a texel that holds a direction.
+#[test]
+fn the_picture_pass_matches_its_pipeline() {
+    use render::sky_image::SkyImageParams;
+    let m = validated(&shader::sky_image_source());
+    assert_eq!(
+        entry_points(&m),
+        [(shader::RESOLVE_SKY_IMAGE.to_owned(), [8, 8, 1])]
+    );
+    let bound: Vec<_> = bindings(&m);
+    let bound: Vec<_> = bound.iter().map(|(n, g, b)| (n.as_str(), *g, *b)).collect();
+    assert_eq!(
+        bound,
+        [
+            ("pending", 0, 0),
+            ("resolved", 0, 1),
+            ("picture", 0, 2),
+            ("picture_sampler", 0, 3),
+            ("params", 0, 4),
+        ]
+    );
+    assert_layout(
+        &m,
+        "SkyImageParams",
+        size_of::<SkyImageParams>(),
+        &[
+            ("row", offset_of!(SkyImageParams, row)),
+            ("rows", offset_of!(SkyImageParams, rows)),
+            ("width", offset_of!(SkyImageParams, width)),
+            ("height", offset_of!(SkyImageParams, height)),
+            ("uv_scale", offset_of!(SkyImageParams, uv_scale)),
+            ("uv_offset", offset_of!(SkyImageParams, uv_offset)),
+        ],
+    );
+    // No finished colour (alpha 1), untraced texel (0) or voyage mark
+    // (0.25, 0.5) may read as a direction, and the mark must be exact in
+    // the 16-bit float it is stored in.
+    let mark = f32_constant(&m, "SKY_IMAGE_PENDING");
+    assert!(![0.0, 0.25, 0.5, 1.0].contains(&mark));
+    assert_eq!((mark * 1024.0).fract(), 0.0);
 }
