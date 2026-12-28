@@ -20,6 +20,7 @@ import {
   type Limits,
   limitsFor,
   DEFAULT_R_SKY,
+  look,
   poseOf,
   type SceneFile,
   type View,
@@ -94,6 +95,18 @@ export function clampPairView(view: PairView, scene: SceneFile): PairView {
     bluePercent: Math.round(clamp(view.bluePercent, ...SHARE_RANGE)),
   };
   return clampOrbitView(next, pairLimits(scene, next));
+}
+
+/** The field of view, in degrees, below which the look-around keys take smaller steps. */
+const FULL_STEP_FOV = 30;
+
+/**
+ * Turns where the camera looks by an arrow key's step, smaller in proportion
+ * in a telescope view: a whole step of 5° would jump past a picture 4° high.
+ */
+export function lookByKey(view: PairView, dx: number, dy: number, scene: SceneFile): PairView {
+  const part = Math.min(1, view.fovDeg / FULL_STEP_FOV);
+  return look(view, dx * part, dy * part, pairLimits(scene, view));
 }
 
 /** The view the scene file opens with. */

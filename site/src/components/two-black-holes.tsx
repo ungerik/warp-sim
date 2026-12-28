@@ -8,6 +8,7 @@ import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
   applyPairPreset,
   clampPairView,
+  lookByKey,
   PAIR_FOV_RANGE,
   pairLimits,
   type PairPicture,
@@ -152,7 +153,7 @@ export const twoBlackHoles: CameraModel<PairView> = {
   },
   zoom: (view, factor, file) => zoom(view, factor, pairLimits(file, view)),
   arrow: (view, dx, dy, alt, file) =>
-    alt ? look(view, dx, dy, pairLimits(file, view)) : orbit(view, dx, dy, pairLimits(file, view)),
+    alt ? lookByKey(view, dx, dy, file) : orbit(view, dx, dy, pairLimits(file, view)),
   withFov: (view, fovDeg, file) => withFov(view, fovDeg, pairLimits(file, view)),
   presets: (start) => pairPresetsFor(start).map((p) => ({ ...p, apply: (view, file) => applyPairPreset(view, p, file) })),
   openingNote: (start) =>

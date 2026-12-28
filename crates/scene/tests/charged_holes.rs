@@ -134,6 +134,21 @@ fn charged_holes_too_close_to_trace_are_refused() {
         far,
     );
     assert!(tiny.contains("must have a radius of at least"), "{tiny}");
+    // Each pair alone is far enough apart, the three together are not.
+    let crowded = scene::parse(&pair_with(|v| {
+        v["entities"] = json!([
+            hole("a", 1.0, [0.0; 3]),
+            hole("b", 1.0, [1.5e-4, 0.0, 0.0]),
+            hole("c", 1.0, [0.0, 1.5e-4, 0.0])
+        ]);
+        v["camera"]["position"] = json!(far);
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        crowded.contains("is too close to the other charged holes"),
+        "{crowded}"
+    );
     // The demo's closest and most unequal pair.
     let nearest = pair_with(|v| {
         v["entities"] = json!([

@@ -176,6 +176,23 @@ pub(crate) fn charged_black_holes(draft: &Draft, issues: &mut Vec<Issue>) {
         }
     };
     for (i, (located, hole)) in holes.iter().enumerate() {
+        // `apart` bounds each pair's share; three or four holes add up.
+        let others: f64 = holes
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, (_, other))| other.mass / distance(&hole.position, &other.position))
+            .sum();
+        if others > MAX_POTENTIAL_OF_OTHERS {
+            issues.push(Issue::new(
+                format!("{}.position", located.path()),
+                format!(
+                    "is too close to the other charged holes for the f32 GPU integrator: their masses over their distances must add up to at most {}, got {}",
+                    format_f64(MAX_POTENTIAL_OF_OTHERS),
+                    format_f64(others)
+                ),
+            ));
+        }
         let capture = spacetime.capture_radius(i);
         let reach = hole.position.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
         // f32 squares the distance from the centre (metric::MIN_LENGTH).

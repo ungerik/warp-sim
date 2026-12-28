@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyPairPreset,
   clampPairView,
+  lookByKey,
   PAIR_FOV_RANGE,
   pairLimits,
   pairPresetsFor,
@@ -83,6 +84,15 @@ describe('the sliders', () => {
     // The blue hole is 7.2 M out.
     expect(wide.distance).toBeCloseTo(8.4, 9);
     expect(zoom(wide, 0.001, pairLimits(demo, wide)).distance).toBeCloseTo(8.4, 9);
+  });
+
+  it('leave the look-around keys a step that stays inside a telescope view', () => {
+    expect(lookByKey(start, 5, 0, demo).yawDeg).toBeCloseTo(start.yawDeg + 5, 9);
+    for (const fovDeg of [1, 4]) {
+      const turned = lookByKey({ ...start, fovDeg }, 5, -5, demo);
+      expect(turned.yawDeg - start.yawDeg).toBeCloseTo(fovDeg / 6, 9);
+      expect(turned.pitchDeg - start.pitchDeg).toBeCloseTo(-fovDeg / 6, 9);
+    }
   });
 
   it('stay in range', () => {

@@ -916,7 +916,7 @@ impl Engine {
         // from GPU-only ground, hull, disk, stars, or voyage layers).
         let gpu_job = columns::gpu_job_for(&oracle_job, settings);
 
-        let note = (!resolved.honesty.gpu_only_layers.is_empty()).then(|| {
+        let layers_note = (!resolved.honesty.gpu_only_layers.is_empty()).then(|| {
             format!(
                 "compared spacetime geodesics against the numbered-grid validation sky \
                  (GPU-only layers omitted from diff: {})",
@@ -956,6 +956,19 @@ impl Engine {
                 rgba: &gpu_frame.rgba,
             },
         );
+        // Near a black hole, or among holes far from the origin, the mask can
+        // cover the image: the verdict then rests on the flips alone.
+        let unjudged_note = (comparison.judged.pixels == 0 && geom.mass > 0.0).then(|| {
+            format!(
+                "every pixel's ray passes within {} of the origin, where light orbits the holes: \
+                 no displacement was judged, only where each ray ends",
+                geom.critical_radius()
+            )
+        });
+        let note = [layers_note, unjudged_note]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| format!("{a}; {b}"));
         let heatmap_rgba = heatmap::rgba(&outcomes);
         let rev_hex = revision.to_string();
         let heatmap_png = encode_png(
