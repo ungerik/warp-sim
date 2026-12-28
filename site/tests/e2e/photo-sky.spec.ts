@@ -225,15 +225,30 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
   const last = await settledRevision(demo(page));
   expect(last).not.toBe(opening);
 
+  // Its frames leave the numbered grid switched on, which stops it too;
+  // switched off again, the last frame is back.
+  await button(page, 'Webcam').click();
+  await expect(button(page, 'Stop webcam')).toBeVisible();
+  await demo(page).locator('summary').click();
+  const grid = demo(page).getByLabel(/Numbered grid sky/);
+  await grid.check();
+  await expect(button(page, 'Webcam')).toBeVisible();
+  expect(await states()).toEqual(['video ended', 'video ended']);
+  const numbered = await settledRevision(demo(page));
+  await expect(grid).toBeChecked();
+  await grid.uncheck();
+  expect(await next(page, numbered)).not.toBe(opening);
+
   // Scrolled out of view it stops too, and so it does with another sky.
   await button(page, 'Webcam').click();
   await expect(button(page, 'Stop webcam')).toBeVisible();
+  const beforeStars = (await demo(page).getAttribute('data-revision')) ?? '';
   await button(page, 'Stars').click();
   await expect(button(page, 'Webcam')).toBeVisible();
-  expect(await states()).toEqual(['video ended', 'video ended']);
-  await next(page, last);
+  expect(await states()).toEqual(['video ended', 'video ended', 'video ended']);
+  await next(page, beforeStars);
   await button(page, 'Webcam').click();
   await expect(button(page, 'Stop webcam')).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await expect.poll(states).toEqual(['video ended', 'video ended', 'video ended']);
+  await expect.poll(states).toEqual(Array(4).fill('video ended'));
 });

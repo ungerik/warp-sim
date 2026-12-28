@@ -55,13 +55,28 @@ export const BUILT_IN = [
 })[];
 
 /**
+ * The field of view a picture is first shown with, in degrees: wider than the
+ * stars' 60°, so that more of the picture is seen around the ring.
+ */
+export const PICTURE_FOV_DEG = 75;
+
+/**
  * `view` with `picture` as its sky, the middle of the picture straight
  * behind the hole (a picture's middle lies towards +y), so that what the
- * photo is of is what the hole bends into a ring. The distance and the field
- * of view stay the reader's.
+ * photo is of is what the hole bends into a ring, seen with PICTURE_FOV_DEG.
+ * The distance stays the reader's.
  */
 export function facing(view: PhotoView, picture: SkyPicture, elevationDeg = 0): PhotoView {
-  return { ...view, gridSky: false, picture, azimuthDeg: -90, elevationDeg, yawDeg: 0, pitchDeg: 0 };
+  return {
+    ...view,
+    gridSky: false,
+    picture,
+    azimuthDeg: -90,
+    elevationDeg,
+    yawDeg: 0,
+    pitchDeg: 0,
+    fovDeg: PICTURE_FOV_DEG,
+  };
 }
 
 /** The URL of a built-in picture. */

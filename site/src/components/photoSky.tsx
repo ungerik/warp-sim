@@ -10,9 +10,9 @@
 //
 // Where the reader's picture goes, and that it goes nowhere else:
 // live/sky-photo.ts. The webcam runs only after a click, and stops at the
-// next one, when another sky is chosen, when a picture is saved, when the
-// figure scrolls out of view, and when the page is hidden or left; its last
-// frame stays as the sky.
+// next one, when another sky or the numbered grid is chosen, when a picture
+// is saved, when the figure scrolls out of view, and when the page is hidden
+// or left; its last frame stays as the sky.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -213,7 +213,7 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
         if (video.videoWidth > 0) {
           const picture = takeFrame(video, pictures);
           if (first) latest.current.steer((v) => facing(v, picture));
-          else if (!latest.current.tick((v) => ({ ...v, gridSky: false, picture }))) stop();
+          else if (!latest.current.tick((v) => ({ ...v, picture }))) stop();
           first = false;
         }
         if (!ended) timer = setTimeout(next, Math.max(0, 1000 / WEBCAM_FPS - (performance.now() - began)));
@@ -233,10 +233,11 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
   };
 
   // The camera is never on unseen: it stops when the picture leaves the
-  // view, when the page is hidden or left, and with these controls.
+  // view, when the numbered grid takes its place, when the page is hidden or
+  // left, and with these controls.
   useEffect(() => {
-    if (!live) stopCamera.current?.();
-  }, [live]);
+    if (!live || view.gridSky) stopCamera.current?.();
+  }, [live, view.gridSky]);
   useEffect(() => {
     const stop = () => stopCamera.current?.();
     const hidden = () => {

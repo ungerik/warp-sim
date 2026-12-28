@@ -37,7 +37,8 @@ A star field shows that light bends; a place you know shows how. Under the
 picture you can swap the stars for a photo or a 360° panorama of your own
 (choose a file, or drop one onto the picture), for the webcam, or for one of
 two desert pictures this project rendered itself. The camera turns until the
-middle of the picture is straight behind the hole. What is there reaches you
+middle of the picture is straight behind the hole, and its field of view opens
+to 75°, which the slider changes as always. What is there reaches you
 around every side of the hole at once, so it is drawn as a ring, the Einstein
 ring; inside it the whole sky appears once more, mirrored and squeezed towards
 the shadow.
@@ -82,9 +83,9 @@ or stored, and the picture is gone when you close the page. The browser test
 [`site/tests/e2e/photo-sky.spec.ts`](site/tests/e2e/photo-sky.spec.ts) checks
 it: from the moment a picture is chosen the page makes no network request at
 all, and the browser's storage stays empty. The webcam starts only when you
-click its button, and stops when you click again, choose another sky, scroll
-the picture out of view, or hide or leave the page. **Save picture** writes
-what you see to a PNG file on your device.
+click its button, and stops when you click again, choose another sky, switch
+on the numbered grid, scroll the picture out of view, or hide or leave the page.
+**Save picture** writes what you see to a PNG file on your device.
 
 **On the command line.** A scene file names its picture by the BLAKE3 hash of
 the file, so the scene's revision id stays the identity of the image it makes.
@@ -503,7 +504,7 @@ npm run build && npx vite preview
 | `[` / `]` | Narrower / wider field of view (works with Option/AltGr where the keyboard layout requires it; Ctrl/Cmd keep browser shortcuts) |
 | `Home` | Return to the starting view |
 | Controls below the picture | Preset views, field of view (30°–150°, whole degrees), **Flat space**, **Numbered grid sky** |
-| **Sky**: **Stars**, **Desert panorama**, **Desert photo**, **Your picture…** | What lies behind the hole; choosing a picture turns the camera to its middle. Dropping an image file onto the picture does the same as **Your picture…** |
+| **Sky**: **Stars**, **Desert panorama**, **Desert photo**, **Your picture…** | What lies behind the hole; choosing a picture turns the camera to its middle and sets the field of view to 75°. Dropping an image file onto the picture does the same as **Your picture…** |
 | **It is a 360° panorama** | Whether your own picture covers the whole sky or is an ordinary photo |
 | **Webcam** / **Stop webcam** | Your webcam's picture as the sky, mirrored as in a mirror, until you stop it |
 | **Save picture** | Saves the finished picture as a PNG file |
