@@ -104,8 +104,11 @@ pub fn edge_sensitivity() -> f64 {
 
 /// Where the mask around a charged hole of mass 1 (or several of that total
 /// mass) ends, as a distance from the hole: a ray passing there has the same
-/// (b − b_c)/M as one at the edge of the Schwarzschild mask, so the same
-/// error law holds outside both. The charged hole's ray of closest approach
+/// (b − b_c)/M as one at the edge of the Schwarzschild mask, so the error
+/// law gives both edges the same bound. (The deflection of the charged hole
+/// grows √2 times as fast towards b_c, so its true error there is up to
+/// about 1.4 times the bound: 0.35 px at the target of 0.25 px, still under
+/// the acceptance line.) The charged hole's ray of closest approach
 /// ρ has b = (1 + 1/ρ)² ρ = ρ + 2 + 1/ρ and b_c = 4 at ρ = 1, so
 /// ρ + 1/ρ = 2 + (b − b_c).
 pub fn charged_mask_radius() -> f64 {

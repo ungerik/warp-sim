@@ -50,8 +50,8 @@ fn distance(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
 }
 
-/// Holes too close to each other: `true` if every pair is far enough apart
-/// to trace. Works on distances alone (`hypot`, which does not underflow),
+/// Holes too close to each other: `true` if the metric can be built from
+/// them and no pair exceeds [`MAX_POTENTIAL_OF_OTHERS`]. Works on distances alone (`hypot`, which does not underflow),
 /// so it also holds for pairs the metric would take for one point.
 fn apart(holes: &[(&LocatedEntity, &ChargedBlackHole)], issues: &mut Vec<Issue>) -> bool {
     let mut sound = true;
