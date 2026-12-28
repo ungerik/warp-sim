@@ -6,7 +6,7 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
 across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`,
-`wormhole`, and `wormhole_to_hole` for a black hole beyond it)
+`wormhole`, `wormhole_to_hole` for a black hole beyond it, and `black_bounce`)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
 warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
 GPU renders run one at a time on that engine (each can hold gigabytes of GPU
@@ -93,6 +93,11 @@ warp-sim schema
 warp-sim preset
 warp-sim preset papoose --set entities[bubble].clock_rate=0.5
 ```
+
+On a wormhole, `warp-sim inspect` ends with an error if no cell of the sampling
+box lies beyond the throat, because there is nothing to inspect; this also
+applies when `--slice` or `--geodesics` are requested in the same call. The MCP
+tools `render_slice` and `trace_geodesics` are not affected.
 
 Try `warp-sim diff preset:two-black-holes` to compare the paths of light
 behind the [coloured shadows](../README.md#two-black-holes-at-once).

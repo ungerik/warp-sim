@@ -80,6 +80,8 @@ pub enum WarmupTarget {
     Wormhole,
     /// A wormhole with a black hole on the far side.
     WormholeToHole,
+    /// A wormhole of the `black_bounce` shape.
+    BlackBounce,
 }
 
 impl WarmupTarget {
@@ -91,8 +93,9 @@ impl WarmupTarget {
             "lattice" => Ok(Self::Lattice),
             "wormhole" => Ok(Self::Wormhole),
             "wormhole_to_hole" => Ok(Self::WormholeToHole),
+            "black_bounce" => Ok(Self::BlackBounce),
             other => Err(EngineError::Usage(format!(
-                "unknown warmup target {other:?}; expected stars, desert, voyage, lattice, wormhole, or wormhole_to_hole"
+                "unknown warmup target {other:?}; expected stars, desert, voyage, lattice, wormhole, wormhole_to_hole, or black_bounce"
             ))),
         }
     }
@@ -1315,10 +1318,13 @@ fn pipeline_target_for_job(job: &GpuJob) -> WarmupTarget {
     } else if job.lattice.is_some() {
         // Lattice jobs compile their own integrator (env_lattice.wgsl).
         WarmupTarget::Lattice
-    } else if matches!(job.metric, metric::Analytic::Wormhole(_)) {
+    } else if let metric::Analytic::Wormhole(wormhole) = &job.metric {
         // Wormhole jobs compile their own integrator and metric module, and
-        // another pair when a black hole waits on the far side.
-        if job.leads_to_hole() {
+        // another pair for a black bounce and when a black hole waits on the
+        // far side.
+        if wormhole.black_bounce().is_some() {
+            WarmupTarget::BlackBounce
+        } else if job.leads_to_hole() {
             WarmupTarget::WormholeToHole
         } else {
             WarmupTarget::Wormhole
@@ -1524,6 +1530,23 @@ fn warmup_scene_json(target: WarmupTarget) -> Value {
             "camera": {
                 "model": "pinhole", "time": 0.0,
                 "position": [5.0, 0.0, 0.0], "look_at": [0.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0], "vertical_fov_deg": 60.0,
+                "width": 8, "height": 8
+            },
+            "sky": { "r_sky": 1000.0, "pattern": "stars" }
+        }),
+        WarmupTarget::BlackBounce => json!({
+            "schema_version": 1,
+            "name": "warmup-black-bounce",
+            "entities": [
+                {
+                    "kind": "wormhole", "id": "hole", "shape": "black_bounce",
+                    "throat_radius": 2.5, "mass": 1.0
+                }
+            ],
+            "camera": {
+                "model": "pinhole", "time": 0.0,
+                "position": [20.0, 0.0, 0.0], "look_at": [0.0, 0.0, 0.0],
                 "up": [0.0, 0.0, 1.0], "vertical_fov_deg": 60.0,
                 "width": 8, "height": 8
             },
@@ -1925,6 +1948,7 @@ mod tests {
             WarmupTarget::Lattice,
             WarmupTarget::Wormhole,
             WarmupTarget::WormholeToHole,
+            WarmupTarget::BlackBounce,
         ] {
             let text = warmup_scene_json(target).to_string();
             let (scene, revision) = scene::parse_with_revision(&text)

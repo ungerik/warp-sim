@@ -241,7 +241,9 @@ function Page() {
       </p>
       <p>
         Next door: <a href="black-hole.html">fly around the black hole</a> itself, spin it up and
-        compare its disk with the film&rsquo;s, and <a href="lattice.html">gravity as flowing space</a>.
+        compare its disk with the film&rsquo;s, watch{' '}
+        <a href="hole-to-wormhole.html">a black hole become a wormhole</a>, and{' '}
+        <a href="lattice.html">gravity as flowing space</a>.
       </p>
       <SiteFooter />
     </main>

@@ -38,6 +38,14 @@ const SHAPES: [WormholeShape; 3] = [
     },
 ];
 
+/// A black bounce of `mass` in the chart backward rays take.
+const fn bounce(mass: f64) -> WormholeShape {
+    WormholeShape::BlackBounce {
+        mass,
+        orientation: KerrSchildOrientation::Outgoing,
+    }
+}
+
 fn relative_error(a: &[f32], b: &[f64]) -> f64 {
     let scale = b.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
     a.iter()
@@ -49,7 +57,11 @@ fn relative_error(a: &[f32], b: &[f64]) -> f64 {
 #[test]
 fn wgsl_wormholes_match_the_f64_metric() {
     let Some(r) = renderer() else { return };
-    for shape in SHAPES {
+    // With a horizon 2.2 beyond the throat, on it, and without one.
+    for shape in SHAPES
+        .into_iter()
+        .chain([bounce(1.5), bounce(1.0), bounce(0.9), bounce(0.5)])
+    {
         let w = Wormhole {
             throat_radius: 2.0,
             shape,
@@ -96,9 +108,16 @@ fn wgsl_wormholes_match_the_f64_metric() {
             for (w, e) in worst.iter_mut().zip(errors) {
                 *w = w.max(e);
             }
-            assert!(
-                s.valid && s.in_domain && !s.inside_horizon && !s.trapped_at_horizon,
-                "{x:?}"
+            assert!(s.valid && s.in_domain, "{shape:?} {x:?}");
+            assert_eq!(
+                s.trapped_at_horizon,
+                w.trapped_at_horizon(&x, &k, 1.0),
+                "{shape:?} {x:?}"
+            );
+            assert_eq!(
+                s.inside_horizon,
+                w.inside_horizon(&x, 0.01),
+                "{shape:?} {x:?}"
             );
         }
         eprintln!("{shape:?}: worst g, g_inv, accel, step cap {worst:?}");
@@ -126,6 +145,27 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
         (SHAPES[1], WormholeSide::Near, 1.0, [0.2, 1.0, 0.0]),
         (SHAPES[2], WormholeSide::Near, 1.5, [-1.0, 0.0, 0.2]),
         (SHAPES[2], WormholeSide::Far, 4.0, [1.0, 0.0, 0.0]),
+        // Black bounces: throats of 1, 2, 2.05, 2.5 and 3.5 masses.
+        (bounce(1.0), WormholeSide::Near, 11.0, [-1.0, 0.1, 0.05]),
+        (bounce(0.5), WormholeSide::Near, 6.0, [-1.0, 0.1, 0.05]),
+        (
+            bounce(1.0 / 2.05),
+            WormholeSide::Near,
+            5.0,
+            [-1.0, 0.0, 0.2],
+        ),
+        (bounce(0.4), WormholeSide::Near, 5.0, [-1.0, 0.1, 0.05]),
+        (bounce(0.4), WormholeSide::Far, 3.0, [1.0, 0.0, 0.1]),
+        // Between the light rings, looking along the throat: caged light,
+        // and both skies beside it.
+        (bounce(0.4), WormholeSide::Near, 1.0, [0.0, 1.0, 0.0]),
+        (bounce(0.4), WormholeSide::Near, 1.4, [-0.2, 1.0, 0.0]),
+        (
+            bounce(1.0 / 3.5),
+            WormholeSide::Near,
+            5.0,
+            [-1.0, 0.1, 0.05],
+        ),
     ] {
         let w = Wormhole {
             throat_radius: 1.0,
@@ -175,6 +215,7 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
             disk: None,
             lattice: None,
             destination: Default::default(),
+            beacon: None,
             capture_delta: 0.01,
             length_unit: oracle.length_unit(),
             revision: oracle.revision(),
@@ -222,8 +263,18 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
         };
         let (mut judged, mut worst, mut moved, mut far, mut colours) = (0, 0.0_f64, 0, 0, 0);
         for (i, (o, g)) in tile.pixels.iter().zip(&gpu).enumerate() {
-            assert!(o.class.is_sky(), "{w:?}: the oracle ends {:?}", o.class);
-            assert!(g.class.is_sky(), "{w:?}: pixel {i} ends {:?}", g.class);
+            let caged = w
+                .black_bounce()
+                .is_some_and(|b| radius - 1.0 < b.light_ring());
+            let hole = w.black_bounce().is_some_and(|b| b.has_horizon());
+            for (column, class) in [("oracle", o.class), ("GPU", g.class)] {
+                assert!(
+                    class.is_sky()
+                        || (hole && class == TerminationClass::Captured)
+                        || (caged && class == TerminationClass::Trapped),
+                    "{w:?}: pixel {i} of the {column} ends {class:?}"
+                );
+            }
             far += usize::from(o.class == TerminationClass::FarSky);
             let around: Vec<_> = NEXT
                 .iter()
@@ -243,8 +294,8 @@ fn gpu_wormhole_images_agree_with_the_oracle() {
                 n.class != o.class
                     || angle(&n.exit_direction, &o.exit_direction) > 10.0 * pixel_angle
             });
-            if !steep {
-                judged += 1;
+            judged += usize::from(!steep);
+            if !steep && o.class.is_sky() {
                 worst = worst.max(angle(&o.exit_direction, &g.exit_direction) / pixel_angle);
                 colours += usize::from(tile.rgba[i] != frame.rgba[4 * i..4 * i + 4]);
             }
@@ -369,6 +420,7 @@ fn rays_go_on_from_the_wormhole_to_the_black_hole() {
             disk: None,
             lattice: None,
             destination: render::Destination::BlackHole,
+            beacon: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: oracle.revision(),
@@ -586,6 +638,7 @@ fn the_far_black_holes_disk_is_the_physical_one() {
             disk: None,
             lattice: None,
             destination: render::Destination::BlackHole,
+            beacon: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [7; 32],
@@ -608,6 +661,7 @@ fn the_far_black_holes_disk_is_the_physical_one() {
                 film_look: false,
             }),
             destination: render::Destination::default(),
+            beacon: None,
             ..beyond.clone()
         };
         let trace = |job: &GpuJob| {
@@ -697,6 +751,7 @@ fn a_hair_of_the_flight_moves_no_edge() {
             disk: None,
             lattice: None,
             destination: render::Destination::default(),
+            beacon: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [7; 32],
@@ -774,6 +829,7 @@ fn shot(
         disk: None,
         lattice: None,
         destination,
+        beacon: None,
         capture_delta: 0.01,
         length_unit: w.throat_radius,
         revision: [7; 32],
@@ -1048,4 +1104,322 @@ fn a_camera_far_beyond_the_black_hole_loses_no_ray() {
     );
     let lost = |c: &&TerminationClass| **c != TerminationClass::FarSky;
     assert_eq!(shot.classes.iter().find(lost), None);
+}
+
+/// Where a ray of impact parameter `b` that reaches a camera at rest at
+/// `camera` (l, unit mass) now has been: (time, l, angle from the camera),
+/// followed back by Runge-Kutta steps of its own equations, none of them the
+/// renderer's.
+fn way_back(hole: &metric::BlackBounce, camera: f64, b: f64) -> Vec<[f64; 3]> {
+    let radius = |l: f64| hole.throat.hypot(l);
+    let rate = |y: [f64; 4]| {
+        let (r, f) = (radius(y[1]), hole.lapse_squared(y[1]));
+        // Schwarzschild's time, or Kerr and Schild's, in which light goes
+        // out at speed 1.
+        let p = if hole.has_horizon() { -2.0 / r } else { 0.0 };
+        [
+            (p * y[3] - 1.0) / f,
+            y[3],
+            b / (r * r),
+            b * b * y[1] * (r - 3.0) / r.powi(5),
+        ]
+    };
+    let f = hole.lapse_squared(camera);
+    let mut y = [
+        0.0,
+        camera,
+        0.0,
+        -(1.0 - f * (b / radius(camera)).powi(2)).sqrt(),
+    ];
+    let mut way = vec![[y[0], y[1], y[2]]];
+    let h = 0.002;
+    while y[1] > hole.horizon().unwrap_or(-15.0) + 1e-3 && y[1] < 15.0 && y[0] > -200.0 {
+        let step = |a: [f64; 4], k: [f64; 4], s: f64| std::array::from_fn(|i| a[i] + s * k[i]);
+        let k1 = rate(y);
+        let k2 = rate(step(y, k1, 0.5 * h));
+        let k3 = rate(step(y, k2, 0.5 * h));
+        let k4 = rate(step(y, k3, h));
+        y = std::array::from_fn(|i| y[i] + h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]));
+        way.push([y[0], y[1], y[2]]);
+    }
+    way
+}
+
+/// Light caged between the light rings can still come from the lamp: a camera
+/// in the throat that looks along it sees the lamp fall by, one radian round.
+#[test]
+fn the_lamp_is_seen_round_the_throat() {
+    let Some(r) = renderer() else { return };
+    let throat = 2.5_f64;
+    let w = Wormhole {
+        throat_radius: throat,
+        shape: bounce(1.0),
+        side: WormholeSide::Near,
+    };
+    let oracle = Job::new(
+        Analytic::Wormhole(w),
+        Camera {
+            position: [0.0, throat, 0.0, 0.0],
+            forward: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 40.0,
+            width: 101,
+            height: 101,
+        },
+        Settings::default(),
+        [7; 32],
+    )
+    .expect("valid job");
+    let t = oracle.camera_tetrad();
+    // It falls through the throat a time after its drop at l = 0.6; light
+    // along the throat takes a/√f a radian.
+    let hole = w.black_bounce().expect("a black bounce");
+    let (events, _) = metric::beacon::beacon_events(&hole, 0.6, 20.0);
+    let falls = events.iter().find(|e| e.l <= 0.0).expect("it falls").t;
+    let time = falls + throat / hole.lapse_squared(0.0).sqrt();
+    let picture = |beacon| {
+        let job = GpuJob {
+            metric: *oracle.metric(),
+            camera: CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width: 101,
+                height: 101,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: Default::default(),
+            beacon,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [7; 32],
+            settings: GpuSettings::default(),
+        };
+        r.render(&job, SessionOptions::default(), |_| {})
+            .expect("render")
+            .rgba
+    };
+    let centre = 4 * (50 * 101 + 50);
+    let at = |rgba: &[u8]| rgba[centre..centre + 3].to_vec();
+    let from = [
+        (throat + 0.6) * 1f64.cos(),
+        (throat + 0.6) * 1f64.sin(),
+        0.0,
+    ];
+    assert_eq!(at(&picture(None)), [0, 0, 0], "caged light is black");
+    let lit = at(&picture(Some(render::Beacon { from, time })));
+    assert!(lit[0] > 60, "the lamp is not seen: {lit:?}");
+}
+
+/// The falling lamp is seen where the light it sent out arrives from: the ray
+/// that meets it, found by trying rays and comparing times, points at the
+/// centre of the glow; and nothing is seen before the first light arrives. On
+/// its way back it flies almost as fast as that light, and the picture is
+/// still one round glow, without a stray pixel.
+#[test]
+fn the_falling_lamp_is_where_its_light_comes_from() {
+    let Some(r) = renderer() else { return };
+    let (width, height, tan_half_fov) = (480u32, 270u32, 0.35);
+    let lean = 0.2_f64;
+    for (throat, time) in [
+        (1.0, 1.0),
+        (1.0, 8.0),
+        (1.0, 20.0),
+        (2.5, 8.0),
+        (2.5, 30.0),
+        (2.5, 44.0),
+        // Seen on its way back: beyond the throat, in it, and on our side.
+        (2.5, 75.6),
+        (2.5, 77.7),
+        (2.5, 80.6),
+        (3.5, 40.0),
+    ] {
+        let hole = metric::BlackBounce {
+            throat,
+            mass: 1.0,
+            orientation: KerrSchildOrientation::Outgoing,
+        };
+        let (camera, from) = (9.0, 7.5);
+        let w = Wormhole {
+            throat_radius: throat,
+            shape: bounce(1.0),
+            side: WormholeSide::Near,
+        };
+        let oracle = Job::new(
+            Analytic::Wormhole(w),
+            Camera {
+                position: [0.0, throat + camera, 0.0, 0.0],
+                forward: [-1.0, 0.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 2.0 * f64::atan(tan_half_fov).to_degrees(),
+                width,
+                height,
+            },
+            Settings::default(),
+            [7; 32],
+        )
+        .expect("valid job");
+        let t = oracle.camera_tetrad();
+        let drop = throat + from;
+        let job = |beacon| GpuJob {
+            metric: *oracle.metric(),
+            camera: CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width,
+                height,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: Default::default(),
+            beacon,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [7; 32],
+            settings: GpuSettings::default(),
+        };
+        let picture = |beacon| {
+            r.render(&job(beacon), SessionOptions::default(), |_| {})
+                .expect("render")
+                .rgba
+        };
+        let dark = picture(None);
+        let lit = picture(Some(render::Beacon {
+            from: [drop * lean.cos(), drop * lean.sin(), 0.0],
+            time,
+        }));
+        // The glow's centre, in pixels from the picture's. The shader lays the
+        // glow over the sky as 1 - (1 - sky) e^-glow; undone here, or the
+        // painted sky behind the lamp would pull the centre to its dark parts.
+        let linear = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let glow: Vec<f64> = lit
+            .chunks(4)
+            .zip(dark.chunks(4))
+            .map(|(l, d)| -> f64 {
+                (0..3)
+                    .map(|c| ((1.0 - linear(d[c])) / (1.0 - linear(l[c])).max(0.01)).ln())
+                    .sum()
+            })
+            .collect();
+        // Its middle within some columns: that of the pixels at least half as
+        // bright as the brightest there. Right of the picture's middle the
+        // window's rim is left out: there lie the images by light that went
+        // round once more, thinner than a pixel.
+        let rim = width / 2 + 165;
+        let middle = |columns: std::ops::Range<u32>| {
+            let side = |i: usize| columns.contains(&(i as u32 % width));
+            let most = (0..glow.len())
+                .filter(|&i| side(i))
+                .map(|i| glow[i])
+                .fold(0.0, f64::max);
+            let mut sums = [0.0_f64; 3];
+            for i in (0..glow.len()).filter(|&i| side(i) && glow[i] > 0.5 * most) {
+                let (x, y) = (i as u32 % width, i as u32 / width);
+                sums[0] += 1.0;
+                sums[1] += f64::from(x) + 0.5 - 0.5 * f64::from(width);
+                sums[2] += f64::from(y) + 0.5 - 0.5 * f64::from(height);
+            }
+            (most, sums[1] / sums[0], sums[2] / sums[0])
+        };
+        // How far the ray of impact parameter b passes the lamp by, in angle.
+        let (events, _) = metric::beacon::beacon_events(&hole, from, time);
+        let lamp = |t: f64| {
+            let next = events
+                .partition_point(|e| e.t < t)
+                .clamp(1, events.len() - 1);
+            let (a, b) = (events[next - 1], events[next]);
+            a.l + (t - a.t) / (b.t - a.t) * (b.l - a.l)
+        };
+        // Light comes to it straight, past the angle `lean`, or the other way
+        // round the throat, past 2 pi - lean.
+        let miss = |b: f64, angle: f64| {
+            way_back(&hole, camera, b)
+                .into_iter()
+                .take_while(|p| p[0] > -time)
+                .find(|p| p[1] <= lamp(time + p[0]))
+                .map(|p| p[2] - angle)
+        };
+        if miss(0.0, lean).is_none() {
+            assert_eq!(time, 1.0, "a = {throat}: no light by {time}");
+            assert!(
+                glow.iter().all(|&g| g == 0.0),
+                "a = {throat}: seen before its light arrives"
+            );
+            continue;
+        }
+        let least = 0.3 * middle(width / 2..rim).0;
+        let bright = |x: u32, y: u32| glow[(y * width + x) as usize] > least;
+        let strays = (1..height - 1)
+            .flat_map(|y| (width / 2..rim).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let near = (y - 1..=y + 1).flat_map(|j| (x - 1..=x + 1).map(move |i| (i, j)));
+                bright(x, y) && near.filter(|&(i, j)| bright(i, j)).count() < 4
+            })
+            .count();
+        assert_eq!(strays, 0, "a = {throat}, t = {time}: stray pixels");
+        let mut seen = 0;
+        for (right, angle) in [(true, lean), (false, std::f64::consts::TAU - lean)] {
+            let half = if right { width / 2..rim } else { 0..width / 2 };
+            if middle(half.clone()).0 < 0.2 {
+                continue;
+            }
+            let (mut lo, mut hi) = (0.0, 7.0);
+            for _ in 0..30 {
+                let mid = 0.5 * (lo + hi);
+                if miss(mid, angle).is_none_or(|m| m > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let sine = lo * hole.lapse_squared(camera).sqrt() / throat.hypot(camera);
+            let want = sine / (1.0 - sine * sine).sqrt() / tan_half_fov * 0.5 * f64::from(height);
+            // Left of the middle more than one image can be seen at once, one
+            // for every time round the hole: only the one meant here counts.
+            let (most, x, y) = middle(if right {
+                half
+            } else {
+                let near = (0.5 * f64::from(width) - want) as u32;
+                near.saturating_sub(12)..near + 12
+            });
+            assert!(most > 0.1, "a = {throat}, t = {time}: no glow near {want}");
+            eprintln!(
+                "a = {throat}, t = {time}: seen at ({x:.2}, {y:.2}) px, its light from {want:.2}"
+            );
+            // The light that went round is squeezed towards the window's
+            // edge, so the middle of that image is not the lamp's.
+            let off = if right { 1.0 } else { 2.0 };
+            assert!(
+                (x.abs() - want).abs() < off && y.abs() < 0.5,
+                "a = {throat}, t = {time}"
+            );
+            seen += 1;
+        }
+        assert!(seen > 0, "a = {throat}, t = {time}: not seen");
+    }
 }

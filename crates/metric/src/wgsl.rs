@@ -29,6 +29,20 @@ pub fn wormhole_metric_wgsl() -> &'static str {
     &MODULE
 }
 
+/// The code of a black bounce's shape in a wormhole's p0.w.
+const BLACK_BOUNCE_SHAPE: f32 = 2.0;
+
+/// The metric module of a black bounce ([`crate::BlackBounce`]):
+/// [`wormhole_metric_wgsl`] with its `BOUNCE` constant set.
+pub fn black_bounce_metric_wgsl() -> &'static str {
+    static MODULE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let off = "const BOUNCE: bool = false;";
+        assert_eq!(METRIC_WGSL.matches(off).count(), 1);
+        wormhole_metric_wgsl().replace(off, "const BOUNCE: bool = true;")
+    });
+    &MODULE
+}
+
 /// The metric module of a wormhole that leads to a black hole:
 /// [`wormhole_metric_wgsl`] with the Kerr metric beyond a ball around the far
 /// mouth (`FAR_HOLE`). Its scene parameters are
@@ -89,6 +103,9 @@ pub const ENTITY_KERR: u32 = 3;
 /// `p0` = (x, y, z, mass), `p1.x` = its capture radius.
 pub const ENTITY_CHARGED_HOLE: u32 = 4;
 pub const ENTITY_WORMHOLE: u32 = 5;
+/// The first of the slots that hold a falling lamp's way
+/// ([`SceneParams::with_beacon`]).
+pub const ENTITY_BEACON: u32 = 6;
 
 /// One metric source, mirroring WGSL `EntityParams` (80 bytes).
 #[repr(C)]
@@ -224,6 +241,8 @@ impl SceneParams {
                         half_length,
                         lensing_mass,
                     } => (1.0, half_length, lensing_mass),
+                    // The chart's orientation is ks_sign's.
+                    WormholeShape::BlackBounce { mass, .. } => (BLACK_BOUNCE_SHAPE, 0.0, mass),
                 };
                 assert!(
                     (w.throat_radius as f32).is_normal()
@@ -268,6 +287,46 @@ impl SceneParams {
             (at[2] * rho) as f32,
             0.0,
         ];
+        self
+    }
+
+    /// Whether these are a black bounce's, which has a module of its own
+    /// ([`black_bounce_metric_wgsl`]).
+    pub fn is_black_bounce(&self) -> bool {
+        self.entities[0].kind == ENTITY_WORMHOLE && self.entities[0].p0[3] == BLACK_BOUNCE_SHAPE
+    }
+
+    /// A black bounce's parameters with the way of a lamp falling in, in the
+    /// slots behind the wormhole's: the first's p0 = (time of the first
+    /// sample, spacing, times it was dropped and came back; all from the
+    /// camera's present, like the rays' τ) and p1 = (its
+    /// direction from the centre, the radius of its core), then two samples
+    /// (l, own time) a vector. `direction` is a unit vector.
+    pub fn with_beacon(
+        mut self,
+        way: &crate::beacon::BeaconWay,
+        direction: [f64; 3],
+        core: f64,
+    ) -> Self {
+        debug_assert_eq!(self.entities[0].kind, ENTITY_WORMHOLE);
+        let head = [
+            [way.start, way.spacing, way.life[0], way.life[1].min(1e30)],
+            [direction[0], direction[1], direction[2], core],
+        ];
+        let vectors = head.into_iter().chain(
+            way.samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[a, b]| [a[0], a[1], b[0], b[1]]),
+        );
+        let slots = self.entities[1..].iter_mut().flat_map(|e| {
+            e.kind = ENTITY_BEACON;
+            [&mut e.p0, &mut e.p1, &mut e.p2, &mut e.p3]
+        });
+        for (slot, vector) in slots.zip(vectors) {
+            *slot = vector.map(|v| v as f32);
+        }
         self
     }
 

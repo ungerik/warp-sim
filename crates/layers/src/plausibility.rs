@@ -505,14 +505,21 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
 
     // Estimate peak horizon surface gravity κ ≈ |∇(|β|_γ / α)| across cells
     // neighbouring a |β|_γ / α = 1 crossing.
-    let horizon_present = max_shift_over_lapse >= 1.0;
-    let (surface_gravity_geom, max_horizon_expansion_geom) = if horizon_present {
+    // A horizon the metric knows in closed form counts whatever the cells
+    // saw of it: they can straddle one, or it can lie on a throat they stop at.
+    let known_gravity = metric.horizon_gravity();
+    let sampled = max_shift_over_lapse >= 1.0;
+    let horizon_present = sampled || known_gravity.is_some();
+    let (sampled_gravity, max_horizon_expansion_geom) = if sampled {
         estimate_horizon_kappa(&ratio_grid, &expansion_grid, [nx, ny, nz], [dx, dy, dz])
     } else {
         (None, None)
     };
+    let surface_gravity_geom = known_gravity.or(sampled_gravity);
     let hawking_temperature_k = surface_gravity_geom.map(|k| scale.hawking_temperature_k(k));
-    let instability_timescale_s = surface_gravity_geom.map(|k| scale.instability_timescale_s(k));
+    let instability_timescale_s = surface_gravity_geom
+        .map(|k| scale.instability_timescale_s(k))
+        .filter(|t| t.is_finite());
 
     // Semiclassical reliability gauge (item 8).
     let min_curvature_radius_m = scale.length_m(min_curvature_radius_geom);

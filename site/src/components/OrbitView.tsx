@@ -480,7 +480,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   // The opening scene starts on presets[0] once loaded, until the reader
   // steers away (left unpressed before `start` arrives so prerendered HTML
   // claims no active view before the scene file is read).
-  const activePresetName = preset?.name ?? (start && !steered ? presets[0]?.name : undefined);
+  const ownPreset = view && model.presetOf?.(view);
+  const activePresetName = ownPreset ?? preset?.name ?? (start && !steered ? presets[0]?.name : undefined);
+  const ownNote = ownPreset && presets.find((p) => p.name === ownPreset)?.description;
   const longestNote = useMemo(
     () =>
       [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
@@ -600,8 +602,19 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     pinch.current = undefined;
   };
+  /** Tells the model where the pointer hovers, if it asks (`point`). */
+  const hover = (e: React.PointerEvent<HTMLDivElement>, over: boolean) => {
+    const file = fileOf();
+    if (!model.point || !active || !file || e.pointerType !== 'mouse' || e.buttons !== 0) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const place = over
+      ? { x: (e.clientX - box.left) / Math.max(box.width, 1), y: (e.clientY - box.top) / Math.max(box.height, 1) }
+      : undefined;
+    tick((v) => model.point!(v, place, file));
+  };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const last = pointers.current.get(e.pointerId);
+    if (!last) hover(e, true);
     if (!last || !active) return;
     // A mouse with neither the left nor the right button down: its release
     // went elsewhere, or only the middle button is left.
@@ -738,6 +751,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           tabIndex={active ? 0 : -1}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
+          onPointerLeave={(e) => hover(e, false)}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onLostPointerCapture={onPointerUp}
@@ -808,7 +822,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                   line's height at every width. */}
               <p className="ui-note ui-keep warp-preset-note" data-keep={longestNote}>
                 <span aria-live="polite">
-                  {pending ? PENDING_NOTE : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+                  {pending ? PENDING_NOTE : ownNote ? ownNote : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
                 </span>
               </p>
               {model.leadNote?.(controlProps)}

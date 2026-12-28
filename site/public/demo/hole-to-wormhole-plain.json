@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "name": "hole-to-wormhole-plain",
+  "entities": [
+    {
+      "kind": "wormhole",
+      "id": "hole",
+      "shape": "black_bounce",
+      "throat_radius": 0.01,
+      "mass": 1.0,
+      "camera_side": "near",
+      "destination": "nebula"
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      20.0099975,
+      0.0,
+      0.0
+    ],
+    "look_at": [
+      10.0099975,
+      0.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 50.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 1000.0,
+    "pattern": "stars"
+  }
+}

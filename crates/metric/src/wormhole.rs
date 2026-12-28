@@ -1,7 +1,7 @@
 //! Traversable wormholes (Showcase Demo 5): two flat universes joined by a
 //! throat, in one chart that runs through it.
 //!
-//! Both shapes are static, with clocks that run alike everywhere:
+//! The first two shapes are static, with clocks that run alike everywhere:
 //!
 //! ```text
 //!   ds² = −dt² + dl² + r(l)² (dθ² + sin²θ dφ²)
@@ -18,6 +18,10 @@
 //!   ([James, von Tunzelmann, Franklin and Thorne 2015](https://arxiv.org/abs/1502.03809),
 //!   eq. 5, their "Dneg" wormhole). M sets how gently the mouth opens: they
 //!   describe it by the lensing width W = 1.42953 M.
+//!
+//! The third, the *black bounce*, is Ellis's shape with the pull of a mass,
+//! which makes it a black hole while the throat is narrow
+//! ([`black_bounce`](crate::black_bounce)).
 //!
 //! # The chart through the throat
 //!
@@ -40,9 +44,10 @@
 //! (the change of sheet turns the sphere of directions inside out, a
 //! mirroring, and the mirror along x undoes it).
 
+use crate::black_bounce::{BlackBounce, Jet, Potential};
 use crate::{
-    Chart, Christoffel, ChristoffelSymbols, ETA, Mat4, MetricDerivatives, MetricJet2,
-    MetricProvider, Vec4, spatial_norm,
+    Chart, Christoffel, ChristoffelSymbols, ETA, KerrSchildOrientation, Mat4, MetricDerivatives,
+    MetricJet2, MetricProvider, TracingDirection, Vec4, spatial_norm,
 };
 
 /// Lensing width W over the length M of the interstellar shape: how much the
@@ -68,6 +73,14 @@ pub enum WormholeShape {
     /// The film's wormhole: a tunnel of length 2 × `half_length`, then a
     /// mouth that opens over the length `lensing_mass` (M).
     Interstellar { half_length: f64, lensing_mass: f64 },
+    /// Ellis's r(l) with the pull of a mass m: Simpson and Visser's black
+    /// bounce, a black hole while ρ ≤ 2m and a wormhole beyond
+    /// ([`black_bounce`](crate::black_bounce)). The orientation is that of
+    /// the chart where it has a horizon; [`Wormhole::for_direction`] sets it.
+    BlackBounce {
+        mass: f64,
+        orientation: KerrSchildOrientation,
+    },
 }
 
 /// The side of the throat a scene's coordinates are given on, the camera's:
@@ -103,10 +116,46 @@ impl Wormhole {
         self.profile(l).r
     }
 
-    /// Half the length of the tunnel of constant radius: 0 for Ellis.
+    /// The black bounce this wormhole is, if it is one.
+    pub fn black_bounce(&self) -> Option<BlackBounce> {
+        match self.shape {
+            WormholeShape::BlackBounce { mass, orientation } => Some(BlackBounce {
+                throat: self.throat_radius,
+                mass,
+                orientation,
+            }),
+            _ => None,
+        }
+    }
+
+    /// What the reports call this spacetime.
+    pub fn kind_name(&self) -> &'static str {
+        match self.black_bounce() {
+            Some(b) if b.has_horizon() => "black_bounce (black hole)",
+            Some(_) => "black_bounce (wormhole)",
+            None => "wormhole",
+        }
+    }
+
+    /// The scene's unit of length: ρ, or the mass of a black bounce, whose
+    /// throat may be as narrow as it likes.
+    pub fn length_unit(&self) -> f64 {
+        self.black_bounce().map_or(self.throat_radius, |b| b.mass)
+    }
+
+    /// The same wormhole in the chart that direction needs.
+    pub fn for_direction(mut self, direction: TracingDirection) -> Self {
+        if let WormholeShape::BlackBounce { orientation, .. } = &mut self.shape {
+            *orientation = KerrSchildOrientation::for_direction(direction);
+        }
+        self
+    }
+
+    /// Half the length of the tunnel of constant radius: 0 but for the
+    /// interstellar shape.
     pub fn half_length(&self) -> f64 {
         match self.shape {
-            WormholeShape::Ellis => 0.0,
+            WormholeShape::Ellis | WormholeShape::BlackBounce { .. } => 0.0,
             WormholeShape::Interstellar { half_length, .. } => half_length,
         }
     }
@@ -114,7 +163,7 @@ impl Wormhole {
     /// The length over which the mouth opens: M, or ρ for Ellis.
     fn opening(&self) -> f64 {
         match self.shape {
-            WormholeShape::Ellis => self.throat_radius,
+            WormholeShape::Ellis | WormholeShape::BlackBounce { .. } => self.throat_radius,
             WormholeShape::Interstellar { lensing_mass, .. } => {
                 lensing_mass.min(self.throat_radius)
             }
@@ -124,7 +173,7 @@ impl Wormhole {
     fn profile(&self, l: f64) -> Profile {
         let rho = self.throat_radius;
         match self.shape {
-            WormholeShape::Ellis => {
+            WormholeShape::Ellis | WormholeShape::BlackBounce { .. } => {
                 let r = rho.hypot(l);
                 Profile {
                     r,
@@ -167,6 +216,18 @@ impl Wormhole {
         (a, (1.0 - a) / (radius * radius))
     }
 
+    /// The black bounce's block of −f, P and Q (`tt`, `tl`, `ll`), or of its
+    /// inverse, with the sphere's (r/R)² or its inverse in `a`.
+    fn assemble_bounce(x: &Vec4, radius: f64, [tt, tl, ll]: [f64; 3], a: f64) -> Mat4 {
+        let mut g = Self::assemble(x, (a, (ll - a) / (radius * radius)));
+        g[0][0] = tt;
+        for i in 1..4 {
+            g[0][i] = tl * x[i] / radius;
+            g[i][0] = g[0][i];
+        }
+        g
+    }
+
     fn assemble(x: &Vec4, (a, b): (f64, f64)) -> Mat4 {
         let mut g = ETA;
         for i in 1..4 {
@@ -180,25 +241,38 @@ impl Wormhole {
 
 impl MetricProvider for Wormhole {
     fn chart(&self) -> Chart {
-        Chart::Cartesian
+        match self.black_bounce() {
+            Some(b) if b.has_horizon() => Chart::KerrSchild(b.orientation),
+            _ => Chart::Cartesian,
+        }
     }
 
     fn metric(&self, x: &Vec4) -> Mat4 {
         let radius = spatial_norm(x);
         let u = self.at_radius(radius).r / radius;
+        if let Some(b) = self.black_bounce() {
+            let Potential { f, p, q } = b.potential(radius - self.throat_radius);
+            return Self::assemble_bounce(x, radius, [-f.v, p.v, q.v], u * u);
+        }
         Self::assemble(x, Self::isotropic(u * u, radius))
     }
 
     fn inverse_metric(&self, x: &Vec4) -> Mat4 {
         let radius = spatial_norm(x);
         let u = radius / self.at_radius(radius).r;
+        if let Some(b) = self.black_bounce() {
+            let Potential { f, p, q } = b.potential(radius - self.throat_radius);
+            return Self::assemble_bounce(x, radius, [-q.v, p.v, f.v], u * u);
+        }
         Self::assemble(x, Self::isotropic(u * u, radius))
     }
 
     /// With n⃗ = x⃗/R, v_R = n⃗·k⃗ and k⃗_⊥ = k⃗ − v_R n⃗:
     /// a⃗ = (r r′ − R) |k⃗_⊥|²/R² n⃗ + 2 v_R (1 − R r′/r) k⃗_⊥/R, and aᵗ = 0.
     /// The two brackets are −ρ and ρ(ρ − l)/r² for Ellis, written without
-    /// the differences of nearly equal numbers they have far out.
+    /// the differences of nearly equal numbers they have far out. A black
+    /// bounce adds its mass's pull to Ellis's, and weakens the centrifugal
+    /// push by f: f l − R = −ρ − (2m/r) l.
     fn geodesic_acceleration(&self, x: &Vec4, k: &Vec4) -> Vec4 {
         let radius = spatial_norm(x);
         let rho = self.throat_radius;
@@ -206,15 +280,27 @@ impl MetricProvider for Wormhole {
         let (centrifugal, coriolis) = match self.shape {
             WormholeShape::Ellis => (-rho, rho * (2.0 * rho - radius) / (p.r * p.r)),
             WormholeShape::Interstellar { .. } => (p.r * p.dr - radius, 1.0 - radius * p.dr / p.r),
+            WormholeShape::BlackBounce { mass, .. } => (
+                -rho - 2.0 * mass / p.r * (radius - rho),
+                rho * (2.0 * rho - radius) / (p.r * p.r),
+            ),
         };
         let n = [x[1] / radius, x[2] / radius, x[3] / radius];
         let v = n[0] * k[1] + n[1] * k[2] + n[2] * k[3];
         let across = [k[1] - v * n[0], k[2] - v * n[1], k[3] - v * n[2]];
         let q2 = across.iter().map(|c| c * c).sum::<f64>();
-        let radial = centrifugal * q2 / (radius * radius);
+        let mut radial = centrifugal * q2 / (radius * radius);
         let turn = 2.0 * v * coriolis / radius;
+        let mut time = 0.0;
+        if let Some(b) = self.black_bounce() {
+            let potential = b.potential(radius - rho);
+            let (t, l) = BlackBounce::pull(&potential, k[0], v);
+            // The centrifugal force r r′ω² drives t as well where P ≠ 0.
+            time = t + potential.p.v * (radius - rho) * q2 / (radius * radius);
+            radial += l;
+        }
         [
-            0.0,
+            time,
             radial * n[0] + turn * across[0],
             radial * n[1] + turn * across[1],
             radial * n[2] + turn * across[2],
@@ -225,8 +311,17 @@ impl MetricProvider for Wormhole {
         x.iter().all(|c| c.is_finite()) && spatial_norm(x) > 0.0
     }
 
-    fn stationarity_frame(&self, _x: &Vec4) -> Option<Vec4> {
-        Some([1.0, 0.0, 0.0, 0.0])
+    fn stationarity_frame(&self, x: &Vec4) -> Option<Vec4> {
+        let at_rest = self
+            .black_bounce()
+            .is_none_or(|b| b.lapse_squared(spatial_norm(x) - self.throat_radius) > 0.0);
+        at_rest.then_some([1.0, 0.0, 0.0, 0.0])
+    }
+
+    fn inside_horizon(&self, x: &Vec4, delta: f64) -> bool {
+        self.black_bounce()
+            .and_then(|b| b.horizon())
+            .is_some_and(|l| spatial_norm(x) - self.throat_radius < l * (1.0 - delta))
     }
 
     /// Two caps. The first keeps every stage of a step that dives through
@@ -235,8 +330,12 @@ impl MetricProvider for Wormhole {
     /// second keeps a step from jumping over the edge of the tunnel
     /// (|l| = a), where the mouth opens within a short distance: a step
     /// covers at most half the way to it plus half the opening's length.
+    /// A black bounce, whose throat may have no width, takes one: half of R.
     fn step_cap(&self, x: &Vec4, motion: &[f64; 3]) -> Option<f64> {
         let radius = spatial_norm(x);
+        if self.black_bounce().is_some() {
+            return Some(0.5 * radius);
+        }
         let l = radius - self.throat_radius;
         let dive = (l + 0.5 * self.throat_radius).max(0.5 * self.opening());
         let radial_speed =
@@ -247,8 +346,13 @@ impl MetricProvider for Wormhole {
 
     fn change_sheet(&self, x: &Vec4, k: &Vec4) -> Option<(Vec4, Vec4)> {
         let radius = spatial_norm(x);
-        // Not `radius >= …`: an invalid position stays where it is.
-        if radius.is_nan() || radius >= self.throat_radius || radius == 0.0 {
+        // Not `radius >= …`: an invalid position stays where it is. And no
+        // ray passes a throat behind a horizon: it has ended there.
+        if radius.is_nan()
+            || radius >= self.throat_radius
+            || radius == 0.0
+            || self.black_bounce().is_some_and(|b| b.has_horizon())
+        {
             return None;
         }
         let beyond = 2.0 * self.throat_radius - radius;
@@ -262,6 +366,34 @@ impl MetricProvider for Wormhole {
             [x[0], -x[1] * scale, x[2] * scale, x[3] * scale],
             [k[0], -turned[0], turned[1], turned[2]],
         ))
+    }
+
+    fn behind_throat(&self, x: &Vec4) -> bool {
+        spatial_norm(x) < self.throat_radius
+    }
+
+    fn horizon_gravity(&self) -> Option<f64> {
+        self.black_bounce().and_then(|b| b.surface_gravity())
+    }
+
+    /// Light a black bounce has caged ([`BlackBounce::is_caged`]): its angular
+    /// momentum is r² times the angular velocity |k⃗_⊥|/R.
+    fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
+        let Some(b) = self.black_bounce() else {
+            return false;
+        };
+        let radius = spatial_norm(x);
+        let l = radius - self.throat_radius;
+        let v = (x[1] * k[1] + x[2] * k[2] + x[3] * k[3]) / radius;
+        let across = (1..4)
+            .map(|i| (k[i] - v * x[i] / radius).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        b.is_caged(
+            l,
+            energy,
+            self.at_radius(radius).r.powi(2) * across / radius,
+        )
     }
 
     fn starts_on_far_side(&self) -> bool {
@@ -290,7 +422,8 @@ impl Christoffel for Wormhole {
 }
 
 impl MetricDerivatives for Wormhole {
-    /// The chain rule through A(R) and B(R): ∂_k f = f′ n_k and
+    /// The chain rule through A(R) and B(R) = (Q − A)/R², and for a black
+    /// bounce g_tt = −f and g_ti = D(R) x_i, D = P/R: ∂_k f = f′ n_k and
     /// ∂_k ∂_l f = f″ n_k n_l + f′/R (δ_kl − n_k n_l).
     fn metric_jet2(&self, x: &Vec4) -> MetricJet2 {
         let radius = spatial_norm(x);
@@ -302,9 +435,21 @@ impl MetricDerivatives for Wormhole {
         let a = u * u;
         let da = 2.0 * u * du;
         let d2a = 2.0 * (du * du + u * d2u);
-        let b = (1.0 - a) / r2;
-        let db = -(da + 2.0 * r1 * b) / r2;
-        let d2b = -(d2a + 2.0 * b + 4.0 * r1 * db) / r2;
+        let constant = |v| Jet { v, d: 0.0, d2: 0.0 };
+        let Potential { f, p: shift, q } = self.black_bounce().map_or(
+            Potential {
+                f: constant(1.0),
+                p: constant(0.0),
+                q: constant(1.0),
+            },
+            |b| b.potential(radius - self.throat_radius),
+        );
+        let b = (q.v - a) / r2;
+        let db = (q.d - da - 2.0 * r1 * b) / r2;
+        let d2b = (q.d2 - d2a - 2.0 * b - 4.0 * r1 * db) / r2;
+        let c = shift.v / r1;
+        let dc = (shift.d - c) / r1;
+        let d2c = (shift.d2 - 2.0 * dc) / r1;
 
         let delta = |i: usize, j: usize| if i == j { 1.0 } else { 0.0 };
         let n = [0.0, x[1] / r1, x[2] / r1, x[3] / r1];
@@ -313,6 +458,21 @@ impl MetricDerivatives for Wormhole {
         };
         let mut dg = [[[0.0; 4]; 4]; 4];
         let mut d2g = [[[[0.0; 4]; 4]; 4]; 4];
+        for k in 1..4 {
+            dg[k][0][0] = -f.d * n[k];
+            for l in 1..4 {
+                d2g[k][l][0][0] = -second(f.d, f.d2, k, l);
+            }
+            for i in 1..4 {
+                dg[k][0][i] = dc * n[k] * x[i] + c * delta(k, i);
+                dg[k][i][0] = dg[k][0][i];
+                for l in 1..4 {
+                    d2g[k][l][0][i] = second(dc, d2c, k, l) * x[i]
+                        + dc * (n[k] * delta(l, i) + n[l] * delta(k, i));
+                    d2g[k][l][i][0] = d2g[k][l][0][i];
+                }
+            }
+        }
         for i in 1..4 {
             for j in 1..4 {
                 // ∂_k (x_i x_j)
@@ -342,7 +502,7 @@ mod tests {
     use super::*;
     use crate::inner;
 
-    fn shapes() -> [Wormhole; 3] {
+    fn shapes() -> [Wormhole; 6] {
         let at = |throat_radius, shape| Wormhole {
             throat_radius,
             shape,
@@ -364,7 +524,23 @@ mod tests {
                     lensing_mass: 0.2,
                 },
             ),
+            // With a horizon, both charts, and without.
+            at(1.5, bounce(1.0, KerrSchildOrientation::Outgoing)),
+            at(1.5, bounce(1.0, KerrSchildOrientation::Ingoing)),
+            at(2.0, bounce(0.8, KerrSchildOrientation::Outgoing)),
         ]
+    }
+
+    fn bounce(mass: f64, orientation: KerrSchildOrientation) -> WormholeShape {
+        WormholeShape::BlackBounce { mass, orientation }
+    }
+
+    /// The shapes a ray can pass through.
+    fn open_shapes() -> Vec<Wormhole> {
+        let mut open = shapes().to_vec();
+        open.retain(|w| w.black_bounce().is_none_or(|b| !b.has_horizon()));
+        assert_eq!(open.len(), 4);
+        open
     }
 
     /// Points on both sides of the throat radius, as the trial stages of a
@@ -427,8 +603,8 @@ mod tests {
                     down[k] -= h;
                     let (gu, gd) = (w.metric(&up), w.metric(&down));
                     let (ju, jd) = (w.metric_jet2(&up), w.metric_jet2(&down));
-                    for i in 1..4 {
-                        for j in 1..4 {
+                    for i in 0..4 {
+                        for j in 0..4 {
                             let d = (gu[i][j] - gd[i][j]) / (2.0 * h);
                             assert!(
                                 (jet.dg[k][i][j] - d).abs() < 1e-5 / w.opening(),
@@ -454,7 +630,7 @@ mod tests {
     /// and undoing it (from the mirrored inside point) comes back.
     #[test]
     fn changing_sheets_keeps_the_norm_and_turns_outward() {
-        for w in shapes() {
+        for w in open_shapes() {
             let r = 0.8 * w.throat_radius;
             let x = [3.0, 0.36 * r, -0.48 * r, 0.8 * r];
             let k = [-1.0, -0.4, 0.5, -0.9];
@@ -474,7 +650,7 @@ mod tests {
     /// A traveller along −x comes out along −x, on the other side.
     #[test]
     fn the_axis_runs_straight_through() {
-        for w in shapes() {
+        for w in open_shapes() {
             let r = 0.9 * w.throat_radius;
             let (y, q) = w
                 .change_sheet(&[0.0, r, 0.0, 0.0], &[-1.0, -1.0, 0.0, 0.0])

@@ -15,7 +15,9 @@
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod beacon;
 pub mod binary_wave;
+pub mod black_bounce;
 pub mod bounds;
 pub mod destination;
 pub mod flat_slice;
@@ -28,6 +30,7 @@ pub mod wgsl;
 mod wormhole;
 
 pub use binary_wave::BinaryWave;
+pub use black_bounce::BlackBounce;
 pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
 pub use kerr::{
@@ -180,6 +183,10 @@ pub trait MetricProvider {
     /// which it conserves in a static metric: the integrators pass that
     /// rather than the value at `x`, which f32 rounding of a momentum grown
     /// a millionfold swamps near a horizon.
+    ///
+    /// A black bounce without a horizon has a cage instead, between the rings
+    /// on which light circles on either side of its throat; a ray that cannot
+    /// leave it ends TRAPPED here too.
     fn trapped_at_horizon(&self, _x: &Vec4, _k: &Vec4, _energy: f64) -> bool {
         false
     }
@@ -200,6 +207,13 @@ pub trait MetricProvider {
     /// continuation, which the stages of a crossing ray's step use.
     fn behind_throat(&self, x: &Vec4) -> bool {
         self.change_sheet(x, &[-1.0, 0.0, 0.0, 0.0]).is_some()
+    }
+
+    /// The surface gravity of a horizon the provider knows in closed form, 0
+    /// for one that light only just cannot leave; `None` without one, or
+    /// where only samples can tell.
+    fn horizon_gravity(&self) -> Option<f64> {
+        None
     }
 
     /// Whether the coordinates rays start with (the camera's) are on the far
@@ -329,7 +343,9 @@ impl Analytic {
             // directions.
             Self::FlatSlice(bubbles) => AnalyticProvider::FlatSlice(bubbles),
             Self::ChargedHoles(holes) => AnalyticProvider::ChargedHoles(holes),
-            Self::Wormhole(wormhole) => AnalyticProvider::Wormhole(wormhole),
+            Self::Wormhole(wormhole) => {
+                AnalyticProvider::Wormhole(wormhole.for_direction(direction))
+            }
         }
     }
 }
@@ -401,6 +417,12 @@ impl MetricProvider for AnalyticProvider {
     }
     fn change_sheet(&self, x: &Vec4, k: &Vec4) -> Option<(Vec4, Vec4)> {
         dispatch!(self, p => p.change_sheet(x, k))
+    }
+    fn behind_throat(&self, x: &Vec4) -> bool {
+        dispatch!(self, p => p.behind_throat(x))
+    }
+    fn horizon_gravity(&self) -> Option<f64> {
+        dispatch!(self, p => p.horizon_gravity())
     }
     fn starts_on_far_side(&self) -> bool {
         dispatch!(self, p => p.starts_on_far_side())

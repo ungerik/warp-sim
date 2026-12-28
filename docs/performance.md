@@ -772,6 +772,21 @@ it has opened (`shader::companion_job`), so choosing that destination costs no
 visible pause: the longest gap between frames was 17 ms in Chrome on an Apple
 M-series GPU.
 
+## A new metric gets a shader variant, not a branch (black bounce, 2026-12-28)
+
+The black hole that becomes a wormhole was first a branch on the scene's
+parameters in the shader the other wormholes use. That kept their physics and
+still changed their pictures: the compiler arranged the shared code differently,
+and next to the mouth's edge, where neighbouring rays part, the last bit of a
+float decides a pixel. In the still from inside the throat 5 % of the pixels
+changed. `every_demo_poster_is_todays_gpu_still`
+([`demo_posters.rs`](../crates/cli/tests/demo_posters.rs)) caught it. With a
+constant of its own (`BOUNCE` in
+[`metric.wgsl`](../crates/metric/shaders/metric.wgsl), set by
+`metric::wgsl::black_bounce_metric_wgsl`) the compiler drops the new code from
+the other scenes, and all nine stills of the wormhole demo are the same to the
+last bit.
+
 ## Persistent warm engine (`warp-sim batch` and `warp-sim mcp`)
 
 Measured locally on Apple Silicon (Metal) via `WARP_GPU_TESTS=1 cargo test -p server --test warm_gpu -- --nocapture`

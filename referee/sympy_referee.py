@@ -342,6 +342,57 @@ def check_wormhole(defn: dict, coords, params, g, namespace) -> None:
         raise SystemExit(f"{defn['name']}: differs from the wormhole line element:\n{diff}")
 
 
+def check_black_bounce(defn: dict, coords, params, g, namespace) -> None:
+    """The metric strings, pulled back to (t, R, theta, phi) on the chart, are
+    Simpson and Visser's line element −f dt² + dl²/f + (l² + a²) dΩ² in
+    another time: −f dt² + 2 P dt dl + Q dl² + r² dΩ² with P² + f Q = 1 is that
+    line element for t = t_SV + ∫ P/f dl, whatever P(l) is."""
+    T, x, y, z = coords
+    R, theta, phi = sp.symbols("R_ theta phi", positive=True)
+    P, Q, F, A = sp.symbols("P_ Q_ F_ A_")
+    xs = (x, y, z)
+    names = {key: namespace[key] for key in ("F", "P", "Q", "A", "R")}
+    for i in range(3):
+        if sp.simplify(g[0, i + 1] - names["P"] * xs[i] / names["R"]) != 0:
+            raise SystemExit(f"{defn['name']}: g_ti is not P n_i")
+        for j in range(3):
+            want = names["A"] * (1 if i == j else 0) + (names["Q"] - names["A"]) * xs[i] * xs[j] / names["R"] ** 2
+            if sp.simplify(g[i + 1, j + 1] - want) != 0:
+                raise SystemExit(f"{defn['name']}: g_ij is not A δ_ij + (Q − A) n_i n_j")
+    if sp.simplify(g[0, 0] + names["F"]) != 0:
+        raise SystemExit(f"{defn['name']}: g_tt is not −f")
+    n = (sp.sin(theta) * sp.cos(phi), sp.sin(theta) * sp.sin(phi), sp.cos(theta))
+    new = (T, R, theta, phi)
+    jacobian = sp.Matrix([[sp.diff(old, c) for c in new] for old in (T, *(R * c for c in n))])
+    block = sp.zeros(4, 4)
+    block[0, 0] = -F
+    for i in range(3):
+        block[0, i + 1] = block[i + 1, 0] = P * n[i]
+        for j in range(3):
+            block[i + 1, j + 1] = A * (1 if i == j else 0) + (Q - A) * n[i] * n[j]
+    pulled = sp.simplify(jacobian.T * block * jacobian)
+    sphere = A * R**2
+    want = sp.Matrix([[-F, P, 0, 0], [P, Q, 0, 0], [0, 0, sphere, 0], [0, 0, 0, sphere * sp.sin(theta) ** 2]])
+    if sp.simplify(pulled - want) != sp.zeros(4, 4):
+        raise SystemExit(f"{defn['name']}: differs from the line element in (t, l, theta, phi)")
+    a, m = (sp.Symbol(name, positive=True) for name in ("a_", "m_"))
+    l = sp.Symbol("l_", real=True)
+    by_name = {str(p): p for p in params}
+    radius = {sp.sqrt(x**2 + y**2 + z**2): a + l}
+    plain = {key: value.subs(radius).subs({by_name["a"]: a, by_name["m"]: m}) for key, value in names.items()}
+    size2 = l**2 + a**2
+    if sp.simplify(plain["A"] * (a + l) ** 2 - size2) != 0:
+        raise SystemExit(f"{defn['name']}: the spheres are not l² + a² large")
+    if sp.simplify(plain["F"] - (1 - 2 * m / sp.sqrt(size2))) != 0:
+        raise SystemExit(f"{defn['name']}: f is not 1 − 2m/√(l² + a²)")
+    # With dt = dt_SV + (P/f) dl the block becomes diag(−f, (P² + f Q)/f).
+    for pset in defn["parameter_sets"]:
+        fixed = {by_name[key]: sp.Rational(pset[key]) for key in ("horizon", "s")}
+        one = sp.simplify((plain["P"] ** 2 + plain["F"] * plain["Q"]).subs(fixed))
+        if one != 1:
+            raise SystemExit(f"{defn['name']}: P² + f Q = {one}, not 1")
+
+
 def check_anchor(defn: dict, coords, params, g, namespace) -> None:
     kind = defn.get("anchor", {}).get("kind")
     if kind == "adm":
@@ -352,6 +403,8 @@ def check_anchor(defn: dict, coords, params, g, namespace) -> None:
         check_kerr_schild(defn, coords, params, g, namespace)
     elif kind == "wormhole":
         check_wormhole(defn, coords, params, g, namespace)
+    elif kind == "black_bounce":
+        check_black_bounce(defn, coords, params, g, namespace)
     else:
         check_against_catalogue(defn, coords, params, g)
 
@@ -401,6 +454,27 @@ def wormhole_points(rng: random.Random, pset: dict):
         if side < 0:
             reach = min(reach, rho / 2 - a)
         radius = rho + side * (a + reach * Fraction(rng.randint(10, 1000), 1000))
+        d = [Fraction(rng.randint(-1000, 1000), 1000) for _ in range(3)]
+        n2 = sum(c * c for c in d)
+        if n2 <= Fraction(1, 100):
+            continue
+        scale = radius / Fraction(round(float(n2) ** 0.5 * 10**9), 10**9)
+        xyz = [Fraction(round(c * scale * 10**6), 10**6) for c in d]
+        t = Fraction(rng.randint(-5000, 5000), 100)
+        k = [Fraction(rng.randint(-2000, 2000), 1000) for _ in range(4)]
+        points.append(([t, *xyz], k))
+    return points
+
+
+def black_bounce_points(rng: random.Random, pset: dict):
+    """Deterministic exact sample points around a black bounce: R from half
+    the throat's radius (the continuation a step across the throat uses, or
+    the inside of a horizon) to 60 lengths, half of them within 4 masses."""
+    a, m = (Fraction(pset[key]) for key in ("a", "m"))
+    points = []
+    while len(points) < POINTS_PER_SET:
+        reach = 4 * m if len(points) % 2 == 0 else 60 * m
+        radius = max(a, m) / 2 + reach * Fraction(rng.randint(10, 1000), 1000)
         d = [Fraction(rng.randint(-1000, 1000), 1000) for _ in range(3)]
         n2 = sum(c * c for c in d)
         if n2 <= Fraction(1, 100):
@@ -504,6 +578,8 @@ def evaluate(defn: dict, coords, params, g) -> dict:
             samples = bubble_points(rng, pset, defn.get("heart_dimples", {}))
         elif defn.get("anchor", {}).get("kind") == "wormhole":
             samples = wormhole_points(rng, pset)
+        elif defn.get("anchor", {}).get("kind") == "black_bounce":
+            samples = black_bounce_points(rng, pset)
         else:
             samples = sample_points(rng, Fraction(pset[str(params[0])]))
         points = []
@@ -548,7 +624,7 @@ def build(path: Path) -> tuple[str, str]:
             "the metric equals the ADM line element symbolically, and each parameter set marked "
             "alcubierre equals Alcubierre's metric (arXiv:gr-qc/0009013)"
         )
-    elif defn.get("anchor", {}).get("kind") in ("kerr_schild", "majumdar_papapetrou", "wormhole"):
+    elif defn.get("anchor", {}).get("kind") in ("kerr_schild", "majumdar_papapetrou", "wormhole", "black_bounce"):
         fixture["anchor_link"] = defn["anchor"]["source"]
     else:
         fixture["catalogue_link"] = (

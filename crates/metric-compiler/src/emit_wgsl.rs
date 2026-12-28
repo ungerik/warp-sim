@@ -28,6 +28,7 @@ const ENTITY_SCHWARZSCHILD: u32 = 1u;
 const ENTITY_WARP_BUBBLE: u32 = 2u;
 const ENTITY_KERR: u32 = 3u;
 const ENTITY_WORMHOLE: u32 = 5u;
+const ENTITY_BEACON: u32 = 6u;
 
 struct EntityParams {
     kind: u32,
@@ -557,6 +558,7 @@ fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {
 // One region of space, without a throat to pass.
 const WORMHOLE: bool = false;
 const FAR_HOLE: bool = false;
+const BOUNCE: bool = false;
 var<private> at_hole: bool = false;
 
 struct Sheet {

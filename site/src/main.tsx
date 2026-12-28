@@ -109,6 +109,18 @@ const DEMOS: readonly DemoCardSpec[] = [
     tags: ['Fly through', 'Two skies', 'Interstellar’s metric', 'Einstein rings'],
   },
   {
+    id: 'hole-to-wormhole',
+    href: 'hole-to-wormhole.html',
+    eyebrow: 'Preview · Simpson–Visser black bounce',
+    title: 'From black hole to wormhole',
+    description:
+      'What if space inside a black hole did not shrink to a point, but opened into a tunnel? Widen it with a slider: for a long time nothing shows, and then the dark disc becomes a window. A map beside the picture follows the light of any pixel, a beacon you drop in shows what can come back, and a dividing line compares it with a plain black hole.',
+    cta: 'Open the black hole →',
+    image: 'demo/hole-to-wormhole.png',
+    alt: 'A round window in a starry sky where a black hole’s dark disc would be: in it the reddish clouds of another sky, repeated in rings, around it the Milky Way bent into an arc beside a ringed planet.',
+    tags: ['One slider', 'Follow the light', 'Drop a beacon', 'River of space'],
+  },
+  {
     id: 's4',
     href: 's4.html',
     eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',

@@ -32,6 +32,11 @@ const INTEGRATOR_TAIL_CHORD: f32 = 0.5;
 // scene's pipelines and theirs from the wormhole's.
 const WORMHOLE: bool = false;
 
+// Whether that wormhole is the black bounce (metric::black_bounce):
+// metric::wgsl::black_bounce_metric_wgsl sets it to true. A constant for the
+// same reason.
+const BOUNCE: bool = false;
+
 // Whether a Kerr black hole waits on the wormhole's far side (the scene's
 // destination `black_hole`): metric::wgsl::wormhole_to_hole_metric_wgsl sets
 // it to true. Then entity 0 is the hole and entity 1 the wormhole, and the
@@ -87,15 +92,15 @@ fn has_bg_shift() -> bool {
 
 // The wormhole of metric::wormhole (Showcase Demo 5), its entity's p0 =
 // (throat radius ρ, half length a of the tunnel, opening length M, shape: 0
-// Ellis, 1 the film's), p1 = (1 when the camera is on the far side, the
-// destination's code, and with a hole there the far ball's radius |x| and its
-// circumference radius) and p2.xyz the place of the destination's body, seen
-// from the mouth's centre.
+// Ellis, 1 the film's, 2 the black bounce of mass M), p1 = (1 when the camera
+// is on the far side, the destination's code, and with a hole there the far
+// ball's radius |x| and its circumference radius) and p2.xyz the place of the
+// destination's body, seen from the mouth's centre.
 //
 // The circumference radius r and dr/dl at the distance l from the throat.
 fn wormhole_profile(l: f32) -> vec2f {
     let p = scene.entities[WORMHOLE_SLOT].p0;
-    if (p.w == 0.0) {
+    if (BOUNCE || p.w == 0.0) {
         let r = length(vec2f(p.x, l));
         return vec2f(r, l / r);
     }
@@ -123,14 +128,114 @@ fn wormhole_block(n: vec3f, a: f32) -> mat4x4f {
     );
 }
 
+// ---- The black bounce (metric::black_bounce): Ellis's shape with the pull of
+// a mass m, a black hole while the throat's radius is at most 2m ----
+
+fn is_bounce() -> bool {
+    return BOUNCE;
+}
+
+// Whether a lamp is falling in (SceneParams::with_beacon).
+fn has_beacon() -> bool {
+    return BOUNCE && scene.entities[1].kind == ENTITY_BEACON;
+}
+
+fn bounce_has_horizon() -> bool {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    return p.x <= 2.0 * p.z;
+}
+
+// f = 1 − 2m/r at l, written without the difference of nearly equal numbers.
+fn bounce_f(l: f32, r: f32) -> f32 {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    let m2 = 2.0 * p.z;
+    return (l * l + (p.x - m2) * (p.x + m2)) / (r * (r + m2));
+}
+
+// (f, P, Q) of g_tt = −f, g_tl = P, g_ll = Q: Kerr-Schild time with a horizon,
+// the time of the clocks at rest without one.
+fn bounce_potential(l: f32, r: f32) -> vec3f {
+    let f = bounce_f(l, r);
+    if (bounce_has_horizon()) {
+        let h = 2.0 * scene.entities[WORMHOLE_SLOT].p0.z / r;
+        return vec3f(f, scene.ks_sign * h, 1.0 + h);
+    }
+    return vec3f(f, 0.0, 1.0 / f);
+}
+
+// The metric with the block (tt, tl, ll) and the sphere's `a` = (r/R)², or
+// its inverse with theirs.
+fn bounce_block(n: vec3f, tt: f32, tl: f32, ll: f32, a: f32) -> mat4x4f {
+    let b = (ll - a) * n;
+    let t = tl * n;
+    return mat4x4f(
+        vec4f(tt, t),
+        vec4f(t.x, a + b.x * n.x, b.x * n.y, b.x * n.z),
+        vec4f(t.y, b.y * n.x, a + b.y * n.y, b.y * n.z),
+        vec4f(t.z, b.z * n.x, b.z * n.y, a + b.z * n.z),
+    );
+}
+
+// metric::BlackBounce::pull and the centrifugal terms.
+fn bounce_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
+    let radius = length(x.yzw);
+    let e = scene.entities[WORMHOLE_SLOT].p0;
+    let l = radius - e.x;
+    let r = length(vec2f(e.x, l));
+    let n = x.yzw / radius;
+    let v = dot(n, k.yzw);
+    let across = k.yzw - v * n;
+    let spin2 = dot(across, across) / (radius * radius);
+    let w = k.x;
+    let p = bounce_potential(l, r);
+    let h = 2.0 * e.z / r;
+    let df = h * l / (r * r);
+    var dp = 0.0;
+    var dq = -df * p.z * p.z;
+    if (bounce_has_horizon()) {
+        dp = -scene.ks_sign * df;
+        dq = -df;
+    }
+    let along_t = df * v * w - dp * v * v;
+    let along_l = -0.5 * (df * w * w + dq * v * v);
+    let time = p.y * (along_l + l * spin2) - p.z * along_t;
+    let radial = p.x * along_l + p.y * along_t - (e.x + h * l) * spin2;
+    let coriolis = e.x * (2.0 * e.x - radius) / (r * r);
+    return vec4f(time, radial * n + 2.0 * v * coriolis / radius * across);
+}
+
+// The scene's one length the black bounce's rays never come back from below:
+// their impact parameter, 3√3 m, or √(a³/(a − 2m)) once light circles at the
+// throat; and the factor c of how they wind there, by c ln(1/δ) for an impact
+// parameter off by the share δ (1 for Schwarzschild and Ellis; it grows
+// without bound where the two rings meet, a = 3m, and is cut off there).
+fn bounce_critical() -> vec2f {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    let r = max(p.x, 3.0 * p.z);
+    let ratio = min(p.x, 3.0 * p.z) / r;
+    let slack = select(1.0 - ratio * ratio, 1.0 - ratio, p.x > 3.0 * p.z);
+    return vec2f(r / sqrt(1.0 - 2.0 * p.z / r), inverseSqrt(max(slack, 0.02)));
+}
+
 fn wormhole_metric_at(x: vec4f) -> Metric {
     let radius = length(x.yzw);
+    if (is_bounce()) {
+        let l = radius - scene.entities[WORMHOLE_SLOT].p0.x;
+        let r = wormhole_profile(l).x;
+        let p = bounce_potential(l, r);
+        let s = r / radius;
+        let m = x.yzw / radius;
+        return Metric(bounce_block(m, -p.x, p.y, p.z, s * s), bounce_block(m, -p.z, p.y, p.x, 1.0 / (s * s)));
+    }
     let u = wormhole_profile(radius - scene.entities[WORMHOLE_SLOT].p0.x).x / radius;
     let n = x.yzw / radius;
     return Metric(wormhole_block(n, u * u), wormhole_block(n, 1.0 / (u * u)));
 }
 
 fn wormhole_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
+    if (is_bounce()) {
+        return bounce_geodesic_accel(x, k);
+    }
     let radius = length(x.yzw);
     let throat = scene.entities[WORMHOLE_SLOT].p0.x;
     let p = wormhole_profile(radius - throat);
@@ -154,6 +259,9 @@ fn wormhole_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
 fn wormhole_step_cap(x: vec4f, motion: vec3f) -> f32 {
     let p = scene.entities[WORMHOLE_SLOT].p0;
     let radius = length(x.yzw);
+    if (is_bounce()) {
+        return 0.5 * radius;
+    }
     let l = radius - p.x;
     let opening = min(p.z, p.x);
     let dive = max(l + 0.5 * p.x, 0.5 * opening);
@@ -182,7 +290,7 @@ fn metric_starts_far() -> bool {
 fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
     let p = scene.entities[WORMHOLE_SLOT].p0;
     let radius = length(x.yzw);
-    if (!in_wormhole() || radius - p.x > p.y) {
+    if (!in_wormhole() || is_bounce() || radius - p.x > p.y) {
         return k;
     }
     let n = x.yzw / radius;
@@ -198,7 +306,8 @@ fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
 // Whether a ray at x has passed the wormhole's throat and goes on in the
 // other side's coordinates.
 fn metric_leaves_sheet(x: vec4f) -> bool {
-    return in_wormhole() && length(x.yzw) < scene.entities[WORMHOLE_SLOT].p0.x;
+    return in_wormhole() && length(x.yzw) < scene.entities[WORMHOLE_SLOT].p0.x
+        && !(is_bounce() && bounce_has_horizon());
 }
 
 struct Sheet {
@@ -375,6 +484,12 @@ fn metric_in_domain(x: vec4f) -> bool {
 }
 
 fn metric_inside_horizon(x: vec4f) -> bool {
+    if (in_wormhole()) {
+        // metric::Wormhole::inside_horizon.
+        let p = scene.entities[WORMHOLE_SLOT].p0;
+        return is_bounce() && bounce_has_horizon()
+            && length(x.yzw) - p.x < sqrt((2.0 * p.z - p.x) * (2.0 * p.z + p.x)) * (1.0 - scene.capture_delta);
+    }
     if (has_black_hole()) {
         let r_h = 2.0f * scene.entities[0].p0.x;
         return length(x.yzw) < r_h * (1.0f - scene.capture_delta);
@@ -547,6 +662,24 @@ fn metric_in_trap_region(x: vec4f) -> bool {
 }
 
 fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
+    if (BOUNCE) {
+        // Light caged between the light rings (BlackBounce::is_caged).
+        let p = scene.entities[WORMHOLE_SLOT].p0;
+        let radius = length(x.yzw);
+        let l = radius - p.x;
+        if (bounce_has_horizon() || l * l >= (3.0 * p.z - p.x) * (3.0 * p.z + p.x)) {
+            return false;
+        }
+        // A lamp may still come round: not before the ray is back at its drop.
+        if (has_beacon() && x.x > scene.entities[1].p0.z) {
+            return false;
+        }
+        let across = length(k.yzw - dot(x.yzw, k.yzw) / (radius * radius) * x.yzw);
+        let turn = (p.x * p.x + l * l) * across / (radius * p.z);
+        let a = p.x / p.z;
+        let depth = (a - 3.0) * (a - 3.0) * (a + 6.0) / (a - 2.0);
+        return turn * turn > (27.0 + min(27e-6, 0.5 * depth)) * energy * energy;
+    }
     if (!has_bubbles() || metric_subluminal_margin() > 0.0) {
         return false;
     }

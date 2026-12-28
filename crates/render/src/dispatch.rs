@@ -921,6 +921,13 @@ impl Session {
                 None,
                 self.renderer.density_map().clone(),
             ),
+            None if matches!(&job.metric, metric::Analytic::Wormhole(w) if w.black_bounce().is_some()) => {
+                (
+                    self.renderer.black_bounce_integrator().clone(),
+                    None,
+                    self.renderer.density_map().clone(),
+                )
+            }
             None if matches!(job.metric, metric::Analytic::Wormhole(_)) => (
                 self.renderer.wormhole_integrator().clone(),
                 None,

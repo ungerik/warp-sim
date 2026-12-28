@@ -983,6 +983,114 @@ fn lattice_wave_issues(path: &str, lattice: &Lattice, issues: &mut Vec<Issue>) {
 /// ray still crosses within its step budget.
 pub const WORMHOLE_PROPORTIONS: std::ops::RangeInclusive<f64> = 0.005..=20.0;
 
+/// The range of a black bounce's throat radius in units of its mass.
+pub const BLACK_BOUNCE_THROATS: std::ops::RangeInclusive<f64> = 0.005..=20.0;
+
+/// The least throat radius, in units of its mass, of a black bounce without a
+/// horizon. One between 2 masses, where the horizon goes, and this would hold
+/// light for so long that the f32 column's rays could not cross it.
+pub const BLACK_BOUNCE_OPENS_AT: f64 = 2.01;
+
+/// The mass of a black bounce, what waits beyond it and its beacon.
+fn black_bounce_issues(path: &str, w: &Wormhole, issues: &mut Vec<Issue>) {
+    if w.shape != WormholeShape::BlackBounce {
+        for (field, given) in [("mass", w.mass.is_some()), ("beacon", w.beacon.is_some())] {
+            if given {
+                issues.push(Issue::new(
+                    format!("{path}.{field}"),
+                    "belongs to the black_bounce shape",
+                ));
+            }
+        }
+        return;
+    }
+    let Some(mass) = w.mass else {
+        issues.push(Issue::new(
+            format!("{path}.mass"),
+            "is required by the black_bounce shape",
+        ));
+        return;
+    };
+    if !(mass.is_finite() && mass > 0.0) {
+        issues.push(Issue::new(
+            format!("{path}.mass"),
+            format!("must be finite and positive, got {}", format_f64(mass)),
+        ));
+        return;
+    }
+    if mass < MIN_LENGTH {
+        issues.push(too_small(format!("{path}.mass"), mass));
+        return;
+    }
+    let throat = w.throat_radius / mass;
+    if !BLACK_BOUNCE_THROATS.contains(&throat) || (throat > 2.0 && throat < BLACK_BOUNCE_OPENS_AT) {
+        issues.push(Issue::new(
+            format!("{path}.throat_radius"),
+            format!(
+                "must be {} to 2 masses (a black hole) or {} to {} (a wormhole), got {}",
+                format_f64(*BLACK_BOUNCE_THROATS.start()),
+                format_f64(BLACK_BOUNCE_OPENS_AT),
+                format_f64(*BLACK_BOUNCE_THROATS.end()),
+                format_f64(throat)
+            ),
+        ));
+        return;
+    }
+    if matches!(
+        w.destination,
+        WormholeDestination::GasGiant | WormholeDestination::BlackHole
+    ) {
+        issues.push(Issue::new(
+            format!("{path}.destination"),
+            "must be deep_sky or nebula beyond a black_bounce: the bodies on the far side stand in the flat space of a wormhole without mass",
+        ));
+    }
+    let Some(beacon) = &w.beacon else {
+        return;
+    };
+    let path = format!("{path}.beacon");
+    if w.camera_side == WormholeSide::Far {
+        issues.push(Issue::new(
+            path.as_str(),
+            "needs the camera on the near side, where it is dropped",
+        ));
+    }
+    let longest = metric::beacon::LONGEST_TIME * mass;
+    if !(0.0..=longest).contains(&beacon.time) {
+        issues.push(Issue::new(
+            format!("{path}.time"),
+            format!(
+                "must be in [0, {}] ({} masses), got {}",
+                format_f64(longest),
+                format_f64(metric::beacon::LONGEST_TIME),
+                format_f64(beacon.time)
+            ),
+        ));
+    }
+    let least = w.throat_radius + bounce_horizon(w) + 0.01 * mass;
+    let most = w.throat_radius + 100.0 * mass;
+    let from = radius(&beacon.from);
+    if !(least..=most).contains(&from) {
+        issues.push(Issue::new(
+            format!("{path}.from"),
+            format!(
+                "must lie outside the horizon and at most 100 masses from the throat, {} to {} from the origin, got {}",
+                format_f64(least),
+                format_f64(most),
+                format_f64(from)
+            ),
+        ));
+    }
+}
+
+/// The distance from the throat of a black bounce's horizon, 0 without one.
+fn bounce_horizon(w: &Wormhole) -> f64 {
+    w.metric()
+        .black_bounce()
+        .and_then(|b| b.horizon())
+        .unwrap_or(0.0)
+}
+
 /// A wormhole: at most one, alone in its scene (it is the scene's whole
 /// spacetime, and its far side has no coordinates for a second body), with
 /// the lengths its shape has.
@@ -1032,7 +1140,11 @@ fn wormhole_entities(draft: &Draft, issues: &mut Vec<Issue>) {
         for (field, length, may_vanish) in lengths {
             let path = format!("{path}.{field}");
             match (w.shape, length) {
-                (WormholeShape::Ellis, None) => {}
+                (WormholeShape::Ellis | WormholeShape::BlackBounce, None) => {}
+                (WormholeShape::BlackBounce, Some(_)) => issues.push(Issue::new(
+                    path,
+                    "belongs to the interstellar shape: a black_bounce has its throat_radius and its mass",
+                )),
                 (WormholeShape::Ellis, Some(_)) => issues.push(Issue::new(
                     path,
                     "belongs to the interstellar shape: an Ellis wormhole has only its throat_radius",
@@ -1058,6 +1170,7 @@ fn wormhole_entities(draft: &Draft, issues: &mut Vec<Issue>) {
                 }
             }
         }
+        black_bounce_issues(&path, w, issues);
     }
 }
 
@@ -1295,6 +1408,22 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
         ));
     }
     if let Some((_, w)) = wormholes(draft).next()
+        && w.mass.is_some_and(|m| m.is_finite() && m > 0.0)
+        && w.throat_radius.is_finite()
+        && distance >= w.throat_radius
+        && let Some(horizon) = w.metric().black_bounce().and_then(|b| b.horizon())
+        && !(distance > w.throat_radius + horizon)
+    {
+        issues.push(Issue::new(
+            "camera.position",
+            format!(
+                "must lie strictly outside the black bounce's horizon, {} from the origin, got |position| = {}",
+                format_f64(w.throat_radius + horizon),
+                format_f64(distance)
+            ),
+        ));
+    }
+    if let Some((_, w)) = wormholes(draft).next()
         && w.throat_radius.is_finite()
         && distance >= w.throat_radius
         && w.camera_side == WormholeSide::Far
@@ -1342,6 +1471,23 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
                 ),
             ));
         }
+    }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.mass.is_some_and(|m| m.is_finite() && m > 0.0)
+        && w.throat_radius.is_finite()
+        && let Some(b) = w.metric().black_bounce()
+        && !b.has_horizon()
+        && !(w.throat_radius + b.light_ring() < sky.r_sky)
+    {
+        // Between them light circles for ever, unless a sky stood in its way.
+        issues.push(Issue::new(
+            "sky.r_sky",
+            format!(
+                "must exceed the reach of the black bounce's light rings, {}, got {}",
+                format_f64(w.throat_radius + b.light_ring()),
+                format_f64(sky.r_sky)
+            ),
+        ));
     }
     if !(distance < sky.r_sky) {
         issues.push(Issue::new(

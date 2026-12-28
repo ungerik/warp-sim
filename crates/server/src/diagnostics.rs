@@ -164,6 +164,14 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
             );
         }
     }
+    // The beacon glows before every sky, the numbered grid too.
+    if scene.wormhole().is_some_and(|w| w.beacon.is_some()) {
+        gpu_only.push("wormhole.beacon".to_owned());
+        non_gr.push(
+            "wormhole.beacon (brightness follows g^1.1 instead of g^4, colour stops at 1700 K)"
+                .to_owned(),
+        );
+    }
     if let Some(wormhole) = scene.wormhole()
         && scene.sky.pattern == scene::SkyPattern::Stars
     {

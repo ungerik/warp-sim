@@ -1,0 +1,39 @@
+{
+  "name": "black_bounce",
+  "description": "Simpson and Visser's black bounce ds^2 = -f dt^2 + dl^2/f + (l^2 + a^2)(dtheta^2 + sin^2 theta dphi^2), f = 1 - 2m/sqrt(l^2 + a^2), in the Cartesian chart of the wormholes, x = R n with R = a + l: g_tt = -f, g_ti = P n_i, g_ij = A delta_ij + (Q - A) n_i n_j, A = (r/R)^2. horizon = 1 (a <= 2m): Kerr-Schild time, P = s 2m/r, Q = 1 + 2m/r. horizon = 0: the time of the clocks at rest, P = 0, Q = 1/f. G = c = 1, signature (-,+,+,+). Written by hand in crates/metric/src/{black_bounce,wormhole}.rs and crates/metric/shaders/metric.wgsl.",
+  "coordinates": ["t", "x", "y", "z"],
+  "parameters": ["a", "m", "s", "horizon"],
+  "definitions": {
+    "R": "sqrt(x**2 + y**2 + z**2)",
+    "l": "R - a",
+    "r": "sqrt(a**2 + l**2)",
+    "F": "1 - 2 * m / r",
+    "P": "horizon * s * 2 * m / r",
+    "Q": "horizon * (1 + 2 * m / r) + (1 - horizon) / F",
+    "A": "r**2 / R**2",
+    "B": "(Q - A) / R**2"
+  },
+  "metric": {
+    "tt": "-F",
+    "tx": "P * x / R",
+    "ty": "P * y / R",
+    "tz": "P * z / R",
+    "xx": "A + B * x * x",
+    "xy": "B * x * y",
+    "xz": "B * x * z",
+    "yy": "A + B * y * y",
+    "yz": "B * y * z",
+    "zz": "A + B * z * z"
+  },
+  "anchor": {
+    "kind": "black_bounce",
+    "source": "Simpson & Visser 2019 (doi:10.1088/1475-7516/2019/02/042, arXiv:1812.07114): in coordinates (t, l, theta, phi) the strings are the line element -f dt^2 + dl^2/f + (l^2 + a^2) dOmega^2, f = 1 - 2m/sqrt(l^2 + a^2), up to t = t_SV + int P/f dl, symbolically"
+  },
+  "parameter_sets": [
+    {"a": "1/10", "m": "1", "s": "-1", "horizon": "1"},
+    {"a": "3/2", "m": "1", "s": "-1", "horizon": "1"},
+    {"a": "3/2", "m": "1", "s": "1", "horizon": "1"},
+    {"a": "5/2", "m": "1", "s": "-1", "horizon": "0"},
+    {"a": "7/2", "m": "7/5", "s": "-1", "horizon": "0"}
+  ]
+}

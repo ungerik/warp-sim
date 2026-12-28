@@ -193,6 +193,7 @@ impl Job {
             Analytic::Wormhole(w) => {
                 let lengths = match w.shape {
                     WormholeShape::Ellis => [w.throat_radius, w.throat_radius],
+                    WormholeShape::BlackBounce { mass, .. } => [w.throat_radius, mass],
                     WormholeShape::Interstellar {
                         half_length,
                         lensing_mass,
@@ -247,14 +248,14 @@ impl Job {
 
     /// The scene's unit of length for the integrator's absolute step limits:
     /// the black hole's mass, the smallest warp bubble's radius, the
-    /// wormhole's throat radius, or in flat
+    /// wormhole's throat radius (a black bounce's mass), or in flat
     /// space the camera's distance from the origin (1 at the origin).
     pub fn length_unit(&self) -> f64 {
         match self.metric {
             Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => mass,
             Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
             Analytic::ChargedHoles(holes) => holes.smallest_mass(),
-            Analytic::Wormhole(w) => w.throat_radius,
+            Analytic::Wormhole(w) => w.length_unit(),
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }

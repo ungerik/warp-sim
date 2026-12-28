@@ -125,6 +125,9 @@ pub(crate) struct Pipelines {
     /// The integrator over the wormhole metric and its two skies
     /// (`shader::wormhole_environment`), for wormhole jobs only.
     pub wormhole: Arc<OnceLock<Integrator>>,
+    /// The same with the black bounce's metric
+    /// (`metric::wgsl::black_bounce_metric_wgsl`).
+    pub black_bounce: Arc<OnceLock<Integrator>>,
     /// The same with the black hole beyond the wormhole
     /// (`metric::wgsl::wormhole_to_hole_metric_wgsl`).
     pub wormhole_to_hole: Arc<OnceLock<Integrator>>,
@@ -150,6 +153,7 @@ pub(crate) struct Pipelines {
     pub probe: Arc<OnceLock<wgpu::ComputePipeline>>,
     /// The probe harness over the wormhole's metric module.
     pub probe_wormhole: Arc<OnceLock<wgpu::ComputePipeline>>,
+    pub probe_black_bounce: Arc<OnceLock<wgpu::ComputePipeline>>,
 }
 
 /// A GPU device whose pipelines are built when a scene first needs them:
@@ -271,6 +275,7 @@ impl Pipelines {
             voyage: Default::default(),
             lattice: Default::default(),
             wormhole: Default::default(),
+            black_bounce: Default::default(),
             wormhole_to_hole: Default::default(),
             voyage_post: Default::default(),
             sky_image: Default::default(),
@@ -283,6 +288,7 @@ impl Pipelines {
             probe_scene_layout,
             probe: Default::default(),
             probe_wormhole: Default::default(),
+            probe_black_bounce: Default::default(),
         }
     }
 }
@@ -454,6 +460,18 @@ impl Renderer {
         )
     }
 
+    /// The integrator over a black bounce, built on first use.
+    pub(crate) fn black_bounce_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.black_bounce,
+            "warp-sim integrator (black bounce)",
+            metric::wgsl::black_bounce_metric_wgsl(),
+            shader::wormhole_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
+    }
+
     /// The integrator over a wormhole that leads to a black hole, built on
     /// first use.
     pub(crate) fn wormhole_to_hole_integrator(&self) -> &Integrator {
@@ -494,7 +512,12 @@ impl Renderer {
     /// first use.
     pub(crate) fn probe_pipeline(&self, params: &SceneParams) -> &wgpu::ComputePipeline {
         let p = &self.pipelines;
-        let (slot, metric) = if params.entities[0].kind == metric::wgsl::ENTITY_WORMHOLE {
+        let (slot, metric) = if params.is_black_bounce() {
+            (
+                &p.probe_black_bounce,
+                metric::wgsl::black_bounce_metric_wgsl(),
+            )
+        } else if params.entities[0].kind == metric::wgsl::ENTITY_WORMHOLE {
             (&p.probe_wormhole, metric::wgsl::wormhole_metric_wgsl())
         } else {
             (&p.probe, METRIC_WGSL)
@@ -1158,6 +1181,7 @@ mod tests {
             disk: None,
             lattice: None,
             destination: Default::default(),
+            beacon: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],

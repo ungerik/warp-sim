@@ -14,7 +14,7 @@ use render::environment::{
     papoose_terrain, sun_direction,
 };
 use render::{
-    CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
+    Beacon, CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
     LatticeWave, Sky, SkyImage, SkyProjection, Voyage,
 };
 use scene::{Doors, RevisionId, Scene, SkyPattern, WormholeDestination};
@@ -45,6 +45,8 @@ pub struct JobInputs {
     /// What waits on a wormhole's far side, shown by the GPU column only: the
     /// oracle traces the wormhole alone.
     pub destination: Destination,
+    /// A lamp falling into a black bounce, shown by the GPU column only.
+    pub beacon: Option<Beacon>,
 }
 
 /// A scene's desert environment as the GPU column renders it, its terrain
@@ -182,6 +184,10 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         voyage,
         disk: disk_inputs(scene),
         lattice,
+        beacon: scene.wormhole().and_then(|w| w.beacon).map(|b| Beacon {
+            from: b.from,
+            time: b.time,
+        }),
         destination: scene
             .wormhole()
             .map_or(Destination::default(), |w| match w.destination {
@@ -354,6 +360,7 @@ pub fn gpu_job(
         disk: inputs.disk,
         lattice: inputs.lattice,
         destination: inputs.destination,
+        beacon: inputs.beacon,
         ..gpu_job_for(&job, settings)
     })
 }
@@ -383,6 +390,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         disk: None,
         lattice: None,
         destination: Default::default(),
+        beacon: None,
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -415,7 +423,12 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
                     / (3.0 * (1.0 + crate::acceptance::EPSILON_CRIT))
             }
             // No photon sphere to mask.
-            Analytic::Minkowski | Analytic::FlatSlice(_) | Analytic::Wormhole(_) => 0.0,
+            Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
+            // Only the one with a mass; its light ring in the coordinates'
+            // radius |x|, which the oracle's min_radius is.
+            Analytic::Wormhole(w) => w
+                .black_bounce()
+                .map_or(0.0, |b| (b.throat + b.light_ring()) / 3.0),
         },
     }
 }

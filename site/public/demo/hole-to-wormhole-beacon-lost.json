@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "name": "hole-to-wormhole-beacon-lost",
+  "entities": [
+    {
+      "kind": "wormhole",
+      "id": "hole",
+      "shape": "black_bounce",
+      "throat_radius": 1.2,
+      "mass": 1.0,
+      "camera_side": "near",
+      "destination": "nebula",
+      "beacon": {
+        "from": [
+          9.82959183644,
+          2.40546530324,
+          0.0
+        ],
+        "time": 45.0
+      }
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 0.0,
+    "position": [
+      21.1639675415,
+      0.0,
+      0.0
+    ],
+    "look_at": [
+      11.9012840048,
+      3.76864613611,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 50.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 1000.0,
+    "pattern": "stars"
+  }
+}

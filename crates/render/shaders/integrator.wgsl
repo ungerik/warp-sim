@@ -163,6 +163,11 @@ const STATUS_FAR_SIDE: u32 = 0x8000u;
 // (the metric module's at_hole).
 const STATUS_AT_HOLE: u32 = 0x10000u;
 
+// Whether the ray this invocation traces is on a wormhole's far side
+// (STATUS_FAR_SIDE), for the lamp in a black bounce, which can be on either
+// (env_wormhole.wgsl).
+var<private> on_far_side: bool = false;
+
 // One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
     // (τ, x, y, z), τ = t − t_camera.
@@ -1128,6 +1133,9 @@ fn advance(
                 if (FAR_HOLE) {
                     at_hole = (ray.status & STATUS_AT_HOLE) != 0u;
                 }
+                if (WORMHOLE) {
+                    on_far_side = (ray.status & STATUS_FAR_SIDE) != 0u;
+                }
                 let direction = sign(ray.k.x);
                 let unit = render.length_unit;
                 var y = Y(ray.x, ray.k);
@@ -1502,6 +1510,7 @@ fn advance(
                         ray.min_radius = max(ray.min_radius, 0.5 * (radius(y.x) + radius(there.x)));
                         y = Y(there.x, there.k);
                         ray.status ^= STATUS_FAR_SIDE;
+                        on_far_side = !on_far_side;
                     }
                     if (FAR_HOLE && metric_leaves_region(y.x, y.k, (ray.status & STATUS_FAR_SIDE) != 0u)) {
                         if (!at_hole) {
@@ -1514,9 +1523,10 @@ fn advance(
                         ray.min_radius = radius(y.x);
                         ray.status ^= STATUS_AT_HOLE;
                     }
-                    if (trap_budget > 0.0 && (ray.trapped > trap_budget
+                    if ((trap_budget > 0.0 && (ray.trapped > trap_budget
                         || (alpha2 * y.k.x * y.k.x > 1e5 * ray.energy * ray.energy
-                            && metric_trapped_at_horizon(y.x, y.k, ray.energy)))) {
+                            && metric_trapped_at_horizon(y.x, y.k, ray.energy))))
+                        || (BOUNCE && metric_trapped_at_horizon(y.x, y.k, ray.energy))) {
                         code = CLASS_TRAPPED;
                         break;
                     }

@@ -372,6 +372,11 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             "sky: a picture, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
         );
     }
+    if inputs.beacon.is_some() {
+        reporter.line(
+            "beacon: painted by the GPU column only, along rays the oracle traces too; its brightness is compressed (g^1.1 instead of g^4) and its colour stops at that of 1700 K, its place, delay and rhythm are the metric's",
+        );
+    }
     if let Some(disk) = &inputs.disk {
         let look = if disk.film_look {
             "the film look, without its Doppler and gravitational shifts (a non-GR layer)"

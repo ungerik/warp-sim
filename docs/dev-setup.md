@@ -129,7 +129,9 @@ What the GPU suite covers:
   both sides of the throat against the oracle's; rays handed on to the black
   hole beyond against an f64 trace of the two metrics, and its disk against the
   same hole's without a wormhole; no ray lost circling in the tunnel, and no
-  edge that jumps or wanders while the camera flies
+  edge that jumps or wanders while the camera flies; the black hole that
+  becomes a wormhole on both sides of a = 2m, and its falling beacon against
+  separately traced light
   ([`crates/render/tests/gpu_wormhole.rs`](../crates/render/tests/gpu_wormhole.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
@@ -191,7 +193,8 @@ npx playwright test         # browser tests without a GPU
   presets (each checked by the WASM scene validator), the gravitational wave's
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
   (checked by the WASM scene validator), the wormhole's flight, stops, shapes
-  and map (its scenes too), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
+  and map (its scenes too), the hole-to-wormhole page's rays, river, beacon,
+  table and scenes, Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -318,6 +321,14 @@ done
 rm -f site/public/demo/wormhole*.probes.json
 ```
 
+The same goes for the stills of the hole-to-wormhole page, two of which also
+change with the beacon's way
+([`crates/metric/src/beacon.rs`](../crates/metric/src/beacon.rs)): use
+`hole-to-wormhole*` instead of `wormhole*` in both commands. Its
+`hole-to-wormhole-plain.png` is also the plain black hole that the page lays
+over the live picture to compare, so its camera must stay the page's own
+(`site/tests/unit/hole-to-wormhole.test.ts` checks it).
+
 The gravitational-wave demo's three stills come from the same shader and
 [`env_lattice_wave.wgsl`](../crates/render/shaders/env_lattice_wave.wgsl):
 
@@ -416,6 +427,9 @@ What they verify:
 - **Wormhole:** the flight plays through the throat to the far side; the look
   back from there, the Ellis wormhole, and the arrivals at the black hole and
   the gas giant each render as a new revision without falling back.
+- **Hole to wormhole:** the disc is black at a = 2m and full of sky at 2.01m;
+  pointing at a pixel follows its light without a new picture; the beacon and
+  the comparison render without falling back.
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

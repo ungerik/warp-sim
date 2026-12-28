@@ -314,6 +314,38 @@ impl Lattice {
     }
 }
 
+/// A lamp dropped into a black bounce ([`metric::beacon`]), seen by the light
+/// that reaches the camera now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beacon {
+    /// Where it was dropped, on the near side.
+    pub from: [f64; 3],
+    /// The camera's time since then.
+    pub time: f64,
+}
+
+impl Beacon {
+    fn pack(
+        &self,
+        params: SceneParams,
+        bounce: &metric::BlackBounce,
+        camera: &CameraRays,
+    ) -> SceneParams {
+        let from = spatial_norm(&[0.0, self.from[0], self.from[1], self.from[2]]);
+        let way = metric::beacon::beacon_way(
+            bounce,
+            from - bounce.throat,
+            spatial_norm(&camera.position) - bounce.throat,
+            self.time,
+        );
+        params.with_beacon(
+            &way,
+            self.from.map(|v| v / from),
+            metric::beacon::CORE_RADIUS * bounce.mass,
+        )
+    }
+}
+
 /// Everything a GPU render depends on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuJob {
@@ -336,6 +368,8 @@ pub struct GpuJob {
     /// What waits on a wormhole's far side; other metrics ignore it, and so
     /// does the numbered grid.
     pub destination: Destination,
+    /// A lamp falling into a black bounce.
+    pub beacon: Option<Beacon>,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -492,6 +526,7 @@ impl GpuJob {
             Analytic::Wormhole(w) => {
                 let (half_length, mass) = match w.shape {
                     WormholeShape::Ellis => (0.0, w.throat_radius),
+                    WormholeShape::BlackBounce { mass, .. } => (0.0, mass),
                     WormholeShape::Interstellar {
                         half_length,
                         lensing_mass,
@@ -516,6 +551,36 @@ impl GpuJob {
                         "camera.position",
                         "must be at least the wormhole's throat radius from the origin",
                     );
+                }
+                if let Some(b) = w.black_bounce()
+                    && !b.has_horizon()
+                    && !(w.throat_radius + b.light_ring() < self.r_sky)
+                {
+                    return invalid(
+                        "r_sky",
+                        "must exceed the reach of the black bounce's light rings",
+                    );
+                }
+                if w.black_bounce().is_some() && self.leads_to_hole() {
+                    return invalid(
+                        "destination",
+                        "no black hole waits beyond a black bounce: the metric module that has one knows no mass at the throat",
+                    );
+                }
+                if let Some(beacon) = &self.beacon {
+                    let Some(bounce) = w.black_bounce() else {
+                        return invalid("beacon", "falls into a black bounce only");
+                    };
+                    let from = spatial_norm(&[0.0, beacon.from[0], beacon.from[1], beacon.from[2]]);
+                    let longest = metric::beacon::LONGEST_TIME * bounce.mass;
+                    if !(from - bounce.throat > bounce.horizon().unwrap_or(0.0) && from.is_finite())
+                        || !(0.0..=longest).contains(&beacon.time)
+                    {
+                        return invalid(
+                            "beacon",
+                            "must be dropped outside the horizon, at a time in range",
+                        );
+                    }
                 }
                 if self.desert.is_some()
                     || self.voyage.is_some()
@@ -858,7 +923,13 @@ impl GpuJob {
                 let (mass, spin) = far_hole(&w);
                 params.with_far_hole(&w, code, at, mass, spin)
             }
-            Analytic::Wormhole(_) => params.with_destination(code, at),
+            Analytic::Wormhole(w) => {
+                let params = params.with_destination(code, at);
+                match (self.beacon, w.black_bounce()) {
+                    (Some(beacon), Some(bounce)) => beacon.pack(params, &bounce, &self.camera),
+                    _ => params,
+                }
+            }
             _ => params,
         }
     }
@@ -927,6 +998,7 @@ pub(crate) mod tests {
             disk: None,
             lattice: None,
             destination: Default::default(),
+            beacon: None,
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -1431,6 +1503,77 @@ pub(crate) mod tests {
         });
         j.validate().unwrap();
         assert_eq!(j.render_params().disk_hole, [1.0, 0.6, 0.0, 0.0]);
+    }
+
+    /// The beacon's times count from the camera's present, as the rays' τ do,
+    /// whatever the scene calls that moment.
+    #[test]
+    fn a_beacon_is_packed_alike_at_every_camera_time() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 2.5,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 1.0,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        j.beacon = Some(Beacon {
+            from: [10.0, 2.0, 0.0],
+            time: 24.0,
+        });
+        j.validate().unwrap();
+        let packed = j.scene_params();
+        // Dropped 24 before the camera's present.
+        assert_eq!(packed.entities[1].p0[2], -24.0);
+        j.camera.position[0] = 50.0;
+        assert_eq!(j.scene_params().entities, packed.entities);
+    }
+
+    /// The longest time a scene may ask for is the renderer's longest too,
+    /// whatever the mass: 700 / 0.7 is a hair more than 1000.
+    #[test]
+    fn a_beacon_may_be_watched_as_long_as_a_scene_says() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 1.75,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 0.7,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        let at = |time| {
+            Some(Beacon {
+                from: [7.0, 1.0, 0.0],
+                time,
+            })
+        };
+        j.beacon = at(metric::beacon::LONGEST_TIME * 0.7);
+        j.validate().unwrap();
+        j.beacon = at(700.1);
+        assert!(j.validate().is_err());
+    }
+
+    /// The module with a hole on the far side would trace a black bounce as
+    /// another wormhole.
+    #[test]
+    fn no_black_hole_waits_beyond_a_black_bounce() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 2.5,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 1.0,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        j.validate().unwrap();
+        j.destination = Destination::BlackHole;
+        assert_eq!(j.validate().unwrap_err().field, "destination");
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

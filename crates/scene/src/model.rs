@@ -417,6 +417,23 @@ pub enum WormholeShape {
     /// (`tunnel_length`) with a mouth that opens over `lensing_width`
     /// ([James et al. 2015](https://arxiv.org/abs/1502.03809)).
     Interstellar,
+    /// Ellis's r(l) with the pull of a `mass` m, the black bounce of
+    /// [Simpson and Visser 2019](https://arxiv.org/abs/1812.07114): a black
+    /// hole while the throat's radius is at most 2m, a wormhole one can fly
+    /// through and back beyond.
+    BlackBounce,
+}
+
+/// A lamp dropped towards a black bounce: it falls with the river of space
+/// (`metric::beacon`), flashing once in `metric::beacon::FLASH_PERIOD` of its
+/// own time, and beyond the throat turns round to fly back.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Beacon {
+    /// Where it is dropped, on the near side.
+    pub from: [f64; 3],
+    /// The camera's time since the drop.
+    pub time: f64,
 }
 
 /// The side of a [`Wormhole`]'s throat the camera is on.
@@ -447,7 +464,8 @@ pub enum WormholeDestination {
     BlackHole,
 }
 
-/// A traversable wormhole with its throat at the origin.
+/// A wormhole with its throat at the origin, traversable unless it is a
+/// `BlackBounce` with a horizon.
 ///
 /// Each side of the throat has its own copy of the scene's coordinates, in
 /// which the throat is the sphere |x⃗| = `throat_radius` and a point's
@@ -475,6 +493,13 @@ pub struct Wormhole {
     /// ring around the mouth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lensing_width: Option<f64>,
+    /// m, the mass whose pull the shape has (`black_bounce` only, which
+    /// requires it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass: Option<f64>,
+    /// A lamp falling in (`black_bounce` only), painted by the GPU column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beacon: Option<Beacon>,
     /// The side the camera is on (default `near`).
     #[serde(default)]
     pub camera_side: WormholeSide,
@@ -495,6 +520,10 @@ impl Wormhole {
                     half_length: 0.5 * self.tunnel_length.unwrap_or_default(),
                     lensing_mass: self.lensing_width.unwrap_or_default()
                         / metric::LENSING_WIDTH_OVER_M,
+                },
+                WormholeShape::BlackBounce => metric::WormholeShape::BlackBounce {
+                    mass: self.mass.unwrap_or_default(),
+                    orientation: metric::KerrSchildOrientation::Outgoing,
                 },
             },
             side: match self.camera_side {

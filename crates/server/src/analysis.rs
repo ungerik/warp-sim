@@ -87,7 +87,9 @@ pub fn default_half_extent(scene: &Scene) -> f64 {
         // Out to where the mouth has opened: no point of the scene's side
         // lies nearer than the throat. The largest box the analyses take
         // (1e4) still holds a throat of thousands of units.
-        let reach = w.throat_radius + w.metric().half_length() + 12.0 * w.throat_radius;
+        let metric = w.metric();
+        let scale = w.throat_radius.max(metric.length_unit());
+        let reach = w.throat_radius + metric.half_length() + 12.0 * scale;
         return reach.clamp(4.0, 1e4);
     }
     let lobes = scene.flat_slice_lobes();
@@ -144,6 +146,14 @@ pub fn inspect_physics(
         PhysicalScale::METRES
     };
     let mode_a = evaluate_mode_a(&provider, grid, scale, 10e-9);
+    if let Some(w) = scene.wormhole()
+        && mode_a.exotic_budget.valid_cells == 0
+    {
+        return Err(EngineError::Usage(format!(
+            "no cell of a box of half_extent {half} lies beyond the wormhole's throat_radius {}: there is nothing to inspect",
+            w.throat_radius
+        )));
+    }
     Ok(PhysicsInspection {
         revision_id: revision_id.to_owned(),
         metric_kind: metric_kind_label(scene),
@@ -273,7 +283,7 @@ pub fn trace_geodesics(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
-        .or_else(|| scene.wormhole().map(|w| w.throat_radius))
+        .or_else(|| scene.wormhole().map(|w| w.metric().length_unit()))
         .or_else(|| {
             scene
                 .charged_black_holes()
@@ -375,8 +385,8 @@ pub fn metric_kind_label(scene: &Scene) -> String {
     } else if scene.charged_black_holes().next().is_some() {
         let holes = scene.charged_black_holes().count();
         format!("majumdar_papapetrou ({holes} holes)")
-    } else if scene.wormhole().is_some() {
-        "wormhole".to_owned()
+    } else if let Some(w) = scene.wormhole() {
+        w.metric().kind_name().to_owned()
     } else if scene.flat_slice().is_some() {
         "flat_slice".to_owned()
     } else {
@@ -419,6 +429,44 @@ mod tests {
         );
     }
 
+    /// The horizon of a black bounce is reported whether or not a cell lies
+    /// inside it, up to a = 2m, where it is the throat itself; and no cell
+    /// behind the throat is counted.
+    #[test]
+    fn a_black_bounces_horizon_is_reported() {
+        let demo = include_str!("../../../site/public/demo/hole-to-wormhole.json");
+        for (throat, gravity) in [
+            (0.01, Some(0.25)),
+            (1.2, Some(0.2)),
+            (2.0, Some(0.0)),
+            (2.5, None),
+        ] {
+            let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
+            json["entities"][0]["throat_radius"] = throat.into();
+            let (scene, rev) = scene::parse_with_revision(&json.to_string()).unwrap();
+            for n in [5, 9] {
+                let report = inspect_physics(&scene, &rev.to_string(), None, n).unwrap();
+                let horizon = report.mode_a.horizon;
+                assert_eq!(horizon.horizon_present, gravity.is_some(), "a = {throat}");
+                match (horizon.surface_gravity_geom, gravity) {
+                    (Some(got), Some(want)) => assert!((got - want).abs() < 1e-4, "{got}"),
+                    (got, want) => assert_eq!(got, want, "a = {throat}"),
+                }
+            }
+            if throat == 2.0 {
+                // This box lies wholly behind the throat, the next one's
+                // corners do not: cells there count, those behind do not.
+                let inside = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5);
+                assert!(inside.is_err(), "{inside:?}");
+                let around = inspect_physics(&scene, &rev.to_string(), Some(2.1), 5).unwrap();
+                let budget = around.mode_a.exotic_budget;
+                // Centres at 0, ±0.84 and ±1.68: beyond 2 from the origin
+                // are those with two at 1.68, and with one and two at 0.84.
+                assert_eq!(budget.valid_cells, 8 + 36 + 24, "{budget:?}");
+            }
+        }
+    }
+
     /// A wormhole is named, and looked at from beyond its throat whatever
     /// its size: no cell and no ray starts where its side has no point.
     #[test]
@@ -428,6 +476,10 @@ mod tests {
         // throat. The largest wormhole fills more of the largest box: its
         // cells are 0.83 radii wide, and the centre's six neighbours lie in
         // the throat too.
+        // Of a box as large as the throat the corners are still beyond it.
+        let (scene, rev) = scene::parse_with_revision(demo).unwrap();
+        let tight = inspect_physics(&scene, &rev.to_string(), Some(1.0), 5).unwrap();
+        assert_eq!(tight.mode_a.exotic_budget.valid_cells, 44);
         for (scale, cells) in [(1.0, 728), (100.0, 728), (3000.0, 722)] {
             let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
             for field in ["throat_radius", "tunnel_length", "lensing_width"] {
