@@ -503,7 +503,7 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
 });
 
 // Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
-test('landing page presents the project and the five demos in order with loaded stills', async ({
+test('landing page presents the project and the six demos in order with loaded stills', async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -516,7 +516,7 @@ test('landing page presents the project and the five demos in order with loaded 
   ).toBeVisible();
 
   const cards = page.locator('article.demo-card');
-  await expect(cards).toHaveCount(5);
+  await expect(cards).toHaveCount(6);
   const expected = [
     { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
     { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
@@ -542,7 +542,7 @@ test('landing page presents the project and the five demos in order with loaded 
   expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
 
   // The S4 card links directly to the documentary website and IMDb listing above the stretched card link.
-  const s4Card = cards.nth(4);
+  const s4Card = cards.nth(5);
   await expect(s4Card.getByRole('link', { name: 'S4: The Bob Lazar Story' })).toHaveAttribute(
     'href',
     'https://projectgravitaur.com/',
@@ -600,7 +600,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/two-black-holes.html', current: 'Two black holes', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/lattice.html', current: 'Flowing space', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/gravitational-wave.html', current: 'Gravitational wave', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
+    { url: '/gravitational-wave.html', current: 'Waves', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
     { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
     { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
@@ -611,7 +611,7 @@ test('every page shares the same header, column width, and first-paragraph layou
     { label: 'Black hole', href: 'black-hole.html' },
     { label: 'Two black holes', href: 'two-black-holes.html' },
     { label: 'Flowing space', href: 'lattice.html' },
-    { label: 'Gravitational wave', href: 'gravitational-wave.html' },
+    { label: 'Waves', href: 'gravitational-wave.html' },
     { label: 'S4 hover', href: 's4.html' },
     { label: 'Engine', href: 'engine.html' },
     { label: 'Editor', href: 'editor.html' },

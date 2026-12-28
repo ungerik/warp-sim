@@ -18,7 +18,7 @@ export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
   { id: 'black-hole', href: 'black-hole.html', label: 'Black hole' },
   { id: 'two-black-holes', href: 'two-black-holes.html', label: 'Two black holes' },
   { id: 'lattice', href: 'lattice.html', label: 'Flowing space' },
-  { id: 'gravitational-wave', href: 'gravitational-wave.html', label: 'Gravitational wave' },
+  { id: 'gravitational-wave', href: 'gravitational-wave.html', label: 'Waves' },
   { id: 's4', href: 's4.html', label: 'S4 hover' },
   { id: 'engine', href: 'engine.html', label: 'Engine' },
   { id: 'editor', href: 'editor.html', label: 'Editor' },
