@@ -133,6 +133,16 @@ describe('the controls', () => {
     expect(withThroat({ ...later, playing: false }, 1.2)).toMatchObject({ throat: 1.2, time: 0, playing: true });
   });
 
+  it('keep the magnification from the light to the beacon and back, but not across the comparison', () => {
+    const near = clampBounceView({ ...opening, fovDeg: 30 });
+    const beacon = withMode(near, 'beacon');
+    expect(beacon.fovDeg).toBe(30);
+    expect(withMode(beacon, 'follow').fovDeg).toBe(30);
+    const comparing = withMode(near, 'compare');
+    expect(comparing.fovDeg).toBe(50);
+    expect(withMode({ ...comparing, fovDeg: 30 }, 'follow').fovDeg).toBe(50);
+  });
+
   it('drag what the mode shows', () => {
     expect(moveBy(withMode(opening, 'compare'), 0.2, 0).divider).toBeCloseTo(0.7);
     expect(moveBy(withMode(opening, 'compare'), 2, 0).divider).toBe(1);

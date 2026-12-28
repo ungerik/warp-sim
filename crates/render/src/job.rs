@@ -552,6 +552,12 @@ impl GpuJob {
                         "must be at least the wormhole's throat radius from the origin",
                     );
                 }
+                if w.black_bounce().is_some() && self.leads_to_hole() {
+                    return invalid(
+                        "destination",
+                        "no black hole waits beyond a black bounce: the metric module that has one knows no mass at the throat",
+                    );
+                }
                 if let Some(beacon) = &self.beacon {
                     let Some(bounce) = w.black_bounce() else {
                         return invalid("beacon", "falls into a black bounce only");
@@ -1540,6 +1546,25 @@ pub(crate) mod tests {
         j.validate().unwrap();
         j.beacon = at(700.1);
         assert!(j.validate().is_err());
+    }
+
+    /// The module with a hole on the far side would trace a black bounce as
+    /// another wormhole.
+    #[test]
+    fn no_black_hole_waits_beyond_a_black_bounce() {
+        let mut j = job();
+        j.metric = Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 2.5,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 1.0,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        });
+        j.sky = Sky::Stars;
+        j.validate().unwrap();
+        j.destination = Destination::BlackHole;
+        assert_eq!(j.validate().unwrap_err().field, "destination");
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

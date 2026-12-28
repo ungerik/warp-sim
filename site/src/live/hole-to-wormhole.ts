@@ -211,9 +211,12 @@ export function dropBeacon(view: BounceView): BounceView {
   return clampBounceView(calm() ? { ...next, time: 24, playing: false } : { ...next, time: 0, playing: true });
 }
 
+/** `view` in another mode, as magnified as it is; into and out of the comparison, which frames the hole anew, it starts afresh. */
 export function withMode(view: BounceView, mode: Mode): BounceView {
-  if (mode === 'beacon') return dropBeacon({ ...view, fovDeg: view.mode === 'compare' ? START_FOV : view.fovDeg });
-  return clampBounceView({ ...view, mode, playing: false, pick: undefined, fovDeg: START_FOV });
+  const reframed = (view.mode === 'compare') !== (mode === 'compare');
+  const next = { ...view, fovDeg: reframed ? START_FOV : view.fovDeg };
+  if (mode === 'beacon') return dropBeacon(next);
+  return clampBounceView({ ...next, mode, playing: false, pick: undefined });
 }
 
 /** Playback: `seconds` later; stops at the end. */

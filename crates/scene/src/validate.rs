@@ -986,10 +986,9 @@ pub const WORMHOLE_PROPORTIONS: std::ops::RangeInclusive<f64> = 0.005..=20.0;
 /// The range of a black bounce's throat radius in units of its mass.
 pub const BLACK_BOUNCE_THROATS: std::ops::RangeInclusive<f64> = 0.005..=20.0;
 
-/// A black bounce whose throat is wider than its horizon by less than this
-/// share would hold light and clocks for so long that the f32 column's rays
-/// could not cross it: it is a black hole (at most 2 masses) or at least this
-/// much wider.
+/// The least throat radius, in units of its mass, of a black bounce without a
+/// horizon. One between 2 masses, where the horizon goes, and this would hold
+/// light for so long that the f32 column's rays could not cross it.
 pub const BLACK_BOUNCE_OPENS_AT: f64 = 2.01;
 
 /// The mass of a black bounce, what waits beyond it and its beacon.

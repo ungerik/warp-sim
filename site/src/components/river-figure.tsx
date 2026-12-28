@@ -28,6 +28,8 @@ import './hole-to-wormhole.css';
 const SHIP = 9.6;
 /** The drawing reaches this far from the throat. */
 const REACH = 11;
+/** The share of the drawing in view at which it starts by itself. */
+const STARTS_AT = 0.35;
 
 function paint(g: CanvasRenderingContext2D, width: number, height: number, run: Experiment, time: number) {
   const a = run.a;
@@ -195,15 +197,19 @@ export function RiverFigure() {
   // Input before React has the page would be lost.
   const live = useBrowserValue(() => true, false);
 
-  // It starts by itself when it first comes into view, and rests out of view.
+  // It starts by itself once a good part of the drawing has come into view,
+  // and rests out of view. The drawing counts, not the figure: with its
+  // controls and caption that is several times as tall as a low window.
   const [inView, setInView] = useState(false);
   const started = useRef(false);
   useEffect(() => {
-    if (!figure.current || typeof IntersectionObserver === 'undefined') return;
+    const drawing = figure.current?.querySelector('canvas');
+    if (!drawing || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
-      ([entry]) => {
+      (entries) => {
+        const entry = entries[entries.length - 1];
         setInView(entry.isIntersecting);
-        if (entry.isIntersecting && !started.current) {
+        if (entry.intersectionRatio >= STARTS_AT && !started.current) {
           started.current = true;
           if (!mediaMatches('(prefers-reduced-motion: reduce)')) {
             setTime(0);
@@ -211,9 +217,9 @@ export function RiverFigure() {
           }
         }
       },
-      { threshold: 0.35 },
+      { threshold: [0, STARTS_AT] },
     );
-    observer.observe(figure.current);
+    observer.observe(drawing);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
@@ -236,9 +242,14 @@ export function RiverFigure() {
 
   const widen = (width: number) => {
     setA(width);
-    setRun(runExperiment(width, DROP_RHO, SHIP));
+    const next = runExperiment(width, DROP_RHO, SHIP);
+    setRun(next);
+    if (mediaMatches('(prefers-reduced-motion: reduce)')) {
+      // The same moment in the new tunnel, whose experiment may be shorter.
+      setTime((t) => Math.min(t, next.duration));
+      return;
+    }
     // A new tunnel, a new beacon.
-    if (mediaMatches('(prefers-reduced-motion: reduce)')) return;
     started.current = true;
     setTime(0);
     setPlaying(true);
