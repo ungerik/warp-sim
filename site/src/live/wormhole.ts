@@ -217,7 +217,12 @@ export function timeAt(position: number, view: Going): number {
 export function advanceFlight(view: WormholeView, dtSec: number): WormholeView {
   if (!view.playing) return view;
   // A tab in the background comes back where it left, not at the end.
-  const sec = timeAt(view.position, view) + clamp(dtSec, 0, 0.1);
+  const dt = clamp(dtSec, 0, 0.1);
+  // From farther out than the flight starts, it first comes in to there.
+  if (view.position > FLIGHT_REACH) {
+    return { ...view, position: Math.max(FLIGHT_REACH, view.position * Math.exp(-0.5 * dt)) };
+  }
+  const sec = timeAt(view.position, view) + dt;
   if (sec >= flightSec(view)) return { ...view, position: -farReach(view), playing: false };
   return { ...view, position: positionAt(sec, view) };
 }
@@ -241,10 +246,18 @@ export const fromTheStart = (view: WormholeView): WormholeView => ({
 
 /**
  * Another destination. The camera looks at what it arrives at, and round to
- * the mouth where there is only a sky.
+ * the mouth where there is only a sky. A camera farther out than the flight
+ * there goes is put at its end.
  */
-export const flyTo = (view: WormholeView, destination: Destination): WormholeView =>
-  clampWormholeView({ ...view, destination, lookBack: !bodyOf({ destination }) });
+export const flyTo = (view: WormholeView, destination: Destination): WormholeView => {
+  const arrived = view.position < -farReach({ destination });
+  return clampWormholeView({
+    ...view,
+    destination,
+    lookBack: !bodyOf({ destination }),
+    ...(arrived && { position: -farReach({ destination }), playing: false }),
+  });
+};
 
 export function clampWormholeView(view: WormholeView): WormholeView {
   const inRange = (v: number, range: readonly [number, number], digits: number) =>
@@ -451,7 +464,8 @@ export interface ProfilePoint {
  * The wormhole's embedding diagram, from l = −reach to +reach in `steps`
  * steps a side: the curve that, turned about the z axis, is a surface in flat
  * space with the distances of the wormhole's equator. Along it dl² = dz² +
- * dr², so its length is the true distance (Morris & Thorne 1988, §III.C).
+ * dr², so its length is the true distance (Morris & Thorne 1988, §III.C,
+ * doi:10.1119/1.15620).
  */
 export function embeddingProfile(shape: Shape, reach: number, steps: number): ProfilePoint[] {
   const half: ProfilePoint[] = [{ l: 0, z: 0, r: 1 }];

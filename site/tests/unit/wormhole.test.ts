@@ -138,6 +138,25 @@ describe('the flight', () => {
     expect(view.position).toBe(MAX_REACH);
   });
 
+  it('comes in to where the flight starts from farther out, without a jump', () => {
+    let v = { ...start, position: 15, playing: true };
+    for (let i = 0; i < 600 && v.position > FLIGHT_REACH; i += 1) {
+      const next = advanceFlight(v, 1 / 60);
+      expect(next.position).toBeLessThan(v.position);
+      expect(v.position - next.position).toBeLessThan(0.2);
+      v = next;
+    }
+    expect(v).toMatchObject({ position: FLIGHT_REACH, playing: true });
+    expect(advanceFlight(v, 1 / 60).position).toBeLessThan(FLIGHT_REACH);
+  });
+
+  it('is at the end of a shorter flight when the destination changes farther out', () => {
+    const out = { ...flyTo(start, 'black_hole'), position: -30, playing: true };
+    expect(flyTo(out, 'deep_sky')).toMatchObject({ position: -FLIGHT_REACH, playing: false });
+    expect(flyTo(out, 'gas_giant')).toMatchObject({ position: -farReach({ destination: 'gas_giant' }), playing: false });
+    expect(flyTo({ ...out, position: -3 }, 'deep_sky')).toMatchObject({ position: -3, playing: true });
+  });
+
   it('turns the camera back to the mouth once through, if asked to', () => {
     expect(turnedBackDeg({ ...start, position: 1 })).toBe(0);
     expect(turnedBackDeg({ ...start, position: -0.8 })).toBe(0);
@@ -216,8 +235,8 @@ describe('arriving somewhere', () => {
   it('looks ahead to a body, and back to the mouth under a sky', () => {
     expect(flyTo(start, 'black_hole').lookBack).toBe(false);
     expect(flyTo(flyTo(start, 'gas_giant'), 'deep_sky').lookBack).toBe(true);
-    // A sky has no arrival: the flight's end is as far out as for any.
-    expect(flyTo({ ...start, position: -50 }, 'nebula').position).toBe(-MAX_REACH);
+    // A sky has no arrival: the reader may fly on as far as on the near side.
+    expect(clampWormholeView({ ...flyTo(start, 'nebula'), position: -50 }).position).toBe(-MAX_REACH);
     const names = (view: typeof start) => wormholeStops(start, view).map((s) => s.name);
     expect(names(flyTo(start, 'black_hole'))).toContain('Arrival');
     expect(names(start)).not.toContain('Arrival');

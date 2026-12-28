@@ -1,10 +1,3 @@
-
-// No wormhole in this environment's scenes.
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
-    return vec3f(0.0);
-}
-fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
-
 // warp-sim environment module "desert": the ground, the craft's hull, the
 // sun and the sky of Showcase Demo 6, the S4 hover test
 // (docs/designs/s4-demo.md). Concatenated between the metric module and the
@@ -67,6 +60,13 @@ fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
 // marches within env_hit's caps (the shadow ray's left grazing reflections
 // of the far ground showing sky): a shading, the ray's last act, is bounded
 // by them.
+
+
+// No wormhole in this environment's scenes.
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+    return vec3f(0.0);
+}
+fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
 
 const SITE_PAPOOSE: u32 = 0u;
 const SITE_ARIZONA: u32 = 1u;

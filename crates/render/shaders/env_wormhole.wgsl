@@ -30,7 +30,15 @@
 // by 2a/(ρ √(2δ)) more, so a pixel's width is stretched on the sky by the
 // derivative of the two. A ray that starts out away from the mouth never comes
 // nearer to it than the camera, whatever its b: it counts as the ray that
-// starts sideways, b = r at the camera.
+// starts sideways, b = r at the camera, and only what is left of the tunnel
+// ahead of a camera inside it winds the ray.
+
+// Whether the ray set out away from the mouth, and so never passed it.
+fn set_out_outward(ray: ptr<function, Ray>) -> bool {
+    let far = ((*ray).status & STATUS_FAR_SIDE) != 0u;
+    return far == metric_starts_far()
+        && (*ray).min_radius >= length(render.origin.yzw) * (1.0 - 1e-5);
+}
 
 // How far apart on the sky, in radians, two rays one pixel apart end.
 fn sky_footprint(ray: ptr<function, Ray>) -> f32 {
@@ -44,9 +52,12 @@ fn sky_footprint(ray: ptr<function, Ray>) -> f32 {
     let camera = wormhole_profile(distance - p.x).x;
     var off = max(abs(1.0 - b / p.x), 1e-5);
     var nearest = max(b, p.x);
-    if ((*ray).min_radius >= distance * (1.0 - 1e-5)) {
+    // How much of the tunnel, −a < l < a, a ray with b < ρ runs through.
+    var through = clamp(distance - p.x, 0.0, p.y) + p.y;
+    if (set_out_outward(ray)) {
         off = max(off, camera / p.x - 1.0);
         nearest = camera;
+        through = 2.0 * p.y - through;
     }
     var winding = 1.0;
     if (p.w != 0.0) {
@@ -54,7 +65,7 @@ fn sky_footprint(ray: ptr<function, Ray>) -> f32 {
         winding = sqrt(2.4674011 * p.z / p.x);
     }
     // Only the rays with b < ρ go through the tunnel.
-    let tunnel = select(0.0, 2.0 * p.y / (p.x * pow(2.0 * off, 1.5)), b < p.x);
+    let tunnel = select(0.0, through / (p.x * pow(2.0 * off, 1.5)), b < p.x);
     // Far off the rim both terms fall away as the light's bending does.
     let bend = (winding / off + tunnel) * p.x / nearest;
     return pixel * (1.0 + bend * camera / p.x);
@@ -99,7 +110,8 @@ fn destination() -> u32 {
 // (metric::destination), for the bodies on it, as two straight pieces: from a
 // camera there along `first` for `reach` to the ray's point nearest the mouth
 // (0 if it starts away from the mouth or comes through it), and on from
-// `origin` in its direction on the sky.
+// `origin` in its direction on the sky. A ray that a camera there sends through
+// the mouth has the first piece only: it ends on the near side.
 struct FarLine {
     camera: vec3f,
     first: vec3f,
@@ -110,7 +122,7 @@ struct FarLine {
 // The mouth bends light within a few throat radii, where the space is not
 // flat, and the pieces are its asymptotes: they fit where the bending is weak
 // and put a strongly bent ray on the line it leaves along.
-fn far_line(ray: ptr<function, Ray>, d: vec3f) -> FarLine {
+fn far_line(ray: ptr<function, Ray>, d: vec3f, far: bool) -> FarLine {
     let throat = scene.entities[WORMHOLE_SLOT].p0.x;
     let radius = length((*ray).x.yzw);
     let p = (*ray).x.yzw * (wormhole_profile(radius - throat).x / radius);
@@ -124,7 +136,7 @@ fn far_line(ray: ptr<function, Ray>, d: vec3f) -> FarLine {
     // The line it leaves along misses a camera near the throat, where it
     // joins on to the rays that come through; farther out it starts there.
     let clear_of_mouth = smoothstep(1.0, 4.0, length(camera) / throat);
-    if ((*ray).min_radius >= distance * (1.0 - 1e-5)) {
+    if (set_out_outward(ray)) {
         return FarLine(camera, d, 0.0, mix(nearest + dot(camera, d) * d, camera, clear_of_mouth));
     }
     // The ray stays in one plane and keeps its impact parameter, the sine of
@@ -132,7 +144,12 @@ fn far_line(ray: ptr<function, Ray>, d: vec3f) -> FarLine {
     let miss = length(nearest);
     let sine = min(miss / length(camera), 1.0);
     let cosine = sqrt(1.0 - sine * sine);
-    let spin = cross(nearest, d);
+    var spin = cross(nearest, d);
+    if (!far) {
+        // The near side's coordinates are the far one's mirrored along x
+        // (metric::Wormhole), which turns an axis of rotation round but for x.
+        spin = vec3f(spin.x, -spin.y, -spin.z);
+    }
     let sideways = cross(spin / max(length(spin), 1e-12), away);
     let first = sine * sideways - cosine * away;
     let reach = cosine * length(camera);
@@ -161,7 +178,7 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
         place += scene.entities[WORMHOLE_SLOT].p2.xyz;
     } else {
         footprint = sky_footprint(ray);
-        line = far_line(ray, d);
+        line = far_line(ray, d, far);
     }
     footprint = min(footprint, 6.2831853);
     // Stars in a sky shrunk below the pixels: fewer of them would hit a
@@ -194,8 +211,9 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
         light += (to_edge - from_edge) * universe(line, cos(turn) * d + sin(turn) * along, part, far, stars);
     }
     light /= footprint;
-    if (far && destination() == DESTINATION_GAS_GIANT && line.reach > 0.0) {
-        let before = banded_giant(line.camera, line.first, line.reach, pixel);
+    // The giant in front of the mouth, or of the sky beside it.
+    if (destination() == DESTINATION_GAS_GIANT && line.reach > 0.0) {
+        let before = banded_giant(line.camera, line.first, line.reach, pixel, fold_over_ring(line, d));
         light = before.rgb + before.a * light;
     }
     return srgb_encode(1.0 - exp(-light));
@@ -212,7 +230,7 @@ fn universe(line: FarLine, d: vec3f, footprint: f32, far: bool, stars: vec3f) ->
                 return deep_sky(d, footprint) + 1.9 * stars;
             }
             case DESTINATION_GAS_GIANT: {
-                let giant = banded_giant(line.origin, d, 1e9, footprint);
+                let giant = banded_giant(line.origin, d, 1e9 * scene.entities[WORMHOLE_SLOT].p0.x, footprint, fold_over_ring(line, d));
                 return giant.rgb + giant.a * (deep_sky(d, footprint) + 1.6 * stars);
             }
             default: {
@@ -582,10 +600,17 @@ fn giant_clouds(n: vec3f, width: f32) -> vec3f {
     return c;
 }
 
+// How far from the camera a ray whose way on is `d` turns back from the plane
+// of the giant's ring, where its two pieces meet (FarLine): 0 if it goes on
+// towards the plane, or away from it, all along.
+fn fold_over_ring(line: FarLine, d: vec3f) -> f32 {
+    return select(0.0, line.reach, dot(line.first, GIANT_AXIS) * dot(d, GIANT_AXIS) < 0.0);
+}
+
 // The light of the giant, its ring and its moon along d, from `place` (flat
 // coordinates of the far side) as far as `limit`, and in .a the share of the
-// light from beyond that passes them.
-fn banded_giant(place: vec3f, d: vec3f, limit: f32, footprint: f32) -> vec4f {
+// light from beyond that passes them. `joint` is fold_over_ring's.
+fn banded_giant(place: vec3f, d: vec3f, limit: f32, footprint: f32, joint: f32) -> vec4f {
     let throat = scene.entities[WORMHOLE_SLOT].p0.x;
     let unit = GIANT_RADIUS * throat;
     let end = limit / unit;
@@ -643,6 +668,13 @@ fn banded_giant(place: vec3f, d: vec3f, limit: f32, footprint: f32) -> vec4f {
         var opacity = thin_ring(length(q), blur);
         if (struck && reach > along) {
             opacity *= 1.0 - disc;
+        }
+        // A ray that turns back dips through the ring and out again, or stays
+        // on its side: the edge between the two, rays that turn in the ring's
+        // plane, is two pixels soft.
+        let grain = 2.0 * render.tan_half_fov / f32(render.height) * joint / unit;
+        if (grain > 0.0) {
+            opacity *= smoothstep(0.0, 2.0 * grain, min(reach, end - reach) * abs(across));
         }
         let sunward = dot(q, GIANT_SUN);
         let off = length(q - sunward * GIANT_SUN);

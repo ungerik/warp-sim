@@ -485,7 +485,7 @@ fn sky_codes_match_the_shader() {
     assert_eq!(u32_constant(&m, "SKY_CAPTOR"), render::Sky::Captor.code());
 }
 
-// Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and env_stars.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
+// Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
 #[test]
 fn disk_codes_match_the_shader() {
     let m = integrator();
@@ -594,6 +594,25 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "STATUS_CLASS_MASK"), STATUS_CLASS_MASK);
     assert_eq!(u32_constant(&m, "STATUS_REJECTED"), STATUS_REJECTED);
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
+    assert_eq!(u32_constant(&m, "STATUS_AT_HOLE"), render::STATUS_AT_HOLE);
+}
+
+/// The wormhole's shader paints the destination a scene names, and the gas
+/// giant as large as the validator takes it for.
+#[test]
+fn wormhole_destinations_match_rust() {
+    use render::Destination;
+    let m = wormhole();
+    for (destination, name) in [
+        (Destination::Nebula, "DESTINATION_NEBULA"),
+        (Destination::DeepSky, "DESTINATION_DEEP_SKY"),
+        (Destination::GasGiant, "DESTINATION_GAS_GIANT"),
+        (Destination::BlackHole, "DESTINATION_BLACK_HOLE"),
+    ] {
+        assert_eq!(u32_constant(&m, name), destination.code(), "{name}");
+    }
+    let radius = f64::from(f32_constant(&m, "GIANT_RADIUS"));
+    assert_eq!(radius, metric::destination::GAS_GIANT_RADIUS);
 }
 
 // Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)

@@ -199,7 +199,7 @@ struct Ray {
     // The two sums the environment's env_glow collects on the ray's way:
     // the desert's corona light and the same weighted by its shift,
     // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light, and the emission the camera
-    // sees and the optical depth as two bfloat16 halves (env_stars.wgsl).
+    // sees and the optical depth as two bfloat16 halves (accretion_disk.wgsl).
     glow: f32,
     glow_shift: f32,
 }
@@ -232,7 +232,7 @@ struct RenderParams {
     // bit 6 auto-exposure, bit 7 optical vignette (env_voyage.wgsl's VOYAGE_*).
     voyage_flags: u32,
     // The black hole's accretion disk: DISK_NONE, DISK_SHIFTED or DISK_FILM
-    // (env_stars.wgsl), render::Disk::look_code.
+    // (accretion_disk.wgsl), render::Disk::look_code.
     disk_look: u32,
     // Ship position in external interstellar coordinates (x, y, z, speed_c).
     voyage_pos: vec4f,
@@ -997,6 +997,9 @@ fn init_rays(
         var ray: Ray;
         ray.x = render.origin;
         ray.k = d - render.u;
+        if (WORMHOLE) {
+            ray.k = metric_off_the_circle(ray.x, ray.k, 0.5 * render.tan_half_fov / f32(render.height));
+        }
         ray.fx = vec4f(0.0);
         ray.fk = vec4f(0.0);
         ray.h = 0.0;
@@ -1492,6 +1495,10 @@ fn advance(
                     // side's coordinates (its rate is evaluated afresh below).
                     if (metric_leaves_sheet(y.x)) {
                         let there = metric_change_sheet(y.x, y.k);
+                        // The throat is the least sphere there is: the step
+                        // ended as far below it as the other side's point is
+                        // beyond it.
+                        ray.min_radius = max(ray.min_radius, 0.5 * (radius(y.x) + radius(there.x)));
                         y = Y(there.x, there.k);
                         ray.status ^= STATUS_FAR_SIDE;
                     }

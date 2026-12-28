@@ -580,6 +580,10 @@ fn metric_leaves_region(x: vec4f, k: vec4f, far: bool) -> bool {
     return false;
 }
 
+fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
+    return k;
+}
+
 fn metric_change_region(x: vec4f, k: vec4f) -> Sheet {
     return Sheet(x, k);
 }

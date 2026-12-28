@@ -9,7 +9,7 @@
 //! A flight along x comes out along −x, beside the giant and towards the
 //! black hole.
 
-use crate::{Vec4, Wormhole, WormholeShape, spatial_norm};
+use crate::{Analytic, Vec4, Wormhole, WormholeShape, spatial_norm};
 
 /// The banded gas giant's centre and radius: beside the mouth, which hangs
 /// close above the giant's ring.
@@ -36,6 +36,15 @@ impl Wormhole {
         let radius = spatial_norm(x);
         let scale = self.circumference_radius(radius - self.throat_radius) / radius;
         [x[1] * scale, x[2] * scale, x[3] * scale]
+    }
+
+    /// The black hole beyond the wormhole ([`BLACK_HOLE_MASS`],
+    /// [`BLACK_HOLE_SPIN`]) in the scene's unit of length.
+    pub fn far_hole(&self) -> Analytic {
+        Analytic::Kerr {
+            mass: BLACK_HOLE_MASS * self.throat_radius,
+            spin: BLACK_HOLE_SPIN * self.throat_radius,
+        }
     }
 
     /// The edge of the ball around the mouth inside which the wormhole's

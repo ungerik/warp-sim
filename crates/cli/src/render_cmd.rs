@@ -354,7 +354,9 @@ pub fn execute<S: TileSource, G: GpuColumn>(
                 Destination::Nebula => "a nebula and a spiral galaxy",
                 Destination::DeepSky => "stars and two small nebulae",
                 Destination::GasGiant => "a gas giant with a ring and a moon",
-                Destination::BlackHole => "star clouds and dust behind a black hole",
+                Destination::BlackHole => {
+                    "a black hole with its disk before stars and two small nebulae"
+                }
             };
             reporter.line(format_args!(
                 "wormhole: the skies on its two sides (two planets and the Milky Way; {far}) are painted, not observed; the rays that bend them are the oracle's too"

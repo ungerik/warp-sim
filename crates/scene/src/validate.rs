@@ -12,7 +12,9 @@
 
 use std::collections::HashMap;
 
-use metric::destination::{BLACK_HOLE_AT, BLACK_HOLE_NEAREST, GAS_GIANT_AT, GAS_GIANT_RADIUS};
+use metric::destination::{
+    BLACK_HOLE_AT, BLACK_HOLE_DISK_OUTER_RADIUS, BLACK_HOLE_NEAREST, GAS_GIANT_AT, GAS_GIANT_RADIUS,
+};
 pub use metric::flat_slice::MAX_BUBBLES;
 use metric::{FlatSlice, MetricProvider};
 pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
@@ -1323,6 +1325,24 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
                     "is too near the {what}: the camera must be at least {} throat radii from its centre, got {}",
                     format_f64(nearest),
                     format_f64(away)
+                ),
+            ));
+        }
+    }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.throat_radius.is_finite()
+        && w.throat_radius > 0.0
+        && w.destination == WormholeDestination::BlackHole
+    {
+        // Rays end on the sky sphere: it must hold the hole with its disk.
+        let reach = w.throat_radius * (radius(&BLACK_HOLE_AT) + BLACK_HOLE_DISK_OUTER_RADIUS);
+        if !(reach < sky.r_sky) {
+            issues.push(Issue::new(
+                "sky.r_sky",
+                format!(
+                    "must exceed the reach of the black hole's disk beyond the wormhole, {}, got {}",
+                    format_f64(reach),
+                    format_f64(sky.r_sky)
                 ),
             ));
         }

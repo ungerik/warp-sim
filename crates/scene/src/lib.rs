@@ -91,11 +91,14 @@
 //! ```json
 //! { "kind": "wormhole", "id": "wormhole", "shape": "interstellar",
 //!   "throat_radius": 1.0, "tunnel_length": 0.02, "lensing_width": 0.05,
-//!   "camera_side": "near" }
+//!   "camera_side": "near", "destination": "gas_giant" }
 //! ```
 //!
 //! `shape` is `interstellar` or `ellis`, which has neither a `tunnel_length`
 //! nor a `lensing_width`; `camera_side` (default `near`) is `near` or `far`.
+//! `destination` is what waits on the far side, painted by the GPU column only:
+//! `deep_sky` (the default), `gas_giant`, `nebula` or `black_hole`, whose rays
+//! that column traces on through the hole's curved space.
 
 mod canonical;
 mod charged_holes;

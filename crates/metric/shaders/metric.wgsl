@@ -8,8 +8,9 @@
 // `metric_inside_horizon`, `metric_flat_step`, `metric_step_cap`,
 // `metric_integrator_step_cap`, `metric_trap_budget`,
 // `metric_in_trap_region`, `metric_trapped_at_horizon`,
-// `metric_starts_far`, `metric_leaves_sheet`, `metric_change_sheet`), and the
-// wormhole's metric, written by hand.
+// `metric_starts_far`, `metric_leaves_sheet`, `metric_change_sheet`,
+// `metric_leaves_region`, `metric_change_region`, `metric_off_the_circle`), and
+// the wormhole's metric, written by hand.
 
 // metric::flat_slice::PROFILE_CUTOFF, 2⁻²⁴.
 const PROFILE_CUTOFF: f32 = 0x1p-24f;
@@ -164,6 +165,27 @@ fn wormhole_step_cap(x: vec4f, motion: vec3f) -> f32 {
 // Whether the rays start on the wormhole's far side, the camera's.
 fn metric_starts_far() -> bool {
     return WORMHOLE && scene.entities[WORMHOLE_SLOT].p1.x > 0.0;
+}
+
+// A camera ray's momentum k at x, turned by at most `least` radians so that it
+// leaves the tunnel. In a tunnel of constant radius a ray that sets out exactly
+// sideways circles for ever, and one that nearly does for a very long time: with
+// `least` a quarter of a pixel, no picture shows the difference, and every
+// ray ends on one of the two skies that meet at that circle.
+fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    let radius = length(x.yzw);
+    if (!in_wormhole() || radius - p.x > p.y) {
+        return k;
+    }
+    let n = x.yzw / radius;
+    let out = dot(n, k.yzw);
+    let wanted = least * abs(k.x);
+    if (abs(out) >= wanted) {
+        return k;
+    }
+    // Unit speed: the radial part is out, of length |kᵗ| in all.
+    return vec4f(k.x, k.yzw + (select(wanted, -wanted, out < 0.0) - out) * n);
 }
 
 // Whether a ray at x has passed the wormhole's throat and goes on in the

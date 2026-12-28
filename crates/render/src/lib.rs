@@ -54,7 +54,7 @@ pub use job::{
     GpuSettings, JobError, LATTICE_CYCLE_T, Lattice, LatticeFlowMode, LatticeWave, MIN_TOLERANCE,
     Sky, VOYAGE_SAMPLES, Voyage,
 };
-pub use layout::GpuRay;
+pub use layout::{GpuRay, STATUS_AT_HOLE};
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};
 pub use present::{Filter, PRESENT_FRAGMENT, PRESENT_VERTEX, PRESENT_WGSL, Presenter};
 pub use probe::MetricSample;

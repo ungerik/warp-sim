@@ -400,8 +400,8 @@ pub fn parse_vec3(raw: &str) -> Result<[f64; 3], String> {
 }
 
 /// Removes all metric-curving entities (`warp_bubble`, `shift_lobe`,
-/// `lapse_lobe`, `black_hole`, `charged_black_hole`) from a scene JSON value to
-/// form the flat-space baseline.
+/// `lapse_lobe`, `black_hole`, `charged_black_hole`, `wormhole`) from a scene
+/// JSON value to form the flat-space baseline.
 pub fn strip_warp_entities(root: &Value) -> Value {
     let mut flat = root.clone();
     if let Some(entities) = flat.get_mut("entities").and_then(Value::as_array_mut) {
@@ -414,6 +414,7 @@ pub fn strip_warp_entities(root: &Value) -> Value {
                         | "lapse_lobe"
                         | "black_hole"
                         | "charged_black_hole"
+                        | "wormhole"
                 )
             )
         });
@@ -432,13 +433,19 @@ pub fn strip_warp_entities(root: &Value) -> Value {
 mod tests {
     use super::*;
 
-    /// The flat baseline of a scene with coloured shadows is a valid scene.
+    /// The flat baseline of a scene with coloured shadows, or a wormhole, is a
+    /// valid scene.
     #[test]
-    fn the_flat_baseline_of_two_black_holes_is_valid() {
+    fn the_flat_baseline_of_holes_and_wormholes_is_valid() {
         let demo = include_str!("../../../site/public/demo/two-black-holes.json");
         let flat = strip_warp_entities(&serde_json::from_str(demo).unwrap());
         assert_eq!(flat["entities"], json!([]));
         assert_eq!(flat["sky"]["pattern"], "stars");
+        scene::parse(&flat.to_string()).unwrap();
+
+        let demo = include_str!("../../../site/public/demo/wormhole.json");
+        let flat = strip_warp_entities(&serde_json::from_str(demo).unwrap());
+        assert_eq!(flat["entities"], json!([]));
         scene::parse(&flat.to_string()).unwrap();
     }
 

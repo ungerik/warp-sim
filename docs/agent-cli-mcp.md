@@ -38,7 +38,7 @@ warp-sim render preset:papoose \
 - `--gpu-only`: skips the double-precision CPU oracle (ideal for desert/hull/voyage scenes where terrain, hull, and sky are GPU-only).
 - `--set PATH=VALUE` (repeatable): patches the scene JSON before validation; array elements can be addressed by numeric index (`entities[2].speed=0.5`) or entity `id` (`entities[bubble].clock_rate=0.25`). Setting a key or element to `null` removes it.
 - `--width`, `--height`, `--samples`, `--camera-pos X,Y,Z`, `--camera-look-at X,Y,Z`, `--camera-up X,Y,Z`, `--fov DEG`: quick view and quality overrides.
-- `--compare-flat`: renders the flat-space baseline (warp/black-hole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).
+- `--compare-flat`: renders the flat-space baseline (warp, black-hole and wormhole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).
 - `--json`: writes structured optical diagnostics to stdout (`classes`, `hull_image_count`, `hull_bbox`, `hull_angular_extent_deg`, `hull_visible_fraction_vs_flat`, `trapped_fraction`, `failure_pixels`, timing, and adapter info).
 - `--checkpoint-dir` and `--no-resume` belong to the tiled oracle render only: combined with any of the flags above, a stdin scene or a `preset:` scene, they are a usage error (exit 64).
 - Output paths follow the tiled render's rules: an `-o` that would overwrite the scene file (or names a directory) is a usage error (exit 64).

@@ -214,9 +214,25 @@ fn elliptic_k(k: f64) -> f64 {
     PI / (2.0 * a)
 }
 
+/// No sphere is smaller than the throat: a ray that passes it came as near as
+/// its radius, however far below it the step ended that crossed.
+#[test]
+fn a_ray_through_the_throat_comes_as_near_as_its_radius() {
+    for shape in [ELLIS, FILM] {
+        let w = wormhole(shape, WormholeSide::Near);
+        let job = job(w, 5.0, 100.0);
+        for b in [0.0, 0.3, 0.9] {
+            let got = trace_ray(&job, ray(&w, 5.0, b, true));
+            assert_eq!(got.class, TerminationClass::FarSky, "b = {b}");
+            assert!((got.min_radius - 1.0).abs() < 1e-12, "{}", got.min_radius);
+        }
+    }
+}
+
 /// An Ellis wormhole deflects a ray of impact parameter b > ρ by
 /// α = 2K(ρ/b) − π (Tsukamoto 2016, <https://arxiv.org/abs/1607.01120>,
-/// eq. 3.11, after Chetouani and Clément 1984).
+/// eq. 3.11, after Chetouani and Clément 1984,
+/// <https://doi.org/10.1007/BF00762440>).
 #[test]
 fn ellis_deflection_is_tsukamotos() {
     let w = wormhole(ELLIS, WormholeSide::Near);

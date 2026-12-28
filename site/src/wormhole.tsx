@@ -66,6 +66,14 @@ function Page() {
         the ball&rsquo;s edge. From the throat itself, exactly half of all directions lead to each
         side: stop there (<strong>In the throat</strong>) and look sideways.
       </p>
+      <Still
+        name="wormhole-in-the-throat"
+        alt="The picture is split down the middle. On the left a huge striped planet with a turquoise storm and the black shadow of its moon; on the right a black sky full of stars with a band of the Milky Way. Where the halves meet, both are squeezed into thin upright stripes."
+      >
+        In the throat, looking sideways: the other universe on the left half, your own on the
+        right. In the strip between them, light that circled the throat shows both skies again and
+        again. (<a href="demo/wormhole-in-the-throat.json">scene file</a>)
+      </Still>
       <p>
         Close to the edge, light circles the throat before it leaves, once, twice, any number of
         times. So the <strong>whole far sky repeats</strong> towards the rim, each copy thinner
@@ -112,7 +120,7 @@ function Page() {
         round the mouth. (<a href="demo/wormhole-over-the-ring.json">scene file</a>)
       </Still>
       <p>
-        Two of the others are nothing but sky:
+        The next two are nothing but sky:
       </p>
       <Still
         name="wormhole-calm-sky"
@@ -158,8 +166,8 @@ function Page() {
         the black hole, two solutions are joined instead of solving for both together. Within
         about eight throat radii of the mouth a ray feels only the wormhole, beyond that only the
         hole, and it is handed over with the direction and colour an observer at rest there would
-        see. With the wormhole of these pictures, what that leaves out would turn a ray by two
-        degrees at most.
+        see. With the wormhole of these pictures, what that leaves out would turn a ray by an
+        estimated two degrees at most.
       </p>
       <h2>The shape of the shortcut</h2>
       <p>

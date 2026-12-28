@@ -145,7 +145,7 @@ pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
 
 /// A thin accretion disk in a black hole's equatorial plane (Showcase
 /// Demo 2), painted by the stars environment as a glowing sheet
-/// (`shaders/env_stars.wgsl`, "The accretion disk"): radii are
+/// (`shaders/accretion_disk.wgsl`, "The accretion disk"): radii are
 /// Boyer-Lindquist radii in the scene's unit of length.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Disk {
@@ -849,10 +849,10 @@ impl GpuJob {
 /// The mass and spin of the black hole a wormhole leads to, in the scene's
 /// unit of length.
 fn far_hole(w: &metric::Wormhole) -> (f64, f64) {
-    (
-        metric::destination::BLACK_HOLE_MASS * w.throat_radius,
-        metric::destination::BLACK_HOLE_SPIN * w.throat_radius,
-    )
+    let Analytic::Kerr { mass, spin } = w.far_hole() else {
+        unreachable!("the far hole is a Kerr hole")
+    };
+    (mass, spin)
 }
 
 /// That hole's accretion disk, from the innermost stable orbit outward, as
@@ -1372,7 +1372,7 @@ pub(crate) mod tests {
         film_look: false,
     };
 
-    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell env_stars.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
+    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell accretion_disk.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
     #[test]
     fn a_disk_packs_its_look_radii_and_temperature() {
         // Without a disk the shader's DISK_NONE and zeros.

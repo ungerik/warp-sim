@@ -726,3 +726,229 @@ fn a_hair_of_the_flight_moves_no_edge() {
         assert!(worst <= 14, "R={radius}: an edge jumped by {worst} levels");
     }
 }
+
+/// A picture of a painted destination, and the class every ray ended with.
+struct Shot {
+    rgba: Vec<u8>,
+    classes: Vec<TerminationClass>,
+}
+
+/// What a camera at rest at `position` sees looking along `forward` (level),
+/// lengths in throat radii.
+fn shot(
+    r: &Renderer,
+    w: Wormhole,
+    destination: render::Destination,
+    position: [f64; 3],
+    forward: [f64; 2],
+    tan_half_fov: f64,
+    (width, height): (u32, u32),
+) -> Shot {
+    let position = position.map(|c| c * w.throat_radius);
+    let radius = metric::spatial_norm(&[0.0, position[0], position[1], position[2]]);
+    let n = position.map(|c| c / radius);
+    // At rest in the wormhole's chart lengths across are R/r as long.
+    let across = radius / w.circumference_radius(radius - w.throat_radius);
+    let in_chart = |d: [f64; 3]| {
+        let v: f64 = (0..3).map(|i| n[i] * d[i]).sum();
+        let at = |i: usize| v * n[i] + (d[i] - v * n[i]) * across;
+        [0.0, at(0), at(1), at(2)]
+    };
+    let job = GpuJob {
+        metric: Analytic::Wormhole(w),
+        camera: CameraRays {
+            position: [0.0, position[0], position[1], position[2]],
+            u: [1.0, 0.0, 0.0, 0.0],
+            forward: in_chart([forward[0], forward[1], 0.0]),
+            right: in_chart([forward[1], -forward[0], 0.0]),
+            up: in_chart([0.0, 0.0, 1.0]),
+            tan_half_fov,
+            aspect: f64::from(width) / f64::from(height),
+            width,
+            height,
+        },
+        r_sky: 1000.0 * w.throat_radius,
+        sky: render::Sky::Stars,
+        desert: None,
+        voyage: None,
+        disk: None,
+        lattice: None,
+        destination,
+        capture_delta: 0.01,
+        length_unit: w.throat_radius,
+        revision: [7; 32],
+        settings: GpuSettings::default(),
+    };
+    let mut classes = vec![TerminationClass::Active; (width * height) as usize];
+    let options = SessionOptions {
+        read_back_rays: true,
+        ..Default::default()
+    };
+    let frame = r
+        .render(&job, options, |batch| {
+            for (i, ray) in batch.rays.into_iter().enumerate() {
+                classes[batch.offset as usize + i] = ray.class().expect("a known class");
+            }
+        })
+        .expect("render");
+    Shot {
+        rgba: frame.rgba,
+        classes,
+    }
+}
+
+fn film_wormhole(half_length: f64, side: WormholeSide) -> Wormhole {
+    Wormhole {
+        throat_radius: 1.0,
+        shape: WormholeShape::Interstellar {
+            half_length,
+            lensing_mass: 0.2 / metric::LENSING_WIDTH_OVER_M,
+        },
+        side,
+    }
+}
+
+/// Looking sideways in the tunnel, the middle column of a picture an odd
+/// number of pixels wide has no radial speed at all: such a ray would circle
+/// in the tunnel for ever, and once painted a magenta line. Every ray leaves,
+/// half of them for each universe.
+#[test]
+fn a_sideways_look_in_the_tunnel_loses_no_ray() {
+    let Some(r) = renderer() else { return };
+    for (half_length, position) in [(0.01, 1.0), (3.0, 1.0), (3.0, 2.5)] {
+        let shot = shot(
+            r,
+            film_wormhole(half_length, WormholeSide::Near),
+            render::Destination::DeepSky,
+            [position, 0.0, 0.0],
+            [0.0, 1.0],
+            0.767,
+            (241, 135),
+        );
+        let count = |class| shot.classes.iter().filter(|c| **c == class).count();
+        let (near, far) = (
+            count(TerminationClass::Sky),
+            count(TerminationClass::FarSky),
+        );
+        eprintln!("a = {half_length}, R = {position}: {near} near, {far} far");
+        assert_eq!(near + far, shot.classes.len(), "a ray was lost");
+        assert!(near.abs_diff(far) <= 135, "{near} near, {far} far");
+    }
+}
+
+/// The gas giant hides the wormhole behind it, with the near universe in its
+/// mouth: seen from the giant's night side, the mouth's pixels are dark.
+#[test]
+fn the_gas_giant_hides_the_mouth_behind_it() {
+    let Some(r) = renderer() else { return };
+    let light = |destination| {
+        let shot = shot(
+            r,
+            film_wormhole(0.01, WormholeSide::Far),
+            destination,
+            [0.0, 40.0, 0.0],
+            [0.0, -1.0],
+            0.06,
+            (161, 91),
+        );
+        let mouth: Vec<_> = (0..shot.classes.len())
+            .filter(|i| shot.classes[*i] == TerminationClass::Sky)
+            .map(|i| f64::from(shot.rgba[4 * i]) + f64::from(shot.rgba[4 * i + 2]))
+            .collect();
+        assert!(mouth.len() > 300, "{} pixels of the mouth", mouth.len());
+        mouth.iter().sum::<f64>() / mouth.len() as f64
+    };
+    let (open, hidden) = (
+        light(render::Destination::DeepSky),
+        light(render::Destination::GasGiant),
+    );
+    eprintln!("the mouth's light {open:.1}, behind the giant {hidden:.1}");
+    assert!(hidden < 0.5 * open, "{hidden} of {open} comes through");
+}
+
+/// Lengths have no scale of their own: a wormhole a thousand times as large
+/// shows the same picture, the gas giant in its mouth included.
+#[test]
+fn a_larger_wormhole_shows_the_same_picture() {
+    let Some(r) = renderer() else { return };
+    let picture = |scale: f64| {
+        let w = Wormhole {
+            throat_radius: scale,
+            shape: WormholeShape::Interstellar {
+                half_length: 0.01 * scale,
+                lensing_mass: 0.14 * scale,
+            },
+            side: WormholeSide::Near,
+        };
+        shot(
+            r,
+            w,
+            render::Destination::GasGiant,
+            [3.0, 0.0, 0.0],
+            [-1.0, 0.0],
+            0.767,
+            (240, 135),
+        )
+        .rgba
+    };
+    let (one, thousand) = (picture(1.0), picture(1e3));
+    let differ = (0..one.len() / 4)
+        .filter(|i| (0..3).any(|c| one[4 * i + c].abs_diff(thousand[4 * i + c]) > 24))
+        .count();
+    eprintln!("{differ} of {} pixels differ", one.len() / 4);
+    assert!(differ * 50 < one.len() / 4, "{differ} pixels differ");
+}
+
+/// A ray that sets out away from the mouth has none of the tunnel's winding,
+/// whichever its impact parameter: looking ahead from just past a long tunnel,
+/// the stars are as many inside the circle b = ρ as outside. The tunnel's
+/// blur once put them all out inside it, up to an edge that wandered through
+/// the picture as the camera flew.
+#[test]
+fn no_edge_of_the_blur_lies_in_the_sky_ahead() {
+    let Some(r) = renderer() else { return };
+    let w = film_wormhole(2.0, WormholeSide::Far);
+    let radius = 3.4;
+    let circle = (1.0 / w.circumference_radius(radius - 1.0)).asin();
+    let (width, height) = (961u32, 541u32);
+    let tan = 60.0_f64.to_radians().tan();
+    let shot = shot(
+        r,
+        w,
+        render::Destination::DeepSky,
+        [-radius, 0.0, 0.0],
+        [-1.0, 0.0],
+        tan,
+        (width, height),
+    );
+    let pixel = 2.0 * tan / f64::from(height);
+    // Pixels brighter than the dark sky, per pixel, in a ring of 7° beside
+    // the circle.
+    let stars = |from: f64, to: f64| {
+        let (mut lit, mut all) = (0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let a = (f64::from(x) + 0.5 - 0.5 * f64::from(width)) * pixel;
+                let b = (f64::from(y) + 0.5 - 0.5 * f64::from(height)) * pixel;
+                let off = a.hypot(b).atan() - circle;
+                if (from..to).contains(&off) {
+                    all += 1;
+                    lit += usize::from(shot.rgba[4 * (y * width + x) as usize + 1] > 40);
+                }
+            }
+        }
+        f64::from(u32::try_from(lit).unwrap()) / f64::from(all)
+    };
+    let seven = 7.0_f64.to_radians();
+    let (inside, outside) = (stars(-seven, 0.0), stars(0.0, seven));
+    eprintln!(
+        "circle at {:.1}°: stars on {:.2} % inside, {:.2} % outside",
+        circle.to_degrees(),
+        100.0 * inside,
+        100.0 * outside
+    );
+    assert!(
+        inside > 0.4 * outside && outside > 0.4 * inside,
+        "{inside} against {outside}"
+    );
+}

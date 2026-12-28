@@ -565,6 +565,10 @@ where
         // coordinates, where its derivative is another one (FSAL).
         if let Some((x, k)) = metric.change_sheet(&state.x, &state.k) {
             far = !far;
+            // The throat is the least sphere there is: the step ended as far
+            // below it as the other side's point is beyond it.
+            let throat = 0.5 * (metric::spatial_norm(&state.x) + metric::spatial_norm(&x));
+            trace.min_radius = trace.min_radius.max(throat);
             state = RayState { x, k };
             y[1..4].copy_from_slice(&x[1..4]);
             y[4..8].copy_from_slice(&k);

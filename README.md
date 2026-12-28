@@ -304,7 +304,7 @@ task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
   Around the mouth (about eight throat radii) rays follow the wormhole's metric,
   beyond it the hole's, handed over with the direction and frequency an observer
   at rest measures there. What each metric leaves out of the other's would turn
-  a ray by two degrees at most with the wormhole of the stills. The
+  a ray by an estimated two degrees at most with the wormhole of the stills. The
   GPU's rays end within 0.1 pixel of an f64 trace of the two metrics, and the
   disk's light matches the same hole's without a wormhole (same test file). The
   places are in [`metric::destination`](crates/metric/src/destination.rs).
@@ -321,9 +321,9 @@ task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
 |---|---|
 | ![A dark sky full of small stars with a dim red and a small blue nebula](site/public/demo/wormhole-calm-sky.png) | ![Faint reddish clouds of gas with dark dust lanes, stars shining through, and a spiral galaxy in a gap](site/public/demo/wormhole-nebula.png) |
 
-| Destination: a spinning black hole |
-|---|
-| ![A black shadow ringed by a glowing disk, blazing white on the left where it turns towards the camera, dark orange on the right, in a dark sky full of small stars](site/public/demo/wormhole-black-hole.png) |
+| Destination: a spinning black hole | In the throat, looking sideways: half the sky is each universe |
+|---|---|
+| ![A black shadow ringed by a glowing disk, blazing white on the left where it turns towards the camera, dark orange on the right, in a dark sky full of small stars](site/public/demo/wormhole-black-hole.png) | ![A huge striped planet with a turquoise storm on the left half, a black sky full of stars with the Milky Way on the right, both squeezed into thin upright stripes where they meet](site/public/demo/wormhole-in-the-throat.png) |
 
 The stills are the GPU column of the scene files of the same names in
 [`site/public/demo`](site/public/demo) (`wormhole*.json`), checked by the same
@@ -490,12 +490,12 @@ picture reports which is shown.
 The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
-until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
-4), the scene's revision id and the key legend.
+until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1, 4
+and 5), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
   steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
-  **Two black holes at once**, and 30 for Demos 4 and 6, the flowing-space
+  **Two black holes at once**, and 30 for Demos 4, 5 and 6, the flowing-space
   lattice and the gravitational waves. The page automatically enlarges the
   preview while your GPU keeps up and shrinks it when previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top

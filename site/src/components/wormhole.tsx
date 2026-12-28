@@ -12,6 +12,7 @@ import {
   clampWormholeView,
   DESTINATIONS,
   embeddingProfile,
+  FLIGHT_REACH,
   flightSec,
   flyOn,
   flyTo,
@@ -175,8 +176,8 @@ function WormholeLead({ view, file, steer, tick, live }: ControlProps<WormholeVi
   );
 }
 
-/** How far from the throat the map reaches, in throat radii. */
-const MAP_REACH = 5;
+/** How far from the throat the map reaches, in throat radii: the whole flight, but for the way on to the black hole. */
+const MAP_REACH = FLIGHT_REACH;
 /** The map's circles of latitude look this flat, seen from above at a slant. */
 const MAP_TILT = 0.26;
 /** The map's width over its height. */

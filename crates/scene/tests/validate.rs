@@ -1821,6 +1821,20 @@ fn a_camera_keeps_away_from_what_the_wormhole_leads_to() {
         let near = inside.map(|c: f64| -c);
         scene::parse(&at(destination, "near", near)).expect("nothing on the near side");
     }
+    // The sky sphere holds the black hole and its disk, 82.2 throat radii out.
+    let under = |destination: &str, r_sky: f64| {
+        wormhole_with(|v| {
+            v["entities"][0]["destination"] = json!(destination);
+            v["sky"]["r_sky"] = json!(r_sky);
+        })
+    };
+    assert_only_issue(
+        &under("black_hole", 164.0),
+        "sky.r_sky",
+        "must exceed the reach of the black hole's disk beyond the wormhole, 164.4",
+    );
+    scene::parse(&under("black_hole", 165.0)).expect("a sky beyond the hole");
+    scene::parse(&under("nebula", 164.0)).expect("no hole to hold");
     let unknown = scene::parse(&at("andromeda", "near", [8.0, 0.0, 0.0]));
     assert!(unknown.unwrap_err().to_string().contains("andromeda"));
 }
