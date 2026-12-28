@@ -811,18 +811,25 @@ fn film_wormhole(half_length: f64, side: WormholeSide) -> Wormhole {
 /// Looking sideways in the tunnel, the middle column of a picture an odd
 /// number of pixels wide has no radial speed at all: such a ray would circle
 /// in the tunnel for ever, and once painted a magenta line. Every ray leaves,
-/// half of them for each universe.
+/// half of them for each universe, however long the tunnel and however fine
+/// the pixels: the finest here are those of a picture 25,000 pixels high.
 #[test]
 fn a_sideways_look_in_the_tunnel_loses_no_ray() {
     let Some(r) = renderer() else { return };
-    for (half_length, position) in [(0.01, 1.0), (3.0, 1.0), (3.0, 2.5)] {
+    for (half_length, position, tan_half_fov) in [
+        (0.01, 1.0, 0.767),
+        (3.0, 1.0, 0.767),
+        (3.0, 2.5, 0.767),
+        (3.0, 2.5, 0.004),
+        (10.0, 1.0, 0.004),
+    ] {
         let shot = shot(
             r,
             film_wormhole(half_length, WormholeSide::Near),
             render::Destination::DeepSky,
             [position, 0.0, 0.0],
             [0.0, 1.0],
-            0.767,
+            tan_half_fov,
             (241, 135),
         );
         let count = |class| shot.classes.iter().filter(|c| **c == class).count();
@@ -864,6 +871,76 @@ fn the_gas_giant_hides_the_mouth_behind_it() {
     );
     eprintln!("the mouth's light {open:.1}, behind the giant {hidden:.1}");
     assert!(hidden < 0.5 * open, "{hidden} of {open} comes through");
+}
+
+/// It hides the right part of it: from where the giant's edge runs across
+/// the mouth, the straight line to each pixel's place there tells which.
+#[test]
+fn the_gas_giants_edge_runs_across_the_mouth_where_it_should() {
+    let Some(r) = renderer() else { return };
+    let w = film_wormhole(0.01, WormholeSide::Far);
+    let (centre, radius) = (
+        metric::destination::GAS_GIANT_AT,
+        metric::destination::GAS_GIANT_RADIUS,
+    );
+    let (tan_half_fov, width, height) = (0.06, 161_u32, 91_u32);
+    // Level lines through the mouth that touch the giant, on either side.
+    let level = centre[0].hypot(centre[1]);
+    let towards = centre[0].atan2(centre[1]);
+    let off = ((radius * radius - centre[2] * centre[2]).sqrt() / level).asin();
+    for angle in [towards - off, towards + off] {
+        let away = [angle.sin(), angle.cos()];
+        let position = [40.0 * away[0], 40.0 * away[1], 0.0];
+        let forward = [-away[0], -away[1]];
+        let picture = |destination| {
+            shot(
+                r,
+                w,
+                destination,
+                position,
+                forward,
+                tan_half_fov,
+                (width, height),
+            )
+        };
+        let (open, giant) = (
+            picture(render::Destination::DeepSky),
+            picture(render::Destination::GasGiant),
+        );
+        let camera = position.map(|c| c * w.circumference_radius(39.0) / 40.0);
+        let (mut hidden, mut missing, mut free, mut covered) = (0, 0, 0, 0);
+        for (i, class) in giant.classes.iter().enumerate() {
+            if *class != TerminationClass::Sky {
+                continue;
+            }
+            let (px, py) = (i as u32 % width, i as u32 / width);
+            let ndc = |p: u32, n: u32| 2.0 * (f64::from(p) + 0.5) / f64::from(n) - 1.0;
+            let a = ndc(px, width) * tan_half_fov * f64::from(width) / f64::from(height);
+            let b = -ndc(py, height) * tan_half_fov;
+            let d = [forward[0] + a * forward[1], forward[1] - a * forward[0], b];
+            let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let to: [f64; 3] = std::array::from_fn(|i| centre[i] - camera[i]);
+            let along: f64 = (0..3).map(|i| to[i] * d[i] / n).sum();
+            let miss = (to.iter().map(|c| c * c).sum::<f64>() - along * along).sqrt() / radius;
+            let light =
+                |shot: &Shot| -> i32 { (0..3).map(|c| i32::from(shot.rgba[4 * i + c])).sum() };
+            let by_the_giant = light(&giant) - light(&open);
+            if miss < 0.985 {
+                hidden += 1;
+                missing += usize::from(by_the_giant < 100);
+            } else if miss > 1.015 {
+                // Its atmosphere's glow, fainter than the giant, is there.
+                free += 1;
+                covered += usize::from(by_the_giant > 250);
+            }
+        }
+        eprintln!("{hidden} hidden but {missing}; {free} free but {covered}");
+        assert!(hidden > 150 && free > 150, "{hidden} hidden, {free} free");
+        assert!(
+            missing <= hidden / 10 && covered <= free / 10,
+            "{missing} of {hidden} without the giant, {covered} of {free} with it"
+        );
+    }
 }
 
 /// Lengths have no scale of their own: a wormhole a thousand times as large

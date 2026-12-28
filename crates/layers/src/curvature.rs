@@ -24,9 +24,7 @@
 use std::f64::consts::PI;
 use std::sync::LazyLock;
 
-use metric::{
-    ChristoffelSymbols, Mat4, MetricDerivatives, MetricJet2, MetricProvider, Vec4, inner,
-};
+use metric::{ChristoffelSymbols, Mat4, MetricDerivatives, MetricJet2, Vec4, inner};
 use serde::{Deserialize, Serialize};
 
 /// 4-index tensor `t[a][b][c][d]`.
@@ -919,10 +917,3 @@ static SAMPLE_UNIT_DIRECTIONS: LazyLock<[Vec3; 70]> = LazyLock::new(|| {
     }
     dirs
 });
-
-/// Whether `x` lies behind a wormhole's throat in the chart of the scene's
-/// side: no point of that side, only of the metric's continuation, which the
-/// stages of a crossing ray's step use ([`MetricProvider::change_sheet`]).
-pub(crate) fn behind_throat<M: MetricProvider + ?Sized>(metric: &M, x: &Vec4) -> bool {
-    metric.change_sheet(x, &[-1.0, 0.0, 0.0, 0.0]).is_some()
-}

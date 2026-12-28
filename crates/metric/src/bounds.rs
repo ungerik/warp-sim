@@ -231,7 +231,7 @@ impl BoundsGrid {
                                 let fz = (sz as f64 + 0.5) / sub as f64;
                                 let pz = z0 + fz * cell_size[2];
                                 let x = [time, px, py, pz];
-                                if !metric.valid(&x) {
+                                if !metric.valid(&x) || metric.behind_throat(&x) {
                                     valid = false;
                                     break 'cell;
                                 }

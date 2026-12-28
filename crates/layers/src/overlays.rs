@@ -27,7 +27,7 @@ use metric::bounds::{BoundsGrid, DomainBox};
 use metric::{Christoffel, MetricDerivatives, MetricProvider};
 use serde::{Deserialize, Serialize};
 
-use crate::curvature::{CurvaturePoint, behind_throat};
+use crate::curvature::CurvaturePoint;
 
 /// Provenance tag carried by every overlay output so the UI can enforce the
 /// design's honesty layer.
@@ -201,7 +201,7 @@ pub fn compute_slice_overlay<M: MetricProvider + MetricDerivatives + ?Sized>(
             if !metric.valid(&x)
                 || !metric.in_domain(&x)
                 || metric.inside_horizon(&x, -0.02)
-                || behind_throat(metric, &x)
+                || metric.behind_throat(&x)
             {
                 continue;
             }

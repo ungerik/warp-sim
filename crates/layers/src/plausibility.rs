@@ -15,7 +15,7 @@ use std::f64::consts::PI;
 use metric::{MetricDerivatives, Vec4};
 use serde::{Deserialize, Serialize};
 
-use crate::curvature::{CurvaturePoint, EnergyConditions, Vec3, behind_throat};
+use crate::curvature::{CurvaturePoint, EnergyConditions, Vec3};
 
 // Fundamental physical constants (CODATA 2018 / 2022).
 /// Speed of light in vacuum, `m / s`.
@@ -427,7 +427,7 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
                 let x: Vec4 = [grid.time, px, py, pz];
                 let idx = (ix * ny + iy) * nz + iz;
 
-                if !metric.valid(&x) || behind_throat(metric, &x) {
+                if !metric.valid(&x) || metric.behind_throat(&x) {
                     invalid_cells += 1;
                     continue;
                 }

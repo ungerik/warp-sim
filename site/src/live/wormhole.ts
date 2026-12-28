@@ -246,11 +246,11 @@ export const fromTheStart = (view: WormholeView): WormholeView => ({
 
 /**
  * Another destination. The camera looks at what it arrives at, and round to
- * the mouth where there is only a sky. A camera farther out than the flight
- * there goes is put at its end.
+ * the mouth where there is only a sky. A flight that has gone farther out than
+ * the one there does is at its end; a camera taken there by hand stays.
  */
 export const flyTo = (view: WormholeView, destination: Destination): WormholeView => {
-  const arrived = view.position < -farReach({ destination });
+  const arrived = view.playing && view.position < -farReach({ destination });
   return clampWormholeView({
     ...view,
     destination,

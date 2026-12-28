@@ -440,6 +440,12 @@ mod tests {
             assert_eq!(metric_kind_label(&scene), "wormhole");
             let report = inspect_physics(&scene, &rev.to_string(), None, 9).unwrap();
             assert_eq!(report.mode_a.exotic_budget.valid_cells, cells, "{scale}");
+            let bounds = compute_bounds(&scene, SlicePlane::Xy, 0.0, None, 9).unwrap();
+            assert_eq!(
+                bounds.cells[4 * 9 + 4].status,
+                layers::BoundsCellStatus::InvalidOrHorizon,
+                "{scale}: the cell in the throat"
+            );
             let geo = trace_geodesics(&scene, &rev.to_string(), None, 3, 0.0, true).unwrap();
             for ray in &geo.report.null_rays {
                 let from = metric::spatial_norm(&ray.samples[0].x);

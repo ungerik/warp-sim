@@ -167,11 +167,15 @@ fn metric_starts_far() -> bool {
     return WORMHOLE && scene.entities[WORMHOLE_SLOT].p1.x > 0.0;
 }
 
-// A camera ray's momentum k at x, turned by at most `least` radians so that it
-// leaves the tunnel. In a tunnel of constant radius a ray that sets out exactly
-// sideways circles for ever, and one that nearly does for a very long time: with
-// `least` a quarter of a pixel, no picture shows the difference, and every
-// ray ends on one of the two skies that meet at that circle.
+// A camera ray's momentum k at x, turned by a tiny angle so that it leaves the
+// tunnel. In a tunnel of constant radius a ray that sets out exactly sideways
+// circles for ever, and one that nearly does for a very long time. An angle of
+// `least`, a quarter of a pixel, shows in no picture, but it takes the more
+// steps the longer the tunnel and the finer the pixels are. So the angle is at
+// least the one with which a ray crosses the whole tunnel in 12500 throat
+// radii of its path, about 50 000 steps, half of what a ray may take
+// (GpuSettings::max_steps): 0.03 degrees in a tunnel of 6 throat radii. Every
+// ray then ends on one of the two skies that meet at that circle.
 fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
     let p = scene.entities[WORMHOLE_SLOT].p0;
     let radius = length(x.yzw);
@@ -180,7 +184,7 @@ fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
     }
     let n = x.yzw / radius;
     let out = dot(n, k.yzw);
-    let wanted = least * abs(k.x);
+    let wanted = max(least, 2.0 * p.y / (12500.0 * p.x)) * abs(k.x);
     if (abs(out) >= wanted) {
         return k;
     }

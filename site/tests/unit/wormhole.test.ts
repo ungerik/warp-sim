@@ -155,6 +155,9 @@ describe('the flight', () => {
     expect(flyTo(out, 'deep_sky')).toMatchObject({ position: -FLIGHT_REACH, playing: false });
     expect(flyTo(out, 'gas_giant')).toMatchObject({ position: -farReach({ destination: 'gas_giant' }), playing: false });
     expect(flyTo({ ...out, position: -3 }, 'deep_sky')).toMatchObject({ position: -3, playing: true });
+    // Flown there by hand, it stays.
+    const parked = { ...flyTo(start, 'deep_sky'), position: -15, playing: false };
+    expect(flyTo(parked, 'nebula')).toMatchObject({ position: -15, playing: false });
   });
 
   it('turns the camera back to the mouth once through, if asked to', () => {

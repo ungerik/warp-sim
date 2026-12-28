@@ -195,6 +195,13 @@ pub trait MetricProvider {
         None
     }
 
+    /// Whether `x` lies behind a wormhole's throat in the chart of the
+    /// scene's side: no point of that side, only of the metric's
+    /// continuation, which the stages of a crossing ray's step use.
+    fn behind_throat(&self, x: &Vec4) -> bool {
+        self.change_sheet(x, &[-1.0, 0.0, 0.0, 0.0]).is_some()
+    }
+
     /// Whether the coordinates rays start with (the camera's) are on the far
     /// sheet of a two-sheeted chart.
     fn starts_on_far_side(&self) -> bool {
