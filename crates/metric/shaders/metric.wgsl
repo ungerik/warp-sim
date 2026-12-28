@@ -174,8 +174,11 @@ fn metric_starts_far() -> bool {
 // steps the longer the tunnel and the finer the pixels are. So the angle is at
 // least the one with which a ray crosses the whole tunnel in 12500 throat
 // radii of its path, about 50 000 steps, half of what a ray may take
-// (GpuSettings::max_steps): 0.03 degrees in a tunnel of 6 throat radii. Every
-// ray then ends on one of the two skies that meet at that circle.
+// (GpuSettings::max_steps): 0.03 degrees in a tunnel of 6 throat radii. The
+// ray then ends on one of the two skies that meet at that circle. Not for
+// certain where the mouth opens over less than about a tenth of a throat
+// radius and the angle is below about 2e-4: there the integration's error at
+// the tunnel's end can turn a ray back in, and some run out of steps.
 fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
     let p = scene.entities[WORMHOLE_SLOT].p0;
     let radius = length(x.yzw);

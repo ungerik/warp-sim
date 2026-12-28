@@ -811,8 +811,9 @@ fn film_wormhole(half_length: f64, side: WormholeSide) -> Wormhole {
 /// Looking sideways in the tunnel, the middle column of a picture an odd
 /// number of pixels wide has no radial speed at all: such a ray would circle
 /// in the tunnel for ever, and once painted a magenta line. Every ray leaves,
-/// half of them for each universe, however long the tunnel and however fine
-/// the pixels: the finest here are those of a picture 25,000 pixels high.
+/// half of them for each universe, also from a long tunnel with the pixels of
+/// a picture 25,000 pixels high. (A much narrower mouth than this one, 0.05
+/// throat radii wide, still loses some in so fine a picture.)
 #[test]
 fn a_sideways_look_in_the_tunnel_loses_no_ray() {
     let Some(r) = renderer() else { return };
