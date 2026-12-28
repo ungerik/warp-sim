@@ -75,6 +75,7 @@ export const TYPES = {
   '.css': ['text/css'],
   '.wasm': ['application/wasm'],
   '.json': ['application/json'],
+  '.jpg': ['image/jpeg'],
   '.png': ['image/png'],
   '.svg': ['image/svg+xml'],
   '.ico': ['image/x-icon', 'image/vnd.microsoft.icon'],

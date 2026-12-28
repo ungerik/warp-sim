@@ -49,6 +49,8 @@ libm = "0.2"
 naga = { version = "30", features = ["wgsl-in"] }
 ode_solvers = "0.6.2"
 png = "0.18"
+jpeg-encoder = "0.7"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 pollster = "0.4"
 # Markdown to HTML for docs/validation.html; no command-line parser.
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

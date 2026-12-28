@@ -74,6 +74,42 @@ pub fn read_assets(
     Ok(assets)
 }
 
+/// The most bytes a sky picture's file may take.
+const MAX_SKY_IMAGE_BYTES: u64 = 256 << 20;
+
+/// The sky picture `asset` names, read from `dir` as `<hash>.png`, `.jpg` or
+/// `.jpeg`, the first that exists. Absent, not a regular file and too large
+/// are treated as in [`read_assets`].
+pub fn read_sky_image(
+    dir: &Path,
+    asset: &str,
+) -> Result<render::environment::AssetBytes, CliError> {
+    let mut assets = render::environment::AssetBytes::new();
+    for extension in ["png", "jpg", "jpeg"] {
+        let path = dir.join(format!("{asset}.{extension}"));
+        let fail = |err: &dyn std::fmt::Display| CliError::io("reading", &path, err);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Err(fail(&"not a regular file")),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(fail(&err)),
+        }
+        let file = fs::File::open(&path).map_err(|err| fail(&err))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_SKY_IMAGE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| fail(&err))?;
+        if bytes.len() as u64 > MAX_SKY_IMAGE_BYTES {
+            return Err(fail(&format_args!(
+                "larger than a sky picture may be ({MAX_SKY_IMAGE_BYTES} bytes)"
+            )));
+        }
+        assets.insert(asset.to_owned(), bytes);
+        break;
+    }
+    Ok(assets)
+}
+
 /// The most bytes a `samples` × `samples` 16-bit greyscale PNG takes: its
 /// rows uncompressed (two bytes a sample and a filter byte), the deflate and
 /// chunk framing (well under 1/64 of that), and 64 KiB for the headers and

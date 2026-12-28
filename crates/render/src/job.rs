@@ -11,6 +11,7 @@ use crate::layout::{
     RenderParams, VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
     VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
 };
+use crate::sky_image::SkyImage;
 
 /// The camera's backward pixel rays: the event and the orthonormal tetrad of
 /// its static observer, computed in f64 on the CPU (the oracle's camera
@@ -77,7 +78,7 @@ pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
 pub const MIN_TOLERANCE: f64 = f32::EPSILON as f64;
 
 /// What a ray that ends SKY shows: the shader paints its exit direction.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Sky {
     /// The numbered grid of `oracle::sky`, the validation sky, in the
     /// oracle's colours.
@@ -89,15 +90,28 @@ pub enum Sky {
     /// The star field, and a captured ray in the colour of the hole that
     /// swallowed it (`oracle::sky::captor_color`).
     Captor,
+    /// A picture wrapped around the sky sphere ([`crate::sky_image`]),
+    /// painted on the GPU only, by a pass of its own after the rays end.
+    Image(SkyImage),
 }
 
 impl Sky {
-    /// `RenderParams.sky`: WGSL `SKY_GRID`, `SKY_STARS` or `SKY_CAPTOR`.
-    pub fn code(self) -> u32 {
+    /// `RenderParams.sky`: WGSL `SKY_GRID`, `SKY_STARS`, `SKY_CAPTOR` or
+    /// `SKY_IMAGE`.
+    pub fn code(&self) -> u32 {
         match self {
             Self::NumberedGrid => 0,
             Self::Stars => 1,
             Self::Captor => 2,
+            Self::Image(_) => 3,
+        }
+    }
+
+    /// The sky's picture, if it is one.
+    pub fn image(&self) -> Option<&SkyImage> {
+        match self {
+            Self::Image(image) => Some(image),
+            _ => None,
         }
     }
 }
@@ -576,6 +590,24 @@ impl GpuJob {
             positive_f32("voyage.galaxy_radius", voyage.galaxy_radius)?;
             if voyage.samples == 0 {
                 return invalid("voyage.samples", "must be at least 1");
+            }
+        }
+        if let Sky::Image(image) = &self.sky {
+            if image.pixels.is_none() {
+                return invalid("sky", "the sky picture was not loaded");
+            }
+            // The picture pass paints after the rays end, so nothing that
+            // lays light over the sky as a ray ends can share the job.
+            if self.desert.is_some()
+                || self.voyage.is_some()
+                || self.disk.is_some()
+                || self.lattice.is_some()
+                || matches!(self.metric, Analytic::Wormhole(_))
+            {
+                return invalid(
+                    "sky",
+                    "a picture sky cannot share a job with a desert, voyage, accretion disk, lattice or wormhole",
+                );
             }
         }
         if let Some(disk) = &self.disk {

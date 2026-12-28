@@ -15,7 +15,7 @@ use render::environment::{
 };
 use render::{
     CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
-    LatticeWave, Sky, Voyage,
+    LatticeWave, Sky, SkyImage, SkyProjection, Voyage,
 };
 use scene::{Doors, RevisionId, Scene, SkyPattern, WormholeDestination};
 
@@ -104,10 +104,18 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         max_steps: o.max_steps,
         null_tolerance: o.null_tolerance,
     };
-    let sky = match scene.sky.pattern {
+    let sky = match &scene.sky.pattern {
         SkyPattern::NumberedGrid => Sky::NumberedGrid,
         SkyPattern::Stars => Sky::Stars,
         SkyPattern::Captor => Sky::Captor,
+        // Named only: [`load_sky_image`] reads the picture.
+        SkyPattern::Image(image) => Sky::Image(SkyImage::named(
+            image.asset.clone(),
+            match image.projection {
+                scene::SkyProjection::Panorama => SkyProjection::Panorama,
+                scene::SkyProjection::Mirrored => SkyProjection::Mirrored,
+            },
+        )),
     };
     let voyage = scene.voyage().map(|v| {
         let speed = (v.velocity[0] * v.velocity[0]
@@ -261,6 +269,28 @@ pub fn load_terrain(inputs: &mut JobInputs, assets: &AssetBytes) -> Result<(), V
     Ok(())
 }
 
+/// Loads the picture of the inputs' sky, if the sky is one and the picture
+/// is not loaded yet, from the asset the scene names. An asset that is
+/// missing, does not hash to its name or is no picture is a scene error at
+/// `sky.pattern.image.asset`.
+pub fn load_sky_image(
+    inputs: &mut JobInputs,
+    assets: &AssetBytes,
+) -> Result<(), Vec<scene::Issue>> {
+    let Sky::Image(image) = &mut inputs.sky else {
+        return Ok(());
+    };
+    if image.pixels.is_some() {
+        return Ok(());
+    }
+    image.load(assets).map_err(|error| {
+        vec![scene::Issue {
+            path: "sky.pattern.image.asset".to_owned(),
+            message: error.to_string(),
+        }]
+    })
+}
+
 /// Builds the oracle job. A `JobError` means the scene validator let
 /// through something the oracle rejects; it is reported like a scene error,
 /// under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
@@ -318,7 +348,7 @@ pub fn gpu_job(
         None => None,
     };
     Ok(GpuJob {
-        sky: inputs.sky,
+        sky: inputs.sky.clone(),
         desert,
         voyage: inputs.voyage,
         disk: inputs.disk,

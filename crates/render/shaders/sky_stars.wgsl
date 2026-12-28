@@ -95,6 +95,9 @@ const SKY_STARS: u32 = 1u;
 // The star sky, with every captured ray in the colour of the hole that
 // swallowed it (integrator.wgsl `captor_color`).
 const SKY_CAPTOR: u32 = 2u;
+// A picture (render::Sky::Image): the ray stores where it went, and the
+// picture pass paints it (sky_image_code.wgsl, sky_image.wgsl).
+const SKY_IMAGE: u32 = 3u;
 
 const PI: f32 = 3.14159265;
 // The brightest magnitude class and the number of classes; class c holds

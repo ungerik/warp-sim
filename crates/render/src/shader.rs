@@ -112,6 +112,22 @@ pub const ENV_LATTICE_WAVE_WGSL: &str = include_str!("../shaders/env_lattice_wav
 /// ([`metric::wgsl::wormhole_metric_wgsl`]).
 pub const ENV_WORMHOLE_WGSL: &str = include_str!("../shaders/env_wormhole.wgsl");
 
+/// The picture sky's code (`sky_image_code.wgsl`): how a ray that ends on a
+/// picture sky stores its exit direction in its image texel, and how the
+/// picture pass reads it back. The stars environment and the picture pass
+/// both read it.
+pub const SKY_IMAGE_CODE_WGSL: &str = include_str!("../shaders/sky_image_code.wgsl");
+
+/// The picture pass (`sky_image.wgsl`), after the picture sky's code: entry
+/// point [`RESOLVE_SKY_IMAGE`] ([`sky_image_source`]).
+pub const SKY_IMAGE_WGSL: &str = include_str!("../shaders/sky_image.wgsl");
+pub const RESOLVE_SKY_IMAGE: &str = "resolve_sky_image";
+
+/// The picture pass's own small module: it compiles no integrator.
+pub fn sky_image_source() -> String {
+    format!("{SKY_IMAGE_CODE_WGSL}\n{SKY_IMAGE_WGSL}")
+}
+
 /// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
 /// the star sky runs inline in `advance`, using the coordinate-time integrator.
 const STILL_STARS_SKY_WGSL: &str = "\
@@ -119,20 +135,26 @@ fn stars_sky(d: vec3f, g: f32) -> vec3f {\n\
     return star_sky(d);\n\
 }\n\
 fn stars_pixel(px: u32, py: u32) -> vec2f { return vec2f(0.5); }\n\
-fn stars_pixel_alpha(code: u32) -> f32 { return 1.0; }\n\
+fn stars_pixel_alpha(code: u32) -> f32 {\n\
+    return select(1.0, SKY_IMAGE_PENDING, render.sky == SKY_IMAGE && code == CLASS_SKY);\n\
+}\n\
 fn env_sky_deferred() -> bool { return false; }\n\
 fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }\n\
 fn env_use_hamiltonian_bubbles() -> bool { return false; }\n";
 
 /// The stars environment module: the star-sky piece and the stars' own.
 pub fn stars_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}")
+    format!(
+        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}"
+    )
 }
 
 /// The stars environment of a voyage job: the stars' module with the voyage
 /// sky ([`ENV_VOYAGE_WGSL`]) as its `stars_sky`.
 pub fn voyage_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}")
+    format!(
+        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}"
+    )
 }
 
 /// The 3D cubic space-lattice environment: the star-sky piece and the lattice

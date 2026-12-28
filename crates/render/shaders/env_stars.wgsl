@@ -60,6 +60,11 @@ fn env_sky(d: vec3f, g: f32) -> vec3f {
     if (render.sky == SKY_STARS || render.sky == SKY_CAPTOR) {
         return stars_sky(d, g);
     }
+    if (render.sky == SKY_IMAGE) {
+        // Not a colour: the direction, for the picture pass to paint
+        // (sky_image_code.wgsl); stars_pixel_alpha marks the texel.
+        return sky_image_encode(d);
+    }
     return sky_color(d) / 255.0;
 }
 

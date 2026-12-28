@@ -166,6 +166,7 @@ pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<
     live_checks(&scene)?;
     let mut inputs = diff::columns::inputs(&scene);
     grounds.attach(&mut inputs)?;
+    crate::sky::attach(&mut inputs, &grounds.assets)?;
     let full = job(&inputs, revision)?;
     let preview = match preview {
         Some(pixels) => {

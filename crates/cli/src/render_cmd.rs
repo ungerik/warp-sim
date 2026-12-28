@@ -367,6 +367,10 @@ pub fn execute<S: TileSource, G: GpuColumn>(
                 );
             }
         }
+    } else if inputs.sky.image().is_some() {
+        reporter.line(
+            "sky: a picture, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
+        );
     }
     if let Some(disk) = &inputs.disk {
         let look = if disk.film_look {

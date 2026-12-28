@@ -1,0 +1,28 @@
+/* The controls of Demo 1's sky (photoSky.tsx): a block of its own at the end
+   of the group under the picture, after the line with the view in numbers. */
+
+.warp-photo-sky {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1 0 100%;
+  order: 1;
+  min-width: 0;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--ui-track);
+}
+
+/* What went wrong with a picture, where the reader just clicked. */
+.warp-photo-problem {
+  color: #a3271c;
+}
+
+.warp-photo-problem:empty {
+  display: none;
+}
+
+/* A file held over the figure: the picture takes it. */
+.warp-figure[data-dropping] .warp-orbit-frame {
+  outline: 3px dashed var(--ui-accent);
+  outline-offset: 3px;
+}

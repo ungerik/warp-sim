@@ -31,9 +31,19 @@
 //! `name`, `sky`, `oracle` (and any field inside `sky` and `oracle`) and an
 //! entity's `id` may be omitted; everything else is required. The sky
 //! `pattern` is `numbered_grid` (the default, the validation sky), `stars`
-//! (the showcase's star field) or `captor` (the same stars, and every shadow
+//! (the showcase's star field), `captor` (the same stars, and every shadow
 //! in the colour of the `charged_black_hole`, below, that swallowed the
-//! light); the last two are painted by the GPU column only.
+//! light) or a picture; all but the first are painted by the GPU column only:
+//!
+//! ```json
+//! "sky": { "pattern": { "image": { "asset": "<64 hex digits>", "projection": "panorama" } } }
+//! ```
+//!
+//! The picture is the file `assets/<asset>.png` (or `.jpg`, `.jpeg`) beside
+//! the scene file, `asset` the BLAKE3 hash of its bytes, so the revision id
+//! covers the picture. `projection` is `panorama` (an equirectangular
+//! 360° × 180° picture) or `mirrored` (an ordinary photo, repeated mirrored
+//! around the sky).
 //!
 //! Showcase Demo 6 adds two entity kinds, painted by the GPU column only
 //! (the oracle traces the scene's spacetime past them: flat, or the warp
@@ -114,9 +124,9 @@ pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
     AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors, Entity,
     Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave, OracleSettings,
-    ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyPattern, Sun,
-    TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble, Wormhole,
-    WormholeDestination, WormholeShape, WormholeSide,
+    ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyImage, SkyPattern,
+    SkyProjection, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
+    Wormhole, WormholeDestination, WormholeShape, WormholeSide,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};

@@ -218,6 +218,32 @@ cargo run --release -p cli -- render site/public/demo/black-hole.json -o target/
 cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
 
+After editing the scenes with a picture sky or their shaders
+([`sky_image.wgsl`](../crates/render/shaders/sky_image.wgsl),
+[`sky_image_code.wgsl`](../crates/render/shaders/sky_image_code.wgsl)),
+re-render their posters (the CLI reads the picture from `assets/` beside the
+scene file):
+
+```sh
+for name in panorama photo; do
+  cargo run --release -p cli -- render --gpu-only site/public/demo/photo-sky/$name.json -o target/demo/$name.png
+  cp target/demo/$name.png site/public/demo/photo-sky/$name.png
+done
+```
+
+The two pictures themselves are renders of Demo 6's desert. This makes them
+again, names each by its BLAKE3 hash and writes the name into its scene file;
+then copy the names into `BUILT_IN` in
+[`site/src/live/sky-photo.ts`](../site/src/live/sky-photo.ts) (a unit test
+compares them) and re-render the posters as above:
+
+```sh
+WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p cli --test sky_pictures
+```
+
+The close-up of the ring in the README (`docs/photo-sky/ring.png`) comes from
+`WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p render --test gpu_sky_image`.
+
 After editing Demo 2's scene, the star sky shader or the accretion disk
 ([`crates/render/shaders/accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)),
 re-render its poster:

@@ -42,7 +42,7 @@ fn demo_scenes() -> Vec<PathBuf> {
     scenes
 }
 
-/// The height assets beside a scene file, by name.
+/// The assets (height maps, sky pictures) beside a scene file, by name.
 fn assets_beside(scene: &Path) -> render::environment::AssetBytes {
     let dir = scene.with_file_name("assets");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -50,7 +50,7 @@ fn assets_beside(scene: &Path) -> render::environment::AssetBytes {
     };
     entries
         .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "png"))
+        .filter(|path| path.extension().is_some_and(|e| e == "png" || e == "jpg"))
         .map(|path| {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             (name, std::fs::read(&path).expect("an asset"))

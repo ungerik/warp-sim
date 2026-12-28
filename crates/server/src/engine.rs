@@ -30,7 +30,9 @@ use crate::diagnostics::{
 };
 use crate::error::EngineError;
 use crate::image_io::{SheetTile, compose_contact_sheet, encode_png};
-use crate::io_util::{read_scene_file, read_terrain_assets, strip_utf8_bom, write_atomic_durable};
+use crate::io_util::{
+    read_scene_file, read_sky_image, read_terrain_assets, strip_utf8_bom, write_atomic_durable,
+};
 use crate::patch::{
     CameraOverride, MAX_GPU_COLUMN_PIXELS, PatchList, apply_camera_override, apply_patches,
     strip_warp_entities,
@@ -506,6 +508,15 @@ impl Engine {
         let assets_dir = self.resolve_assets_dir(input, default_assets_dir.as_deref(), &inputs);
         if inputs.desert.is_some() {
             self.attach_cached_terrain(&mut inputs, assets_dir.as_deref(), &source_path)?;
+        }
+        if let Some(image) = inputs.sky.image() {
+            let assets = read_sky_image(assets_dir.as_deref(), &image.asset)?;
+            columns::load_sky_image(&mut inputs, &assets).map_err(|issues| {
+                EngineError::InvalidScene {
+                    file: source_path.clone(),
+                    issues,
+                }
+            })?;
         }
         columns::oracle_job(&inputs, revision).map_err(|issues| EngineError::InvalidScene {
             file: source_path.clone(),

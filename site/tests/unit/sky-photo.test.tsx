@@ -1,0 +1,210 @@
+// The photo sky without a browser's decoder or a GPU: how a picture's shape
+// decides its size and its projection, how it gets into the scene, that the
+// built-in pictures are the files the site ships, the webcam's off switch in
+// the moments a browser test cannot time, and when a picture can be saved.
+// Choosing, dropping, saving and the network: tests/e2e/photo-sky.spec.ts.
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { photoBlackHole, PhotoSkyControls, PRIVACY_NOTE } from '../../src/components/photoSky';
+import { NO_WORLD } from '../../src/live/camera';
+import { capturing } from '../../src/live/capture';
+import {
+  BUILT_IN,
+  facing,
+  guessProjection,
+  keptSize,
+  MAX_PIXELS,
+  MAX_SIDE,
+  photoSceneFor,
+  type PhotoView,
+  type PictureStore,
+} from '../../src/live/sky-photo';
+import { type SceneFile, sceneFor, viewOfScene } from '../../src/live/view';
+import { FakeEngine, settle } from './fakes';
+
+const site = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (path: string) => readFileSync(join(site, path));
+const base = JSON.parse(read('public/demo/black-hole.json').toString()) as SceneFile;
+const opening: PhotoView = viewOfScene(base);
+
+describe('a picture', () => {
+  it('is kept at its own size up to the limits, and in its shape beyond them', () => {
+    expect(keptSize(4032, 3024)).toEqual([4032, 3024]);
+    for (const [w, h] of [
+      [12000, 6000],
+      [30000, 10],
+      [10, 30000],
+      [9000, 9000],
+    ]) {
+      const [width, height] = keptSize(w, h);
+      expect(width * height).toBeLessThanOrEqual(MAX_PIXELS);
+      expect(Math.max(width, height)).toBeLessThanOrEqual(MAX_SIDE);
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(1);
+      if (Math.min(w, h) > 100) expect(width / height).toBeCloseTo(w / h, 2);
+    }
+  });
+
+  it('is taken for a panorama when it is twice as wide as high, and only then', () => {
+    expect(guessProjection(6000, 3000)).toBe('panorama');
+    expect(guessProjection(5760, 2868)).toBe('panorama');
+    // Portrait, 4:3, 16:9, 2.35:1 film.
+    for (const [w, h] of [
+      [3024, 4032],
+      [4032, 3024],
+      [1920, 1080],
+      [2350, 1000],
+    ]) {
+      expect(guessProjection(w, h)).toBe('mirrored');
+    }
+  });
+
+  it('is the sky of the scene, except behind the numbered grid', () => {
+    const picture = { asset: 'ab'.repeat(32), projection: 'mirrored' } as const;
+    const plain = JSON.parse(sceneFor(base, opening, 640, 360));
+    const scene = JSON.parse(photoSceneFor(base, { ...opening, picture }, 640, 360));
+    expect(scene.sky.pattern).toEqual({ image: picture });
+    // Nothing else of the scene changes.
+    expect({ ...scene, sky: { ...scene.sky, pattern: plain.sky?.pattern } }).toEqual({
+      ...plain,
+      sky: { ...plain.sky, pattern: plain.sky?.pattern },
+    });
+    expect(photoSceneFor(base, opening, 640, 360)).toBe(sceneFor(base, opening, 640, 360));
+    const grid = { ...opening, picture, gridSky: true };
+    expect(photoSceneFor(base, grid, 640, 360)).toBe(sceneFor(base, grid, 640, 360));
+  });
+
+  it('stays the sky while the reader flies, and through the view presets', () => {
+    const picture = { asset: 'ab'.repeat(32), projection: 'panorama' } as const;
+    const view = facing({ ...opening, yawDeg: 20, gridSky: true }, picture);
+    expect(view).toMatchObject({ azimuthDeg: -90, yawDeg: 0, gridSky: false, distance: opening.distance });
+    const size = { width: 640, height: 360 };
+    expect(photoBlackHole.drag(view, 50, 10, false, size, base).picture).toEqual(picture);
+    expect(photoBlackHole.zoom(view, 0.5, base).picture).toEqual(picture);
+    for (const preset of photoBlackHole.presets(opening)) {
+      const json = photoBlackHole.sceneFor(base, preset.apply(view, base), 640, 360, NO_WORLD);
+      expect(JSON.parse(json).sky.pattern, preset.name).toEqual({ image: picture });
+    }
+  });
+
+  it('on offer is the file the site ships, by its name, as its scene file shows it', async () => {
+    const wasm = await import('../../src/wasm/warp_sim.js');
+    wasm.initSync({ module: read('src/wasm/warp_sim_bg.wasm') });
+    for (const { id, asset, projection, elevationDeg } of BUILT_IN) {
+      expect(wasm.sky_picture_name(read(`public/demo/photo-sky/assets/${asset}.jpg`)), id).toBe(asset);
+      const scene = JSON.parse(read(`public/demo/photo-sky/${id}.json`).toString()) as SceneFile;
+      const view = viewOfScene(scene);
+      expect((scene as { sky?: { pattern?: unknown } }).sky?.pattern, id).toEqual({ image: { asset, projection } });
+      expect(view.azimuthDeg, id).toBeCloseTo(-90, 6);
+      expect(view.elevationDeg, id).toBeCloseTo(elevationDeg, 6);
+    }
+  });
+});
+
+describe('the webcam', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const store: PictureStore = { name: () => 'ab'.repeat(32), set: () => {} };
+  /** The controls over a webcam that is granted when the test says so. */
+  function controls() {
+    const track = { stop: vi.fn(), addEventListener: vi.fn() };
+    let grant = () => {};
+    let refuse = (_: unknown) => {};
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          grant = () => resolve({ getTracks: () => [track] });
+          refuse = reject;
+        }),
+    );
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia } }));
+    const steer = vi.fn();
+    const element = (live: boolean) => (
+      <PhotoSkyControls
+        view={opening}
+        file={base}
+        steer={steer}
+        tick={() => true}
+        live={live}
+        world={NO_WORLD}
+        engine={capturing(new FakeEngine())}
+        store={async () => store}
+      />
+    );
+    const view = render(element(true));
+    return { track, getUserMedia, steer, view, element, grant: () => grant(), refuse: (e: unknown) => refuse(e) };
+  }
+  const click = (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      await settle();
+    });
+
+  it('asks only on a click, and goes off again when it is granted after the reader gave up', async () => {
+    const c = controls();
+    expect(screen.getByText(PRIVACY_NOTE, { exact: false })).toBeTruthy();
+    expect(c.getUserMedia).not.toHaveBeenCalled();
+    await click('Webcam');
+    expect(c.getUserMedia).toHaveBeenCalledTimes(1);
+    // The figure left the view while the browser was still asking.
+    c.view.rerender(c.element(false));
+    expect(screen.getByRole('button', { name: 'Webcam' })).toBeTruthy();
+    expect(c.track.stop).not.toHaveBeenCalled();
+    await act(async () => {
+      c.grant();
+      await settle();
+    });
+    expect(c.track.stop).toHaveBeenCalled();
+    expect(c.steer).not.toHaveBeenCalled();
+  });
+
+  it('says so when it is refused', async () => {
+    const c = controls();
+    await click('Webcam');
+    await act(async () => {
+      c.refuse(new DOMException('no', 'NotAllowedError'));
+      await settle();
+    });
+    expect(screen.getByRole('status').textContent).toContain('not allowed');
+    expect(screen.getByRole('button', { name: 'Webcam' })).toBeTruthy();
+  });
+});
+
+describe('capture', () => {
+  it('has a picture only while a view is live and complete', async () => {
+    const fake = new FakeEngine();
+    const engine = capturing(fake);
+    expect(await engine.capture()).toBeUndefined();
+    const drawImage = vi.fn();
+    const png = new Blob(['png'], { type: 'image/png' });
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ drawImage } as unknown as null);
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png));
+    try {
+      const canvas = document.createElement('canvas');
+      const view = await engine.start(canvas, '{}');
+      expect(await engine.capture(), 'still tracing').toBeUndefined();
+      while (!view.done) view.frame(0);
+      const frames = fake.handles[0].frames;
+      expect(await engine.capture()).toBe(png);
+      // Drawn once more, then copied.
+      expect(fake.handles[0].frames).toBe(frames + 1);
+      expect(drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+      view.free();
+      expect(fake.handles[0].freed).toBe(true);
+      expect(await engine.capture(), 'freed').toBeUndefined();
+    } finally {
+      getContext.mockRestore();
+      toBlob.mockRestore();
+    }
+  });
+});

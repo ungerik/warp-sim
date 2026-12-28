@@ -6,8 +6,8 @@
 //!
 //! Until the format's first release a version may gain values of an
 //! existing field (the `stars` sky pattern joined version 1 with the
-//! showcase): a build rejects a value it does not know, as it rejects an
-//! unknown field, so a scene that uses a new value needs a build that has
+//! showcase, the `image` one with the photo sky): a build rejects a value
+//! it does not know, as it rejects an unknown field, so a scene that uses a new value needs a build that has
 //! it.
 
 use serde::{Deserialize, Serialize};
@@ -1035,7 +1035,7 @@ impl Default for Sky {
 }
 
 /// Sky textures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkyPattern {
     /// The numbered latitude-longitude grid of the validation figures.
@@ -1049,6 +1049,43 @@ pub enum SkyPattern {
     /// `oracle::sky::captor_color`): false colours that tell the shadows of
     /// several holes apart. Only the GPU column paints it, like the stars.
     Captor,
+    /// A picture wrapped around the sky sphere, written
+    /// `{"image": {"asset": "<64 hex digits>", "projection": "panorama"}}`.
+    /// Only the GPU column paints it, like the stars.
+    Image(SkyImage),
+}
+
+/// A picture as a sky. The picture is not in the scene file: the scene
+/// names it by the BLAKE3 hash of the image file's bytes, so the revision id
+/// tells two pictures apart, and the file lies in the `assets/` folder
+/// beside the scene file as `<hash>.png`, `<hash>.jpg` or `<hash>.jpeg`
+/// (the convention of [`TerrainGrid`]'s height assets).
+///
+/// The type stands for one picture on one sphere and holds nothing about
+/// which sphere, so a scene with a second sky (the far side of a wormhole)
+/// can name a picture for it in the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkyImage {
+    /// Lowercase hexadecimal BLAKE3 hash of the image file (64 digits).
+    pub asset: String,
+    /// How the picture lies on the sphere.
+    pub projection: SkyProjection,
+}
+
+/// How a sky picture lies on the sky sphere. Both put the picture's centre
+/// at the direction +y on the equator z = 0, upright with +z up, and seen
+/// from inside the sphere unmirrored (its right-hand side towards +x).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkyProjection {
+    /// An equirectangular 360° × 180° panorama, twice as wide as high: the
+    /// picture's columns are longitudes, its rows latitudes.
+    Panorama,
+    /// An ordinary photo: it spans 180° of longitude at its own aspect
+    /// ratio and repeats mirrored in both directions, so it covers the
+    /// whole sky without a seam.
+    Mirrored,
 }
 
 /// CPU oracle settings. Every field may be omitted; the defaults equal
