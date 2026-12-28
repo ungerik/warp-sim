@@ -218,7 +218,9 @@ pub fn render_diff_tile_core(
         if is_masked {
             masked += 1;
         }
-        if a.class != b.class {
+        let other_hole = a.class == TerminationClass::Captured
+            && inputs.metric.captor(&a.final_position) != inputs.metric.captor(&b.final_position);
+        if a.class != b.class || other_hole {
             class_flips += 1;
             heatmap.extend_from_slice(&[232, 62, 232, 255]);
             continue;

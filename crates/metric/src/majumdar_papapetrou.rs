@@ -44,7 +44,10 @@ pub const MAX_CHARGED_HOLES: usize = 4;
 /// have if the other holes' potential were constant across it
 /// (cᵢ = 1 + Σ_{j≠i} mⱼ / |x⃗ᵢ − x⃗ⱼ|). A ray from outside that reaches this
 /// depth is far inside that light ring, where the other holes' tide is of
-/// relative order `CAPTURE_FRACTION²`, and does not come out again.
+/// relative order `CAPTURE_FRACTION²`, and does not come out again. The
+/// sphere of a hole m reaches a much smaller partner nearer than about
+/// `CAPTURE_FRACTION · m`, which it would hide: the scene validator refuses
+/// such a pair (`scene::charged_holes`).
 pub const CAPTURE_FRACTION: f64 = 0.03;
 
 /// How far a step may go, as a fraction of the distance to the nearest
@@ -173,6 +176,19 @@ impl MajumdarPapapetrou {
             .iter()
             .map(|hole| hole.mass)
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// How far from the origin light still circles the holes: the total mass
+    /// beyond the outermost centre. One hole's light ring has the radius
+    /// ρ = m, and holes that have merged into one have that of their total
+    /// mass.
+    pub fn light_orbit_reach(&self) -> f64 {
+        let total: f64 = self.holes().iter().map(|hole| hole.mass).sum();
+        self.holes()
+            .iter()
+            .map(|hole| distance(&hole.position, &[0.0; 3]))
+            .fold(0.0, f64::max)
+            + total
     }
 
     /// The hole whose capture sphere `x` is deepest in, measured in capture
@@ -476,7 +492,7 @@ mod tests {
     }
 
     // The capture spheres shrink as the holes come together (each sits deeper
-    // in the other's potential) and never overlap.
+    // in the other's potential), so those of comparable holes never overlap.
     #[test]
     fn capture_spheres_follow_the_local_light_ring() {
         let single = MajumdarPapapetrou::new(&[ChargedHole {

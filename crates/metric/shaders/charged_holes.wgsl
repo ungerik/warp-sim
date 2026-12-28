@@ -15,8 +15,9 @@
 //
 // Single precision near a centre: with the Killing energy E = −k_t the null
 // condition gives |k⃗| = E everywhere and k^t = E U², so the momentum's
-// spatial part stays of order 1 and its time part reaches a few 10³ at the
-// capture sphere; ρᵢ = |x⃗ − x⃗ᵢ| there is 0.03 mᵢ/cᵢ, taken as a difference
+// spatial part stays of order 1 and its time part reaches about 10³ cᵢ² at the
+// capture sphere (cᵢ = 1 + the other holes' potential there, kept near 10⁴ or
+// less by the scene validator); ρᵢ = |x⃗ − x⃗ᵢ| there is 0.03 mᵢ/cᵢ, taken as a difference
 // of coordinates of order the holes' separation, which leaves it four to
 // five digits. The acceleration below forms (k^t/U²)² before it divides by
 // U, never (k^t)² or U⁵ alone.

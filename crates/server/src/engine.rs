@@ -944,7 +944,8 @@ impl Engine {
         let oracle_elapsed_ms = t_oracle.elapsed().as_secs_f64() * 1000.0;
 
         let geom = columns::geometry(&resolved.inputs);
-        let (comparison, outcomes) = acceptance::compare(
+        let (comparison, outcomes) = acceptance::compare_in(
+            &resolved.inputs.metric,
             &geom,
             Column {
                 records: &oracle_records,

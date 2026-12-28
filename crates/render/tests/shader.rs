@@ -459,6 +459,7 @@ fn sky_codes_match_the_shader() {
         render::Sky::NumberedGrid.code()
     );
     assert_eq!(u32_constant(&m, "SKY_STARS"), render::Sky::Stars.code());
+    assert_eq!(u32_constant(&m, "SKY_CAPTOR"), render::Sky::Captor.code());
 }
 
 // Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and env_stars.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)

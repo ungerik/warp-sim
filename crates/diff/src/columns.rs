@@ -353,10 +353,13 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
             Analytic::Kerr { mass, spin } => {
                 metric::kerr_outer_photon_orbit_radius(mass, spin) / 3.0
             }
+            // Several holes hold light on rings around each and on paths
+            // around them all: the mask is the sphere around the origin that
+            // reaches one total mass beyond the outermost centre. One hole's
+            // ring lies at ρ = m, and a partner only draws it closer.
+            Analytic::ChargedHoles(holes) => holes.light_orbit_reach() / 3.0,
             // No photon sphere to mask.
-            // Nor around the origin of several holes: each has its own
-            // light ring, none centred there.
-            Analytic::Minkowski | Analytic::FlatSlice(_) | Analytic::ChargedHoles(_) => 0.0,
+            Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
         },
     }
 }
@@ -395,6 +398,28 @@ mod tests {
             .join("../../fixtures/scenes")
             .join(name);
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// A telescope view of two charged holes gets smaller steps than a wide
+    /// one, and its mask covers the light orbits around both.
+    #[test]
+    fn charged_holes_have_a_mask_and_a_tolerance_that_follows_the_pixel() {
+        let demo = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../site/public/demo/two-black-holes/shadows-in-shadows.json"
+        );
+        let scene = scene::parse(&std::fs::read_to_string(demo).unwrap()).unwrap();
+        let g = geometry(&inputs(&scene));
+        // Centres 1.2 M from the origin, one M of mass in all.
+        let reach = g.critical_radius() / (1.0 + crate::acceptance::EPSILON_CRIT);
+        assert!((reach - 2.2).abs() < 1e-9, "{reach}");
+        let chosen = crate::tolerance::choose(&g).tolerance;
+        assert!(
+            chosen < crate::tolerance::MAX_TOLERANCE,
+            "a 4° view at {}×{}: {chosen}",
+            g.width,
+            g.height
+        );
     }
 
     #[test]

@@ -418,12 +418,29 @@ pub fn strip_warp_entities(root: &Value) -> Value {
             )
         });
     }
+    // `captor` colours the shadows of holes that are gone now: the validator
+    // refuses it without them. Its sky is `stars`.
+    if let Some(pattern) = flat.pointer_mut("/sky/pattern")
+        && pattern == "captor"
+    {
+        *pattern = "stars".into();
+    }
     flat
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The flat baseline of a scene with coloured shadows is a valid scene.
+    #[test]
+    fn the_flat_baseline_of_two_black_holes_is_valid() {
+        let demo = include_str!("../../../site/public/demo/two-black-holes.json");
+        let flat = strip_warp_entities(&serde_json::from_str(demo).unwrap());
+        assert_eq!(flat["entities"], json!([]));
+        assert_eq!(flat["sky"]["pattern"], "stars");
+        scene::parse(&flat.to_string()).unwrap();
+    }
 
     #[test]
     fn patches_preserve_order_and_support_entity_ids() {

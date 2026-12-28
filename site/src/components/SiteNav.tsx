@@ -10,8 +10,8 @@ export interface SiteNavItem {
 
 /**
  * Shared top-level navigation across every page of the site, ordered with
- * the three interactive demos first (Voyage, Black hole, S4 hover) followed
- * by the technical explainer and the spacetime editor.
+ * the interactive demos first, followed by the technical explainer and the
+ * spacetime editor.
  */
 export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
   { id: 'voyage', href: 'voyage.html', label: 'Warp voyage' },

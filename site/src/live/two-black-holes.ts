@@ -35,7 +35,7 @@ export const SEPARATION_RANGE = [0.2, 8] as const;
 export const SHARE_RANGE = [10, 90] as const;
 /** Down to 1°: the shadows inside the shadows need a telescope. */
 export const PAIR_FOV_RANGE = [1, 120] as const;
-/** How much closer to the origin than this beyond the outer hole the camera never comes, in M. */
+/** The camera stays at least this much further from the origin than the outer hole, in M. */
 const CLEARANCE = 1.2;
 /** The nearest camera whatever the separation: `zoom` slows down towards 2 M. */
 const NEAREST = 2.2;
@@ -183,7 +183,7 @@ export function pairPresetsFor(start: PairView): PairPreset[] {
     {
       name: 'Big and small',
       description:
-        'Four fifths of the mass in the orange hole: its eyebrow, beside the small blue shadow, is almost as large as that shadow.',
+        'Four fifths of the mass in the orange hole: its eyebrow, beside the small blue shadow, is almost as tall as that shadow.',
       view: { ...side, bluePercent: 20 },
     },
   ];

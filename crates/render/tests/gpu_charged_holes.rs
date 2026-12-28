@@ -191,6 +191,18 @@ fn fate(
     }
 }
 
+/// The step tolerance the CLI and the site give this image.
+fn chosen_settings(job: &Job, metric: &MajumdarPapapetrou) -> GpuSettings {
+    let camera = job.camera();
+    diff::tolerance::choose(&diff::acceptance::Geometry {
+        width: camera.width,
+        height: camera.height,
+        vertical_fov_deg: camera.vertical_fov_deg,
+        mass: metric.light_orbit_reach() / 3.0,
+    })
+    .settings()
+}
+
 /// The fate of every pixel's ray as the oracle traces it, row by row on
 /// all cores.
 fn oracle_fates(job: &Job, metric: &MajumdarPapapetrou) -> Vec<Option<usize>> {
@@ -355,7 +367,7 @@ fn gpu_images_of_two_holes_agree_with_the_oracle() {
             [9; 32],
         )
         .expect("valid job");
-        let mut job = diff::columns::gpu_job_for(&oracle, GpuSettings::default());
+        let mut job = diff::columns::gpu_job_for(&oracle, chosen_settings(&oracle, &metric));
         job.sky = Sky::Captor;
         let mut rays: Vec<Option<GpuRay>> = vec![None; (width * height) as usize];
         let frame = r

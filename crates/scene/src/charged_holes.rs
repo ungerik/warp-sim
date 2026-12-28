@@ -3,7 +3,7 @@
 //! up to [`MAX_CHARGED_HOLES`] at rest at any positions.
 
 pub use metric::MAX_CHARGED_HOLES;
-use metric::{ChargedHole, MIN_LENGTH, MajumdarPapapetrou};
+use metric::{CAPTURE_FRACTION, ChargedHole, ChargedHolesError, MIN_LENGTH, MajumdarPapapetrou};
 
 use crate::error::Issue;
 use crate::format_f64;
@@ -17,6 +17,17 @@ use crate::parse::{Draft, LocatedEntity};
 /// than three digits of its own radius.
 pub const MIN_CAPTURE_OVER_COORDINATE: f64 = 1e-4;
 
+/// The largest potential of the other holes, Σ mⱼ/dᵢⱼ, at a hole's centre.
+/// The f32 GPU integrator's k^t = E U² and its products with 1/ρ grow with
+/// the potential's powers and overflow for a pair some 10⁸ deep in each
+/// other's potential; long before, the pair looks like one hole.
+pub const MAX_POTENTIAL_OF_OTHERS: f64 = 1e4;
+
+/// The smallest capture sphere: the f32 GPU integrator squares distances
+/// from a centre, which fall below the smallest normal f32 (about 1.2e-38)
+/// under about 1e-19.
+pub const MIN_CAPTURE_RADIUS: f64 = 1e-18;
+
 fn charged_holes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &ChargedBlackHole)> {
     draft
         .entities
@@ -27,14 +38,67 @@ fn charged_holes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Charge
         })
 }
 
-/// The scene's Majumdar–Papapetrou spacetime: `None` without charged holes,
-/// or when their parameters do not make one (rule
-/// [`charged_black_holes`] says why).
-pub(crate) fn spacetime(draft: &Draft) -> Option<MajumdarPapapetrou> {
-    let holes: Vec<ChargedHole> = charged_holes(draft)
-        .map(|(_, hole)| hole.metric())
-        .collect();
-    MajumdarPapapetrou::new(&holes).ok()
+/// The scene's Majumdar–Papapetrou spacetime.
+fn spacetime(
+    holes: &[(&LocatedEntity, &ChargedBlackHole)],
+) -> Result<MajumdarPapapetrou, ChargedHolesError> {
+    let holes: Vec<ChargedHole> = holes.iter().map(|(_, hole)| hole.metric()).collect();
+    MajumdarPapapetrou::new(&holes)
+}
+
+fn distance(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
+}
+
+/// Holes too close to each other: `true` if every pair is far enough apart
+/// to trace. Works on distances alone (`hypot`, which does not underflow),
+/// so it also holds for pairs the metric would take for one point.
+fn apart(holes: &[(&LocatedEntity, &ChargedBlackHole)], issues: &mut Vec<Issue>) -> bool {
+    let mut sound = true;
+    for (i, (located, hole)) in holes.iter().enumerate() {
+        for (other_located, other) in &holes[..i] {
+            let path = format!("{}.position", located.path());
+            if hole.position == other.position {
+                issues.push(Issue::new(
+                    path,
+                    format!("must differ from the position of {}", other_located.path()),
+                ));
+                sound = false;
+                continue;
+            }
+            let d = distance(&hole.position, &other.position);
+            // Their masses' share of each other's potential, and the light
+            // rings' scale mᵢ/cᵢ, from this pair alone: more holes only
+            // shrink the capture spheres.
+            let sphere = |own: f64, partner: f64| CAPTURE_FRACTION * own / (1.0 + partner / d);
+            let spheres = sphere(hole.mass, other.mass) + sphere(other.mass, hole.mass);
+            if hole.mass.max(other.mass) / d > MAX_POTENTIAL_OF_OTHERS {
+                issues.push(Issue::new(
+                    path,
+                    format!(
+                        "is too close to {} for the f32 GPU integrator: the distance must be at least {} (the larger mass / {}), got {}",
+                        other_located.path(),
+                        format_f64(hole.mass.max(other.mass) / MAX_POTENTIAL_OF_OTHERS),
+                        format_f64(MAX_POTENTIAL_OF_OTHERS),
+                        format_f64(d)
+                    ),
+                ));
+                sound = false;
+            } else if spheres >= d {
+                issues.push(Issue::new(
+                    path,
+                    format!(
+                        "is too close to {} for their masses: the larger hole's capture sphere would swallow rays bound for the smaller hole (the two radii add up to {}, the distance is {})",
+                        other_located.path(),
+                        format_f64(spheres),
+                        format_f64(d)
+                    ),
+                ));
+                sound = false;
+            }
+        }
+    }
+    sound
 }
 
 /// The rule: masses and positions, how many, what else the scene holds, and
@@ -95,26 +159,36 @@ pub(crate) fn charged_black_holes(draft: &Draft, issues: &mut Vec<Issue>) {
             sound = false;
         }
     }
-    for (i, (located, hole)) in holes.iter().enumerate() {
-        for (other_located, other) in &holes[..i] {
-            if hole.position == other.position {
-                issues.push(Issue::new(
-                    format!("{}.position", located.path()),
-                    format!("must differ from the position of {}", other_located.path()),
-                ));
-                sound = false;
-            }
+    if !sound
+        || !apart(&holes, issues)
+        || holes.len() > MAX_CHARGED_HOLES
+        || !draft.entities_complete
+    {
+        return;
+    }
+    let spacetime = match spacetime(&holes) {
+        Ok(spacetime) => spacetime,
+        // Whatever the rules above let through, never a scene without its
+        // spacetime.
+        Err(err) => {
+            issues.push(Issue::new(first.path(), err.to_string()));
+            return;
         }
-    }
-    if !sound || holes.len() > MAX_CHARGED_HOLES || !draft.entities_complete {
-        return;
-    }
-    let Some(spacetime) = spacetime(draft) else {
-        return;
     };
     for (i, (located, hole)) in holes.iter().enumerate() {
         let capture = spacetime.capture_radius(i);
         let reach = hole.position.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
+        // f32 squares the distance from the centre (metric::MIN_LENGTH).
+        if capture < MIN_CAPTURE_RADIUS {
+            issues.push(Issue::new(
+                format!("{}.mass", located.path()),
+                format!(
+                    "the hole's capture sphere (radius {}) must have a radius of at least {} (smaller lengths underflow in the f32 GPU integrator): make the holes heavier or move them apart",
+                    format_f64(capture),
+                    format_f64(MIN_CAPTURE_RADIUS)
+                ),
+            ));
+        }
         if !(capture >= MIN_CAPTURE_OVER_COORDINATE * reach) {
             issues.push(Issue::new(
                 format!("{}.position", located.path()),

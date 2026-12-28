@@ -1,10 +1,10 @@
 {
  "metric_file": "referee/metrics/majumdar_papapetrou.json",
- "metric_sha256_16": "4e38637fbeebb182",
+ "metric_sha256_16": "7da9440f05c63c12",
  "generator": "referee/sympy_referee.py",
  "precision": "40-digit mpmath arithmetic, 25 significant digits written",
  "index_convention": "g[a][b] = g_ab, g_inv[a][b] = g^ab, gamma[mu][a][b] = Gamma^mu_ab, accel[mu] = -Gamma^mu_ab k^a k^b",
- "anchor_link": "Majumdar 1947 (doi:10.1103/PhysRev.72.390), Papapetrou 1947, Hartle and Hawking 1972 (doi:10.1007/BF01645696): the potential U is harmonic, the metric with the electric potential A_t = 1/U solves the Einstein-Maxwell equations R_ab = 8 pi T_ab, and one hole alone is the extremal Reissner-Nordstrom black hole (Q = M) in the isotropic radius rho = R - M",
+ "anchor_link": "Majumdar 1947 (doi:10.1103/PhysRev.72.390), Papapetrou 1947 (Proc. R. Irish Acad. A 51, 191; https://inspirehep.net/literature/4126), Hartle and Hawking 1972 (doi:10.1007/BF01645696): the potential U is harmonic, the metric with the electric potential A_t = 1/U solves the Einstein-Maxwell equations R_ab = 8 pi T_ab, and one hole alone is the extremal Reissner-Nordstrom black hole (Q = M) in the isotropic radius rho = R - M",
  "parameter_sets": [
   {
    "label": "one hole at the origin",

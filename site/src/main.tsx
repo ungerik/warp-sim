@@ -59,7 +59,7 @@ const DEMOS: readonly DemoCardSpec[] = [
     eyebrow: 'Majumdar–Papapetrou metric · Oracle-verified · Mathematical model',
     title: 'Two black holes at once',
     description:
-      'Fly around two black holes, move them apart and together, and shift mass from one to the other. Each bends the light on its way to the other, so every shadow has a thinner copy beside it, and that copy a thinner one, without end. The spacetime is an exact solution for black holes that electric charge holds at rest.',
+      'Fly around two black holes, move them apart and together, and shift mass from one to the other. Each bends the light on its way to the other, so a thin second shadow of the other hole hangs beside each, with a thinner one outside it, without end. The spacetime is an exact solution for black holes that electric charge holds at rest.',
     cta: 'Fly around the pair →',
     image: 'demo/two-black-holes.png',
     alt: 'Two black-hole shadows side by side in front of stars, one coloured orange and one blue, each flattened towards the other, with a thin crescent of the other colour outside each.',

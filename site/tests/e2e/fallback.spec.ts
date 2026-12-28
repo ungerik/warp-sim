@@ -503,7 +503,7 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
 });
 
 // Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
-test('landing page presents the project and the four demos in order with loaded stills', async ({
+test('landing page presents the project and the five demos in order with loaded stills', async ({
   page,
 }) => {
   await page.addInitScript(() => {

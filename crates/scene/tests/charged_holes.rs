@@ -93,6 +93,58 @@ fn charged_hole_masses_and_positions_are_checked() {
     assert!(far.contains("too small against its distance"), "{far}");
 }
 
+/// Pairs the f32 integrator cannot tell apart, or whose larger capture
+/// sphere hides the smaller hole, are issues, never a scene that fails later.
+#[test]
+fn charged_holes_too_close_to_trace_are_refused() {
+    let refused = |a: Value, b: Value, camera: [f64; 3]| {
+        scene::parse(&pair_with(|v| {
+            v["entities"] = json!([a, b]);
+            v["camera"]["position"] = json!(camera);
+        }))
+        .unwrap_err()
+        .to_string()
+    };
+    let far = [0.0, -14.0, 0.0];
+    // So close that the square of the distance underflows even in f64.
+    let one_point = refused(
+        hole("a", 0.5, [0.0; 3]),
+        hole("b", 0.5, [1e-200, 0.0, 0.0]),
+        far,
+    );
+    assert!(one_point.contains("is too close to entities[0] (a) for the f32"));
+    let squares_underflow = refused(
+        hole("a", 1e-16, [0.0; 3]),
+        hole("b", 1e-16, [1e-25, 0.0, 0.0]),
+        [-1e-26, 0.0, 0.0],
+    );
+    assert!(squares_underflow.contains("is too close to entities[0] (a) for the f32"));
+    let hidden = refused(
+        hole("a", 1.0, [0.0; 3]),
+        hole("b", 0.01, [0.0, -0.01, 0.0]),
+        far,
+    );
+    assert!(
+        hidden.contains("capture sphere would swallow rays bound for the smaller hole"),
+        "{hidden}"
+    );
+    let tiny = refused(
+        hole("a", 1e-16, [0.0; 3]),
+        hole("b", 1e-16, [1e-18, 0.0, 0.0]),
+        far,
+    );
+    assert!(tiny.contains("must have a radius of at least"), "{tiny}");
+    // The demo's closest and most unequal pair.
+    let nearest = pair_with(|v| {
+        v["entities"] = json!([
+            hole("a", 0.9, [0.02, 0.0, 0.0]),
+            hole("b", 0.1, [-0.18, 0.0, 0.0])
+        ]);
+        v["camera"]["position"] = json!(far);
+    });
+    assert!(scene::parse(&nearest).is_ok());
+}
+
 #[test]
 fn camera_and_sky_keep_clear_of_the_charged_holes() {
     let inside = scene::parse(&pair_with(|v| {

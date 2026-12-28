@@ -143,6 +143,11 @@ export function withFov<T extends View>(view: T, fovDeg: number, limits: Limits)
   return clampView({ ...view, fovDeg: Math.round(fovDeg) }, limits);
 }
 
+/** `fovDeg` times `factor` (≠ 1), but at least a degree away: `withFov` rounds to whole degrees, and a smaller step would round back. */
+export function steppedFov(fovDeg: number, factor: number): number {
+  return factor < 1 ? Math.min(fovDeg * factor, fovDeg - 1) : Math.max(fovDeg * factor, fovDeg + 1);
+}
+
 const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const cross = (a: Vec3, b: Vec3): Vec3 => [

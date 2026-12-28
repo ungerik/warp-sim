@@ -60,6 +60,7 @@ use oracle::PixelRecord;
 use serde::{Deserialize, Serialize};
 
 use geodesic::TerminationClass;
+use metric::Analytic;
 
 /// ε_crit of the critical mask, fixed for milestone 1: 0.1, widened from
 /// 0.05 after the error atlas showed f32's floor at r_min = 3.15 M kept a
@@ -129,7 +130,9 @@ pub struct Geometry {
     pub width: u32,
     pub height: u32,
     pub vertical_fov_deg: f64,
-    /// Black-hole mass; 0 for flat space (no critical region).
+    /// Black-hole mass; 0 for flat space (no critical region). For other
+    /// spacetimes with bound light orbits, the mass whose photon sphere 3 M
+    /// reaches as far from the origin as they do (`columns::geometry`).
     pub mass: f64,
 }
 
@@ -320,11 +323,40 @@ fn neighbours(geometry: &Geometry, i: usize) -> impl Iterator<Item = usize> {
 }
 
 /// Compares the GPU column with the oracle. Both columns must cover the
-/// whole image.
+/// whole image. For a spacetime with several black holes use
+/// [`compare_in`], which tells their shadows apart.
 pub fn compare(
     geometry: &Geometry,
     oracle: Column<'_>,
     gpu: Column<'_>,
+) -> (Comparison, Vec<PixelOutcome>) {
+    compare_fates(geometry, oracle, gpu, |record| (record.class, 0))
+}
+
+/// [`compare`] for columns traced in `metric`: a ray's end is its class and,
+/// if a hole swallowed it, which one ([`Analytic::captor`]), so a pixel whose
+/// two rays fell into different holes is a flip like one that is a shadow in
+/// one column and sky in the other.
+pub fn compare_in(
+    metric: &Analytic,
+    geometry: &Geometry,
+    oracle: Column<'_>,
+    gpu: Column<'_>,
+) -> (Comparison, Vec<PixelOutcome>) {
+    compare_fates(geometry, oracle, gpu, |record| {
+        let captor = match record.class {
+            TerminationClass::Captured => metric.captor(&record.final_position),
+            _ => 0,
+        };
+        (record.class, captor)
+    })
+}
+
+fn compare_fates(
+    geometry: &Geometry,
+    oracle: Column<'_>,
+    gpu: Column<'_>,
+    fate: impl Fn(&PixelRecord) -> (TerminationClass, usize),
 ) -> (Comparison, Vec<PixelOutcome>) {
     let pixels = geometry.width as usize * geometry.height as usize;
     assert_eq!(oracle.records.len(), pixels, "oracle records");
@@ -355,18 +387,19 @@ pub fn compare(
         if oracle.rgba[4 * i..4 * i + 4] != gpu.rgba[4 * i..4 * i + 4] {
             t.stats.colour_differences += 1;
         }
-        let boundary = neighbours(geometry, i).any(|n| oracle.records[n].class != o.class);
+        let boundary = neighbours(geometry, i).any(|n| fate(&oracle.records[n]) != fate(o));
         c.flips.boundary_pixels += usize::from(boundary);
         let mut edge_moved = false;
-        let kind = if o.class != g.class {
+        let kind = if fate(o) != fate(g) {
             t.stats.class_flips += 1;
             // The edge moved only if a neighbour holds the GPU's class in
             // both columns (not a swap across the edge) and both classes are
             // settled ones (a failure is never an edge).
             edge_moved = settled(o.class)
                 && settled(g.class)
-                && neighbours(geometry, i)
-                    .any(|n| oracle.records[n].class == g.class && gpu.records[n].class == g.class);
+                && neighbours(geometry, i).any(|n| {
+                    fate(&oracle.records[n]) == fate(g) && fate(&gpu.records[n]) == fate(g)
+                });
             if edge_moved {
                 c.flips.edge_moved += 1;
             } else {
@@ -523,6 +556,8 @@ pub fn stability(frames: &[Frame<'_>]) -> (Stability, Vec<PixelStability>) {
 
 #[cfg(test)]
 mod tests {
+    use metric::{ChargedHole, MajumdarPapapetrou};
+
     use super::*;
 
     fn record(class: TerminationClass, dir: [f64; 3], min_radius: f64) -> PixelRecord {
@@ -538,6 +573,48 @@ mod tests {
             final_position: [0.0; 4],
             final_momentum: [0.0; 4],
         }
+    }
+
+    /// Two holes' shadows are different ends for a ray: a pixel whose GPU
+    /// ray fell into the other hole is a flip, and judged unless the edge
+    /// between the shadows only moved.
+    #[test]
+    fn a_ray_in_the_wrong_hole_is_a_flip() {
+        let g = Geometry {
+            width: 5,
+            height: 1,
+            vertical_fov_deg: 20.0,
+            mass: 0.0,
+        };
+        let holes = [-1.0, 1.0].map(|x| ChargedHole {
+            position: [x, 0.0, 0.0],
+            mass: 0.5,
+        });
+        let metric = Analytic::ChargedHoles(MajumdarPapapetrou::new(&holes).unwrap());
+        let captured = |hole: usize| PixelRecord {
+            final_position: [0.0, holes[hole].position[0], 0.01, 0.0],
+            ..record(TerminationClass::Captured, [0.0; 3], 0.1)
+        };
+        let judged = |oracle: [usize; 5], gpu: [usize; 5]| {
+            let rgba = [0; 20];
+            let (oracle, gpu) = (oracle.map(captured), gpu.map(captured));
+            let (c, _) = compare_in(
+                &metric,
+                &g,
+                Column {
+                    records: &oracle,
+                    rgba: &rgba,
+                },
+                Column {
+                    records: &gpu,
+                    rgba: &rgba,
+                },
+            );
+            (c.flips.judged, c.flips.edge_moved, c.accepted())
+        };
+        assert_eq!(judged([0, 0, 0, 1, 1], [0, 0, 0, 1, 1]), (0, 0, true));
+        assert_eq!(judged([0, 0, 0, 1, 1], [0, 0, 1, 1, 1]), (0, 1, true));
+        assert_eq!(judged([0, 0, 0, 1, 1], [1, 0, 0, 1, 1]), (1, 0, false));
     }
 
     /// Value: protects=the D17 definitions (mask, flips, displacement in

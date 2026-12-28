@@ -96,8 +96,8 @@ function Page() {
         <strong>Two become one.</strong> Slide the distance down. The gap between the shadows
         narrows to a dark line crossed by almost no light, and the eyebrows close around them into
         one round shadow. It is <em>twice as wide</em> as each shadow was when the holes were far
-        apart, although it holds only twice the mass: the width of a shadow grows in proportion to
-        the mass, so its area grows with the square.
+        apart, because it holds twice the mass: the width of a shadow grows in proportion to the
+        mass, and its area with the square.
       </p>
       <figure className="warp-still">
         <img
@@ -160,9 +160,9 @@ function Page() {
         the angles the exact integral gives, to eight digits. For two, there is no formula to compare
         with, so a second program in double precision traces the same images as the graphics card:
         in the test images each pixel ends in the same hole, or in the sky, in both, except for a
-        few in the telescope views, where lines thinner than a pixel shift by up to an eighth of
-        one. The two limits agree as well: holes far apart each look like one alone, and holes on top of each
-        other like one of their total mass. The tests are part of the{' '}
+        few in the telescope views, on lines thinner than a pixel. The two limits agree as well:
+        holes far apart each look like one alone, and holes on top of each other like one of their
+        total mass. The tests are part of the{' '}
         <a href="https://github.com/ungerik/warp-sim">source code</a>.
       </p>
       <p>

@@ -182,8 +182,8 @@ fn one_hole_bends_light_by_the_exact_angle() {
 /// Light on a circle around the line through two equal holes, halfway between
 /// them. Shipley and Dolan (2016, arXiv:1603.04469) find that such circles
 /// exist only while the holes are closer than √2 a₁ with a₁ = 4M/√27 (M the
-/// mass of each): two of them, the outer one unstable and the inner one
-/// stable. Here the acceleration of a tangential ray decides.
+/// mass of each): two of them, the outer one unstable, the inner one stable
+/// as long as the holes are further apart than a₁. Here the acceleration of a tangential ray decides.
 #[test]
 fn two_equal_holes_keep_light_on_circles_below_the_published_separation() {
     let m = 0.5;

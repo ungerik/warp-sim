@@ -60,7 +60,7 @@ pub const PRESET_ENTRIES: &[(&str, &str, &str)] = &[
     (
         "two-black-holes",
         "site/public/demo/two-black-holes.json",
-        "Two black holes at rest side by side (Majumdar-Papapetrou, extremally charged: a mathematical model, not astrophysical holes) in front of the star field. Set sky.pattern to captor to colour each shadow by the hole that swallowed the light.",
+        "Two black holes at rest side by side (Majumdar-Papapetrou, extremally charged: a mathematical model, not astrophysical holes) in front of the star field. Each shadow has the false colour of the hole that swallowed the light (sky.pattern captor); set sky.pattern to stars for black shadows.",
     ),
     (
         "schwarzschild-default",
@@ -289,7 +289,7 @@ pub fn scene_schema_json() -> Value {
                     "kind": "charged_black_hole",
                     "id": "optional unique string",
                     "mass": "f64 > 0 (light ring at isotropic radius m, shadow radius 4 m far away)",
-                    "position": "[x, y, z] of the centre, distinct from the other holes' and outside the camera"
+                    "position": "[x, y, z] of the centre. Apart from every other hole: at least 1e-4 times the larger mass, and more for very unequal masses. The camera must be outside each hole's capture sphere (about 0.03 m), and r_sky greater than each hole's distance from the origin plus its mass"
                 }
             },
             "test_particle_set": {
@@ -331,7 +331,7 @@ pub fn scene_schema_json() -> Value {
         },
         "sky": {
             "r_sky": "f64 > 0 (default 10000.0; 200000.0 for S4 desert)",
-            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only) | \"captor\" (GPU column only; the star sky with each shadow in the colour of the charged_black_hole that swallowed the light, false colours)"
+            "pattern": "\"numbered_grid\" (default) | \"stars\" (GPU column only) | \"captor\" (GPU column only; the star sky with each shadow in the colour of the charged_black_hole that swallowed the light, false colours; needs a charged_black_hole)"
         },
         "oracle": {
             "description": "Optional CPU f64 Dormand-Prince integrator settings.",
