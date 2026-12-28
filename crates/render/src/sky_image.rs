@@ -39,7 +39,9 @@ use crate::environment::{AssetBytes, AssetError};
 use crate::shader;
 
 /// The widest and the highest picture [`SkyPixels::new`] takes, in pixels.
-/// A larger one is refused instead of being scaled down without a word.
+/// A larger one is refused. One that fits here but not the device's largest
+/// texture is shown from its first halved size that does
+/// ([`SkyPixels::levels`]).
 pub const MAX_PICTURE_SIDE: u32 = 16384;
 
 /// How a sky picture lies on the sky sphere (`scene::SkyProjection`). Both
@@ -93,7 +95,8 @@ impl SkyPixels {
 
     /// The picture in an image file's bytes: a PNG, or (not in a browser,
     /// where the page decodes) a JPEG, turned the way its EXIF orientation
-    /// says, as browsers turn it.
+    /// says, as browsers turn it. Its numbers are taken as sRGB: unlike a
+    /// browser, this reads no colour profile.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
             decode_png(bytes)

@@ -9,7 +9,8 @@ import type { Engine, LiveHandle } from './engine';
 export interface CapturingEngine extends Engine {
   /**
    * The live picture as a PNG of the canvas's full size; undefined while no
-   * view is live, or while the live one is still tracing its picture.
+   * view is live, while the live one is still tracing its picture, or when
+   * the canvas could not be drawn just now.
    */
   capture(): Promise<Blob | undefined>;
 }
@@ -40,6 +41,9 @@ export function capturing(engine: Engine): CapturingEngine {
       // No await between the two: the canvas is empty after this task.
       view.frame(performance.now());
       context.drawImage(canvas, 0, 0);
+      // The canvas gave the frame no texture to draw into (the wasm `frame`
+      // does not say so): the copy is empty, and the next try draws again.
+      if (context.getImageData(0, 0, 1, 1).data[3] === 0) return undefined;
       const png = await new Promise<Blob | null>((done) => copy.toBlob(done, 'image/png'));
       return png ?? undefined;
     },

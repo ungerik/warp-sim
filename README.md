@@ -106,6 +106,9 @@ hash) and name it in the scene:
   the hole or gets nearer as you move.
 - Its colours are not shifted. Close to the hole gravity would shift
   them towards blue and brighten them.
+- `warp-sim render` takes the file's colours as sRGB and ignores a colour
+  profile, such as the Display P3 of many phone photos; the page applies it,
+  so the two can differ slightly in colour.
 - Only the GPU column paints it. The oracle traces the same rays, but draws
   its numbered grid where the picture would be.
 - It cannot share a scene with an accretion disk, a desert, a craft, the
@@ -798,8 +801,8 @@ the release on `main` but uploads nothing.
     release's `/assets/warp_sim_bg-<hash>.wasm` afterwards; if that answers
     404, the live canvas fails until the visitor reloads. The server's
     release command copies the replaced release's hashed files (under
-    `/assets/`, and the `.png` files in `/demo/s4/assets/`) that the new
-    release lacks into it.
+    `/assets/`, the `.png` files in `/demo/s4/assets/` and the `.jpg` files in
+    `/demo/photo-sky/assets/`) that the new release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The site uses no `SharedArrayBuffer`. The
   live demo canvases run on the main thread, while `engine.html` and
@@ -813,15 +816,16 @@ the release on `main` but uploads nothing.
 
   ```caddyfile
   encode zstd gzip
-  @hashed path /assets/* /demo/s4/assets/*.png
+  @hashed path /assets/* /demo/s4/assets/*.png /demo/photo-sky/assets/*.jpg
   header @hashed Cache-Control "public, max-age=31536000, immutable"
-  @unhashed not path /assets/* /demo/s4/assets/*.png
+  @unhashed not path /assets/* /demo/s4/assets/*.png /demo/photo-sky/assets/*.jpg
   header @unhashed Cache-Control "no-cache"
   ```
 
   Vite names `/assets/*` by content hash, and the terrain images in
-  `/demo/s4/assets/` are named by the BLAKE3 hash of their bytes (the
-  provenance file beside them is not, so it is revalidated). Pages,
+  `/demo/s4/assets/` and the sky pictures in `/demo/photo-sky/assets/` are
+  named by the BLAKE3 hash of their bytes (the provenance file beside the
+  terrain is not, so it is revalidated). Pages,
   scenes and images keep their names from release to release, so the browser
   revalidates them (Caddy's ETag changes with each release, because every
   file carries the commit's time). Compression shrinks the WASM module from

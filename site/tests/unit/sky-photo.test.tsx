@@ -347,10 +347,14 @@ describe('capture', () => {
     const engine = capturing(fake);
     expect(await engine.capture()).toBeUndefined();
     const drawImage = vi.fn();
+    let alpha = 255;
     const png = new Blob(['png'], { type: 'image/png' });
     const getContext = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
-      .mockReturnValue({ drawImage } as unknown as null);
+      .mockReturnValue({
+        drawImage,
+        getImageData: () => ({ data: [0, 0, 0, alpha] }),
+      } as unknown as null);
     const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png));
     try {
       const canvas = document.createElement('canvas');
@@ -362,6 +366,9 @@ describe('capture', () => {
       // Drawn once more, then copied.
       expect(fake.handles[0].frames).toBe(frames + 1);
       expect(drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+      alpha = 0;
+      expect(await engine.capture(), 'nothing drawn').toBeUndefined();
+      alpha = 255;
       view.free();
       expect(fake.handles[0].freed).toBe(true);
       expect(await engine.capture(), 'freed').toBeUndefined();
