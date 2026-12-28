@@ -227,9 +227,11 @@ install imagemagick`):
 scripts/favicon.sh
 ```
 
-After editing a scene of the two-black-holes demo, the star sky shader or the
+After editing a scene of the two-black-holes demo, the star sky shader, the
 charged holes' metric
-([`crates/metric/shaders/charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl)),
+([`crates/metric/shaders/charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl))
+or the shadow colours (`captor_color` in
+[`crates/render/shaders/integrator.wgsl`](../crates/render/shaders/integrator.wgsl)),
 re-render its poster and the stills of its presets:
 
 ```sh
@@ -331,17 +333,19 @@ What they verify:
 Pushing a version tag publishes the `warp-sim` CLI as a GitHub Release via
 [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
-1. Bump `version` under `[workspace.package]` in the root
-   [`Cargo.toml`](../Cargo.toml) and run `cargo check --workspace` to update
-   `Cargo.lock`. Because `Cargo.lock` is part of the evidence fingerprint
-   (decision D18), commit the bump, regenerate the evidence page (see
-   [Updating the validation page](#updating-the-validation-page)), and commit
-   that too.
-2. Once on `main`, create and push an annotated tag:
+1. Bump the root [`VERSION`](../VERSION) file (e.g. `v0.2.0`) and `version`
+   under `[workspace.package]` in the root [`Cargo.toml`](../Cargo.toml)
+   (`0.2.0`) together. The CLI takes its version from `Cargo.toml`.
+   Run `cargo check --workspace` to update `Cargo.lock`. The evidence
+   fingerprint includes `Cargo.lock` (decision D18), so commit the bump and
+   lockfile, then [regenerate the evidence page](#updating-the-validation-page)
+   and commit it too.
+2. Once on `main`, create and push an annotated tag matching `VERSION`.
+   Replace `vX.Y.Z` with that file's contents.
 
    ```sh
-   git tag -a v0.1.0 -m "warp-sim 0.1.0"
-   git push origin v0.1.0
+   git tag -a vX.Y.Z -m "warp-sim vX.Y.Z"
+   git push origin vX.Y.Z
    ```
 
 The workflow builds binaries for macOS (Apple silicon), Linux (x86-64, on the

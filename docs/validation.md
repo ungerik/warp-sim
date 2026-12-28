@@ -370,18 +370,24 @@ metric at the same inputs:
 
 ### Charged holes at rest
 
-The scenes on this page have one uncharged hole. The metric behind the
-[two-black-hole demo](../README.md#two-black-holes-at-once), several extremally
-charged holes at rest, has its own checks, which are test gates and are not
-re-measured here:
+The scenes measured on this page have one uncharged hole or none. The
+[two-black-hole demo](../README.md#two-black-holes-at-once) uses the solution
+found independently by [Majumdar (1947)](https://doi.org/10.1103/PhysRev.72.390)
+and [Papapetrou (1947)](https://inspirehep.net/literature/4126).
+[Hartle and Hawking (1972)](https://doi.org/10.1007/BF01645696) showed that
+it describes several extremally charged black holes at rest. The following
+checks run in the test suite, separately from the measurements on this page.
 
 - **SymPy** ([`referee/`](../referee/README.md)) derives the metric and its
   Christoffel symbols and confirms that it solves the Einstein-Maxwell
   equations. The Rust code matches to 10⁻¹⁰
   ([`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs)).
-- **One hole of mass m** must have its light ring at circumference radius 2m
-  and its critical impact parameter at 4m; the oracle finds both, and the
-  exact bending angle ([`charged_holes.rs`](../crates/oracle/tests/charged_holes.rs)).
+- **One hole of mass m.** The light-ring test checks that at circumference
+  radius 2m the metric gives a tangential ray just the acceleration it needs
+  to stay on a circle. The oracle traces rays to find the boundary between
+  capture and escape (critical impact parameter 4m) and compares the bending
+  angle of escaping rays with the exact integral
+  ([`charged_holes.rs`](../crates/oracle/tests/charged_holes.rs)).
 - **The GPU** must agree with the oracle on which hole swallows each ray, or
   that none does, in 13 views of two holes and one of three. Where a pixel
   differs, a ray within one pixel of it must give the GPU's answer
@@ -740,15 +746,24 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 - Hairer, E., Nørsett, S. P., & Wanner, G. (1993). *Solving Ordinary
   Differential Equations I: Nonstiff Problems*. Springer.
   [doi:10.1007/978-3-540-78862-1](https://doi.org/10.1007/978-3-540-78862-1)
+- Hartle, J. B., & Hawking, S. W. (1972). Solutions of the Einstein-Maxwell
+  equations with many black holes. *Communications in Mathematical Physics*
+  26, 87–101. [doi:10.1007/BF01645696](https://doi.org/10.1007/BF01645696)
 - Johnson, M. D., Lupsasca, A., Strominger, A., et al. (2020). Universal
   interferometric signatures of a black hole's photon ring. *Science
   Advances* 6, eaaz1310.
   [doi:10.1126/sciadv.aaz1310](https://doi.org/10.1126/sciadv.aaz1310)
+- Majumdar, S. D. (1947). A class of exact solutions of Einstein's field
+  equations. *Physical Review* 72, 390–398.
+  [doi:10.1103/PhysRev.72.390](https://doi.org/10.1103/PhysRev.72.390)
 - Müller, T., & Grave, F. (2009). Catalogue of Spacetimes.
   [arXiv:0904.4184](https://arxiv.org/abs/0904.4184)
 - Müller, T., & Weiskopf, D. (2011). Detailed study of null and time-like
   geodesics in the Alcubierre warp spacetime.
   [arXiv:1107.5650](https://arxiv.org/abs/1107.5650)
+- Papapetrou, A. (1947). A static solution of the equations of the gravitational
+  field for an arbitrary charge-distribution. *Proceedings of the Royal Irish
+  Academy A* 51, 191–204. [INSPIRE 4126](https://inspirehep.net/literature/4126)
 - Synge, J. L. (1966). The escape of photons from gravitationally intense
   stars. *Monthly Notices of the Royal Astronomical Society* 131, 463–466.
   [doi:10.1093/mnras/131.3.463](https://doi.org/10.1093/mnras/131.3.463)

@@ -33,7 +33,11 @@ at published sources:
      ([`majumdar_papapetrou.json`](metrics/majumdar_papapetrou.json)) must have
      a harmonic potential, solve the Einstein-Maxwell equations with the
      electric potential 1/U, and reduce to the extremal Reissner-Nordström
-     black hole when only one hole is present.
+     black hole when only one hole is present. See
+     [Majumdar (1947)](https://doi.org/10.1103/PhysRev.72.390) and
+     [Papapetrou (1947)](https://inspirehep.net/literature/4126) for the
+     solution and [Hartle and Hawking (1972)](https://doi.org/10.1007/BF01645696)
+     for its interpretation as several black holes at rest.
 3. **Evaluated fixtures ([`fixtures/`](fixtures/)):** written as
    `fixtures/<name>.<hash>.json`, keyed by the first 16 hex digits of the
    metric file's SHA-256.

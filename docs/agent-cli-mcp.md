@@ -92,6 +92,13 @@ warp-sim preset
 warp-sim preset papoose --set entities[bubble].clock_rate=0.5
 ```
 
+Try `warp-sim diff preset:two-black-holes` to compare the paths of light
+behind the [coloured shadows](../README.md#two-black-holes-at-once).
+Both `diff` and the MCP call `diff_oracle` use the numbered grid and count
+a ray ending in different holes as a class flip. Near each hole, where
+light can orbit, they still check where rays end but leave displacement
+out of the verdict. If this covers every pixel, the JSON `note` says so.
+
 ---
 
 ## Local MCP Server (No Auth)

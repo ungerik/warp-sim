@@ -161,8 +161,11 @@ What is checked:
 The stills are the GPU column of
 [`site/public/demo/two-black-holes.json`](site/public/demo/two-black-holes.json)
 and the scenes in [`site/public/demo/two-black-holes/`](site/public/demo/two-black-holes/),
-checked by the same two tests as Demo 1's. A scene file holds one to four such
-holes, `charged_black_hole` entities, at any positions.
+checked by the same two tests as Demo 1's. A scene file can hold one to four
+`charged_black_hole` entities, each with a `mass` and a `position` of the form
+`[x, y, z]`. No other kind of entity may share the scene. For coloured shadows, set
+`"pattern": "captor"` in `sky`. Only the GPU column paints this pattern. The
+validator refuses it without a `charged_black_hole`.
 
 ### Gravity as flowing space
 
@@ -342,9 +345,10 @@ until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
 4), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120; Demos 1 and 2 start at 60, Demos 4 and 6 at 30). The page
-  automatically enlarges the preview while your GPU keeps up and shrinks it when
-  previews have to wait.
+  steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
+  **Two black holes at once**, and 30 for Demos 4 and 6 and the flowing-space
+  lattice. The page automatically enlarges the preview while your GPU keeps up
+  and shrinks it when previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
   centre in Demo 4, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).

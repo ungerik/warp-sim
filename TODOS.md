@@ -176,6 +176,18 @@
 **Priority:** P3
 **Depends on:** None.
 
+### Check the comparison mask for charged black holes
+
+**What:** Measure the displacement of rays through the gap between two holes 6 M or more apart (M is their total mass). Show small mask radii without rounding them to zero, and record the distance to the nearest hole even when the integrator accepts no step.
+
+**Why:** The gap may amplify errors beyond what the one-hole law used to set the mask predicts, so `warp-sim diff` could reject a good render. This is an inference from the rays' sensitivity, still to be measured.
+
+**Context:** See `charged_mask_radius` in `crates/diff/src/tolerance.rs`. Below a total mass of about 4 × 10⁻⁵ the note “every pixel's ray passes within …” in `crates/server/src/engine.rs` prints `0.0000`. In `crates/oracle/src/lib.rs`, `trace_ray` falls back to the distance from the origin for `min_radius` when no step was accepted.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None.
+
 ### Resize the live canvas with its figure
 
 **What:** When a live figure's frame changes size (a window resize, a rotated phone), give its canvas the new size in device pixels: new sessions at the new size on the same device, pipelines and surface, the picture previewed first as after an edit.
