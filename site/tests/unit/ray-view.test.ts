@@ -211,4 +211,25 @@ describe('the lines in the picture', () => {
       expect((x * x + y * y) / (pole * pole + a * a) + (z * z) / (pole * pole)).toBeCloseTo(1, 9);
     }
   });
+
+  it('outlines charged black holes, wormhole throats, and far-side wormhole bodies', () => {
+    const pair = [
+      { kind: 'charged_black_hole', position: [1, 0, 0], mass: 0.5 },
+      { kind: 'charged_black_hole', position: [-1, 0, 0], mass: 0.5 },
+    ];
+    const pairCircles = outlinesOf({ ...scene, entities: pair } as unknown as SceneFile);
+    expect(pairCircles).toHaveLength(6);
+    const expectedR = (0.03 * 0.5) / (1 + 0.5 / 2);
+    for (const p of pairCircles.slice(0, 3).flat()) expect(distance(p, [1, 0, 0])).toBeCloseTo(expectedR, 9);
+
+    const wh = [{ kind: 'wormhole', throat_radius: 2, camera_side: 'far', destination: 'black_hole' }];
+    const whCircles = outlinesOf({ ...scene, entities: wh } as unknown as SceneFile);
+    expect(whCircles).toHaveLength(6);
+    for (const p of whCircles.slice(0, 3).flat()) expect(Math.hypot(...p)).toBeCloseTo(2, 9);
+    for (const p of whCircles.slice(3).flat()) expect(distance(p, [-124, 0, -10])).toBeGreaterThan(2);
+
+    const waveA = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: true } }] });
+    const waveB = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: false } }] });
+    expect(changeOf(waveA, waveB)).toBe('look');
+  });
 });

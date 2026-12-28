@@ -131,15 +131,52 @@ interface Hole {
 
 const ORIGIN: Vec3 = [0, 0, 0];
 
+/** Charged black hole capture sphere factor (`metric::CAPTURE_FRACTION`). */
+const CHARGED_CAPTURE_FRACTION = 0.03;
+
+/** Far-side wormhole bodies (`metric::destination`), in throat radii ρ. */
+const WORMHOLE_GAS_GIANT = { at: [0.6, 17.2, 1.5] as Vec3, radius: 13 };
+const WORMHOLE_BLACK_HOLE = { at: [-62, 0, -5] as Vec3, mass: 1, spin: 0.6, diskOuter: 20 };
+
+interface WormholeEntity {
+  throat_radius: number;
+  camera_side?: string;
+  destination?: string;
+}
+
+const kerrRadii = (mass: number, spin: number): Vec3 => {
+  // A spinning hole's horizon is smaller, and flat at the poles.
+  const a = spin * mass;
+  const pole = mass + Math.sqrt(mass * mass - a * a);
+  const equator = Math.hypot(pole, a);
+  return [equator, equator, pole];
+};
+
+function diskHolder(scene: SceneFile): Hole | undefined {
+  const hole = entityOf<Hole>(scene, 'black_hole');
+  if (hole?.disk) return hole;
+  const w = entityOf<WormholeEntity>(scene, 'wormhole');
+  if (w?.camera_side === 'far' && w.destination === 'black_hole') {
+    const rho = w.throat_radius;
+    return {
+      position: WORMHOLE_BLACK_HOLE.at.map((c) => c * rho) as Vec3,
+      mass: WORMHOLE_BLACK_HOLE.mass * rho,
+      spin: WORMHOLE_BLACK_HOLE.spin,
+      disk: { outer_radius: WORMHOLE_BLACK_HOLE.diskOuter * rho },
+    };
+  }
+  return undefined;
+}
+
 /**
  * Where `ray` first meets the accretion disk of the scene's black hole, if it
  * does. The disk glows but stops no ray, so no ray ends on it. Its radii are
  * the hole's own (Boyer-Lindquist), which a spinning hole has at
- * x² + y² = r² + a² in its plane. As the renderer does (env_stars.wgsl,
+ * x² + y² = r² + a² in its plane. As the renderer does (accretion_disk.wgsl,
  * env_glow), each step's crossing is that of the straight line to its end.
  */
 function onDisk(ray: RayLine, scene: SceneFile): Vec3 | undefined {
-  const hole = entityOf<Hole>(scene, 'black_hole');
+  const hole = diskHolder(scene);
   if (!hole?.disk) return undefined;
   const { position = ORIGIN, mass = 1, spin = 0, disk } = hole;
   const inner = disk.inner_radius ?? mass * iscoRadius(spin);
@@ -178,21 +215,37 @@ const CIRCLE = 72;
  * behind them. A heart's wall is no sphere and is left out.
  */
 export function outlinesOf(scene: SceneFile): Vec3[][] {
+  const charged = entitiesOf<{ position?: Vec3; mass?: number }>(scene, 'charged_black_hole');
   const bodies: { centre: Vec3; radii: Vec3 }[] = [
-    ...entitiesOf<Hole>(scene, 'black_hole').map(({ position = ORIGIN, mass = 1, spin = 0 }) => {
-      // A spinning hole's horizon is smaller, and flat at the poles.
-      const a = spin * mass;
-      const pole = mass + Math.sqrt(mass * mass - a * a);
-      const equator = Math.hypot(pole, a);
-      return { centre: position, radii: [equator, equator, pole] as Vec3 };
+    ...entitiesOf<Hole>(scene, 'black_hole').map(({ position = ORIGIN, mass = 1, spin = 0 }) => ({
+      centre: position,
+      radii: kerrRadii(mass, spin),
+    })),
+    ...charged.map(({ position = ORIGIN, mass = 1 }, i) => {
+      const others = charged.reduce((sum, other, j) => {
+        if (j === i) return sum;
+        const d = length(add(other.position ?? ORIGIN, position, -1));
+        return d > 0 ? sum + (other.mass ?? 1) / d : sum;
+      }, 0);
+      const r = (CHARGED_CAPTURE_FRACTION * mass) / (1 + others);
+      return { centre: position, radii: [r, r, r] as Vec3 };
     }),
     ...entitiesOf<{ centre: Vec3; radius: number; shape?: string }>(scene, 'warp_bubble')
       .filter(({ shape }) => shape !== 'heart')
       .map(({ centre, radius }) => ({ centre, radii: [radius, radius, radius] as Vec3 })),
-    ...entitiesOf<{ throat_radius: number }>(scene, 'wormhole').map(({ throat_radius }) => ({
-      centre: ORIGIN,
-      radii: [throat_radius, throat_radius, throat_radius] as Vec3,
-    })),
+    ...entitiesOf<WormholeEntity>(scene, 'wormhole').flatMap(({ throat_radius: rho, camera_side, destination }) => {
+      const list: { centre: Vec3; radii: Vec3 }[] = [{ centre: ORIGIN, radii: [rho, rho, rho] }];
+      if (camera_side === 'far' && destination === 'gas_giant') {
+        const r = WORMHOLE_GAS_GIANT.radius * rho;
+        list.push({ centre: WORMHOLE_GAS_GIANT.at.map((c) => c * rho) as Vec3, radii: [r, r, r] });
+      } else if (camera_side === 'far' && destination === 'black_hole') {
+        list.push({
+          centre: WORMHOLE_BLACK_HOLE.at.map((c) => c * rho) as Vec3,
+          radii: kerrRadii(WORMHOLE_BLACK_HOLE.mass * rho, WORMHOLE_BLACK_HOLE.spin),
+        });
+      }
+      return list;
+    }),
   ];
   return bodies.flatMap(({ centre, radii }) =>
     [0, 1, 2].map((axis) =>
@@ -220,7 +273,7 @@ export type SceneChange = 'none' | 'look' | 'camera' | 'scene';
 const LOOKS = new Set([
   ...['pattern', 'sun', 'film_look', 'corona'],
   // The lattice's: its dots end no ray.
-  ...['flow_mode', 'speed_color', 'dots_per_edge'],
+  ...['flow_mode', 'speed_color', 'dots_per_edge', 'reference'],
   // The voyage's.
   ...['doppler', 'galaxy', 'starfield', 'hdr', 'bloom', 'auto_exposure', 'vignette'],
 ]);

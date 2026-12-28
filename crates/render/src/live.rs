@@ -513,6 +513,12 @@ impl Drop for LiveRender {
         if let Some(buf) = &self.exposure {
             buf.destroy();
         }
+        if let Some(front) = self.preview.as_mut().and_then(|tier| tier.front.take()) {
+            front.image.destroy();
+            if let Some(diagnostics) = front.diagnostics {
+                diagnostics.destroy();
+            }
+        }
     }
 }
 

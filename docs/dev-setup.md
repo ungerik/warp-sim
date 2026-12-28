@@ -141,8 +141,9 @@ What the GPU suite covers:
 - **Debug layers and recorded rays:** each pixel of a layer in the colour of
   its own ray, the picture under it unchanged
   ([`crates/render/src/live.rs`](../crates/render/src/live.rs)); the ray
-  recorded for a clicked pixel against the picture's own, in every kind of
-  scene ([`crates/render/src/path.rs`](../crates/render/src/path.rs)); the step
+  recorded for a clicked pixel against the picture's own, across black-hole,
+  desert, warp-bubble, voyage and wormhole scenes
+  ([`crates/render/src/path.rs`](../crates/render/src/path.rs)); the step
   counts of the page "How a picture is traced" against the GPU's
   ([`crates/web/tests/ray_steps.rs`](../crates/web/tests/ray_steps.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the

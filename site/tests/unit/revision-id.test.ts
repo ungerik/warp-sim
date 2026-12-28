@@ -89,6 +89,7 @@ describe('the live view the controller drives', () => {
     // A pixel's place across and down the picture; then its ray, when it is done.
     expect(bindings.LiveView.prototype.recordRay.length).toBe(2);
     expect(bindings.LiveView.prototype.takeRay.length).toBe(0);
+    expect(bindings.LiveView.prototype.cancelRays.length).toBe(0);
   });
 });
 

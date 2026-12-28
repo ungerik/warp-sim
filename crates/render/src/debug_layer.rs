@@ -85,8 +85,9 @@ pub struct DebugView {
 }
 
 /// The colour of an ending: the oracle's flag colours
-/// (`oracle::sky::class_color`), and for the sky, which has no flag because
-/// a ray that reached it shows the sky itself, a light blue.
+/// (`oracle::sky::class_color`), and for the two skies, which have no flag
+/// because a ray that reached them shows the sky itself, light blue (`Sky`)
+/// and sage green (`FarSky`).
 pub fn ending_colour(class: TerminationClass) -> [u8; 3] {
     match class {
         TerminationClass::Sky => [110, 170, 230],

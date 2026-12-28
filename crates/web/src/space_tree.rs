@@ -224,6 +224,5 @@ mod tests {
             let r = centre.iter().map(|c| c * c).sum::<f64>().sqrt();
             assert!((3.0..9.0).contains(&r), "a finest cell at {r}");
         }
-        println!("{} leaves", tree.leaves.len());
     }
 }

@@ -6,7 +6,8 @@ pixel) are built, stage 3 (structure in the scene) is not.** Written
 ([`site/raytracing.html`](../../site/raytracing.html)), whose figures show the
 renderer's rays on three small scenes of their own. This document says which
 of those figures can be switched on over the real demos (black hole and
-Interstellar view, warp voyage, flowing space, S4), how, and what the rest
+Interstellar view, two black holes, warp voyage, flowing space, gravitational
+waves, wormhole, and S4), how, and what the rest
 would cost. The spacetime editor's page has a canvas of its own and none of
 this.
 
@@ -53,7 +54,8 @@ ones aimed at its middle are soon done.*
 - The present pass ([`present.rs`](../../crates/render/src/present.rs)) draws
   it over the picture with a pipeline of its own, compiled when a layer is
   first asked for: steps and evaluations on the validation page's logarithmic
-  colour ramp, endings in the oracle's flag colours.
+  colour ramp, endings in the oracle's flag colours plus light blue for this
+  universe's sky (`Sky`) and sage green for a wormhole's far sky (`FarSky`).
 - While the camera moves, a smaller preview is shown. Its diagnostics come to
   the front together with its image, so the layer never lags behind.
 
@@ -109,10 +111,17 @@ fell into the hole (the rings).*
 - **The lines are drawn by their coordinates**, as if their own light came to
   the camera straight. The picture's light does not, so close to a hole a line
   and the picture around it part. The interface says so.
+- **Wormhole coordinate transitions:** when a ray crosses a wormhole's throat
+  into the other universe (`STATUS_FAR_SIDE`), the drawn line stops on the
+  camera's side and focuses on the mouth entry rather than jumping across
+  sheets. On the far side leading to a black hole, rays inside the hole's
+  centred chart (`STATUS_AT_HOLE`) are mapped back into the scene's wormhole
+  coordinates.
 - **Where no camera can stand** there is no picture, and the lines are drawn
-  alone with the horizon or the bubble's wall in outline. That is so inside a
-  hole, and all around the voyage's ship above 1 c: the scene is at rest with
-  the ship, so space outside the bubble streams past faster than light.
+  alone with the horizon, wormhole throat (and far-side body), or bubble's wall
+  in outline. That is so inside a hole, and all around the voyage's ship above
+  1 c: the scene is at rest with the ship, so space outside the bubble streams
+  past faster than light.
 
   ![Five light rays leaving a ship at the centre of its round bubble, each bent where it crosses the wall, on a dark background without a picture.](../debug-view/rays-alone.jpg)
 

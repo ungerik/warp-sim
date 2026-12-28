@@ -427,4 +427,6 @@ export const wormhole: CameraModel<WormholeView> = {
       Numbered grid skies (as in the validation figures; the far side’s is tinted)
     </Switch>
   ),
+  debugNote:
+    'Rays through the throat into the other universe stop at the mouth when drawn from the side; the far black hole’s disk ends no ray.',
 };

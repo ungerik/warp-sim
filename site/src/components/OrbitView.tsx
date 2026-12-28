@@ -1115,7 +1115,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
             {bareScene.current ? (
               <p className="warp-label" role="status">
                 No camera can stand here{snapshot.notice && ` (${snapshot.notice})`}, so there is no picture
-                from this side: only the light rays are drawn, with the black hole or the bubble in outline.
+                from this side: only the light rays are drawn, with the black hole, wormhole or bubble in outline.
               </p>
             ) : (
               snapshot.notice && (
