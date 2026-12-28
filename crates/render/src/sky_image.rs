@@ -639,7 +639,7 @@ impl SkyImageTarget {
             format: IMAGE_FORMAT,
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                // Cleared by a render pass (`Session::retrace`).
+                // Cleared by a render pass (`Session::begin_batch`).
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
