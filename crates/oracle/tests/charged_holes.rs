@@ -296,6 +296,37 @@ fn rays_around_two_holes_keep_what_they_conserve() {
     assert!(classes.iter().all(|&n| n > 30), "sky/captured: {classes:?}");
 }
 
+/// The radius the acceptance mask reads is the distance to the nearest hole,
+/// so a scene moved away from the origin is masked where the holes are.
+#[test]
+fn the_smallest_radius_is_the_distance_to_the_nearest_hole() {
+    let rays = |shift: f64| {
+        let job = job(
+            &[
+                hole([shift - 1.2, 0.0, 0.0], 0.5),
+                hole([shift + 1.2, 0.0, 0.0], 0.5),
+            ],
+            Settings::default(),
+        );
+        let metric = metric_of(&job);
+        [0.0, 1.2, 4.0, 9.0]
+            .map(|x| trace_ray(&job, ray(&metric, [shift + x, -14.0, 0.0], [0.0, 1.0, 0.0])))
+            .map(|record| record.min_radius)
+    };
+    let here = rays(0.0);
+    // Straight at a hole: it ends in the capture sphere, 0.03 · 0.5 / (1 + 0.5/2.4).
+    assert!(here[1] < 0.0125, "{here:?}");
+    // To the side of the pair, drawn in by about its mass from 9 − 1.2.
+    assert!((6.3..7.3).contains(&here[3]), "{here:?}");
+    // The rays that get away, through the middle and past the side; where a
+    // swallowed one stops inside the capture sphere is up to its last step.
+    let there = rays(100.0);
+    for i in [0, 3] {
+        assert!((here[i] - there[i]).abs() < 1e-4, "{here:?} {there:?}");
+    }
+    assert!(there[1] < 0.0125, "{there:?}");
+}
+
 /// The capture sphere is a rule, not physics: a tenth of its radius ends
 /// every ray in the same place, the same hole included.
 #[test]

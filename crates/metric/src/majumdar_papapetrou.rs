@@ -178,17 +178,30 @@ impl MajumdarPapapetrou {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// How far from the origin light still circles the holes: the total mass
-    /// beyond the outermost centre. One hole's light ring has the radius
-    /// ρ = m, and holes that have merged into one have that of their total
-    /// mass.
-    pub fn light_orbit_reach(&self) -> f64 {
-        let total: f64 = self.holes().iter().map(|hole| hole.mass).sum();
+    /// The mass of all holes together: that of the one hole they look like
+    /// from far away.
+    pub fn total_mass(&self) -> f64 {
+        self.holes().iter().map(|hole| hole.mass).sum()
+    }
+
+    /// The smallest distance from the straight segment between the spatial
+    /// parts of `a` and `b` to a centre.
+    pub fn nearest_approach(&self, a: &Vec4, b: &Vec4) -> f64 {
+        let along = [b[1] - a[1], b[2] - a[2], b[3] - a[3]];
+        let length2: f64 = along.iter().map(|c| c * c).sum();
         self.holes()
             .iter()
-            .map(|hole| distance(&hole.position, &[0.0; 3]))
-            .fold(0.0, f64::max)
-            + total
+            .map(|hole| {
+                let to = [1, 2, 3].map(|c| hole.position[c - 1] - a[c]);
+                let dot: f64 = to.iter().zip(&along).map(|(t, l)| t * l).sum();
+                let part = if length2 > 0.0 {
+                    (dot / length2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                distance(&to, &along.map(|c| part * c))
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The hole whose capture sphere `x` is deepest in, measured in capture

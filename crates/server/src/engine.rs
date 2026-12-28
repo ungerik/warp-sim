@@ -956,11 +956,11 @@ impl Engine {
                 rgba: &gpu_frame.rgba,
             },
         );
-        // Near a black hole, or among holes far from the origin, the mask can
-        // cover the image: the verdict then rests on the flips alone.
+        // Near a black hole the mask can cover the image: the verdict then
+        // rests on the flips alone.
         let unjudged_note = (comparison.judged.pixels == 0 && geom.mass > 0.0).then(|| {
             format!(
-                "every pixel's ray passes within {} of the origin, where light orbits the holes: \
+                "every pixel's ray passes within {:.4} of a black hole, where light can orbit it: \
                  no displacement was judged, only where each ray ends",
                 geom.critical_radius()
             )

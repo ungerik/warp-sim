@@ -354,10 +354,15 @@ pub fn geometry(inputs: &JobInputs) -> Geometry {
                 metric::kerr_outer_photon_orbit_radius(mass, spin) / 3.0
             }
             // Several holes hold light on rings around each and on paths
-            // around them all: the mask is the sphere around the origin that
-            // reaches one total mass beyond the outermost centre. One hole's
-            // ring lies at ρ = m, and a partner only draws it closer.
-            Analytic::ChargedHoles(holes) => holes.light_orbit_reach() / 3.0,
+            // around them all. One hole's ring lies at ρ = m, a partner draws
+            // it closer, and holes that have merged have that of their total
+            // mass: the mask is a ball around each centre (the oracle's
+            // min_radius is the distance to the nearest) that reaches as
+            // much beyond that ring as the error law asks for.
+            Analytic::ChargedHoles(holes) => {
+                holes.total_mass() * crate::tolerance::charged_mask_radius()
+                    / (3.0 * (1.0 + crate::acceptance::EPSILON_CRIT))
+            }
             // No photon sphere to mask.
             Analytic::Minkowski | Analytic::FlatSlice(_) => 0.0,
         },
@@ -401,7 +406,7 @@ mod tests {
     }
 
     /// A telescope view of two charged holes gets smaller steps than a wide
-    /// one, and its mask covers the light orbits around both.
+    /// one, and a mask around each hole.
     #[test]
     fn charged_holes_have_a_mask_and_a_tolerance_that_follows_the_pixel() {
         let demo = concat!(
@@ -410,9 +415,11 @@ mod tests {
         );
         let scene = scene::parse(&std::fs::read_to_string(demo).unwrap()).unwrap();
         let g = geometry(&inputs(&scene));
-        // Centres 1.2 M from the origin, one M of mass in all.
-        let reach = g.critical_radius() / (1.0 + crate::acceptance::EPSILON_CRIT);
-        assert!((reach - 2.2).abs() < 1e-9, "{reach}");
+        // One M of mass in all: b − b_c is the Schwarzschild mask edge's.
+        let edge = g.critical_radius();
+        assert!((edge - 1.2809).abs() < 1e-4, "{edge}");
+        let schwarzschild = crate::tolerance::impact_parameter(3.3, 1.0) - 3.0 * 3.0_f64.sqrt();
+        assert!((edge + 2.0 + 1.0 / edge - 4.0 - schwarzschild).abs() < 1e-12);
         let chosen = crate::tolerance::choose(&g).tolerance;
         assert!(
             chosen < crate::tolerance::MAX_TOLERANCE,

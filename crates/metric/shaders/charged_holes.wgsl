@@ -40,7 +40,8 @@ fn charged_potential(p: vec3f) -> vec4f {
         let inv = inverseSqrt(dot(d, d));
         let m_inv = e.p0.w * inv;
         u += m_inv;
-        grad -= (m_inv * inv * inv) * d;
+        // Never m/ρ³ alone, which overflows for holes of tiny mass.
+        grad -= (m_inv * inv) * (d * inv);
     }
     return vec4f(grad, u);
 }

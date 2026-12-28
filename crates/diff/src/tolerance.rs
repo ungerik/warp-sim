@@ -102,6 +102,17 @@ pub fn edge_sensitivity() -> f64 {
     1.0 / (impact_parameter(3.0 * (1.0 + EPSILON_CRIT), 1.0) - bc)
 }
 
+/// Where the mask around a charged hole of mass 1 (or several of that total
+/// mass) ends, as a distance from the hole: a ray passing there has the same
+/// (b − b_c)/M as one at the edge of the Schwarzschild mask, so the same
+/// error law holds outside both. The charged hole's ray of closest approach
+/// ρ has b = (1 + 1/ρ)² ρ = ρ + 2 + 1/ρ and b_c = 4 at ρ = 1, so
+/// ρ + 1/ρ = 2 + (b − b_c).
+pub fn charged_mask_radius() -> f64 {
+    let half = 1.0 + 0.5 / edge_sensitivity();
+    half + (half * half - 1.0).sqrt()
+}
+
 /// K: the angular error just outside the mask per unit of tolerance (rad).
 pub fn edge_error_per_tolerance() -> f64 {
     ERROR_PER_TOLERANCE * edge_sensitivity()

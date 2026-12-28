@@ -198,7 +198,8 @@ fn chosen_settings(job: &Job, metric: &MajumdarPapapetrou) -> GpuSettings {
         width: camera.width,
         height: camera.height,
         vertical_fov_deg: camera.vertical_fov_deg,
-        mass: metric.light_orbit_reach() / 3.0,
+        // Any mass but 0: only flat space keeps the loosest tolerance.
+        mass: metric.total_mass(),
     })
     .settings()
 }

@@ -3,7 +3,7 @@
 //! up to [`MAX_CHARGED_HOLES`] at rest at any positions.
 
 pub use metric::MAX_CHARGED_HOLES;
-use metric::{CAPTURE_FRACTION, ChargedHole, ChargedHolesError, MIN_LENGTH, MajumdarPapapetrou};
+use metric::{ChargedHole, ChargedHolesError, MIN_LENGTH, MajumdarPapapetrou};
 
 use crate::error::Issue;
 use crate::format_f64;
@@ -67,11 +67,6 @@ fn apart(holes: &[(&LocatedEntity, &ChargedBlackHole)], issues: &mut Vec<Issue>)
                 continue;
             }
             let d = distance(&hole.position, &other.position);
-            // Their masses' share of each other's potential, and the light
-            // rings' scale mᵢ/cᵢ, from this pair alone: more holes only
-            // shrink the capture spheres.
-            let sphere = |own: f64, partner: f64| CAPTURE_FRACTION * own / (1.0 + partner / d);
-            let spheres = sphere(hole.mass, other.mass) + sphere(other.mass, hole.mass);
             if hole.mass.max(other.mass) / d > MAX_POTENTIAL_OF_OTHERS {
                 issues.push(Issue::new(
                     path,
@@ -80,17 +75,6 @@ fn apart(holes: &[(&LocatedEntity, &ChargedBlackHole)], issues: &mut Vec<Issue>)
                         other_located.path(),
                         format_f64(hole.mass.max(other.mass) / MAX_POTENTIAL_OF_OTHERS),
                         format_f64(MAX_POTENTIAL_OF_OTHERS),
-                        format_f64(d)
-                    ),
-                ));
-                sound = false;
-            } else if spheres >= d {
-                issues.push(Issue::new(
-                    path,
-                    format!(
-                        "is too close to {} for their masses: the larger hole's capture sphere would swallow rays bound for the smaller hole (the two radii add up to {}, the distance is {})",
-                        other_located.path(),
-                        format_f64(spheres),
                         format_f64(d)
                     ),
                 ));
@@ -176,6 +160,21 @@ pub(crate) fn charged_black_holes(draft: &Draft, issues: &mut Vec<Issue>) {
         }
     };
     for (i, (located, hole)) in holes.iter().enumerate() {
+        for (j, (other_located, other)) in holes[..i].iter().enumerate() {
+            let d = distance(&hole.position, &other.position);
+            let spheres = spacetime.capture_radius(i) + spacetime.capture_radius(j);
+            if spheres >= d {
+                issues.push(Issue::new(
+                    format!("{}.position", located.path()),
+                    format!(
+                        "is too close to {} for their masses: the larger hole's capture sphere would swallow rays bound for the smaller hole (the two radii add up to {}, the distance is {})",
+                        other_located.path(),
+                        format_f64(spheres),
+                        format_f64(d)
+                    ),
+                ));
+            }
+        }
         // `apart` bounds each pair's share; three or four holes add up.
         let others: f64 = holes
             .iter()
