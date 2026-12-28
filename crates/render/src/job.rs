@@ -2,7 +2,9 @@
 //! parameter buffers.
 
 use metric::wgsl::SceneParams;
-use metric::{Analytic, BinaryWave, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, spatial_norm};
+use metric::{
+    Analytic, BinaryWave, MAX_SKY_RADIUS, MIN_LENGTH, TracingDirection, WormholeShape, spatial_norm,
+};
 
 use crate::environment::Desert;
 use crate::layout::{
@@ -143,7 +145,7 @@ pub const DISK_TEMPERATURE_RANGE: (f64, f64) = (1000.0, 10000.0);
 
 /// A thin accretion disk in a black hole's equatorial plane (Showcase
 /// Demo 2), painted by the stars environment as a glowing sheet
-/// (`shaders/env_stars.wgsl`, "The accretion disk"): radii are
+/// (`shaders/accretion_disk.wgsl`, "The accretion disk"): radii are
 /// Boyer-Lindquist radii in the scene's unit of length.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Disk {
@@ -161,6 +163,36 @@ impl Disk {
     /// 0, `DISK_NONE`, is a job without a disk.
     pub fn look_code(&self) -> u32 {
         if self.film_look { 2 } else { 1 }
+    }
+}
+
+/// What a wormhole's far side shows under star skies (Showcase Demo 5),
+/// painted by `shaders/env_wormhole.wgsl`; [`metric::destination`] places the
+/// bodies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Destination {
+    Nebula,
+    #[default]
+    DeepSky,
+    GasGiant,
+    /// The Kerr black hole with its accretion disk as physics has it: rays
+    /// that leave the mouth go on in the Kerr metric.
+    BlackHole,
+}
+
+impl Destination {
+    /// WGSL `DESTINATION_*`.
+    pub fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// Where its body is, in throat radii in the far side's flat coordinates.
+    fn body_at(self) -> [f64; 3] {
+        match self {
+            Self::GasGiant => metric::destination::GAS_GIANT_AT,
+            Self::BlackHole => metric::destination::BLACK_HOLE_AT,
+            _ => [0.0; 3],
+        }
     }
 }
 
@@ -287,6 +319,9 @@ pub struct GpuJob {
     pub disk: Option<Disk>,
     /// 3D cubic space-lattice overlay, if the scene has one.
     pub lattice: Option<Lattice>,
+    /// What waits on a wormhole's far side; other metrics ignore it, and so
+    /// does the numbered grid.
+    pub destination: Destination,
     /// Relative capture margin δ: CAPTURED when r < r_h(1 − δ).
     pub capture_delta: f64,
     /// The scene's unit of length (`geodesic::Limits::length_unit`).
@@ -438,6 +473,45 @@ impl GpuJob {
                             format!("charged hole {i} has parameters without a normal f32 value"),
                         );
                     }
+                }
+            }
+            Analytic::Wormhole(w) => {
+                let (half_length, mass) = match w.shape {
+                    WormholeShape::Ellis => (0.0, w.throat_radius),
+                    WormholeShape::Interstellar {
+                        half_length,
+                        lensing_mass,
+                    } => (half_length, lensing_mass),
+                };
+                for length in [w.throat_radius, mass] {
+                    if !(length >= MIN_LENGTH && (length as f32).is_normal()) {
+                        return invalid(
+                            "metric",
+                            format!("wormhole length {length} must be at least {MIN_LENGTH:e}"),
+                        );
+                    }
+                }
+                if !(half_length >= 0.0 && (half_length as f32).is_finite()) {
+                    return invalid(
+                        "metric",
+                        format!("wormhole half length {half_length} must be finite, not negative"),
+                    );
+                }
+                if !(spatial_norm(&self.camera.position) >= w.throat_radius) {
+                    return invalid(
+                        "camera.position",
+                        "must be at least the wormhole's throat radius from the origin",
+                    );
+                }
+                if self.desert.is_some()
+                    || self.voyage.is_some()
+                    || self.disk.is_some()
+                    || self.lattice.is_some()
+                {
+                    return invalid(
+                        "metric",
+                        "a wormhole cannot share a job with a desert, voyage, accretion disk or lattice",
+                    );
                 }
             }
             Analytic::Schwarzschild { .. } | Analytic::Minkowski => {}
@@ -618,6 +692,10 @@ impl GpuJob {
     pub fn render_params(&self) -> RenderParams {
         let c = &self.camera;
         let f = |v: &[f64; 4]| v.map(|x| x as f32);
+        let disk = match self.metric {
+            Analytic::Wormhole(w) if self.leads_to_hole() => Some(far_disk(&w)),
+            _ => self.disk,
+        };
         RenderParams {
             origin: [
                 0.0,
@@ -650,7 +728,7 @@ impl GpuJob {
                     | on(v.auto_exposure, VOYAGE_AUTO_EXPOSURE)
                     | on(v.vignette, VOYAGE_VIGNETTE)
             }),
-            disk_look: self.disk.map_or(0, |d| d.look_code()),
+            disk_look: disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {
                 [
                     v.ship_position[0] as f32,
@@ -667,7 +745,7 @@ impl GpuJob {
                     v.galaxy_radius as f32,
                 ]
             }),
-            disk: self.disk.map_or([0.0; 4], |d| {
+            disk: disk.map_or([0.0; 4], |d| {
                 [
                     d.inner_radius as f32,
                     d.outer_radius as f32,
@@ -675,7 +753,11 @@ impl GpuJob {
                     0.0,
                 ]
             }),
-            disk_hole: match (self.disk, &self.metric) {
+            disk_hole: match (disk, &self.metric) {
+                (Some(_), Analytic::Wormhole(w)) => {
+                    let (mass, spin) = far_hole(w);
+                    [mass as f32, spin as f32, 0.0, 0.0]
+                }
                 (Some(_), Analytic::Schwarzschild { mass }) => [*mass as f32, 0.0, 0.0, 0.0],
                 (Some(_), Analytic::Kerr { mass, spin }) => [*mass as f32, *spin as f32, 0.0, 0.0],
                 _ => [0.0; 4],
@@ -731,18 +813,57 @@ impl GpuJob {
     /// null rays (outgoing Kerr-Schild, decision D15). Call after
     /// [`Self::validate`].
     pub fn scene_params(&self) -> SceneParams {
-        SceneParams::new(
+        let params = SceneParams::new(
             &self.metric,
             TracingDirection::BackwardNull,
             self.r_sky,
             self.capture_delta,
             self.revision,
-        )
+        );
+        let (code, at) = (self.destination.code(), self.destination.body_at());
+        match self.metric {
+            Analytic::Wormhole(w) if self.leads_to_hole() => {
+                let (mass, spin) = far_hole(&w);
+                params.with_far_hole(&w, code, at, mass, spin)
+            }
+            Analytic::Wormhole(_) => params.with_destination(code, at),
+            _ => params,
+        }
+    }
+
+    /// Whether the job's rays go on from a wormhole to its black hole, and so
+    /// need the metric module that has both. The numbered grid shows the
+    /// wormhole alone, as the oracle traces it.
+    pub fn leads_to_hole(&self) -> bool {
+        matches!(self.metric, Analytic::Wormhole(_))
+            && self.destination == Destination::BlackHole
+            && self.sky == Sky::Stars
     }
 
     /// Pixels in the image.
     pub fn pixel_count(&self) -> u64 {
         u64::from(self.camera.width) * u64::from(self.camera.height)
+    }
+}
+
+/// The mass and spin of the black hole a wormhole leads to, in the scene's
+/// unit of length.
+fn far_hole(w: &metric::Wormhole) -> (f64, f64) {
+    let Analytic::Kerr { mass, spin } = w.far_hole() else {
+        unreachable!("the far hole is a Kerr hole")
+    };
+    (mass, spin)
+}
+
+/// That hole's accretion disk, from the innermost stable orbit outward, as
+/// physics has it: shifted by the Doppler effect and gravity.
+fn far_disk(w: &metric::Wormhole) -> Disk {
+    let (mass, spin) = far_hole(w);
+    Disk {
+        inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+        outer_radius: metric::destination::BLACK_HOLE_DISK_OUTER_RADIUS * w.throat_radius,
+        temperature: metric::destination::BLACK_HOLE_DISK_TEMPERATURE,
+        film_look: false,
     }
 }
 
@@ -773,6 +894,7 @@ pub(crate) mod tests {
             voyage: None,
             disk: None,
             lattice: None,
+            destination: Default::default(),
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: std::array::from_fn(|i| i as u8 + 1),
@@ -1250,7 +1372,7 @@ pub(crate) mod tests {
         film_look: false,
     };
 
-    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell env_stars.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
+    // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell accretion_disk.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
     #[test]
     fn a_disk_packs_its_look_radii_and_temperature() {
         // Without a disk the shader's DISK_NONE and zeros.

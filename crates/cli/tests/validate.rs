@@ -20,7 +20,7 @@ fn prints_the_golden_revision_id() {
 fn unknown_entity_kind_exits_2_with_the_entity_path() {
     let dir = TempDir::new("validate-kind");
     let scene = scene_with(dir.path(), "bad.json", |v| {
-        v["entities"][0]["kind"] = json!("wormhole")
+        v["entities"][0]["kind"] = json!("white_hole")
     });
     let output = run(warp_sim().arg("validate").arg(&scene));
     assert_exit(&output, 2);
@@ -28,7 +28,7 @@ fn unknown_entity_kind_exits_2_with_the_entity_path() {
     assert!(err.contains("invalid scene"), "{err}");
     assert!(
         err.contains(
-            "entities[0] (bh).kind: unknown entity kind `wormhole`; known kinds: `black_hole`"
+            "entities[0] (bh).kind: unknown entity kind `white_hole`; known kinds: `black_hole`"
         ),
         "{err}"
     );

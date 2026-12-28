@@ -93,6 +93,8 @@ const CLASS_CANCELLED: u32 = 9u;
 // A warp bubble's trap rule (decision R1).
 const CLASS_TRAPPED: u32 = 10u;
 const CLASS_GROUND: u32 = 11u;
+// SKY on a wormhole's far side.
+const CLASS_FAR_SKY: u32 = 12u;
 
 // What env_hit found on a chord.
 const ENV_MISS: u32 = 0u;
@@ -155,6 +157,11 @@ const STATUS_REFLECT_DONE: u32 = 0x2000u;
 // Ray state (fx, fk, h) holds Hamiltonian regularised arc-length (dx/ds, dn/ds, h_s)
 // across dispatches on voyage warp-bubble scenes.
 const STATUS_HAMILTONIAN: u32 = 0x4000u;
+// The ray is on the far side of a wormhole's throat.
+const STATUS_FAR_SIDE: u32 = 0x8000u;
+// There, the ray is in the region of the black hole the wormhole leads to
+// (the metric module's at_hole).
+const STATUS_AT_HOLE: u32 = 0x10000u;
 
 // One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
@@ -183,7 +190,8 @@ struct Ray {
     // First word of the revision id the ray was started on.
     revision: u32,
     // Coordinate time of the accepted steps that start and end in the
-    // metric's trap region (the TRAPPED rule, part one).
+    // metric's trap region (the TRAPPED rule, part one). On the way to the
+    // black hole beyond a wormhole: env_wormhole_footprint at the mouth.
     trapped: f32,
     // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
     // conserves in a static metric (the TRAPPED rule, part two).
@@ -191,7 +199,7 @@ struct Ray {
     // The two sums the environment's env_glow collects on the ray's way:
     // the desert's corona light and the same weighted by its shift,
     // (∫ g⁴ ε ds, ∫ g⁵ ε ds); the disk's light, and the emission the camera
-    // sees and the optical depth as two bfloat16 halves (env_stars.wgsl).
+    // sees and the optical depth as two bfloat16 halves (accretion_disk.wgsl).
     glow: f32,
     glow_shift: f32,
 }
@@ -224,7 +232,7 @@ struct RenderParams {
     // bit 6 auto-exposure, bit 7 optical vignette (env_voyage.wgsl's VOYAGE_*).
     voyage_flags: u32,
     // The black hole's accretion disk: DISK_NONE, DISK_SHIFTED or DISK_FILM
-    // (env_stars.wgsl), render::Disk::look_code.
+    // (accretion_disk.wgsl), render::Disk::look_code.
     disk_look: u32,
     // Ship position in external interstellar coordinates (x, y, z, speed_c).
     voyage_pos: vec4f,
@@ -888,6 +896,15 @@ fn captor_color(captor: u32) -> vec3f {
     }
 }
 
+// The class of a ray that leaves for the stars: whose, its side of a
+// wormhole says.
+fn sky_class(status: u32) -> u32 {
+    if (WORMHOLE && (status & STATUS_FAR_SIDE) != 0u) {
+        return CLASS_FAR_SKY;
+    }
+    return CLASS_SKY;
+}
+
 // Terminates ray i of the batch with `class`: the image texel (sRGB values;
 // the grid's and the flag colours are 8-bit values / 255, so a readback
 // recovers the bytes exactly), the diagnostics
@@ -895,7 +912,11 @@ fn captor_color(captor: u32) -> vec3f {
 // finished counter.
 fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
     var colour = class_color(code) / 255.0;
-    if (code == CLASS_SKY) {
+    if (WORMHOLE) {
+        if (code == CLASS_SKY || code == CLASS_FAR_SKY) {
+            colour = env_wormhole_sky(ray, code == CLASS_FAR_SKY);
+        }
+    } else if (code == CLASS_SKY) {
         let d = metric_exit_direction((*ray).k);
         let g = metric_frequency_shift((*ray).k);
         colour = env_sky(d, g);
@@ -976,6 +997,9 @@ fn init_rays(
         var ray: Ray;
         ray.x = render.origin;
         ray.k = d - render.u;
+        if (WORMHOLE) {
+            ray.k = metric_off_the_circle(ray.x, ray.k, 0.5 * render.tan_half_fov / f32(render.height));
+        }
         ray.fx = vec4f(0.0);
         ray.fk = vec4f(0.0);
         ray.h = 0.0;
@@ -985,11 +1009,27 @@ fn init_rays(
         ray.steps = 0u;
         ray.rhs = 0u;
         ray.status = CLASS_ACTIVE;
+        if (metric_starts_far()) {
+            ray.status |= STATUS_FAR_SIDE;
+        }
         ray.revision = scene.revision.x;
         ray.trapped = 0.0;
         ray.energy = 0.0;
         ray.glow = 0.0;
         ray.glow_shift = 0.0;
+        if (FAR_HOLE) {
+            // A camera beyond the wormhole's ball is in the hole's region,
+            // whichever way it looks.
+            at_hole = false;
+            if (metric_leaves_region(ray.x, vec4f(ray.k.x, ray.x.yzw), metric_starts_far())) {
+                ray.trapped = 2.0 * render.tan_half_fov / f32(render.height);
+                let there = metric_change_region(ray.x, ray.k);
+                ray.x = there.x;
+                ray.k = there.k;
+                ray.min_radius = radius(ray.x);
+                ray.status |= STATUS_AT_HOLE;
+            }
+        }
 
         var code = CLASS_ACTIVE;
         if (ray.k.x == 0.0 || !is_finite(ray.k.x)) {
@@ -1009,7 +1049,7 @@ fn init_rays(
             && dot(ray.x.yzw, ray.k.yzw) > 0.0) {
             // Already on or beyond the sky sphere and moving outward.
             if (!env_sky_deferred()) {
-                code = CLASS_SKY;
+                code = sky_class(ray.status);
             }
         }
         if (code == CLASS_ACTIVE) {
@@ -1084,6 +1124,9 @@ fn advance(
                 finish(i, &ray, CLASS_CANCELLED);
                 rays[i] = ray;
             } else {
+                if (FAR_HOLE) {
+                    at_hole = (ray.status & STATUS_AT_HOLE) != 0u;
+                }
                 let direction = sign(ray.k.x);
                 let unit = render.length_unit;
                 var y = Y(ray.x, ray.k);
@@ -1445,8 +1488,30 @@ fn advance(
                         break;
                     }
                     if (sky) {
-                        code = CLASS_SKY;
+                        code = sky_class(ray.status);
                         break;
+                    }
+                    // Past a wormhole's throat the ray goes on in the other
+                    // side's coordinates (its rate is evaluated afresh below).
+                    if (metric_leaves_sheet(y.x)) {
+                        let there = metric_change_sheet(y.x, y.k);
+                        // The throat is the least sphere there is: the step
+                        // ended as far below it as the other side's point is
+                        // beyond it.
+                        ray.min_radius = max(ray.min_radius, 0.5 * (radius(y.x) + radius(there.x)));
+                        y = Y(there.x, there.k);
+                        ray.status ^= STATUS_FAR_SIDE;
+                    }
+                    if (FAR_HOLE && metric_leaves_region(y.x, y.k, (ray.status & STATUS_FAR_SIDE) != 0u)) {
+                        if (!at_hole) {
+                            ray.x = y.x;
+                            ray.k = y.k;
+                            ray.trapped = env_wormhole_footprint(&ray);
+                        }
+                        let there = metric_change_region(y.x, y.k);
+                        y = Y(there.x, there.k);
+                        ray.min_radius = radius(y.x);
+                        ray.status ^= STATUS_AT_HOLE;
                     }
                     if (trap_budget > 0.0 && (ray.trapped > trap_budget
                         || (alpha2 * y.k.x * y.k.x > 1e5 * ray.energy * ray.energy

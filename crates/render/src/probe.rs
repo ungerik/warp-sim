@@ -109,7 +109,7 @@ impl Renderer {
             |encoder, staging| {
                 {
                     let mut compute = encoder.begin_compute_pass(&Default::default());
-                    compute.set_pipeline(self.probe_pipeline());
+                    compute.set_pipeline(self.probe_pipeline(params));
                     compute.set_bind_group(0, &io, &[]);
                     compute.set_bind_group(1, &scene_group, &[]);
                     compute.dispatch_workgroups(

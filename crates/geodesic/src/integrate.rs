@@ -366,6 +366,14 @@ where
         max_face_null_drift: 0.0,
     };
 
+    // The side of a wormhole's throat the ray is on, and so whose stars it
+    // reaches.
+    let mut far = metric.starts_on_far_side();
+    let sky_class = |far: bool| match far {
+        true => TerminationClass::FarSky,
+        false => TerminationClass::Sky,
+    };
+
     let direction = start.k[0].signum();
     if start.k[0] == 0.0 || !start.k[0].is_finite() {
         trace.class = TerminationClass::InvalidMetric;
@@ -379,7 +387,7 @@ where
         && start.x[1] * start.k[1] + start.x[2] * start.k[2] + start.x[3] * start.k[3] > 0.0
     {
         // Already on or beyond the sky sphere and moving outward.
-        trace.class = TerminationClass::Sky;
+        trace.class = sky_class(far);
         return trace;
     }
     // A t_end that is not ahead of the start in the tracing direction counts
@@ -553,6 +561,20 @@ where
             }
         }
 
+        // Past a wormhole's throat the ray goes on in the other side's
+        // coordinates, where its derivative is another one (FSAL).
+        if let Some((x, k)) = metric.change_sheet(&state.x, &state.k) {
+            far = !far;
+            // The throat is the least sphere there is: the step ended as far
+            // below it as the other side's point is beyond it.
+            let throat = 0.5 * (metric::spatial_norm(&state.x) + metric::spatial_norm(&x));
+            trace.min_radius = trace.min_radius.max(throat);
+            state = RayState { x, k };
+            y[1..4].copy_from_slice(&x[1..4]);
+            y[4..8].copy_from_slice(&k);
+            f = rhs_fn(&y);
+        }
+
         trace.state = state;
         trace.elapsed = y[0];
         observer(&state);
@@ -562,7 +584,7 @@ where
             break;
         }
         if sky {
-            trace.class = TerminationClass::Sky;
+            trace.class = sky_class(far);
             break;
         }
         if trap_budget.is_some_and(|budget| trapped_time > budget)

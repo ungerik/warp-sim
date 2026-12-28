@@ -94,7 +94,25 @@ pub fn captor_color(captor: usize) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-/// Flag colour of a terminal class other than SKY.
+/// sRGB colour of the sky on a wormhole's far side in direction `d`: the
+/// same grid and cell numbers, pale lines on ink-blue cells, whose blue and
+/// orange tints alternate, so that no part of it passes for the near sky.
+pub fn far_sky_color(d: &[f64; 3]) -> [u8; 4] {
+    match sky_color(d) {
+        [20, 20, 20, _] => [235, 235, 245, 255],
+        [r, g, b, _] => {
+            // Two thirds of the way from the cell's colour to its brightness
+            // on an ink-blue ground.
+            let grey = (u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b)) / 10;
+            let mix = |c: u8, ground: u32, share: u32| {
+                ((u32::from(c) + 2 * (ground + grey * share / 100)) / 3) as u8
+            };
+            [mix(r, 10, 25), mix(g, 16, 30), mix(b, 60, 60), 255]
+        }
+    }
+}
+
+/// Flag colour of a terminal class other than SKY and FAR_SKY.
 pub fn class_color(class: TerminationClass) -> [u8; 4] {
     match class {
         // Both shadows: a black hole's and a warp bubble's trap.
@@ -106,9 +124,10 @@ pub fn class_color(class: TerminationClass) -> [u8; 4] {
         TerminationClass::OutOfDomain => [0, 255, 255, 255],
         TerminationClass::InvalidMetric => [255, 0, 0, 255],
         TerminationClass::Ground => [139, 90, 43, 255],
-        TerminationClass::Active | TerminationClass::Cancelled | TerminationClass::Sky => {
-            [0, 0, 96, 255]
-        }
+        TerminationClass::Active
+        | TerminationClass::Cancelled
+        | TerminationClass::Sky
+        | TerminationClass::FarSky => [0, 0, 96, 255],
     }
 }
 
@@ -147,10 +166,10 @@ mod tests {
     fn failure_flags_are_distinct_from_capture_and_sky() {
         use std::collections::HashSet;
 
-        use TerminationClass::{Active, Cancelled, Captured, Sky, Trapped};
+        use TerminationClass::{Active, Cancelled, Captured, Trapped};
         let failures: Vec<_> = TerminationClass::ALL
             .into_iter()
-            .filter(|c| !matches!(c, Active | Cancelled | Captured | Sky | Trapped))
+            .filter(|c| !c.is_sky() && !matches!(c, Active | Cancelled | Captured | Trapped))
             .collect();
         assert_eq!(failures.len(), 7);
         let captured = class_color(TerminationClass::Captured);
@@ -165,18 +184,24 @@ mod tests {
         // Every colour the sky shows, sampled every half degree between the
         // grid lines and on them.
         let mut sky = HashSet::new();
+        let mut far = HashSet::new();
         for i in 0..360 {
             let theta = (0.25 + 0.5 * i as f64).to_radians();
             for j in 0..720 {
                 let phi = (0.25 + 0.5 * j as f64).to_radians();
-                sky.insert(sky_color(&[
+                let d = [
                     theta.sin() * phi.cos(),
                     theta.sin() * phi.sin(),
                     theta.cos(),
-                ]));
+                ];
+                assert_ne!(sky_color(&d), far_sky_color(&d), "the two skies agree");
+                sky.insert(sky_color(&d));
+                far.insert(far_sky_color(&d));
             }
         }
         assert!(sky.len() > 12, "only {} sky colours sampled", sky.len());
+        assert!(sky.is_disjoint(&far), "the skies share a colour");
+        let sky = &sky | &far;
         assert!(!sky.contains(&captured), "the sky paints CAPTURED black");
         for &class in &failures {
             let colour = class_color(class);

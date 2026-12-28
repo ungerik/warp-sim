@@ -348,6 +348,25 @@ pub fn execute<S: TileSource, G: GpuColumn>(
         reporter.line(
             "sky: stars, painted by the GPU column only; the oracle paints its validation sky, the numbered grid",
         );
+        if matches!(inputs.metric, metric::Analytic::Wormhole(_)) {
+            use render::Destination;
+            let far = match inputs.destination {
+                Destination::Nebula => "a nebula and a spiral galaxy",
+                Destination::DeepSky => "stars and two small nebulae",
+                Destination::GasGiant => "a gas giant with a ring and a moon",
+                Destination::BlackHole => {
+                    "a black hole with its disk before stars and two small nebulae"
+                }
+            };
+            reporter.line(format_args!(
+                "wormhole: the skies on its two sides (two planets and the Milky Way; {far}) are painted, not observed; the rays that bend them are the oracle's too"
+            ));
+            if inputs.destination == Destination::BlackHole {
+                reporter.line(
+                    "destination: the black hole and its accretion disk (shifted by the Doppler effect and gravity) are the GPU column's only: beyond the mouth's surroundings it traces the rays on through the hole's Kerr metric; the oracle traces the wormhole alone",
+                );
+            }
+        }
     }
     if let Some(disk) = &inputs.disk {
         let look = if disk.film_look {
@@ -1240,6 +1259,48 @@ mod tests {
         let grid = TempDir::new("cmd-no-lattice");
         let log = run(&args(grid.path(), tiny_scene(grid.path(), |_| {})), &env());
         assert!(!log.contains("lattice:"), "{log}");
+    }
+
+    /// A wormhole scene under star skies says that they are paintings; under
+    /// the numbered grids, which both columns paint, it says nothing.
+    #[test]
+    fn a_wormholes_skies_are_noted_as_painted() {
+        let wormhole = |pattern: &'static str| {
+            move |v: &mut serde_json::Value| {
+                v["entities"] = serde_json::json!([
+                    {"kind": "wormhole", "shape": "ellis", "throat_radius": 1.0}
+                ]);
+                v["sky"]["pattern"] = pattern.into();
+            }
+        };
+        let note = "wormhole: the skies on its two sides";
+        let dir = TempDir::new("cmd-wormhole");
+        let log = run(
+            &args(dir.path(), tiny_scene(dir.path(), wormhole("stars"))),
+            &env(),
+        );
+        assert!(log.contains(note), "{log}");
+        assert!(!log.contains("destination:"), "{log}");
+        // The black hole beyond it is in the GPU column's spacetime only.
+        let hole = TempDir::new("cmd-wormhole-hole");
+        let scene = tiny_scene(hole.path(), |v| {
+            wormhole("stars")(v);
+            v["entities"][0]["destination"] = "black_hole".into();
+        });
+        let log = run(&args(hole.path(), scene), &env());
+        assert!(
+            log.contains("destination: the black hole and its accretion disk"),
+            "{log}"
+        );
+        let grid = TempDir::new("cmd-wormhole-grid");
+        let log = run(
+            &args(
+                grid.path(),
+                tiny_scene(grid.path(), wormhole("numbered_grid")),
+            ),
+            &env(),
+        );
+        assert!(!log.contains(note), "{log}");
     }
 
     /// A star-sky scene says that only the GPU column paints the stars; a

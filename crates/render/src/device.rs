@@ -122,6 +122,12 @@ pub(crate) struct Pipelines {
     /// The integrator over the 3D space-lattice environment
     /// (`shader::lattice_environment`), for lattice jobs only.
     pub lattice: Arc<OnceLock<Integrator>>,
+    /// The integrator over the wormhole metric and its two skies
+    /// (`shader::wormhole_environment`), for wormhole jobs only.
+    pub wormhole: Arc<OnceLock<Integrator>>,
+    /// The same with the black hole beyond the wormhole
+    /// (`metric::wgsl::wormhole_to_hole_metric_wgsl`).
+    pub wormhole_to_hole: Arc<OnceLock<Integrator>>,
     /// Linear-HDR post-process pipelines (`post_voyage.wgsl`), built lazily on
     /// first voyage star-sky session so non-voyage scenes pay zero compile cost.
     pub voyage_post: Arc<OnceLock<VoyagePostPipelines>>,
@@ -139,6 +145,8 @@ pub(crate) struct Pipelines {
     pub probe_io_layout: wgpu::BindGroupLayout,
     pub probe_scene_layout: wgpu::BindGroupLayout,
     pub probe: Arc<OnceLock<wgpu::ComputePipeline>>,
+    /// The probe harness over the wormhole's metric module.
+    pub probe_wormhole: Arc<OnceLock<wgpu::ComputePipeline>>,
 }
 
 /// A GPU device whose pipelines are built when a scene first needs them:
@@ -256,6 +264,8 @@ impl Pipelines {
             stars: Default::default(),
             voyage: Default::default(),
             lattice: Default::default(),
+            wormhole: Default::default(),
+            wormhole_to_hole: Default::default(),
             voyage_post: Default::default(),
             density_map: Default::default(),
             desert_layout: desert_layout(device),
@@ -265,6 +275,7 @@ impl Pipelines {
             probe_io_layout,
             probe_scene_layout,
             probe: Default::default(),
+            probe_wormhole: Default::default(),
         }
     }
 }
@@ -367,17 +378,18 @@ impl Renderer {
         })
     }
 
-    /// The integrator in `slot` over the environment `environment` builds,
-    /// built on first use and bound with `layouts`.
+    /// The integrator in `slot` over `metric`'s module in the environment
+    /// `environment` builds, built on first use and bound with `layouts`.
     fn integrator<'a>(
         &self,
         slot: &'a OnceLock<Integrator>,
         label: &str,
+        metric: &str,
         environment: fn() -> String,
         layouts: &[&wgpu::BindGroupLayout],
     ) -> &'a Integrator {
         slot.get_or_init(|| {
-            let module = integrator_module(&self.device, label, METRIC_WGSL, &environment());
+            let module = integrator_module(&self.device, label, metric, &environment());
             Integrator::new(&self.device, label, &module, layouts)
         })
     }
@@ -389,6 +401,7 @@ impl Renderer {
         self.integrator(
             &p.stars,
             "warp-sim integrator",
+            METRIC_WGSL,
             shader::stars_environment,
             &[&p.frame_layout, &p.revision_layout],
         )
@@ -401,6 +414,7 @@ impl Renderer {
         self.integrator(
             &p.voyage,
             "warp-sim integrator (voyage)",
+            METRIC_WGSL,
             shader::voyage_environment,
             &[&p.frame_layout, &p.revision_layout],
         )
@@ -413,7 +427,34 @@ impl Renderer {
         self.integrator(
             &p.lattice,
             "warp-sim integrator (lattice)",
+            METRIC_WGSL,
             shader::lattice_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
+    }
+
+    /// The integrator over the wormhole metric and its two skies, built on
+    /// first use. Wormhole jobs bind the same density map as the stars.
+    pub(crate) fn wormhole_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.wormhole,
+            "warp-sim integrator (wormhole)",
+            metric::wgsl::wormhole_metric_wgsl(),
+            shader::wormhole_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
+    }
+
+    /// The integrator over a wormhole that leads to a black hole, built on
+    /// first use.
+    pub(crate) fn wormhole_to_hole_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.wormhole_to_hole,
+            "warp-sim integrator (wormhole to a black hole)",
+            metric::wgsl::wormhole_to_hole_metric_wgsl(),
+            shader::wormhole_environment,
             &[&p.frame_layout, &p.revision_layout],
         )
     }
@@ -441,16 +482,22 @@ impl Renderer {
         })
     }
 
-    /// The metric probe harness's pipeline, built on first use.
-    pub(crate) fn probe_pipeline(&self) -> &wgpu::ComputePipeline {
+    /// The metric probe harness's pipeline for `params`' metric, built on
+    /// first use.
+    pub(crate) fn probe_pipeline(&self, params: &SceneParams) -> &wgpu::ComputePipeline {
         let p = &self.pipelines;
-        p.probe.get_or_init(|| {
+        let (slot, metric) = if params.entities[0].kind == metric::wgsl::ENTITY_WORMHOLE {
+            (&p.probe_wormhole, metric::wgsl::wormhole_metric_wgsl())
+        } else {
+            (&p.probe, METRIC_WGSL)
+        };
+        slot.get_or_init(|| {
             let label = "warp-sim probe harness";
             let module = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(shader::probe_source(METRIC_WGSL).into()),
+                    source: wgpu::ShaderSource::Wgsl(shader::probe_source(metric).into()),
                 });
             let layout = self
                 .device
@@ -477,6 +524,7 @@ impl Renderer {
         self.integrator(
             &p.desert,
             "warp-sim integrator (desert)",
+            METRIC_WGSL,
             shader::desert_environment,
             &[&p.frame_layout, &p.revision_layout, &p.desert_layout],
         )
@@ -1101,6 +1149,7 @@ mod tests {
             voyage: None,
             disk: None,
             lattice: None,
+            destination: Default::default(),
             capture_delta: 0.01,
             length_unit: 1.0,
             revision: [9; 32],

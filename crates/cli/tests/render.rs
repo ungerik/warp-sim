@@ -50,8 +50,8 @@ fn bad_scene_exits_2_with_the_entity_path() {
     let cases: [(&str, Edit, &str); 2] = [
         (
             "kind.json",
-            |v| v["entities"][0]["kind"] = json!("wormhole"),
-            "entities[0] (bh).kind: unknown entity kind `wormhole`",
+            |v| v["entities"][0]["kind"] = json!("white_hole"),
+            "entities[0] (bh).kind: unknown entity kind `white_hole`",
         ),
         (
             "mass.json",

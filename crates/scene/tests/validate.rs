@@ -1673,3 +1673,168 @@ fn a_lattice_wave_needs_flat_space_and_a_pair_the_formulas_describe() {
         "in flat space",
     );
 }
+
+/// A scene with one wormhole, edited.
+fn wormhole_with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    with(|v| {
+        v["entities"] = json!([{
+            "kind": "wormhole", "id": "hole", "shape": "interstellar",
+            "throat_radius": 2.0, "tunnel_length": 0.04, "lensing_width": 0.4
+        }]);
+        v["camera"]["position"] = json!([8.0, 0.0, 0.0]);
+        edit(v);
+    })
+}
+
+#[test]
+fn a_wormhole_parses_into_its_metric() {
+    let scene = scene::parse(&wormhole_with(|_| {})).expect("valid wormhole");
+    let hole = scene.wormhole().expect("a wormhole");
+    assert_eq!(hole.camera_side, scene::WormholeSide::Near);
+    assert_eq!(hole.destination, scene::WormholeDestination::DeepSky);
+    let metric::Analytic::Wormhole(w) = scene.analytic() else {
+        panic!("{:?}", scene.analytic());
+    };
+    assert_eq!((w.throat_radius, w.half_length()), (2.0, 0.02));
+    let metric::WormholeShape::Interstellar { lensing_mass, .. } = w.shape else {
+        panic!("{w:?}");
+    };
+    // The mouth is one lensing width wider than the throat where its embedding
+    // leans at 45 degrees, r' = 1/sqrt 2: at 2(l - a)/(pi M) = tan(pi/(2 sqrt 2)).
+    let r = |l: f64| w.circumference_radius(l);
+    let lean = std::f64::consts::PI / 8f64.sqrt();
+    let l = 0.02 + 0.5 * std::f64::consts::PI * lensing_mass * lean.tan();
+    let slope = (r(l + 1e-5) - r(l - 1e-5)) / 2e-5;
+    assert!((slope - 0.5f64.sqrt()).abs() < 1e-6, "{slope}");
+    assert!((r(l) - 2.0 - 0.4).abs() < 1e-5, "{}", r(l));
+
+    let ellis = wormhole_with(|v| {
+        v["entities"] = json!([{
+            "kind": "wormhole", "shape": "ellis", "throat_radius": 1.0, "camera_side": "far"
+        }]);
+    });
+    let metric::Analytic::Wormhole(w) = scene::parse(&ellis).expect("Ellis").analytic() else {
+        panic!("not a wormhole");
+    };
+    assert_eq!(
+        (w.shape, w.side),
+        (metric::WormholeShape::Ellis, metric::WormholeSide::Far)
+    );
+}
+
+#[test]
+fn a_wormhole_refuses_what_it_cannot_be() {
+    let hole = "entities[0] (hole)";
+    assert_only_issue(
+        &wormhole_with(|v| {
+            let entity = json!({ "kind": "black_hole", "id": "bh", "mass": 1.0, "spin": 0.0, "position": [0.0, 0.0, 0.0] });
+            v["entities"].as_array_mut().unwrap().push(entity);
+        }),
+        "entities[1] (bh)",
+        "cannot share a scene with a wormhole, have entities[0] (hole)",
+    );
+    assert_only_issue(
+        &wormhole_with(|v| {
+            let twin = v["entities"][0].clone();
+            v["entities"].as_array_mut().unwrap().push(twin);
+            v["entities"][1]["id"] = json!("twin");
+        }),
+        "entities[1] (twin)",
+        "at most one wormhole per scene",
+    );
+    for (field, value, message) in [
+        ("throat_radius", json!(0.0), "must be in (0,"),
+        ("throat_radius", json!(-1.0), "must be in (0,"),
+        (
+            "lensing_width",
+            json!(0.0),
+            "must be 0.005 to 20.0 throat radii",
+        ),
+        (
+            "lensing_width",
+            json!(null),
+            "is required by the interstellar shape",
+        ),
+        (
+            "tunnel_length",
+            json!(null),
+            "is required by the interstellar shape",
+        ),
+        (
+            "tunnel_length",
+            json!(41.0),
+            "must be 0 or 0.005 to 20.0 throat radii, got 20.5",
+        ),
+        ("tunnel_length", json!(-1.0), "must be 0 or 0.005"),
+    ] {
+        assert_has_issue(
+            &wormhole_with(|v| v["entities"][0][field] = value.clone()),
+            &format!("{hole}.{field}"),
+            message,
+        );
+    }
+    assert_has_issue(
+        &wormhole_with(|v| v["entities"][0]["shape"] = json!("ellis")),
+        &format!("{hole}.lensing_width"),
+        "belongs to the interstellar shape",
+    );
+    // The camera stands on one side of the throat, at the throat at most.
+    scene::parse(&wormhole_with(|v| {
+        v["camera"]["position"] = json!([2.0, 0.0, 0.0])
+    }))
+    .expect("a camera in the throat");
+    assert_only_issue(
+        &wormhole_with(|v| v["camera"]["position"] = json!([1.9, 0.0, 0.0])),
+        "camera.position",
+        "must be at least the wormhole's throat_radius 2",
+    );
+}
+
+/// Places are in throat radii (2 here): the camera keeps out of the gas giant
+/// and away from the black hole, on the far side only.
+#[test]
+fn a_camera_keeps_away_from_what_the_wormhole_leads_to() {
+    let at = |destination: &str, side: &str, position: [f64; 3]| {
+        wormhole_with(|v| {
+            v["entities"][0]["destination"] = json!(destination);
+            v["entities"][0]["camera_side"] = json!(side);
+            v["camera"]["position"] = json!(position);
+        })
+    };
+    for (destination, inside, outside, message) in [
+        (
+            "gas_giant",
+            [-6.0, 24.0, 2.0],
+            [-12.0, 0.0, 0.0],
+            "is too near the gas giant's surface: the camera must be at least 13.0 throat radii",
+        ),
+        (
+            "black_hole",
+            [-120.0, 0.0, -10.0],
+            [-110.0, 0.0, 0.0],
+            "is too near the black hole: the camera must be at least 3.0 throat radii",
+        ),
+    ] {
+        assert_only_issue(&at(destination, "far", inside), "camera.position", message);
+        scene::parse(&at(destination, "far", outside)).expect("a camera that keeps away");
+        scene::parse(&at("nebula", "far", inside)).expect("nothing there");
+        let near = inside.map(|c: f64| -c);
+        scene::parse(&at(destination, "near", near)).expect("nothing on the near side");
+    }
+    // The sky sphere holds the black hole and its disk, 82.2 throat radii out.
+    let under = |destination: &str, r_sky: f64| {
+        wormhole_with(|v| {
+            v["entities"][0]["destination"] = json!(destination);
+            v["sky"]["r_sky"] = json!(r_sky);
+        })
+    };
+    assert_only_issue(
+        &under("black_hole", 164.0),
+        "sky.r_sky",
+        "must exceed the reach of the black hole's disk beyond the wormhole, 164.4",
+    );
+    scene::parse(&under("black_hole", 165.0)).expect("a sky beyond the hole");
+    scene::parse(&under("nebula", 164.0)).expect("no hole to hold");
+    let unknown = scene::parse(&at("andromeda", "near", [8.0, 0.0, 0.0]));
+    assert!(unknown.unwrap_err().to_string().contains("andromeda"));
+}

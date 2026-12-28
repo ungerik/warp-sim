@@ -80,6 +80,14 @@ impl Scene {
         })
     }
 
+    /// The scene's wormhole, if it has one (at most one).
+    pub fn wormhole(&self) -> Option<&Wormhole> {
+        self.entities.iter().find_map(|entity| match entity {
+            Entity::Wormhole(wormhole) => Some(wormhole),
+            _ => None,
+        })
+    }
+
     /// The scene's 3D space-lattice overlay, if it has one (at most one).
     pub fn lattice(&self) -> Option<&Lattice> {
         self.entities.iter().find_map(|entity| match entity {
@@ -161,6 +169,9 @@ impl Scene {
                     .expect("the validator built this spacetime"),
             );
         }
+        if let Some(wormhole) = self.wormhole() {
+            return metric::Analytic::Wormhole(wormhole.metric());
+        }
         match (self.black_hole(), self.flat_slice()) {
             (Some(bh), _) if bh.spin == 0.0 => metric::Analytic::Schwarzschild { mass: bh.mass },
             (Some(bh), _) => metric::Analytic::Kerr {
@@ -215,6 +226,9 @@ pub enum Entity {
     /// `metric::MajumdarPapapetrou`). A scene with one holds nothing else
     /// but more of them.
     ChargedBlackHole(ChargedBlackHole),
+    /// `"kind": "wormhole"`: a throat at the origin that joins the scene's
+    /// universe to a second one (Showcase Demo 5).
+    Wormhole(Wormhole),
 }
 
 impl Entity {
@@ -230,6 +244,7 @@ impl Entity {
         "test_particle_set",
         "lattice",
         "charged_black_hole",
+        "wormhole",
     ];
 
     /// The optional, scene-unique `id`.
@@ -245,6 +260,7 @@ impl Entity {
             Self::TestParticleSet(set) => set.id.as_deref(),
             Self::Lattice(lattice) => lattice.id.as_deref(),
             Self::ChargedBlackHole(hole) => hole.id.as_deref(),
+            Self::Wormhole(wormhole) => wormhole.id.as_deref(),
         }
     }
 }
@@ -388,6 +404,105 @@ pub struct Lattice {
     /// mode has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave: Option<LatticeWave>,
+}
+
+/// How a [`Wormhole`]'s mouth opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WormholeShape {
+    /// Ellis's wormhole: the circumference radius is r = √(ρ² + l²) at the
+    /// distance l from the throat, whose radius ρ sets everything.
+    Ellis,
+    /// The wormhole of the film *Interstellar*: a tunnel of constant radius
+    /// (`tunnel_length`) with a mouth that opens over `lensing_width`
+    /// ([James et al. 2015](https://arxiv.org/abs/1502.03809)).
+    Interstellar,
+}
+
+/// The side of a [`Wormhole`]'s throat the camera is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WormholeSide {
+    /// The side whose stars are the scene's `sky`.
+    #[default]
+    Near,
+    /// The other universe.
+    Far,
+}
+
+/// What waits on a [`Wormhole`]'s far side: the sky there, and the body a
+/// flight along x arrives at, painted by the GPU column under star skies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WormholeDestination {
+    /// Clouds of thin glowing gas with lanes of dust, and a spiral galaxy.
+    Nebula,
+    /// A dark sky full of stars, with two small nebulae.
+    #[default]
+    DeepSky,
+    /// A banded gas giant with a moon (`metric::destination`).
+    GasGiant,
+    /// A spinning black hole with an accretion disk
+    /// (`metric::destination`), whose light rays the GPU column traces.
+    BlackHole,
+}
+
+/// A traversable wormhole with its throat at the origin.
+///
+/// Each side of the throat has its own copy of the scene's coordinates, in
+/// which the throat is the sphere |x⃗| = `throat_radius` and a point's
+/// distance from it is |x⃗| − `throat_radius`; `camera_side` says whose the
+/// camera's position is given in. The far side's coordinates are mirrored
+/// along x, so a flight along the x axis runs straight on through the throat
+/// from (d, 0, 0) on one side to (−d, 0, 0) on the other
+/// (`metric::Wormhole`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wormhole {
+    /// Optional label, unique within the scene; error messages use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub shape: WormholeShape,
+    /// ρ, the throat's circumference over 2π.
+    pub throat_radius: f64,
+    /// 2a, the length of the tunnel of constant radius (`interstellar` only,
+    /// which requires it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel_length: Option<f64>,
+    /// W, how much wider than the throat the mouth is where it leans at 45° in
+    /// the embedding diagram, half opened (`interstellar` only,
+    /// which requires it): a small one hides the bent starlight in a thin
+    /// ring around the mouth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lensing_width: Option<f64>,
+    /// The side the camera is on (default `near`).
+    #[serde(default)]
+    pub camera_side: WormholeSide,
+    /// What the far side looks like (default `deep_sky`).
+    #[serde(default)]
+    pub destination: WormholeDestination,
+}
+
+impl Wormhole {
+    /// The spacetime both columns trace.
+    pub fn metric(&self) -> metric::Wormhole {
+        metric::Wormhole {
+            throat_radius: self.throat_radius,
+            shape: match self.shape {
+                WormholeShape::Ellis => metric::WormholeShape::Ellis,
+                // The validator requires both lengths.
+                WormholeShape::Interstellar => metric::WormholeShape::Interstellar {
+                    half_length: 0.5 * self.tunnel_length.unwrap_or_default(),
+                    lensing_mass: self.lensing_width.unwrap_or_default()
+                        / metric::LENSING_WIDTH_OVER_M,
+                },
+            },
+            side: match self.camera_side {
+                WormholeSide::Near => metric::WormholeSide::Near,
+                WormholeSide::Far => metric::WormholeSide::Far,
+            },
+        }
+    }
 }
 
 /// Interstellar voyage surroundings for the relativistic & superluminal

@@ -73,7 +73,7 @@ pub fn bin_by_closest_approach(
     let bins = (BINS_PER_DECADE * DECADES) as usize;
     let mut out = vec![(0, 0.0); bins];
     for (o, g) in oracle.iter().zip(gpu) {
-        if o.class != geodesic::TerminationClass::Sky || g.class != o.class {
+        if !o.class.is_sky() || g.class != o.class {
             continue;
         }
         let d = (o.min_radius - 3.0 * mass) / mass;

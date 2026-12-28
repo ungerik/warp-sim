@@ -727,3 +727,109 @@ test('Gravitational wave: renders live, moves the holes apart, and plays a shrin
   await expect(figure.getByRole('button', { name: 'Play the orbit' })).toBeVisible();
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 });
+
+test('Wormhole: renders live, flies through the throat, and looks back from the far side', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/wormhole.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+  const where = figure.locator('.warp-stat').first();
+  await expect(where).toContainText('Near side, 4.00 ρ before the throat');
+
+  // Just before the throat, then on by itself: it comes out on the far side.
+  const frame = figure.locator('.warp-orbit-frame');
+  await figure.getByLabel('Flight through the wormhole').fill('12.5');
+  await expect(where).toContainText('Near side, 0.');
+  await frame.scrollIntoViewIfNeeded();
+  await figure.getByRole('button', { name: 'Play flight' }).click();
+  await expect(where).toContainText('Far side', { timeout: 20_000 });
+  await figure.getByRole('button', { name: 'Pause flight' }).click();
+
+  // From the far side the mouth holds the near side's mostly dark sky.
+  const revision = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: 'Look back home' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', revision, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(where).toContainText('Far side, 2.60 ρ past the throat');
+  expect(await blackShare(page, figure)).toBeGreaterThan(0.01);
+
+  const back = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: 'Ellis' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', back, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByRole('slider', { name: 'Tunnel length' })).toBeDisabled();
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});
+
+test('Wormhole: the dot on the map is dragged along the line, through the throat', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/wormhole.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const where = figure.locator('.warp-stat').first();
+  const map = figure.locator('.warp-wormhole-map');
+  await map.scrollIntoViewIfNeeded();
+  const middleOf = async (selector: string) => {
+    const box = (await map.locator(selector).boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, right: box.x + box.width };
+  };
+  const dot = await middleOf('circle[data-grip]');
+  const throat = await middleOf('[data-side="throat"]');
+  const revision = (await figure.getAttribute('data-revision')) ?? '';
+
+  // Straight down to the other sheet: the dot stays on its own.
+  await page.mouse.move(dot.x, dot.y);
+  await page.mouse.down();
+  await page.mouse.move(dot.x, 2 * throat.y - dot.y, { steps: 5 });
+  await expect(where).toContainText('Near side');
+  // In to the throat, and out again on the far side.
+  await page.mouse.move(throat.right, throat.y, { steps: 10 });
+  await expect(where).toContainText(/In the throat|side, 0\.[01]/);
+  await page.mouse.move(dot.x, 2 * throat.y - dot.y, { steps: 10 });
+  await page.mouse.up();
+  await expect(where).toContainText(/Far side, (3\.9|4\.0)\d ρ past the throat/);
+  const there = await middleOf('circle[data-grip]');
+  expect(Math.hypot(there.x - dot.x, there.y - (2 * throat.y - dot.y))).toBeLessThan(2);
+
+  // Let go, it follows the pointer no more.
+  const text = await where.textContent();
+  await page.mouse.move(throat.right, throat.y, { steps: 3 });
+  await expect(where).toHaveText(text ?? '');
+
+  // And the picture is the one from there.
+  await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', revision, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+});
+
+test('Wormhole: arrives at the black hole and at the gas giant', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/wormhole.html');
+  const figure = page.locator('figure.warp-orbit');
+  const frame = figure.locator('.warp-orbit-frame');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const where = figure.locator('.warp-stat').first();
+  // The hole's shadow, a small part of the picture, is black; the giant and its
+  // ring fill much of a dark sky.
+  for (const [destination, distance, leastBlack, mostBlack] of [
+    ['Black hole', '36.00', 0.01, 1],
+    ['Gas giant', '5.50', 0, 0.2],
+  ] as const) {
+    const before = (await figure.getAttribute('data-revision')) ?? '';
+    await figure.getByRole('button', { name: destination }).click();
+    await figure.getByRole('button', { name: 'Arrival' }).click();
+    await frame.scrollIntoViewIfNeeded();
+    await expect(figure).not.toHaveAttribute('data-revision', before, { timeout: 20_000 });
+    await expect(where).toContainText(`Far side, ${distance} ρ past the throat`);
+    await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+    const black = await blackShare(page, figure);
+    expect(black).toBeGreaterThanOrEqual(leastBlack);
+    expect(black).toBeLessThanOrEqual(mostBlack);
+  }
+});

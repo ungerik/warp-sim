@@ -7,7 +7,10 @@
 // `geodesic_accel`, `metric_valid`, `metric_in_domain`,
 // `metric_inside_horizon`, `metric_flat_step`, `metric_step_cap`,
 // `metric_integrator_step_cap`, `metric_trap_budget`,
-// `metric_in_trap_region`, `metric_trapped_at_horizon`).
+// `metric_in_trap_region`, `metric_trapped_at_horizon`,
+// `metric_starts_far`, `metric_leaves_sheet`, `metric_change_sheet`,
+// `metric_leaves_region`, `metric_change_region`, `metric_off_the_circle`), and
+// the wormhole's metric, written by hand.
 
 // metric::flat_slice::PROFILE_CUTOFF, 2⁻²⁴.
 const PROFILE_CUTOFF: f32 = 0x1p-24f;
@@ -23,20 +26,271 @@ const TRAP_BLUESHIFT: f32 = 1e3;
 const INTEGRATOR_WALL_CHORD: f32 = 2.5;
 const INTEGRATOR_TAIL_CHORD: f32 = 0.5;
 
+// Whether this module serves a wormhole scene (Showcase Demo 5), and then no
+// other metric: metric::wgsl::wormhole_metric_wgsl sets it to true. A
+// constant, so that the compiler drops the wormhole's code from every other
+// scene's pipelines and theirs from the wormhole's.
+const WORMHOLE: bool = false;
+
+// Whether a Kerr black hole waits on the wormhole's far side (the scene's
+// destination `black_hole`): metric::wgsl::wormhole_to_hole_metric_wgsl sets
+// it to true. Then entity 0 is the hole and entity 1 the wormhole, and the
+// far side has two regions, the ball around the wormhole's mouth, where only
+// the wormhole curves space, and all the rest, where only the hole does:
+//
+//   near side ──► wormhole ──► its far ball │ handed over │ Kerr ──► far sky
+//                                           └─ |x| = p1.z ┘
+//
+// Both are flat there but for a few per cent, and a ray is handed over with
+// its place and its direction as an observer at rest sees them
+// (metric_change_region). Neither metric knows of the other: the hole's
+// pull inside the ball and the wormhole's bending outside are left out.
+const FAR_HOLE: bool = false;
+const WORMHOLE_SLOT: u32 = 0u;
+
+// Whether the ray this invocation traces is in the hole's region, where x is
+// counted from the hole's centre.
+var<private> at_hole: bool = false;
+
+// Whether the wormhole's metric holds where the ray is.
+fn in_wormhole() -> bool {
+    return WORMHOLE && !(FAR_HOLE && at_hole);
+}
+
 fn has_black_hole() -> bool {
+    if (WORMHOLE) {
+        return false;
+    }
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_SCHWARZSCHILD;
 }
 
 fn has_kerr() -> bool {
+    if (in_wormhole()) {
+        return false;
+    }
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_KERR;
 }
 
 fn has_bubbles() -> bool {
+    if (WORMHOLE) {
+        return false;
+    }
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_WARP_BUBBLE;
 }
 
 fn has_bg_shift() -> bool {
+    if (WORMHOLE) {
+        return false;
+    }
     return any(scene.bg_shift.xyz != vec3f(0.0));
+}
+
+// The wormhole of metric::wormhole (Showcase Demo 5), its entity's p0 =
+// (throat radius ρ, half length a of the tunnel, opening length M, shape: 0
+// Ellis, 1 the film's), p1 = (1 when the camera is on the far side, the
+// destination's code, and with a hole there the far ball's radius |x| and its
+// circumference radius) and p2.xyz the place of the destination's body, seen
+// from the mouth's centre.
+//
+// The circumference radius r and dr/dl at the distance l from the throat.
+fn wormhole_profile(l: f32) -> vec2f {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    if (p.w == 0.0) {
+        let r = length(vec2f(p.x, l));
+        return vec2f(r, l / r);
+    }
+    let beyond = abs(l) - p.y;
+    if (beyond <= 0.0) {
+        return vec2f(p.x, 0.0);
+    }
+    let x = beyond * 0.63661977 / p.z;
+    let angle = atan(x);
+    return vec2f(
+        p.x + p.z * (x * angle - 0.5 * log(1.0 + x * x)),
+        0.63661977 * angle * sign(l),
+    );
+}
+
+// g_ij = a δ_ij + (1 − a) n_i n_j with n⃗ = x⃗/R: a = (r/R)², its inverse for
+// the inverse metric.
+fn wormhole_block(n: vec3f, a: f32) -> mat4x4f {
+    let b = (1.0 - a) * n;
+    return mat4x4f(
+        vec4f(-1.0, 0.0, 0.0, 0.0),
+        vec4f(0.0, a + b.x * n.x, b.x * n.y, b.x * n.z),
+        vec4f(0.0, b.y * n.x, a + b.y * n.y, b.y * n.z),
+        vec4f(0.0, b.z * n.x, b.z * n.y, a + b.z * n.z),
+    );
+}
+
+fn wormhole_metric_at(x: vec4f) -> Metric {
+    let radius = length(x.yzw);
+    let u = wormhole_profile(radius - scene.entities[WORMHOLE_SLOT].p0.x).x / radius;
+    let n = x.yzw / radius;
+    return Metric(wormhole_block(n, u * u), wormhole_block(n, 1.0 / (u * u)));
+}
+
+fn wormhole_geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
+    let radius = length(x.yzw);
+    let throat = scene.entities[WORMHOLE_SLOT].p0.x;
+    let p = wormhole_profile(radius - throat);
+    // r r′ − R and 1 − R r′/r, for Ellis without their cancellation far out.
+    var centrifugal = p.x * p.y - radius;
+    var coriolis = 1.0 - radius * p.y / p.x;
+    if (scene.entities[WORMHOLE_SLOT].p0.w == 0.0) {
+        centrifugal = -throat;
+        coriolis = throat * (2.0 * throat - radius) / (p.x * p.x);
+    }
+    let n = x.yzw / radius;
+    let v = dot(n, k.yzw);
+    let across = k.yzw - v * n;
+    return vec4f(
+        0.0,
+        centrifugal * dot(across, across) / (radius * radius) * n + 2.0 * v * coriolis / radius * across,
+    );
+}
+
+// metric::Wormhole::step_cap.
+fn wormhole_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    let radius = length(x.yzw);
+    let l = radius - p.x;
+    let opening = min(p.z, p.x);
+    let dive = max(l + 0.5 * p.x, 0.5 * opening);
+    let radial_speed = abs(dot(x.yzw, motion)) / radius;
+    let feature = 0.5 * (abs(abs(l) - p.y) + opening);
+    return min(dive, feature / max(radial_speed, 0.1));
+}
+
+// Whether the rays start on the wormhole's far side, the camera's.
+fn metric_starts_far() -> bool {
+    return WORMHOLE && scene.entities[WORMHOLE_SLOT].p1.x > 0.0;
+}
+
+// A camera ray's momentum k at x, turned by a tiny angle so that it leaves the
+// tunnel. In a tunnel of constant radius a ray that sets out exactly sideways
+// circles for ever, and one that nearly does for a very long time. An angle of
+// `least`, a quarter of a pixel, shows in no picture, but it takes the more
+// steps the longer the tunnel and the finer the pixels are. So the angle is at
+// least the one with which a ray crosses the whole tunnel in 12500 throat
+// radii of its path, about 50 000 steps, half of what a ray may take
+// (GpuSettings::max_steps): 0.03 degrees in a tunnel of 6 throat radii. The
+// ray then ends on one of the two skies that meet at that circle. Not for
+// certain where the mouth opens over less than about a tenth of a throat
+// radius and the angle is below about 2e-4: there the integration's error at
+// the tunnel's end can turn a ray back in, and some run out of steps.
+fn metric_off_the_circle(x: vec4f, k: vec4f, least: f32) -> vec4f {
+    let p = scene.entities[WORMHOLE_SLOT].p0;
+    let radius = length(x.yzw);
+    if (!in_wormhole() || radius - p.x > p.y) {
+        return k;
+    }
+    let n = x.yzw / radius;
+    let out = dot(n, k.yzw);
+    let wanted = max(least, 2.0 * p.y / (12500.0 * p.x)) * abs(k.x);
+    if (abs(out) >= wanted) {
+        return k;
+    }
+    // Unit speed: the radial part is out, of length |kᵗ| in all.
+    return vec4f(k.x, k.yzw + (select(wanted, -wanted, out < 0.0) - out) * n);
+}
+
+// Whether a ray at x has passed the wormhole's throat and goes on in the
+// other side's coordinates.
+fn metric_leaves_sheet(x: vec4f) -> bool {
+    return in_wormhole() && length(x.yzw) < scene.entities[WORMHOLE_SLOT].p0.x;
+}
+
+struct Sheet {
+    x: vec4f,
+    k: vec4f,
+}
+
+// The position and momentum there (metric::Wormhole::change_sheet).
+fn metric_change_sheet(x: vec4f, k: vec4f) -> Sheet {
+    let radius = length(x.yzw);
+    let scale = (2.0 * scene.entities[WORMHOLE_SLOT].p0.x - radius) / radius;
+    let n = x.yzw / radius;
+    let v = dot(n, k.yzw);
+    let turned = (k.yzw - v * n) * scale - v * n;
+    let mirror = vec3f(-1.0, 1.0, 1.0);
+    return Sheet(vec4f(x.x, x.yzw * scale * mirror), vec4f(k.x, turned * mirror));
+}
+
+// Whether a ray at x with momentum k leaves its region of the far side for
+// the other one: outward through the ball's edge, or inward.
+fn metric_leaves_region(x: vec4f, k: vec4f, far: bool) -> bool {
+    if (!FAR_HOLE || !far) {
+        return false;
+    }
+    let e = scene.entities[WORMHOLE_SLOT];
+    if (at_hole) {
+        let p = x.yzw + e.p2.xyz;
+        return length(p) <= e.p1.w && dot(p, k.yzw) < 0.0;
+    }
+    return length(x.yzw) >= e.p1.z && dot(x.yzw, k.yzw) > 0.0;
+}
+
+// x and k in the other region, which the ray is in from now on (at_hole).
+//
+// The place: a point keeps its direction from the mouth's centre and the
+// circumference radius of its sphere, which is its distance in the hole's
+// nearly flat coordinates. The momentum k = E (d − u): d, the direction the
+// light comes from in the frame of the observer at rest u, is kept, and so is
+// E, the frequency that observer measures: the shift of the disk's light is
+// the one between the gas and the camera. (At rest in the wormhole's own
+// space all clocks agree, so there E = |kᵗ|; the hole's pull inside the ball,
+// left out, would change E by its potential there, 1/60 at the mouth.)
+//
+//   wormhole  d = k_∥ + k_⊥ r/R, the sphere being r/R as large as it looks
+//   Kerr      the observer at rest sees space stretched by 1/√(1 − f) along
+//             l⃗, g = η + f l l the Kerr-Schild form with l = (1, l⃗):
+//             d⃗_KS = d + (√(1 − f) − 1)(d·l⃗) l⃗, dᵗ = f (d·l⃗)/√(1 − f)
+//             (so far out that f rounds to 0 the space is flat: no 0/0)
+fn metric_change_region(x: vec4f, k: vec4f) -> Sheet {
+    let e = scene.entities[WORMHOLE_SLOT];
+    if (at_hole) {
+        let g = metric_at(x).g[0];
+        let f = g.x + 1.0;
+        let l = g.yzw / select(1.0, f, f > 0.0);
+        let d = normalize(k.yzw + (1.0 / sqrt(1.0 - f) - 1.0) * dot(k.yzw, l) * l);
+        let energy = abs(dot(g, k)) / sqrt(1.0 - f);
+        at_hole = false;
+        let p = x.yzw + e.p2.xyz;
+        let r = length(p);
+        let radius = e.p1.z + (r - e.p1.w) / wormhole_profile(e.p1.z - e.p0.x).y;
+        let n = p / r;
+        let v = dot(n, d);
+        return Sheet(vec4f(x.x, radius * n), energy * vec4f(sign(k.x), v * n + (d - v * n) * radius / r));
+    }
+    let radius = length(x.yzw);
+    let r = wormhole_profile(radius - e.p0.x).x;
+    let n = x.yzw / radius;
+    let v = dot(n, k.yzw);
+    let d = normalize(v * n + (k.yzw - v * n) * r / radius);
+    at_hole = true;
+    let there = vec4f(x.x, r * n - e.p2.xyz);
+    let g = metric_at(there).g[0];
+    let f = g.x + 1.0;
+    let l = g.yzw / select(1.0, f, f > 0.0);
+    let root = sqrt(1.0 - f);
+    let along = dot(d, l);
+    let energy = abs(k.x);
+    return Sheet(there, energy * vec4f((f * along + sign(k.x)) / root, d + (root - 1.0) * along * l));
+}
+
+// The longest step that does not run past the edge of the ray's region but
+// for a hundredth of the throat's radius.
+fn region_step_cap(x: vec4f, motion: vec3f) -> f32 {
+    let e = scene.entities[WORMHOLE_SLOT];
+    if (at_hole) {
+        return time_to_sphere(x.yzw + e.p2.xyz, motion, e.p1.w, false) + 0.01 * e.p0.x;
+    }
+    if (length(x.yzw) >= e.p1.z) {
+        // The near side goes on beyond a ball of that size.
+        return NO_STEP_CAP;
+    }
+    return time_to_sphere(x.yzw, motion, e.p1.z, true) + 0.01 * e.p0.x;
 }
 
 // Unit exit direction on the distant stars' celestial sphere: in a comoving
@@ -58,6 +312,9 @@ fn metric_frequency_shift(k: vec4f) -> f32 {
 // kerr_radius comes from metric_compiler::WGSL_PROVIDER_HEADER.
 
 fn metric_at(x: vec4f) -> Metric {
+    if (in_wormhole()) {
+        return wormhole_metric_at(x);
+    }
     if (has_bubbles() || has_bg_shift()) {
         return bubble_metric_at(x);
     }
@@ -74,6 +331,9 @@ fn metric_at(x: vec4f) -> Metric {
 }
 
 fn geodesic_accel(x: vec4f, k: vec4f) -> vec4f {
+    if (in_wormhole()) {
+        return wormhole_geodesic_accel(x, k);
+    }
     if (has_bubbles()) {
         return bubble_geodesic_accel(x, k);
     }
@@ -101,7 +361,7 @@ fn metric_valid(x: vec4f) -> bool {
         let a = scene.entities[0].p0.y;
         return finite && kerr_radius(x, a) > 0.0f;
     }
-    if (has_black_hole()) {
+    if (has_black_hole() || WORMHOLE) {
         return finite && length(x.yzw) > 0.0f;
     }
     if (has_charged_holes()) {
@@ -136,7 +396,7 @@ fn metric_inside_horizon(x: vec4f) -> bool {
 // one): NO_STEP_CAP when the line never meets a support sphere, or -1.0 when
 // spacetime at x is curved.
 fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
-    if (has_black_hole() || has_kerr() || has_charged_holes()) {
+    if (has_black_hole() || has_kerr() || has_charged_holes() || WORMHOLE) {
         return -1.0f;
     }
     if (!has_bubbles()) {
@@ -174,6 +434,17 @@ fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
 fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 {
     if (has_charged_holes()) {
         return charged_step_cap(x, motion);
+    }
+    if (FAR_HOLE) {
+        let region = region_step_cap(x, motion);
+        if (at_hole) {
+            // The hole's own cap, geodesic::MAX_STEP_OVER_R = 1.
+            return min(region, max(length(x.yzw), scene.entities[0].p0.x));
+        }
+        return min(region, wormhole_step_cap(x, motion));
+    }
+    if (WORMHOLE) {
+        return wormhole_step_cap(x, motion);
     }
     if (!has_bubbles()) {
         return -1.0f;
@@ -217,6 +488,17 @@ fn metric_subluminal_margin() -> f32 {
 fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 {
     if (has_charged_holes()) {
         return charged_step_cap(x, motion);
+    }
+    if (FAR_HOLE) {
+        let region = region_step_cap(x, motion);
+        if (at_hole) {
+            // The hole's own cap, geodesic::MAX_STEP_OVER_R = 1.
+            return min(region, max(length(x.yzw), scene.entities[0].p0.x));
+        }
+        return min(region, wormhole_step_cap(x, motion));
+    }
+    if (WORMHOLE) {
+        return wormhole_step_cap(x, motion);
     }
     if (!has_bubbles()) {
         return -1.0f;

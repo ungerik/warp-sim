@@ -434,6 +434,13 @@ impl LiveView {
         let raw_device = end_device_capture(&capture);
         let renderer = created.map_err(js)?;
         prewarm_pipelines_for(&raw_device, &full).await;
+        // The program an edit of this view may switch to compiles while the
+        // reader looks at the first one.
+        if let Some(other) = render::shader::companion_job(&full) {
+            wasm_bindgen_futures::spawn_local(async move {
+                prewarm_pipelines_for(&raw_device, &other).await;
+            });
+        }
         // From here on a device exists: a failed setup destroys it.
         let prefer_hdr = full.voyage.is_some();
         let mut setup =

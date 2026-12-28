@@ -14,7 +14,9 @@ pub mod sky;
 use camera::CameraFrame;
 pub use camera::CameraTetrad;
 use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
-use metric::{Analytic, AnalyticProvider, MetricProvider, TracingDirection, spatial_norm};
+use metric::{
+    Analytic, AnalyticProvider, MetricProvider, TracingDirection, WormholeShape, spatial_norm,
+};
 use serde::{Deserialize, Serialize};
 
 /// Pinhole camera carried by a static observer (the stationarity frame of
@@ -188,6 +190,35 @@ impl Job {
             }
             // FlatSlice::new validated the bubbles.
             Analytic::Schwarzschild { .. } | Analytic::Minkowski | Analytic::FlatSlice(_) => {}
+            Analytic::Wormhole(w) => {
+                let lengths = match w.shape {
+                    WormholeShape::Ellis => [w.throat_radius, w.throat_radius],
+                    WormholeShape::Interstellar {
+                        half_length,
+                        lensing_mass,
+                    } => {
+                        if !(half_length.is_finite() && half_length >= 0.0) {
+                            return Err(JobError::Metric(format!(
+                                "wormhole half length must be finite and not negative, got {half_length}"
+                            )));
+                        }
+                        [w.throat_radius, lensing_mass]
+                    }
+                };
+                for length in lengths {
+                    if !(length.is_finite() && length >= MIN_LENGTH) {
+                        return Err(JobError::Metric(format!(
+                            "wormhole lengths must be finite and at least {MIN_LENGTH:e}, got {length}"
+                        )));
+                    }
+                }
+                if !(spatial_norm(&camera.position) >= w.throat_radius) {
+                    return Err(JobError::Camera(
+                        "camera must be at least the wormhole's throat radius from the origin"
+                            .to_string(),
+                    ));
+                }
+            }
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
         let frame = CameraFrame::new(&provider, &camera)?;
@@ -215,13 +246,15 @@ impl Job {
     }
 
     /// The scene's unit of length for the integrator's absolute step limits:
-    /// the black hole's mass, the smallest warp bubble's radius, or in flat
+    /// the black hole's mass, the smallest warp bubble's radius, the
+    /// wormhole's throat radius, or in flat
     /// space the camera's distance from the origin (1 at the origin).
     pub fn length_unit(&self) -> f64 {
         match self.metric {
             Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => mass,
             Analytic::FlatSlice(bubbles) => bubbles.smallest_radius(),
             Analytic::ChargedHoles(holes) => holes.smallest_mass(),
+            Analytic::Wormhole(w) => w.throat_radius,
             Analytic::Minkowski => {
                 let r = spatial_norm(&self.camera.position);
                 if r > 0.0 { r } else { 1.0 }
@@ -467,7 +500,7 @@ pub fn trace_ray(job: &Job, start: RayState) -> PixelRecord {
     });
     let x = trace.state.x;
     let k = trace.state.k;
-    let (exit_direction, frequency_ratio) = if trace.class == TerminationClass::Sky {
+    let (exit_direction, frequency_ratio) = if trace.class.is_sky() {
         sky_observables(metric, &x, &k)
     } else {
         ([0.0; 3], 0.0)
@@ -507,12 +540,14 @@ pub fn sky_observables<M: MetricProvider + ?Sized>(
     (exit_direction, frequency_ratio)
 }
 
-/// The sRGB colour of a traced pixel: the numbered sky grid for SKY rays,
+/// The sRGB colour of a traced pixel: the numbered sky grid for SKY rays
+/// (another set of colours beyond a wormhole, FAR_SKY),
 /// black for CAPTURED and TRAPPED, and a distinct flag colour for every
 /// failure class.
 pub fn pixel_color(record: &PixelRecord) -> [u8; 4] {
     match record.class {
         TerminationClass::Sky => sky::sky_color(&record.exit_direction),
+        TerminationClass::FarSky => sky::far_sky_color(&record.exit_direction),
         class => sky::class_color(class),
     }
 }

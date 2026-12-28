@@ -83,6 +83,22 @@
 //! { "kind": "charged_black_hole", "id": "left", "mass": 0.5,
 //!   "position": [-1.2, 0.0, 0.0] }
 //! ```
+//!
+//! Showcase Demo 5 adds a wormhole, alone in its scene and traced by both
+//! columns: a throat at the origin that joins two universes, the camera on
+//! either side of it, at least its radius from the origin:
+//!
+//! ```json
+//! { "kind": "wormhole", "id": "wormhole", "shape": "interstellar",
+//!   "throat_radius": 1.0, "tunnel_length": 0.02, "lensing_width": 0.05,
+//!   "camera_side": "near", "destination": "gas_giant" }
+//! ```
+//!
+//! `shape` is `interstellar` or `ellis`, which has neither a `tunnel_length`
+//! nor a `lensing_width`; `camera_side` (default `near`) is `near` or `far`.
+//! `destination` is what waits on the far side, painted by the GPU column only:
+//! `deep_sky` (the default), `gas_giant`, `nebula` or `black_hole`, whose rays
+//! that column traces on through the hole's curved space.
 
 mod canonical;
 mod charged_holes;
@@ -99,7 +115,8 @@ pub use model::{
     AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors, Entity,
     Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave, OracleSettings,
     ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyPattern, Sun,
-    TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
+    TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble, Wormhole,
+    WormholeDestination, WormholeShape, WormholeSide,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
@@ -107,7 +124,7 @@ pub use validate::{
     ARIZONA_GRIDS, CLOCK_RATE_RANGE, DISK_TEMPERATURE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED,
     MAX_BUBBLES, MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_LATTICE_CELLS_PER_RADIUS,
     MAX_PARTICLE_COUNT, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD,
-    MIN_LENGTH, NULL_TOLERANCE_FACTOR,
+    MIN_LENGTH, NULL_TOLERANCE_FACTOR, WORMHOLE_PROPORTIONS,
 };
 
 /// Parses and validates a scene, filling in defaults.

@@ -38,6 +38,13 @@ at published sources:
      [Papapetrou (1947)](https://inspirehep.net/literature/4126) for the
      solution and [Hartle and Hawking (1972)](https://doi.org/10.1007/BF01645696)
      for its interpretation as several black holes at rest.
+   - The Showcase Demo 5 wormholes
+     ([`wormhole_ellis.json`](metrics/wormhole_ellis.json) and
+     [`wormhole_interstellar.json`](metrics/wormhole_interstellar.json)) must
+     match ds² = −dt² + dl² + r(l)² dΩ² with Ellis's r(l)
+     ([doi:10.1063/1.1666161](https://doi.org/10.1063/1.1666161)) and that of
+     James et al. ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809), eq. 5),
+     pulled back to the Cartesian coordinates of one side, |x⃗| = ρ + |l|.
 3. **Evaluated fixtures ([`fixtures/`](fixtures/)):** written as
    `fixtures/<name>.<hash>.json`, keyed by the first 16 hex digits of the
    metric file's SHA-256.

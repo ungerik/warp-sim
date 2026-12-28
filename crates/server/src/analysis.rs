@@ -83,6 +83,13 @@ pub fn default_half_extent(scene: &Scene) -> f64 {
     {
         return reach.clamp(4.0, 500.0);
     }
+    if let Some(w) = scene.wormhole() {
+        // Out to where the mouth has opened: no point of the scene's side
+        // lies nearer than the throat. The largest box the analyses take
+        // (1e4) still holds a throat of thousands of units.
+        let reach = w.throat_radius + w.metric().half_length() + 12.0 * w.throat_radius;
+        return reach.clamp(4.0, 1e4);
+    }
     let lobes = scene.flat_slice_lobes();
     if !lobes.is_empty() {
         let max_reach = lobes
@@ -266,6 +273,7 @@ pub fn trace_geodesics(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
+        .or_else(|| scene.wormhole().map(|w| w.throat_radius))
         .or_else(|| {
             scene
                 .charged_black_holes()
@@ -367,6 +375,8 @@ pub fn metric_kind_label(scene: &Scene) -> String {
     } else if scene.charged_black_holes().next().is_some() {
         let holes = scene.charged_black_holes().count();
         format!("majumdar_papapetrou ({holes} holes)")
+    } else if scene.wormhole().is_some() {
+        "wormhole".to_owned()
     } else if scene.flat_slice().is_some() {
         "flat_slice".to_owned()
     } else {
@@ -407,5 +417,41 @@ mod tests {
         assert!(
             trace_geodesics(&scene, &rev.to_string(), Some(f64::INFINITY), 5, 0.0, false).is_err()
         );
+    }
+
+    /// A wormhole is named, and looked at from beyond its throat whatever
+    /// its size: no cell and no ray starts where its side has no point.
+    #[test]
+    fn inspects_a_wormhole_from_outside_its_throat() {
+        let demo = include_str!("../../../site/public/demo/wormhole.json");
+        // 9³ cells of 2.9 throat radii: the one at the centre lies in the
+        // throat. The largest wormhole fills more of the largest box: its
+        // cells are 0.83 radii wide, and the centre's six neighbours lie in
+        // the throat too.
+        for (scale, cells) in [(1.0, 728), (100.0, 728), (3000.0, 722)] {
+            let mut json: serde_json::Value = serde_json::from_str(demo).unwrap();
+            for field in ["throat_radius", "tunnel_length", "lensing_width"] {
+                let v = json["entities"][0][field].as_f64().unwrap();
+                json["entities"][0][field] = (v * scale).into();
+            }
+            json["camera"]["position"][0] = (5.0 * scale).into();
+            json["sky"]["r_sky"] = (1000.0 * scale).into();
+            let (scene, rev) = scene::parse_with_revision(&json.to_string()).unwrap();
+            assert_eq!(metric_kind_label(&scene), "wormhole");
+            let report = inspect_physics(&scene, &rev.to_string(), None, 9).unwrap();
+            assert_eq!(report.mode_a.exotic_budget.valid_cells, cells, "{scale}");
+            let bounds = compute_bounds(&scene, SlicePlane::Xy, 0.0, None, 9).unwrap();
+            assert_eq!(
+                bounds.cells[4 * 9 + 4].status,
+                layers::BoundsCellStatus::InvalidOrHorizon,
+                "{scale}: the cell in the throat"
+            );
+            let geo = trace_geodesics(&scene, &rev.to_string(), None, 3, 0.0, true).unwrap();
+            for ray in &geo.report.null_rays {
+                let from = metric::spatial_norm(&ray.samples[0].x);
+                assert!(from > 4.0 * scale, "{scale}: a ray starts at {from}");
+                assert!(ray.min_radius > 0.999 * scale, "{scale}: {ray:?}");
+            }
+        }
     }
 }

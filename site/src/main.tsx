@@ -97,6 +97,18 @@ const DEMOS: readonly DemoCardSpec[] = [
     tags: ['Two black holes', 'Stretch and squeeze', 'Shrinking orbit', 'Sound'],
   },
   {
+    id: 'wormhole',
+    href: 'wormhole.html',
+    eyebrow: 'Preview · Interstellar & Ellis wormholes',
+    title: 'Through a wormhole, into another universe',
+    description:
+      'A wormhole’s mouth is a ball hanging in space with another universe’s whole sky inside. Fly in, look around in the throat where half your sky is each universe, and come out where you chose: at a gas giant, under another sky, or before a spinning black hole. Take the film Interstellar’s wormhole, lengthen its tunnel until the far sky repeats in rings, or switch to Ellis’s of 1973.',
+    cta: 'Fly through the wormhole →',
+    image: 'demo/wormhole.png',
+    alt: 'A wormhole’s mouth as a ball in a starry sky beside a ringed gas giant: inside it the sky of another universe with a striped planet and its broad ring, around it the Milky Way bent into a ring.',
+    tags: ['Fly through', 'Two skies', 'Interstellar’s metric', 'Einstein rings'],
+  },
+  {
     id: 's4',
     href: 's4.html',
     eyebrow: 'Preview · Papoose Lake, Nevada · Bob Lazar’s account',

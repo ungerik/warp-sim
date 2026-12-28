@@ -768,6 +768,8 @@ fn parse_warmup_targets(spec: &str) -> Result<Vec<WarmupTarget>, CliError> {
                 WarmupTarget::Desert,
                 WarmupTarget::Voyage,
                 WarmupTarget::Lattice,
+                WarmupTarget::Wormhole,
+                WarmupTarget::WormholeToHole,
             ]);
         }
         out.push(WarmupTarget::parse(token).map_err(map_engine_err)?);

@@ -427,7 +427,7 @@ pub fn evaluate_mode_a<M: MetricDerivatives + ?Sized>(
                 let x: Vec4 = [grid.time, px, py, pz];
                 let idx = (ix * ny + iy) * nz + iz;
 
-                if !metric.valid(&x) {
+                if !metric.valid(&x) || metric.behind_throat(&x) {
                     invalid_cells += 1;
                     continue;
                 }

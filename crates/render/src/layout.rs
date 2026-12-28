@@ -12,6 +12,9 @@ pub const STATUS_REJECTED: u32 = 0x100;
 /// `GpuRay::status` flag: the ray met its surface and waits, still active,
 /// for the environment's resumable shading (WGSL `STATUS_SHADING`).
 pub const STATUS_SHADING: u32 = 0x200;
+/// Status bit of a ray in the space of the black hole a wormhole leads to,
+/// whose position is counted from the hole's centre (WGSL `STATUS_AT_HOLE`).
+pub const STATUS_AT_HOLE: u32 = 0x10000;
 
 /// One ray of the persistent ray-state buffer, mirroring WGSL `Ray` (112
 /// bytes). The state survives dispatch boundaries whole: position, momentum,
@@ -70,6 +73,13 @@ impl GpuRay {
     /// code the shader never writes.
     pub fn class(&self) -> Option<TerminationClass> {
         TerminationClass::from_code(self.status & STATUS_CLASS_MASK)
+    }
+
+    /// Whether the ray is in the space of the black hole a wormhole leads to:
+    /// its position is counted from that hole's centre, and its metric is
+    /// the hole's.
+    pub fn at_far_hole(&self) -> bool {
+        self.status & STATUS_AT_HOLE != 0
     }
 
     /// The accretion disk's sums in [`GpuRay::glow_shift`]: the emission the
@@ -135,7 +145,7 @@ pub struct RenderParams {
     /// other `VOYAGE_*` bits the voyage turns on.
     pub voyage_flags: u32,
     /// The black hole's accretion disk: [`crate::Disk::look_code`], 0 for
-    /// none (`DISK_*` in env_stars.wgsl).
+    /// none (`DISK_*` in accretion_disk.wgsl).
     pub disk_look: u32,
     /// Ship position in external interstellar coordinates (x, y, z, speed_c).
     pub voyage_pos: [f32; 4],

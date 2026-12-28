@@ -299,7 +299,7 @@ fn star_count(m: f32) -> f32 {
 // The light the star of class c (magnitudes m to m + 1, `share` of the
 // cells holding one) in `cell` of `face` (n cells a side) sends into
 // direction d, for discs of standard deviation sigma.
-fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec3f, sigma: f32) -> vec3f {
+fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, most: f32, d: vec3f, sigma: f32) -> vec3f {
     let h = hash4(face, u32(cell.x), u32(cell.y), c);
     let h1 = lowbias32(h ^ 0x68e31da4u);
     let h2 = lowbias32(h1 ^ 0xb5297a4du);
@@ -315,7 +315,7 @@ fn star_light(face: u32, cell: vec2f, n: f32, c: u32, m: f32, share: f32, d: vec
     var crowding = 1.0;
     if (m > STAR_CROWDING_FROM) {
         let follows = smoothstep(STAR_CROWDING_FROM, STAR_CROWDING_FULL, m);
-        crowding = mix(1.0, galaxy_density(face, (cell + at) / n), follows);
+        crowding = min(mix(1.0, galaxy_density(face, (cell + at) / n), follows), most);
     }
     if (unit_float(h) >= share * crowding) {
         return vec3f(0.0);
@@ -374,8 +374,11 @@ fn star_cells(face: u32, own: vec2f, n: f32, span: i32) -> StarCells {
     return near;
 }
 
-// The star sky in direction d (a unit vector), as sRGB values in [0, 1].
-fn star_sky(d: vec3f) -> vec3f {
+// The light of the stars in direction d (a unit vector) over a background
+// `glow`, linear RGB before tone mapping. Nowhere are the faint ones more
+// than `most` times as dense as on average: where nearly every cell has its
+// star, their grid shows unless the Milky Way's own glow is over it.
+fn stars_over(glow: vec3f, d: vec3f, most: f32) -> vec3f {
     // The angle one camera pixel spans at the image centre, and the stars'
     // standard deviation on the sky.
     let pixel = 2.0 * render.tan_half_fov / f32(render.height);
@@ -385,7 +388,6 @@ fn star_sky(d: vec3f) -> vec3f {
     // fills it to 1; on larger pixels its flux spreads over more sky.
     let exposure = pow(10.0, 0.4 * STAR_FULL_PIXEL) * (STAR_REFERENCE_PIXEL / pixel) * (STAR_REFERENCE_PIXEL / pixel);
     let point = cube_point(d);
-    let galaxy = galaxy(d);
     var stars = vec3f(0.0);
     for (var c = 0u; c < STAR_CLASSES; c++) {
         let m = STAR_BRIGHTEST + f32(c);
@@ -409,10 +411,15 @@ fn star_sky(d: vec3f) -> vec3f {
         let near = star_cells(point.face, own, n, span);
         for (var k = 0u; k < near.count; k++) {
             let cell = near.cells[k];
-            stars += star_light(cell.x, vec2f(f32(cell.y), f32(cell.z)), n, c, m, share, d, sigma);
+            stars += star_light(cell.x, vec2f(f32(cell.y), f32(cell.z)), n, c, m, share, most, d, sigma);
         }
     }
-    return srgb_encode(1.0 - exp(-(galaxy.glow + exposure * stars)));
+    return glow + exposure * stars;
+}
+
+// The star sky in direction d (a unit vector), as sRGB values in [0, 1].
+fn star_sky(d: vec3f) -> vec3f {
+    return srgb_encode(1.0 - exp(-stars_over(galaxy(d).glow, d, 1e9)));
 }
 
 // Texels a side of each face of the density map, corner-aligned: texel

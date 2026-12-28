@@ -6,11 +6,19 @@
 use std::mem::{offset_of, size_of};
 
 use metric::wgsl::{EntityParams, METRIC_WGSL, SceneParams};
-use metric::{Analytic, FlatSlice, TracingDirection, WarpBubble};
+use metric::{
+    Analytic, FlatSlice, TracingDirection, WarpBubble, Wormhole, WormholeShape, WormholeSide,
+};
 use naga::{Module, ScalarKind, TypeInner, VectorSize};
 
 fn module() -> Module {
-    let module = naga::front::wgsl::parse_str(METRIC_WGSL).expect("metric.wgsl parses");
+    // The wormhole's variant of the module differs in one constant.
+    parsed(metric::wgsl::wormhole_metric_wgsl());
+    parsed(METRIC_WGSL)
+}
+
+fn parsed(source: &str) -> Module {
+    let module = naga::front::wgsl::parse_str(source).expect("metric.wgsl parses");
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),
@@ -241,6 +249,41 @@ fn scene_params_pack_the_bubbles() {
     assert_eq!(p.entities[2], EntityParams::default());
 }
 
+/// p0 = (throat radius, half the tunnel's length, opening length, shape),
+/// p1.x = 1 on the far side; an Ellis wormhole opens over its throat radius.
+#[test]
+fn scene_params_pack_the_wormhole() {
+    let pack = |shape, side| {
+        let wormhole = Wormhole {
+            throat_radius: 2.0,
+            shape,
+            side,
+        };
+        let p = SceneParams::new(
+            &Analytic::Wormhole(wormhole),
+            TracingDirection::BackwardNull,
+            1e4,
+            0.01,
+            [0; 32],
+        );
+        assert_eq!(p.entity_count, 1);
+        assert_eq!(p.entities[0].kind, metric::wgsl::ENTITY_WORMHOLE);
+        (p.entities[0].p0, p.entities[0].p1)
+    };
+    assert_eq!(
+        pack(WormholeShape::Ellis, WormholeSide::Near),
+        ([2.0, 0.0, 2.0, 0.0], [0.0; 4])
+    );
+    let film = WormholeShape::Interstellar {
+        half_length: 0.5,
+        lensing_mass: 0.25,
+    };
+    assert_eq!(
+        pack(film, WormholeSide::Far),
+        ([2.0, 0.5, 0.25, 1.0], [1.0, 0.0, 0.0, 0.0])
+    );
+}
+
 /// The entity kind codes and the entity capacity are spelled out on both
 /// sides; renumbering one side would make the GPU see flat space.
 #[test]
@@ -271,6 +314,7 @@ fn entity_constants_match_rust() {
         value("ENTITY_CHARGED_HOLE"),
         metric::wgsl::ENTITY_CHARGED_HOLE
     );
+    assert_eq!(value("ENTITY_WORMHOLE"), metric::wgsl::ENTITY_WORMHOLE);
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 
     // The bubble profile's cutoff, which the shader applies itself, and the

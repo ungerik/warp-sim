@@ -14,7 +14,7 @@
 //! `metric_step_cap`, `metric_trap_budget`, `metric_in_trap_region` and
 //! `metric_trapped_at_horizon`, `@group(1) @binding(0) scene`, declared in
 //! `metric.wgsl`), so the milestone-2 compiler swaps the metric piece alone,
-//! and the environment interface (`env_sky`, `env_hit`, `env_shade`,
+//! and the environment interface (`env_sky`, `env_wormhole_sky`, `env_hit`, `env_shade`,
 //! `env_max_step`, `env_sag`, `env_pixel`, `env_resolve`, `env_glow`,
 //! `env_add_glow`, `env_shade_begin`, `env_shade_continue`, declared in
 //! each environment module), so a scene's surroundings change without touching
@@ -33,6 +33,9 @@ pub const SKY_STARS_WGSL: &str = include_str!("../shaders/sky_stars.wgsl");
 /// without ground; it reads the star-sky piece, so it is used as
 /// [`stars_environment`].
 pub const ENV_STARS_WGSL: &str = include_str!("../shaders/env_stars.wgsl");
+
+/// The accretion disk, shared by the environments whose black holes have one.
+pub const ACCRETION_DISK_WGSL: &str = include_str!("../shaders/accretion_disk.wgsl");
 
 /// The "desert" environment of Showcase Demo 6: ground, hull, sun and sky,
 /// with its own bind group, `@group(2)` ([`crate::environment`]); it reads
@@ -103,6 +106,12 @@ pub const ENV_LATTICE_WGSL: &str = include_str!("../shaders/env_lattice.wgsl");
 /// wave jobs to: part of the same environment.
 pub const ENV_LATTICE_WAVE_WGSL: &str = include_str!("../shaders/env_lattice_wave.wgsl");
 
+/// The wormhole environment ([`wormhole_environment`]): the skies of the two
+/// universes a wormhole joins (Showcase Demo 5), compiled only for wormhole
+/// jobs, over the metric module's wormhole variant
+/// ([`metric::wgsl::wormhole_metric_wgsl`]).
+pub const ENV_WORMHOLE_WGSL: &str = include_str!("../shaders/env_wormhole.wgsl");
+
 /// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
 /// the star sky runs inline in `advance`, using the coordinate-time integrator.
 const STILL_STARS_SKY_WGSL: &str = "\
@@ -117,19 +126,25 @@ fn env_use_hamiltonian_bubbles() -> bool { return false; }\n";
 
 /// The stars environment module: the star-sky piece and the stars' own.
 pub fn stars_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}")
 }
 
 /// The stars environment of a voyage job: the stars' module with the voyage
 /// sky ([`ENV_VOYAGE_WGSL`]) as its `stars_sky`.
 pub fn voyage_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}")
 }
 
 /// The 3D cubic space-lattice environment: the star-sky piece and the lattice
 /// modules ([`ENV_LATTICE_WGSL`], [`ENV_LATTICE_WAVE_WGSL`]).
 pub fn lattice_environment() -> String {
     format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}\n{ENV_LATTICE_WAVE_WGSL}")
+}
+
+/// The wormhole environment: the star-sky piece, the disk of the black hole
+/// it may lead to, and the two skies ([`ENV_WORMHOLE_WGSL`]).
+pub fn wormhole_environment() -> String {
+    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_WORMHOLE_WGSL}")
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky
@@ -203,6 +218,21 @@ pub struct PipelineModule {
     pub entries: &'static [&'static str],
 }
 
+/// A job like `job` that needs the other of the wormhole's two integrators
+/// (with a black hole on the far side, or without), for a live view to
+/// compile ahead: its reader may choose another destination at any time.
+pub fn companion_job(job: &crate::GpuJob) -> Option<crate::GpuJob> {
+    matches!(job.metric, metric::Analytic::Wormhole(_)).then(|| crate::GpuJob {
+        destination: if job.leads_to_hole() {
+            crate::Destination::default()
+        } else {
+            crate::Destination::BlackHole
+        },
+        sky: crate::Sky::Stars,
+        ..job.clone()
+    })
+}
+
 /// Returns the cache key and compute shader modules a [`crate::GpuJob`] needs.
 /// Every browser demo goes through this single manifest in `LiveView::open` so
 /// new environments automatically inherit parallel `createComputePipelineAsync`
@@ -226,7 +256,17 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
             }],
         )
     } else {
-        let (key, environment) = if job.voyage.is_some() {
+        let mut metric = metric::wgsl::METRIC_WGSL;
+        let (key, environment) = if matches!(job.metric, metric::Analytic::Wormhole(_)) {
+            let key = if job.leads_to_hole() {
+                metric = metric::wgsl::wormhole_to_hole_metric_wgsl();
+                "wormhole-to-hole"
+            } else {
+                metric = metric::wgsl::wormhole_metric_wgsl();
+                "wormhole"
+            };
+            (key, wormhole_environment())
+        } else if job.voyage.is_some() {
             ("voyage", voyage_environment())
         } else if job.lattice.is_some() {
             ("lattice", lattice_environment())
@@ -237,7 +277,7 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
             key,
             vec![
                 PipelineModule {
-                    source: integrator_source(metric::wgsl::METRIC_WGSL, &environment),
+                    source: integrator_source(metric, &environment),
                     layouts: &[FRAME_LAYOUT, REVISION_LAYOUT],
                     entries: &INTEGRATOR_ENTRIES,
                 },

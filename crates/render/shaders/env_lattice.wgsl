@@ -38,6 +38,12 @@ fn env_sky(d: vec3f, g: f32) -> vec3f {
     return sky_color(d) / 255.0;
 }
 
+// No wormhole in this environment's scenes.
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+    return vec3f(0.0);
+}
+fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
+
 fn env_hit(x0: vec3f, x1: vec3f) -> EnvHit {
     return EnvHit(1.0, ENV_MISS, CLASS_ACTIVE, 0u, vec3f(0.0, 0.0, 1.0), 0u);
 }

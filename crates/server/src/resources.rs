@@ -118,7 +118,7 @@ pub fn list_resources(repo_root: Option<&Path>) -> Vec<ResourceDescriptor> {
         ResourceDescriptor {
             uri: "warp-sim://schema/scene".to_owned(),
             name: "Scene JSON Schema & Constraints".to_owned(),
-            description: "Complete machine-readable schema for warp-sim scene files, entity kinds (warp_bubble, shift_lobe, lapse_lobe, hull, environment, voyage, black_hole, charged_black_hole, test_particle_set, lattice), limits, honesty labels, overlay fields, and patch syntax.".to_owned(),
+            description: "Complete machine-readable schema for warp-sim scene files, entity kinds (warp_bubble, shift_lobe, lapse_lobe, hull, environment, voyage, black_hole, charged_black_hole, test_particle_set, lattice, wormhole), limits, honesty labels, overlay fields, and patch syntax.".to_owned(),
             mime_type: "application/json".to_owned(),
         },
         ResourceDescriptor {

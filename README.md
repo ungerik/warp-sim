@@ -263,6 +263,72 @@ render from [`gravitational-wave.json`](site/public/demo/gravitational-wave.json
 [`-inspiral`](site/public/demo/gravitational-wave-inspiral.json), and are checked
 by the same two tests as Demo 1's.
 
+### Demo 5: Through a wormhole
+
+A flight through the throat of a traversable wormhole into another universe,
+to a destination of your choice ([`site/wormhole.html`](site/wormhole.html);
+task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
+
+![A wormhole's mouth, a ball hanging in a starry sky beside a ringed gas giant; inside it the sky of another universe with a striped planet and its broad ring, around it the Milky Way bent into a ring](site/public/demo/wormhole.png)
+
+- **Spacetime:** ds² = −dt² + dl² + r(l)² dΩ², where l is the distance from the
+  throat and 2πr(l) the circumference of the sphere there. It never falls below
+  the throat's, 2πρ, and grows again on the other side. Two shapes: the one made
+  for the film *Interstellar* (James, von Tunzelmann, Franklin & Thorne 2015,
+  [arXiv:1502.03809](https://arxiv.org/abs/1502.03809),
+  [doi:10.1119/1.4916949](https://doi.org/10.1119/1.4916949)), with a tunnel and
+  a mouth whose lengths you set, and the Ellis wormhole r² = ρ² + l² (Ellis 1973,
+  [doi:10.1063/1.1666161](https://doi.org/10.1063/1.1666161)).
+- **Why the mouth is a ball:** a ray whose impact parameter is below ρ goes
+  through, from any direction, and one above ρ is turned back. From the throat
+  itself exactly half the sky is each universe.
+- **Why the skies repeat:** light near that limit circles the throat before it
+  leaves, so the ball holds the far sky again and again towards its rim. A long
+  tunnel spreads the copies into rings.
+- **Crossing the throat:** each side has its own Cartesian coordinates, glued
+  at the sphere |x⃗| = ρ. A ray that steps across changes to the other side's
+  (`metric::Wormhole`), so nothing is singular on the way, and a ray that leaves
+  on the far side ends in a class of its own, `far_sky`.
+- **Checks:** the metric matches its published line element symbolically
+  (SymPy); the f64 oracle's rays leave where a separate quadrature says, and
+  their bending around the Ellis wormhole matches Tsukamoto's closed form
+  ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)); the GPU column agrees
+  with the oracle ([`crates/render/tests/gpu_wormhole.rs`](crates/render/tests/gpu_wormhole.rs)).
+  It is labelled a *preview* until it has rows on the validation page
+  (milestone 4). The skies are painted, by the GPU column only.
+- **Destinations:** a banded gas giant with a moon, above whose ring the
+  wormhole opens, a calm dark sky, a nebula, or a spinning black hole
+  (Kerr, a/M = 0.6), whose accretion disk is the physical one: brighter and
+  whiter where the gas comes towards you, dim where it recedes, unlike the
+  film's (James et al. 2015, [arXiv:1502.03808](https://arxiv.org/abs/1502.03808)).
+  Around the mouth (about eight throat radii) rays follow the wormhole's metric,
+  beyond it the hole's, handed over with the direction and frequency an observer
+  at rest measures there. What each metric leaves out of the other's would turn
+  a ray by an estimated two degrees at most with the wormhole of the stills. The
+  GPU's rays end within 0.1 pixel of an f64 trace of the two metrics, and the
+  disk's light matches the same hole's without a wormhole (same test file). The
+  places are in [`metric::destination`](crates/metric/src/destination.rs).
+
+| Through a tunnel four throat radii long | Looking back home from the far side |
+|---|---|
+| ![A small striped planet and its ring in the middle of the ball, and the same again in ring after ring around them, each thinner than the last](site/public/demo/wormhole-long-tunnel.png) | ![A ball of black starry sky in another dark sky, with a small blue planet, the Milky Way and the ringed gas giant in it](site/public/demo/wormhole-home.png) |
+
+| Destination: a gas giant | Where the flight to the gas giant ends, looking back |
+|---|---|
+| ![A half-lit moon ahead, its shadow on the edge of a huge striped planet, and the planet's broad grey ring sweeping round behind it](site/public/demo/wormhole-gas-giant.png) | ![The wormhole as a dark ball close above the ring, a small blue planet inside it, the giant's edge with its turquoise storm on the left](site/public/demo/wormhole-over-the-ring.png) |
+
+| Destination: a calm sky | Destination: a nebula |
+|---|---|
+| ![A dark sky full of small stars with a dim red and a small blue nebula](site/public/demo/wormhole-calm-sky.png) | ![Faint reddish clouds of gas with dark dust lanes, stars shining through, and a spiral galaxy in a gap](site/public/demo/wormhole-nebula.png) |
+
+| Destination: a spinning black hole | In the throat, looking sideways: half the sky is each universe |
+|---|---|
+| ![A black shadow ringed by a glowing disk, blazing white on the left where it turns towards the camera, dark orange on the right, in a dark sky full of small stars](site/public/demo/wormhole-black-hole.png) | ![A huge striped planet with a turquoise storm on the left half, a black sky full of stars with the Milky Way on the right, both squeezed into thin upright stripes where they meet](site/public/demo/wormhole-in-the-throat.png) |
+
+The stills are the GPU column of the scene files of the same names in
+[`site/public/demo`](site/public/demo) (`wormhole*.json`), checked by the same
+two tests as Demo 1's.
+
 ### Demo 6: The S4 hover test
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
@@ -329,6 +395,7 @@ and Demo 2 (the Interstellar view),
 of dot particles falling into a black hole),
 `http://localhost:5173/gravitational-wave.html` for the gravitational wave of
 two orbiting black holes,
+`http://localhost:5173/wormhole.html` for Demo 5 (through a wormhole),
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -394,6 +461,16 @@ npm run build && npx vite preview
 | `Space` | Play or pause the orbit |
 | Controls below the picture | Play / pause button, timeline scrubber, preset views (**3/4 view**, **From above**, **Among the cubes**, **The pair**), **Distance between the holes** (6–12 M, or 7–12 M when shrinking), **Wave drawn larger by** (0–120×, lowered where the lattice would come near folding), **Let the orbit shrink as the wave carries energy away**, **Sound while the orbit runs (the pitch of two holes of 10 suns each)**, **Playback speed** (5–120 M/s), **Cube size** (12–30 M), field of view (30°–100°), **Colour by stretch (orange) and squeeze (blue)**, **Undisturbed lattice, faint, for comparison**, **Numbered 10° sky grid** |
 
+#### Demo 5 (Through a wormhole)
+
+| Input | Action |
+|---|---|
+| Drag, arrow keys | Look around |
+| Wheel or pinch, `+` / `-` | Fly forward and back along the axis, through the throat too |
+| `Space` | Play or pause the flight |
+| `[` / `]`, `Home` | Change field of view (30°–120°), return to the starting view |
+| Controls below the picture | Play / pause and restart buttons, a timeline scrubber, stops on the way (**Approach**, **At the mouth**, **In the throat**, **The other sky**, **Look back home**; **Arrival** at the gas giant and the black hole), destinations (**Gas giant**, **Calm sky**, **Nebula**, **Black hole**), wormholes (**Short tunnel**, **As in Interstellar**, **Long tunnel**, **Ellis**), **Tunnel length** (0–6 ρ), **Mouth width** (0.01–2 ρ), field of view, **Turn round to the mouth once through**, and a map of the wormhole with you on it, a dot to drag along the flight's line |
+
 #### Demo 6 (S4 hover test)
 
 | Input | Action |
@@ -413,12 +490,12 @@ picture reports which is shown.
 The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
-until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1 and
-4), the scene's revision id and the key legend.
+until opened: **Show FPS**, **Min FPS**, **Numbered grid sky** (Demos 1, 4
+and 5), the scene's revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
   steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
-  **Two black holes at once**, and 30 for Demos 4 and 6, the flowing-space
+  **Two black holes at once**, and 30 for Demos 4, 5 and 6, the flowing-space
   lattice and the gravitational waves. The page automatically enlarges the
   preview while your GPU keeps up and shrinks it when previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
@@ -663,11 +740,11 @@ the release on `main` but uploads nothing.
 
 | Crate | Role |
 |---|---|
-| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), far-zone wave of an orbiting pair (reference only), coarse bounds, cubic B-spline sampled backend, WGSL function set |
+| [`metric`](crates/metric) | `MetricProvider` contract, compiled analytic metrics (Schwarzschild, Kerr, flat-slice ADM), charged holes at rest (Majumdar–Papapetrou), far-zone wave of an orbiting pair (reference only), wormholes, coarse bounds, cubic B-spline sampled backend, WGSL function set |
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
-| [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice) and BLAKE3 revision ids |
+| [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice, wormholes) and BLAKE3 revision ids |
 | [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
 | [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
 | [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |

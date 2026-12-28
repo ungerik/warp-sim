@@ -23,8 +23,8 @@ use metric::{
     TracingDirection, WarpBubble,
 };
 use metric_compiler::{
-    CompileLimits, WGSL_PROVIDER_HEADER, compile_flat_slice, compile_kerr, compile_schwarzschild,
-    emit_wgsl_provider_module, emit_wgsl_single_provider,
+    CompileLimits, WGSL_LONE_SOURCE_DEFAULTS, WGSL_PROVIDER_HEADER, compile_flat_slice,
+    compile_kerr, compile_schwarzschild, emit_wgsl_provider_module, emit_wgsl_single_provider,
 };
 use naga::{Module, TypeInner};
 use render::layout::{ProbeIn, ProbeOut};
@@ -34,7 +34,7 @@ use render::shader;
 /// (now that `metric::wgsl::METRIC_WGSL` itself is compiler-generated).
 fn hand_schwarzschild_wgsl() -> String {
     format!(
-        "{WGSL_PROVIDER_HEADER}\n{}",
+        "{WGSL_PROVIDER_HEADER}\n{}{WGSL_LONE_SOURCE_DEFAULTS}",
         r#"
 fn outer4(a: vec4f, b: vec4f) -> mat4x4f {
     return mat4x4f(a * b.x, a * b.y, a * b.z, a * b.w);
@@ -42,8 +42,6 @@ fn outer4(a: vec4f, b: vec4f) -> mat4x4f {
 fn has_black_hole() -> bool {
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_SCHWARZSCHILD;
 }
-fn has_bubbles() -> bool { return false; }
-fn bubble_alpha_beta(x: vec4f) -> vec4f { return vec4f(1.0f, 0.0f, 0.0f, 0.0f); }
 fn metric_at(x: vec4f) -> Metric {
     if (!has_black_hole()) { return Metric(ETA, ETA); }
     let mass = scene.entities[0].p0.x;
@@ -77,7 +75,6 @@ fn metric_valid(x: vec4f) -> bool {
     if (!has_black_hole()) { return finite; }
     return finite && length(x.yzw) > 0.0f;
 }
-fn metric_in_domain(x: vec4f) -> bool { return true; }
 fn metric_inside_horizon(x: vec4f) -> bool {
     if (!has_black_hole()) { return false; }
     return length(x.yzw) < 2.0f * scene.entities[0].p0.x * (1.0f - scene.capture_delta);
@@ -86,11 +83,6 @@ fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
     if (has_black_hole()) { return -1.0f; }
     return NO_STEP_CAP;
 }
-fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 { return -1.0f; }
-fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 { return -1.0f; }
-fn metric_trap_budget() -> f32 { return 0.0f; }
-fn metric_in_trap_region(x: vec4f) -> bool { return false; }
-fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool { return false; }
 "#
     )
 }
@@ -99,7 +91,7 @@ fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool { return f
 /// Milestone-2 spike baseline against compiler-emitted Kerr (R3-21).
 fn hand_kerr_wgsl() -> String {
     format!(
-        "{WGSL_PROVIDER_HEADER}\n{}",
+        "{WGSL_PROVIDER_HEADER}\n{}{WGSL_LONE_SOURCE_DEFAULTS}",
         r#"
 fn outer4(a: vec4f, b: vec4f) -> mat4x4f {
     return mat4x4f(a * b.x, a * b.y, a * b.z, a * b.w);
@@ -107,14 +99,6 @@ fn outer4(a: vec4f, b: vec4f) -> mat4x4f {
 
 fn has_kerr() -> bool {
     return scene.entity_count > 0u && scene.entities[0].kind == ENTITY_KERR;
-}
-
-fn has_bubbles() -> bool {
-    return false;
-}
-
-fn bubble_alpha_beta(x: vec4f) -> vec4f {
-    return vec4f(1.0f, 0.0f, 0.0f, 0.0f);
 }
 
 fn metric_at(x: vec4f) -> Metric {
@@ -206,8 +190,6 @@ fn metric_valid(x: vec4f) -> bool {
     return finite && kerr_radius(x, scene.entities[0].p0.y) > 0.0f;
 }
 
-fn metric_in_domain(x: vec4f) -> bool { return true; }
-
 fn metric_inside_horizon(x: vec4f) -> bool {
     if (!has_kerr()) { return false; }
     let m = scene.entities[0].p0.x;
@@ -220,11 +202,6 @@ fn metric_flat_step(x: vec4f, motion: vec3f) -> f32 {
     if (has_kerr()) { return -1.0f; }
     return NO_STEP_CAP;
 }
-fn metric_step_cap(x: vec4f, motion: vec3f) -> f32 { return -1.0f; }
-fn metric_integrator_step_cap(x: vec4f, motion: vec3f) -> f32 { return -1.0f; }
-fn metric_trap_budget() -> f32 { return 0.0f; }
-fn metric_in_trap_region(x: vec4f) -> bool { return false; }
-fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool { return false; }
 "#
     )
 }
@@ -352,6 +329,36 @@ fn emitted_wgsl_validates_with_naga_and_matches_provider_layout() {
         "compiled integrator+stars module",
         &shader::integrator_source(&full_wgsl, &shader::stars_environment()),
     );
+}
+
+// The GPU spike below traces with these modules, but only on request; a function
+// the integrator has come to ask of the metric is missed here first, in CI.
+// Value: protects=the single-metric providers, compiled and hand-written, still satisfy the integrator's provider contract; fails_when=integrator.wgsl or probe.wgsl calls a metric function that WGSL_LONE_SOURCE_DEFAULTS lacks; why_new=only the shipped module was assembled without a GPU, and the spike went stale unnoticed; seam=none; no_claim=the numbers they compute
+#[test]
+fn single_metric_providers_assemble_with_the_integrator() {
+    let schw = compile_schwarzschild(CompileLimits::default()).unwrap();
+    let kerr = compile_kerr(CompileLimits::default()).unwrap();
+    for (label, provider) in [
+        ("hand schwarzschild", hand_schwarzschild_wgsl()),
+        ("hand kerr", hand_kerr_wgsl()),
+        (
+            "compiled schwarzschild",
+            emit_wgsl_single_provider(&schw, "ENTITY_SCHWARZSCHILD", false),
+        ),
+        (
+            "compiled kerr",
+            emit_wgsl_single_provider(&kerr, "ENTITY_KERR", true),
+        ),
+    ] {
+        validate_wgsl(
+            &format!("{label} with the probe"),
+            &shader::probe_source(&provider),
+        );
+        validate_wgsl(
+            &format!("{label} with the integrator and stars"),
+            &shader::integrator_source(&provider, &shader::stars_environment()),
+        );
+    }
 }
 
 #[test]

@@ -74,6 +74,7 @@ fn gpu_job(job: &Job) -> GpuJob {
         voyage: None,
         disk: None,
         lattice: None,
+        destination: Default::default(),
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),
@@ -1997,7 +1998,7 @@ fn the_stars_stay_put_at_every_pixel_size() {
     assert!(c > 0.85, "correlation {c}");
 }
 
-// Value: protects=the accretion disk (env_stars.wgsl env_glow/env_add_glow): painted on top of unchanged rays, its approaching side brightened only in the physical look; fails_when=the disk is not painted, bends or ends rays, or the shift g is inverted, dropped or applied in the film look; why_new=no test rendered a disk; seam=none; no_claim=the disk's colours or brightness against a referee (the oracle has no disk)
+// Value: protects=the accretion disk (accretion_disk.wgsl env_glow/env_add_glow): painted on top of unchanged rays, its approaching side brightened only in the physical look; fails_when=the disk is not painted, bends or ends rays, or the shift g is inverted, dropped or applied in the film look; why_new=no test rendered a disk; seam=none; no_claim=the disk's colours or brightness against a referee (the oracle has no disk)
 /// A Kerr hole (a = 0.6 M) with the film's disk, seen from 30 M a few
 /// degrees above it. The disk is light the rays collect on their way, so
 /// every ray ends exactly where it does without one; the disk only changes

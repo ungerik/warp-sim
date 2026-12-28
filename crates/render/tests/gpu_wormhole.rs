@@ -1,0 +1,1051 @@
+//! The wormhole (Showcase Demo 5) on the GPU, local only (decision D7 B):
+//! `WARP_GPU_TESTS=1 cargo test -p render --test gpu_wormhole`. The WGSL
+//! metric against the f64 one, and the f32 images against the oracle's, from
+//! both sides of the throat, close to it and inside the tunnel; and the rays
+//! that go on to the black hole beyond it.
+
+use std::sync::OnceLock;
+
+use geodesic::{Kind, Limits, RayState, TerminationClass, Tolerances, integrate};
+use metric::wgsl::SceneParams;
+use metric::{
+    Analytic, Kerr, KerrSchildOrientation, MetricProvider, TracingDirection, Wormhole,
+    WormholeShape, WormholeSide,
+};
+use oracle::{Camera, Job, Settings};
+use render::{CameraRays, GpuJob, GpuSettings, Renderer, SessionOptions};
+
+fn renderer() -> Option<&'static Renderer> {
+    static RENDERER: OnceLock<Renderer> = OnceLock::new();
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return None;
+    }
+    Some(RENDERER.get_or_init(|| {
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"))
+    }))
+}
+
+const SHAPES: [WormholeShape; 3] = [
+    WormholeShape::Ellis,
+    WormholeShape::Interstellar {
+        half_length: 0.01,
+        lensing_mass: 0.05 / metric::LENSING_WIDTH_OVER_M,
+    },
+    WormholeShape::Interstellar {
+        half_length: 1.0,
+        lensing_mass: 0.3,
+    },
+];
+
+fn relative_error(a: &[f32], b: &[f64]) -> f64 {
+    let scale = b.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((f64::from(*x) - y).abs()))
+        / scale
+}
+
+#[test]
+fn wgsl_wormholes_match_the_f64_metric() {
+    let Some(r) = renderer() else { return };
+    for shape in SHAPES {
+        let w = Wormhole {
+            throat_radius: 2.0,
+            shape,
+            side: WormholeSide::Near,
+        };
+        let params = SceneParams::new(
+            &Analytic::Wormhole(w),
+            TracingDirection::BackwardNull,
+            1e4,
+            0.01,
+            [0; 32],
+        );
+        // From inside a crossing step's reach to far out, along a direction
+        // that turns from point to point.
+        let points: Vec<([f32; 4], [f32; 4])> = (0..200)
+            .map(|i| {
+                let s = f64::from(i);
+                let radius = 1.1 * 500f64.powf(s / 199.0);
+                let (z, phi) = ((0.7 * s).sin(), 2.4 * s);
+                let across = (1.0 - z * z).sqrt();
+                let n = [across * phi.cos(), across * phi.sin(), z];
+                let x = [0.0, radius * n[0], radius * n[1], radius * n[2]];
+                let k = [-1.2, (1.3 * s).sin(), (2.1 * s).cos(), (0.4 * s).cos()];
+                (x.map(|v| v as f32), k.map(|v| v as f32))
+            })
+            .collect();
+        let samples = r.probe_metric(&params, &points).expect("probe");
+        let mut worst = [0.0_f64; 4];
+        for ((x, k), s) in points.iter().zip(&samples) {
+            let (x, k) = (x.map(f64::from), k.map(f64::from));
+            let motion = [k[1], k[2], k[3]];
+            let errors = [
+                relative_error(s.g.as_flattened(), w.metric(&x).as_flattened()),
+                relative_error(s.g_inv.as_flattened(), w.inverse_metric(&x).as_flattened()),
+                // Against the acceleration's own scale, |k|² ρ/R²: its parts
+                // cancel along some directions.
+                (0..4)
+                    .map(|i| (f64::from(s.accel[i]) - w.geodesic_acceleration(&x, &k)[i]).abs())
+                    .fold(0.0, f64::max)
+                    * metric::spatial_norm(&x).powi(2)
+                    / 2.0,
+                (f64::from(s.step_cap) / w.step_cap(&x, &motion).unwrap() - 1.0).abs(),
+            ];
+            for (w, e) in worst.iter_mut().zip(errors) {
+                *w = w.max(e);
+            }
+            assert!(
+                s.valid && s.in_domain && !s.inside_horizon && !s.trapped_at_horizon,
+                "{x:?}"
+            );
+        }
+        eprintln!("{shape:?}: worst g, g_inv, accel, step cap {worst:?}");
+        assert!(
+            worst[0] < 1e-5 && worst[1] < 1e-5 && worst[3] < 1e-3,
+            "{shape:?}: {worst:?}"
+        );
+        // r r′ − R loses digits far out for the film's shape: R ε₃₂ on ρ.
+        assert!(worst[2] < 1e-4, "{shape:?}: {worst:?}");
+    }
+}
+
+/// Class for class and pixel for pixel: every ray ends in the oracle's
+/// universe unless the mouth's edge moved by less than a pixel, none fails,
+/// and away from that edge, where a pixel sees less than ten times its own
+/// width of sky, the directions agree within half a pixel.
+#[test]
+fn gpu_wormhole_images_agree_with_the_oracle() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (160, 90);
+    for (shape, side, radius, forward) in [
+        (SHAPES[0], WormholeSide::Near, 5.0, [-1.0, 0.1, 0.05]),
+        (SHAPES[1], WormholeSide::Near, 5.0, [-1.0, 0.1, 0.05]),
+        (SHAPES[1], WormholeSide::Far, 3.0, [1.0, 0.0, 0.1]),
+        (SHAPES[1], WormholeSide::Near, 1.0, [0.2, 1.0, 0.0]),
+        (SHAPES[2], WormholeSide::Near, 1.5, [-1.0, 0.0, 0.2]),
+        (SHAPES[2], WormholeSide::Far, 4.0, [1.0, 0.0, 0.0]),
+    ] {
+        let w = Wormhole {
+            throat_radius: 1.0,
+            shape,
+            side,
+        };
+        let x = if side == WormholeSide::Far {
+            -radius
+        } else {
+            radius
+        };
+        let oracle = Job::new(
+            Analytic::Wormhole(w),
+            Camera {
+                position: [0.0, x, 0.0, 0.0],
+                forward,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 60.0,
+                width,
+                height,
+            },
+            Settings {
+                r_sky: 1000.0,
+                ..Settings::default()
+            },
+            [7; 32],
+        )
+        .expect("valid job");
+        let t = oracle.camera_tetrad();
+        let job = GpuJob {
+            metric: *oracle.metric(),
+            camera: CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width,
+                height,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::NumberedGrid,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: Default::default(),
+            capture_delta: 0.01,
+            length_unit: oracle.length_unit(),
+            revision: oracle.revision(),
+            settings: GpuSettings::default(),
+        };
+        let mut rays = vec![None; (width * height) as usize];
+        let options = SessionOptions {
+            read_back_rays: true,
+            ..Default::default()
+        };
+        let frame = r
+            .render(&job, options, |batch| {
+                for (i, ray) in batch.rays.into_iter().enumerate() {
+                    rays[batch.offset as usize + i] = Some(ray);
+                }
+            })
+            .expect("render");
+        let gpu: Vec<_> = rays
+            .into_iter()
+            .map(|ray| {
+                diff::gpu_record(&ray.expect("read back"), oracle.metric(), 0.0).expect("a record")
+            })
+            .collect();
+        let tile = oracle::render_tile(
+            &oracle,
+            oracle::Tile {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+        );
+        let pixel_angle = 2.0 * t.tan_half_fov / f64::from(height);
+        let at = |i: usize, dx: i64, dy: i64| {
+            let (px, py) = (
+                i as i64 % i64::from(width) + dx,
+                i as i64 / i64::from(width) + dy,
+            );
+            ((0..i64::from(width)).contains(&px) && (0..i64::from(height)).contains(&py))
+                .then(|| (py * i64::from(width) + px) as usize)
+        };
+        const NEXT: [(i64, i64); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+        let angle = |a: &[f64; 3], b: &[f64; 3]| {
+            2.0 * (0.5 * (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).asin()
+        };
+        let (mut judged, mut worst, mut moved, mut far, mut colours) = (0, 0.0_f64, 0, 0, 0);
+        for (i, (o, g)) in tile.pixels.iter().zip(&gpu).enumerate() {
+            assert!(o.class.is_sky(), "{w:?}: the oracle ends {:?}", o.class);
+            assert!(g.class.is_sky(), "{w:?}: pixel {i} ends {:?}", g.class);
+            far += usize::from(o.class == TerminationClass::FarSky);
+            let around: Vec<_> = NEXT
+                .iter()
+                .filter_map(|&(dx, dy)| at(i, dx, dy))
+                .map(|n| &tile.pixels[n])
+                .collect();
+            if o.class != g.class {
+                assert!(
+                    around.iter().any(|n| n.class == g.class),
+                    "{w:?}: pixel {i} is on the wrong side of the wormhole"
+                );
+                moved += 1;
+                continue;
+            }
+            // The rays wind without bound towards the mouth's edge.
+            let steep = around.iter().any(|n| {
+                n.class != o.class
+                    || angle(&n.exit_direction, &o.exit_direction) > 10.0 * pixel_angle
+            });
+            if !steep {
+                judged += 1;
+                worst = worst.max(angle(&o.exit_direction, &g.exit_direction) / pixel_angle);
+                colours += usize::from(tile.rgba[i] != frame.rgba[4 * i..4 * i + 4]);
+            }
+        }
+        eprintln!(
+            "{shape:?} {side:?} R={radius}: {far} far, judged {judged}, moved {moved}, worst {worst:.2e} px, colours {colours}"
+        );
+        assert!(
+            judged > (width * height / 3) as usize,
+            "{w:?}: only {judged} judged"
+        );
+        assert!(worst < 0.5, "{w:?}: off by {worst} px");
+        assert!(moved < 8, "{w:?}: {moved} pixels changed sides");
+        assert!(colours * 200 < judged, "{w:?}: {colours} colours differ");
+    }
+}
+
+/// The ray of the far side's flat coordinates at `p`, light coming from the
+/// unit direction `d`, as a Kerr state around the hole at `centre`: the
+/// momentum d − u in the frame of the observer at rest, built here by
+/// Gram-Schmidt on the metric instead of the shader's closed form.
+fn kerr_start(kerr: &Kerr, p: [f64; 3], d: [f64; 3], centre: [f64; 3]) -> RayState {
+    let x = [0.0, p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]];
+    let g = kerr.metric(&x);
+    let dot = |a: &[f64; 4], b: &[f64; 4]| -> f64 {
+        (0..4)
+            .map(|i| (0..4).map(|j| g[i][j] * a[i] * b[j]).sum::<f64>())
+            .sum()
+    };
+    let lapse = (-g[0][0]).sqrt();
+    let u = [1.0 / lapse, 0.0, 0.0, 0.0];
+    // The one direction in which space is stretched for that observer, and
+    // the plane across it, where it is not.
+    let shift = [g[0][1], g[0][2], g[0][3]];
+    let size = shift.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let l = shift.map(|c| c / size);
+    let v = (0..3).map(|i| d[i] * l[i]).sum::<f64>();
+    let leg = |e: [f64; 3]| {
+        let e = [0.0, e[0], e[1], e[2]];
+        let along_u = dot(&e, &u);
+        let e: [f64; 4] = std::array::from_fn(|i| e[i] + along_u * u[i]);
+        let n = dot(&e, &e).sqrt();
+        e.map(|c| c / n)
+    };
+    let radial = leg(l);
+    let across: [f64; 3] = std::array::from_fn(|i| d[i] - v * l[i]);
+    let w = across.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let sideways = leg(across);
+    RayState {
+        x,
+        k: std::array::from_fn(|i| v * radial[i] + w * sideways[i] - u[i]),
+    }
+}
+
+/// Through the wormhole and on to the black hole: the GPU's rays against an
+/// f64 trace of the two metrics one after the other, joined by this test's
+/// own hand-over at the ball's edge.
+#[test]
+fn rays_go_on_from_the_wormhole_to_the_black_hole() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (160, 90);
+    let at = metric::destination::BLACK_HOLE_AT;
+    let kerr = Kerr::new(
+        metric::destination::BLACK_HOLE_MASS,
+        metric::destination::BLACK_HOLE_SPIN,
+        KerrSchildOrientation::for_direction(TracingDirection::BackwardNull),
+    );
+    for (shape, side, radius) in [
+        (SHAPES[0], WormholeSide::Near, 3.0),
+        (SHAPES[1], WormholeSide::Near, 1.4),
+        (SHAPES[2], WormholeSide::Far, 4.0),
+        (SHAPES[1], WormholeSide::Far, 32.0),
+    ] {
+        let w = Wormhole {
+            throat_radius: 1.0,
+            shape,
+            side,
+        };
+        let far = side == WormholeSide::Far;
+        let camera = [0.0, if far { -radius } else { radius }, 0.0, 0.0];
+        let aim = if far {
+            let p = w.flat_place(&camera);
+            std::array::from_fn(|i| at[i] - p[i])
+        } else {
+            [-1.0, 0.0, 0.0]
+        };
+        let oracle = Job::new(
+            Analytic::Wormhole(w),
+            Camera {
+                position: camera,
+                forward: aim,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 60.0,
+                width,
+                height,
+            },
+            Settings {
+                r_sky: 1000.0,
+                ..Settings::default()
+            },
+            [7; 32],
+        )
+        .expect("valid job");
+        let t = oracle.camera_tetrad();
+        let job = GpuJob {
+            metric: Analytic::Wormhole(w),
+            camera: CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width,
+                height,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: render::Destination::BlackHole,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: oracle.revision(),
+            settings: GpuSettings::default(),
+        };
+        let mut rays = vec![None; (width * height) as usize];
+        let options = SessionOptions {
+            read_back_rays: true,
+            ..Default::default()
+        };
+        r.render(&job, options, |batch| {
+            for (i, ray) in batch.rays.into_iter().enumerate() {
+                rays[batch.offset as usize + i] = Some(ray);
+            }
+        })
+        .expect("render");
+
+        // A step limit that holds beyond its region would cost the live view
+        // its frame rate and change no pixel.
+        let steps = rays.iter().flatten().map(|ray| ray.steps).max();
+        assert!(steps < Some(1000), "{w:?}: a ray took {steps:?} steps");
+
+        let (edge, _) = w.far_ball();
+        let limits = |r_sky| Limits {
+            tolerances: Tolerances {
+                rtol: 1e-10,
+                atol: 1e-10,
+            },
+            r_sky,
+            capture_delta: 0.01,
+            max_steps: 100_000,
+            null_tolerance: 1e-6,
+            t_end: None,
+            length_unit: 1.0,
+        };
+        let pixel_angle = 2.0 * t.tan_half_fov / f64::from(height);
+        // Each pixel's end: captured, or its direction; None on the near side
+        // and where the ray meets the ball again.
+        let reference: Vec<Option<(TerminationClass, [f64; 3])>> = (0..width * height)
+            .map(|i| {
+                let ndc = |p: u32, n: u32| 2.0 * (f64::from(p) + 0.5) / f64::from(n) - 1.0;
+                let a = ndc(i % width, width) * t.tan_half_fov * t.aspect;
+                let b = -ndc(i / width, height) * t.tan_half_fov;
+                let inv = 1.0 / (1.0 + a * a + b * b).sqrt();
+                let k = std::array::from_fn(|m| {
+                    (t.forward[m] + a * t.right[m] + b * t.up[m]) * inv - t.u[m]
+                });
+                let start = RayState { x: camera, k };
+                let left = if far && radius >= edge {
+                    start
+                } else {
+                    let trace = integrate(&w, start, Kind::Null, &limits(edge), |_| {});
+                    if trace.class != TerminationClass::FarSky {
+                        return None;
+                    }
+                    trace.state
+                };
+                // The frame at rest: lengths across are r/R of the chart's.
+                let size = metric::spatial_norm(&left.x);
+                let p = w.flat_place(&left.x);
+                let scale = w.circumference_radius(size - 1.0) / size;
+                let n: [f64; 3] = std::array::from_fn(|i| left.x[i + 1] / size);
+                let v = (0..3).map(|i| n[i] * left.k[i + 1]).sum::<f64>();
+                let d: [f64; 3] =
+                    std::array::from_fn(|i| v * n[i] + (left.k[i + 1] - v * n[i]) * scale);
+                let len = d.iter().map(|c| c * c).sum::<f64>().sqrt();
+                let mut met_ball = false;
+                let (_, ball) = w.far_ball();
+                let mut steps = 0;
+                let trace = integrate(
+                    &kerr,
+                    kerr_start(&kerr, p, d.map(|c| c / len), at),
+                    Kind::Null,
+                    &limits(1000.0),
+                    |s| {
+                        let away = (0..3)
+                            .map(|i| (s.x[i + 1] + at[i]).powi(2))
+                            .sum::<f64>()
+                            .sqrt();
+                        met_ball |= steps > 1 && away < 1.3 * ball && {
+                            (0..3)
+                                .map(|i| (s.x[i + 1] + at[i]) * s.k[i + 1])
+                                .sum::<f64>()
+                                < 0.0
+                        };
+                        steps += 1;
+                    },
+                );
+                let k = trace.state.k;
+                let len = metric::spatial_norm(&k);
+                // The Kerr trace's stars are the far side's.
+                let class = if trace.class == TerminationClass::Sky {
+                    TerminationClass::FarSky
+                } else {
+                    trace.class
+                };
+                (!met_ball).then_some((class, [k[1] / len, k[2] / len, k[3] / len]))
+            })
+            .collect();
+        let angle = |a: &[f64; 3], b: &[f64; 3]| {
+            2.0 * (0.5 * (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()).asin()
+        };
+        let (mut judged, mut captured, mut moved, mut worst) = (0, 0, 0, 0.0_f64);
+        for (i, want) in reference.iter().enumerate() {
+            let Some((class, direction)) = want else {
+                continue;
+            };
+            let g = diff::gpu_record(&rays[i].expect("read back"), oracle.metric(), 0.0)
+                .expect("a record");
+            captured += usize::from(*class == TerminationClass::Captured);
+            let (px, py) = (i % width as usize, i / width as usize);
+            let around: Vec<_> = [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)]
+                .iter()
+                .filter_map(|(dx, dy)| {
+                    let (x, y) = (px as i64 + dx, py as i64 + dy);
+                    ((0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y))
+                        .then(|| &reference[(y * i64::from(width) + x) as usize])
+                })
+                .collect();
+            if *class != g.class {
+                assert!(
+                    around.iter().any(|n| n.is_none_or(|(c, _)| c == g.class)),
+                    "{w:?}: pixel {px}, {py} ends {:?}, not {class:?}",
+                    g.class
+                );
+                moved += 1;
+                continue;
+            }
+            let steep = around.iter().any(|n| {
+                n.is_none_or(|(c, d)| c != *class || angle(&d, direction) > 10.0 * pixel_angle)
+            });
+            if *class == TerminationClass::FarSky && !steep {
+                judged += 1;
+                worst = worst.max(angle(direction, &g.exit_direction) / pixel_angle);
+            }
+        }
+        eprintln!(
+            "{shape:?} {side:?} R={radius}: judged {judged}, captured {captured}, moved {moved}, worst {worst:.2e} px"
+        );
+        assert!(judged > 2000, "{w:?}: only {judged} judged");
+        assert!(captured > 5, "{w:?}: no black hole in sight");
+        assert!(worst < 0.1, "{w:?}: off by {worst} px");
+        assert!(moved < 12, "{w:?}: {moved} pixels changed class");
+    }
+}
+
+/// The disk of the black hole beyond the wormhole is the physical one, shifted
+/// by the Doppler effect and gravity: every ray of a camera out there brings
+/// back the light a camera at the same place brings back from the same hole
+/// without a wormhole, which has the disk of Showcase Demo 2. The two agree
+/// from just inside the mouth's ball too, where rays are handed over.
+#[test]
+fn the_far_black_holes_disk_is_the_physical_one() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (160, 90);
+    let at = metric::destination::BLACK_HOLE_AT;
+    let (mass, spin) = (
+        metric::destination::BLACK_HOLE_MASS,
+        metric::destination::BLACK_HOLE_SPIN,
+    );
+    let kerr = Kerr::new(
+        mass,
+        spin,
+        KerrSchildOrientation::for_direction(TracingDirection::BackwardNull),
+    );
+    let w = Wormhole {
+        throat_radius: 1.0,
+        shape: SHAPES[1],
+        side: WormholeSide::Far,
+    };
+    for radius in [w.far_ball().0 - 0.1, 37.0, 51.0] {
+        let position = [0.0, -radius, 0.0, 0.0];
+        let place = w.flat_place(&position);
+        // The camera's frame: forward to the hole, in the frame at rest.
+        let aim: [f64; 3] = std::array::from_fn(|i| at[i] - place[i]);
+        let len = aim.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let forward = aim.map(|c| c / len);
+        let flat = (forward[0].powi(2) + forward[1].powi(2)).sqrt();
+        let right = [forward[1] / flat, -forward[0] / flat, 0.0];
+        let up = [
+            right[1] * forward[2],
+            -right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
+        ];
+        // At rest in the wormhole's chart lengths across are R/r as long.
+        let scale = radius / place[0].abs();
+        let in_chart = |d: [f64; 3]| [0.0, d[0], d[1] * scale, d[2] * scale];
+        // At rest by the hole: k = d − u, so d = k + u.
+        let lapse = {
+            let x = [0.0, place[0] - at[0], place[1] - at[1], place[2] - at[2]];
+            (-kerr.metric(&x)[0][0]).sqrt()
+        };
+        let u = [1.0 / lapse, 0.0, 0.0, 0.0];
+        let by_hole = |d: [f64; 3]| {
+            let k = kerr_start(&kerr, place, d, at).k;
+            std::array::from_fn(|i| k[i] + u[i])
+        };
+        let beyond = GpuJob {
+            metric: Analytic::Wormhole(w),
+            camera: CameraRays {
+                position,
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: in_chart(forward),
+                right: in_chart(right),
+                up: in_chart(up),
+                tan_half_fov: 0.4,
+                aspect: 16.0 / 9.0,
+                width,
+                height,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: render::Destination::BlackHole,
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [7; 32],
+            settings: GpuSettings::default(),
+        };
+        let alone = GpuJob {
+            metric: Analytic::Kerr { mass, spin },
+            camera: CameraRays {
+                position: [0.0, place[0] - at[0], place[1] - at[1], place[2] - at[2]],
+                u,
+                forward: by_hole(forward),
+                right: by_hole(right),
+                up: by_hole(up),
+                ..beyond.camera.clone()
+            },
+            disk: Some(render::Disk {
+                inner_radius: metric::kerr_prograde_isco_radius(mass, spin),
+                outer_radius: metric::destination::BLACK_HOLE_DISK_OUTER_RADIUS,
+                temperature: metric::destination::BLACK_HOLE_DISK_TEMPERATURE,
+                film_look: false,
+            }),
+            destination: render::Destination::default(),
+            ..beyond.clone()
+        };
+        let trace = |job: &GpuJob| {
+            let mut rays = vec![None; (width * height) as usize];
+            let options = SessionOptions {
+                read_back_rays: true,
+                ..Default::default()
+            };
+            r.render(job, options, |batch| {
+                for (i, ray) in batch.rays.into_iter().enumerate() {
+                    rays[batch.offset as usize + i] = Some(ray);
+                }
+            })
+            .expect("render");
+            rays
+        };
+        // How much brighter the shifts make each ray's gas, B(g).
+        let brightness = |ray: &render::GpuRay| {
+            let [seen, _] = ray.disk_sums();
+            (seen > 0.05).then(|| f64::from(ray.glow / seen))
+        };
+        let (beyond, alone) = (trace(&beyond), trace(&alone));
+        let (mut errors, mut range) = (Vec::new(), [f64::INFINITY, 0.0_f64]);
+        for (a, b) in beyond.iter().flatten().zip(alone.iter().flatten()) {
+            if let (Some(a), Some(b)) = (brightness(a), brightness(b)) {
+                errors.push((a / b - 1.0).abs());
+                range = [range[0].min(b), range[1].max(b)];
+            }
+        }
+        errors.sort_by(f64::total_cmp);
+        let at_share = |s: f64| errors[(s * (errors.len() - 1) as f64) as usize];
+        eprintln!(
+            "R={radius:.2}: {} rays, brightness {range:.2?}, off by {:.1e} (half), {:.1e} (95 %)",
+            errors.len(),
+            at_share(0.5),
+            at_share(0.95)
+        );
+        assert!(errors.len() > 200, "R={radius}: only {} rays", errors.len());
+        assert!(range[1] > 4.0 * range[0], "R={radius}: no shift, {range:?}");
+        assert!(at_share(0.5) < 0.01, "R={radius}: off by {}", at_share(0.5));
+        assert!(
+            at_share(0.95) < 0.04,
+            "R={radius}: off by {}",
+            at_share(0.95)
+        );
+    }
+}
+
+/// No seam wanders through the picture while the camera flies: a step too
+/// small to see (1/2000 of the throat's radius) moves no edge of the near
+/// side's planet and its ring, bright and sharp in a stretched sky, by a
+/// visible amount. A pixel's strip of the sky once took a whole number of
+/// samples, and along the circle round the mouth where that number changed,
+/// every edge jumped by 24 to 38 of 255 levels.
+#[test]
+fn a_hair_of_the_flight_moves_no_edge() {
+    let Some(r) = renderer() else { return };
+    let (width, height) = (970u32, 546u32);
+    let w = Wormhole {
+        throat_radius: 1.0,
+        shape: WormholeShape::Interstellar {
+            half_length: 0.01,
+            lensing_mass: 0.2 / metric::LENSING_WIDTH_OVER_M,
+        },
+        side: WormholeSide::Near,
+    };
+    let picture = |radius: f64| {
+        // At rest in the wormhole's chart lengths across are R/r as long.
+        let across = radius / w.circumference_radius(radius - 1.0);
+        let job = GpuJob {
+            metric: Analytic::Wormhole(w),
+            camera: CameraRays {
+                position: [0.0, radius, 0.0, 0.0],
+                u: [1.0, 0.0, 0.0, 0.0],
+                forward: [0.0, -1.0, 0.0, 0.0],
+                right: [0.0, 0.0, across, 0.0],
+                up: [0.0, 0.0, 0.0, across],
+                tan_half_fov: 37.5_f64.to_radians().tan(),
+                aspect: f64::from(width) / f64::from(height),
+                width,
+                height,
+            },
+            r_sky: 1000.0,
+            sky: render::Sky::Stars,
+            desert: None,
+            voyage: None,
+            disk: None,
+            lattice: None,
+            destination: render::Destination::default(),
+            capture_delta: 0.01,
+            length_unit: 1.0,
+            revision: [7; 32],
+            settings: GpuSettings::default(),
+        };
+        r.render(&job, SessionOptions::default(), |_| {})
+            .expect("render")
+            .rgba
+    };
+    for radius in [2.4, 2.6, 2.8, 3.0] {
+        let (before, after) = (picture(radius), picture(radius + 5e-4));
+        let (mut lit, mut worst) = (0, 0);
+        // The planet is at the lower left; stars are dimmer or elsewhere.
+        for y in 286..height {
+            for x in 0..230 {
+                let i = 4 * (y * width + x) as usize;
+                if before[i] > 60 {
+                    lit += 1;
+                    for c in i..i + 3 {
+                        worst = worst.max(before[c].abs_diff(after[c]));
+                    }
+                }
+            }
+        }
+        eprintln!("R={radius}: {lit} pixels of the planet, the largest change {worst}");
+        assert!(lit > 20_000, "R={radius}: the planet is not where it was");
+        assert!(worst <= 14, "R={radius}: an edge jumped by {worst} levels");
+    }
+}
+
+/// A picture of a painted destination, and the class every ray ended with.
+struct Shot {
+    rgba: Vec<u8>,
+    classes: Vec<TerminationClass>,
+}
+
+/// What a camera at rest at `position` sees looking along `forward` (level),
+/// lengths in throat radii.
+fn shot(
+    r: &Renderer,
+    w: Wormhole,
+    destination: render::Destination,
+    position: [f64; 3],
+    forward: [f64; 2],
+    tan_half_fov: f64,
+    (width, height): (u32, u32),
+) -> Shot {
+    let position = position.map(|c| c * w.throat_radius);
+    let radius = metric::spatial_norm(&[0.0, position[0], position[1], position[2]]);
+    let n = position.map(|c| c / radius);
+    // At rest in the wormhole's chart lengths across are R/r as long.
+    let across = radius / w.circumference_radius(radius - w.throat_radius);
+    let in_chart = |d: [f64; 3]| {
+        let v: f64 = (0..3).map(|i| n[i] * d[i]).sum();
+        let at = |i: usize| v * n[i] + (d[i] - v * n[i]) * across;
+        [0.0, at(0), at(1), at(2)]
+    };
+    let job = GpuJob {
+        metric: Analytic::Wormhole(w),
+        camera: CameraRays {
+            position: [0.0, position[0], position[1], position[2]],
+            u: [1.0, 0.0, 0.0, 0.0],
+            forward: in_chart([forward[0], forward[1], 0.0]),
+            right: in_chart([forward[1], -forward[0], 0.0]),
+            up: in_chart([0.0, 0.0, 1.0]),
+            tan_half_fov,
+            aspect: f64::from(width) / f64::from(height),
+            width,
+            height,
+        },
+        r_sky: (1000.0 * w.throat_radius).max(2.0 * radius),
+        sky: render::Sky::Stars,
+        desert: None,
+        voyage: None,
+        disk: None,
+        lattice: None,
+        destination,
+        capture_delta: 0.01,
+        length_unit: w.throat_radius,
+        revision: [7; 32],
+        settings: GpuSettings::default(),
+    };
+    let mut classes = vec![TerminationClass::Active; (width * height) as usize];
+    let options = SessionOptions {
+        read_back_rays: true,
+        ..Default::default()
+    };
+    let frame = r
+        .render(&job, options, |batch| {
+            for (i, ray) in batch.rays.into_iter().enumerate() {
+                classes[batch.offset as usize + i] = ray.class().expect("a known class");
+            }
+        })
+        .expect("render");
+    Shot {
+        rgba: frame.rgba,
+        classes,
+    }
+}
+
+fn film_wormhole(half_length: f64, side: WormholeSide) -> Wormhole {
+    Wormhole {
+        throat_radius: 1.0,
+        shape: WormholeShape::Interstellar {
+            half_length,
+            lensing_mass: 0.2 / metric::LENSING_WIDTH_OVER_M,
+        },
+        side,
+    }
+}
+
+/// Looking sideways in the tunnel, the middle column of a picture an odd
+/// number of pixels wide has no radial speed at all: such a ray would circle
+/// in the tunnel for ever, and once painted a magenta line. Every ray leaves,
+/// half of them for each universe, also from a long tunnel with the pixels of
+/// a picture 25,000 pixels high. (A much narrower mouth than this one, 0.05
+/// throat radii wide, still loses some in so fine a picture.)
+#[test]
+fn a_sideways_look_in_the_tunnel_loses_no_ray() {
+    let Some(r) = renderer() else { return };
+    for (half_length, position, tan_half_fov) in [
+        (0.01, 1.0, 0.767),
+        (3.0, 1.0, 0.767),
+        (3.0, 2.5, 0.767),
+        (3.0, 2.5, 0.004),
+        (10.0, 1.0, 0.004),
+    ] {
+        let shot = shot(
+            r,
+            film_wormhole(half_length, WormholeSide::Near),
+            render::Destination::DeepSky,
+            [position, 0.0, 0.0],
+            [0.0, 1.0],
+            tan_half_fov,
+            (241, 135),
+        );
+        let count = |class| shot.classes.iter().filter(|c| **c == class).count();
+        let (near, far) = (
+            count(TerminationClass::Sky),
+            count(TerminationClass::FarSky),
+        );
+        eprintln!("a = {half_length}, R = {position}: {near} near, {far} far");
+        assert_eq!(near + far, shot.classes.len(), "a ray was lost");
+        assert!(near.abs_diff(far) <= 135, "{near} near, {far} far");
+    }
+}
+
+/// The gas giant hides the wormhole behind it, with the near universe in its
+/// mouth: seen from the giant's night side, the mouth's pixels are dark.
+#[test]
+fn the_gas_giant_hides_the_mouth_behind_it() {
+    let Some(r) = renderer() else { return };
+    let light = |destination| {
+        let shot = shot(
+            r,
+            film_wormhole(0.01, WormholeSide::Far),
+            destination,
+            [0.0, 40.0, 0.0],
+            [0.0, -1.0],
+            0.06,
+            (161, 91),
+        );
+        let mouth: Vec<_> = (0..shot.classes.len())
+            .filter(|i| shot.classes[*i] == TerminationClass::Sky)
+            .map(|i| f64::from(shot.rgba[4 * i]) + f64::from(shot.rgba[4 * i + 2]))
+            .collect();
+        assert!(mouth.len() > 300, "{} pixels of the mouth", mouth.len());
+        mouth.iter().sum::<f64>() / mouth.len() as f64
+    };
+    let (open, hidden) = (
+        light(render::Destination::DeepSky),
+        light(render::Destination::GasGiant),
+    );
+    eprintln!("the mouth's light {open:.1}, behind the giant {hidden:.1}");
+    assert!(hidden < 0.5 * open, "{hidden} of {open} comes through");
+}
+
+/// It hides the right part of it: from where the giant's edge runs across
+/// the mouth, the straight line to each pixel's place there tells which.
+#[test]
+fn the_gas_giants_edge_runs_across_the_mouth_where_it_should() {
+    let Some(r) = renderer() else { return };
+    let w = film_wormhole(0.01, WormholeSide::Far);
+    let (centre, radius) = (
+        metric::destination::GAS_GIANT_AT,
+        metric::destination::GAS_GIANT_RADIUS,
+    );
+    let (tan_half_fov, width, height) = (0.06, 161_u32, 91_u32);
+    // Level lines through the mouth that touch the giant, on either side.
+    let level = centre[0].hypot(centre[1]);
+    let towards = centre[0].atan2(centre[1]);
+    let off = ((radius * radius - centre[2] * centre[2]).sqrt() / level).asin();
+    for angle in [towards - off, towards + off] {
+        let away = [angle.sin(), angle.cos()];
+        let position = [40.0 * away[0], 40.0 * away[1], 0.0];
+        let forward = [-away[0], -away[1]];
+        let picture = |destination| {
+            shot(
+                r,
+                w,
+                destination,
+                position,
+                forward,
+                tan_half_fov,
+                (width, height),
+            )
+        };
+        let (open, giant) = (
+            picture(render::Destination::DeepSky),
+            picture(render::Destination::GasGiant),
+        );
+        let camera = position.map(|c| c * w.circumference_radius(39.0) / 40.0);
+        let (mut hidden, mut missing, mut free, mut covered) = (0, 0, 0, 0);
+        for (i, class) in giant.classes.iter().enumerate() {
+            if *class != TerminationClass::Sky {
+                continue;
+            }
+            let (px, py) = (i as u32 % width, i as u32 / width);
+            let ndc = |p: u32, n: u32| 2.0 * (f64::from(p) + 0.5) / f64::from(n) - 1.0;
+            let a = ndc(px, width) * tan_half_fov * f64::from(width) / f64::from(height);
+            let b = -ndc(py, height) * tan_half_fov;
+            let d = [forward[0] + a * forward[1], forward[1] - a * forward[0], b];
+            let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let to: [f64; 3] = std::array::from_fn(|i| centre[i] - camera[i]);
+            let along: f64 = (0..3).map(|i| to[i] * d[i] / n).sum();
+            let miss = (to.iter().map(|c| c * c).sum::<f64>() - along * along).sqrt() / radius;
+            let light =
+                |shot: &Shot| -> i32 { (0..3).map(|c| i32::from(shot.rgba[4 * i + c])).sum() };
+            let by_the_giant = light(&giant) - light(&open);
+            if miss < 0.985 {
+                hidden += 1;
+                missing += usize::from(by_the_giant < 100);
+            } else if miss > 1.015 {
+                // Its atmosphere's glow, fainter than the giant, is there.
+                free += 1;
+                covered += usize::from(by_the_giant > 250);
+            }
+        }
+        eprintln!("{hidden} hidden but {missing}; {free} free but {covered}");
+        assert!(hidden > 150 && free > 150, "{hidden} hidden, {free} free");
+        assert!(
+            missing <= hidden / 10 && covered <= free / 10,
+            "{missing} of {hidden} without the giant, {covered} of {free} with it"
+        );
+    }
+}
+
+/// Lengths have no scale of their own: a wormhole a thousand times as large
+/// shows the same picture, the gas giant in its mouth included.
+#[test]
+fn a_larger_wormhole_shows_the_same_picture() {
+    let Some(r) = renderer() else { return };
+    let picture = |scale: f64| {
+        let w = Wormhole {
+            throat_radius: scale,
+            shape: WormholeShape::Interstellar {
+                half_length: 0.01 * scale,
+                lensing_mass: 0.14 * scale,
+            },
+            side: WormholeSide::Near,
+        };
+        shot(
+            r,
+            w,
+            render::Destination::GasGiant,
+            [3.0, 0.0, 0.0],
+            [-1.0, 0.0],
+            0.767,
+            (240, 135),
+        )
+        .rgba
+    };
+    let (one, thousand) = (picture(1.0), picture(1e3));
+    let differ = (0..one.len() / 4)
+        .filter(|i| (0..3).any(|c| one[4 * i + c].abs_diff(thousand[4 * i + c]) > 24))
+        .count();
+    eprintln!("{differ} of {} pixels differ", one.len() / 4);
+    assert!(differ * 50 < one.len() / 4, "{differ} pixels differ");
+}
+
+/// A ray that sets out away from the mouth has none of the tunnel's winding,
+/// whichever its impact parameter: looking ahead from just past a long tunnel,
+/// the stars are as many inside the circle b = ρ as outside. The tunnel's
+/// blur once put them all out inside it, up to an edge that wandered through
+/// the picture as the camera flew.
+#[test]
+fn no_edge_of_the_blur_lies_in_the_sky_ahead() {
+    let Some(r) = renderer() else { return };
+    let w = film_wormhole(2.0, WormholeSide::Far);
+    let radius = 3.4;
+    let circle = (1.0 / w.circumference_radius(radius - 1.0)).asin();
+    let (width, height) = (961u32, 541u32);
+    let tan = 60.0_f64.to_radians().tan();
+    let shot = shot(
+        r,
+        w,
+        render::Destination::DeepSky,
+        [-radius, 0.0, 0.0],
+        [-1.0, 0.0],
+        tan,
+        (width, height),
+    );
+    let pixel = 2.0 * tan / f64::from(height);
+    // Pixels brighter than the dark sky, per pixel, in a ring of 7° beside
+    // the circle.
+    let stars = |from: f64, to: f64| {
+        let (mut lit, mut all) = (0, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let a = (f64::from(x) + 0.5 - 0.5 * f64::from(width)) * pixel;
+                let b = (f64::from(y) + 0.5 - 0.5 * f64::from(height)) * pixel;
+                let off = a.hypot(b).atan() - circle;
+                if (from..to).contains(&off) {
+                    all += 1;
+                    lit += usize::from(shot.rgba[4 * (y * width + x) as usize + 1] > 40);
+                }
+            }
+        }
+        f64::from(u32::try_from(lit).unwrap()) / f64::from(all)
+    };
+    let seven = 7.0_f64.to_radians();
+    let (inside, outside) = (stars(-seven, 0.0), stars(0.0, seven));
+    eprintln!(
+        "circle at {:.1}°: stars on {:.2} % inside, {:.2} % outside",
+        circle.to_degrees(),
+        100.0 * inside,
+        100.0 * outside
+    );
+    assert!(
+        inside > 0.4 * outside && outside > 0.4 * inside,
+        "{inside} against {outside}"
+    );
+}
+
+/// So far from the black hole that its pull rounds to nothing in f32, the
+/// hand-over of the camera's rays to its space divides nothing by nothing: no
+/// ray is lost.
+#[test]
+fn a_camera_far_beyond_the_black_hole_loses_no_ray() {
+    let Some(r) = renderer() else { return };
+    let shot = shot(
+        r,
+        film_wormhole(0.01, WormholeSide::Far),
+        render::Destination::BlackHole,
+        [-1e8, 0.0, 0.0],
+        [-1.0, 0.0],
+        0.767,
+        (32, 18),
+    );
+    let lost = |c: &&TerminationClass| **c != TerminationClass::FarSky;
+    assert_eq!(shot.classes.iter().find(lost), None);
+}

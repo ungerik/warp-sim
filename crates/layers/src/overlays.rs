@@ -198,7 +198,11 @@ pub fn compute_slice_overlay<M: MetricProvider + MetricDerivatives + ?Sized>(
             };
             let x = grid.plane.event(grid.time, u, v, grid.offset);
             let idx = iy * w + ix;
-            if !metric.valid(&x) || !metric.in_domain(&x) || metric.inside_horizon(&x, -0.02) {
+            if !metric.valid(&x)
+                || !metric.in_domain(&x)
+                || metric.inside_horizon(&x, -0.02)
+                || metric.behind_throat(&x)
+            {
                 continue;
             }
             let val = sample_field_at(metric, &x, field);

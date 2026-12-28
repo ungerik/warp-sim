@@ -231,7 +231,7 @@ impl BoundsGrid {
                                 let fz = (sz as f64 + 0.5) / sub as f64;
                                 let pz = z0 + fz * cell_size[2];
                                 let x = [time, px, py, pz];
-                                if !metric.valid(&x) {
+                                if !metric.valid(&x) || metric.behind_throat(&x) {
                                     valid = false;
                                     break 'cell;
                                 }
@@ -522,6 +522,14 @@ impl<M: MetricProvider> MetricProvider for BoundedProvider<M> {
 
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
         self.inner.trapped_at_horizon(x, k, energy)
+    }
+
+    fn change_sheet(&self, x: &Vec4, k: &Vec4) -> Option<(Vec4, Vec4)> {
+        self.inner.change_sheet(x, k)
+    }
+
+    fn starts_on_far_side(&self) -> bool {
+        self.inner.starts_on_far_side()
     }
 
     fn flat_in_box(&self, min: &[f64; 3], max: &[f64; 3], time: f64) -> bool {

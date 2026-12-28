@@ -1,0 +1,32 @@
+{
+  "name": "wormhole_interstellar",
+  "description": "The film Interstellar's wormhole ds^2 = -dt^2 + dl^2 + r(l)^2 (dtheta^2 + sin^2 theta dphi^2), r = rho + M (X atan X - ln(1 + X^2)/2) with X = 2 (|l| - a)/(pi M) outside the tunnel |l| < a (where r = rho), in the Cartesian chart through the throat, x = R n with R = rho + l on one sheet: g_ij = A delta_ij + B x_i x_j, A = (r/R)^2, B = (1 - A)/R^2. side = 1 beyond the throat (|l| = R - rho), side = -1 the continuation below it that a step across the throat uses (|l| = rho - R). G = c = 1, signature (-,+,+,+). Written by hand in crates/metric/src/wormhole.rs and crates/metric/shaders/metric.wgsl.",
+  "coordinates": ["t", "x", "y", "z"],
+  "parameters": ["rho", "a", "M", "side"],
+  "definitions": {
+    "R": "sqrt(x**2 + y**2 + z**2)",
+    "X": "2 * (side * (R - rho) - a) / (pi * M)",
+    "r": "rho + M * (X * atan(X) - log(1 + X**2) / 2)",
+    "A": "r**2 / R**2",
+    "B": "(1 - A) / R**2"
+  },
+  "metric": {
+    "tt": "-1",
+    "xx": "A + B * x * x",
+    "xy": "B * x * y",
+    "xz": "B * x * z",
+    "yy": "A + B * y * y",
+    "yz": "B * y * z",
+    "zz": "A + B * z * z"
+  },
+  "anchor": {
+    "kind": "wormhole",
+    "source": "James, von Tunzelmann, Franklin & Thorne 2015 (arXiv:1502.03809, doi:10.1119/1.4916949), eq. (5): in spherical coordinates (l, theta, phi) the strings are the line element -dt^2 + dl^2 + r(l)^2 dOmega^2 symbolically"
+  },
+  "parameter_sets": [
+    {"rho": "1", "a": "1/100", "M": "7/200", "side": "1"},
+    {"rho": "1", "a": "1/2", "M": "3/10", "side": "1"},
+    {"rho": "7/3", "a": "1/10", "M": "1/2", "side": "1"},
+    {"rho": "7/3", "a": "1/10", "M": "1/2", "side": "-1"}
+  ]
+}

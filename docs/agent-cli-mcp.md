@@ -5,7 +5,8 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 [`crates/server`](../crates/server/src/lib.rs).
 
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
-across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`)
+across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`,
+`wormhole`, and `wormhole_to_hole` for a black hole beyond it)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
 warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
 GPU renders run one at a time on that engine (each can hold gigabytes of GPU
@@ -37,7 +38,7 @@ warp-sim render preset:papoose \
 - `--gpu-only`: skips the double-precision CPU oracle (ideal for desert/hull/voyage scenes where terrain, hull, and sky are GPU-only).
 - `--set PATH=VALUE` (repeatable): patches the scene JSON before validation; array elements can be addressed by numeric index (`entities[2].speed=0.5`) or entity `id` (`entities[bubble].clock_rate=0.25`). Setting a key or element to `null` removes it.
 - `--width`, `--height`, `--samples`, `--camera-pos X,Y,Z`, `--camera-look-at X,Y,Z`, `--camera-up X,Y,Z`, `--fov DEG`: quick view and quality overrides.
-- `--compare-flat`: renders the flat-space baseline (warp/black-hole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).
+- `--compare-flat`: renders the flat-space baseline (warp, black-hole and wormhole entities stripped) to report `hull_visible_fraction_vs_flat` (`< 0.1` indicates near-total cloaking, `> 1.0` magnification).
 - `--json`: writes structured optical diagnostics to stdout (`classes`, `hull_image_count`, `hull_bbox`, `hull_angular_extent_deg`, `hull_visible_fraction_vs_flat`, `trapped_fraction`, `failure_pixels`, timing, and adapter info).
 - `--checkpoint-dir` and `--no-resume` belong to the tiled oracle render only: combined with any of the flags above, a stdin scene or a `preset:` scene, they are a usage error (exit 64).
 - Output paths follow the tiled render's rules: an `-o` that would overwrite the scene file (or names a directory) is a usage error (exit 64).
@@ -151,7 +152,7 @@ carrying a non-loopback `Origin` header is rejected with `403 Forbidden` (no
 | `render_batch` | Warm multi-view / parameter sweep with labelled contact sheet PNG + per-variant diagnostics |
 | `inspect_physics` | Mode A exotic energy budget, energy condition margins, ADM identity, horizon/Hawking readout, chronology & reliability gauge |
 | `render_slice` | 2D pure-GR scalar field slice (`clock_rate`, `lapse`, `shift_speed`, `kretschmann`, `wec_min_margin`, etc.) as stats JSON + PNG |
-| `trace_geodesics` | Equatorial null geodesic bundle + timelike `test_particle_set` traces as JSON + 2D trajectory plot PNG |
+| `trace_geodesics` | Equatorial null geodesic bundle + timelike `test_particle_set` traces as JSON + 2D trajectory plot PNG (in a wormhole scene, a ray's samples switch to the far side's mirrored coordinates where it crosses the throat) |
 | `diff_oracle` | Pixel-by-pixel GPU f32 vs CPU f64 oracle acceptance check over the spacetime & numbered-grid sky + displacement heatmap PNG |
 | `get_scene_preset` | Return any bundled scene preset JSON with optional patches applied |
 | `list_presets` | List all bundled starter and demo scene presets |

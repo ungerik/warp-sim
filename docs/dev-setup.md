@@ -116,6 +116,12 @@ What the GPU suite covers:
   the f64 reference (`metric::binary_wave`), no sky tint from a camera in the
   orbital plane, and rays passing between small distant stand-in holes
   ([`crates/render/tests/gpu_lattice_wave.rs`](../crates/render/tests/gpu_lattice_wave.rs)).
+- **Wormhole (Demo 5):** the WGSL metric against the f64 one and images from
+  both sides of the throat against the oracle's; rays handed on to the black
+  hole beyond against an f64 trace of the two metrics, and its disk against the
+  same hole's without a wormhole; no ray lost circling in the tunnel, and no
+  edge that jumps or wanders while the camera flies
+  ([`crates/render/tests/gpu_wormhole.rs`](../crates/render/tests/gpu_wormhole.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
 
@@ -173,7 +179,8 @@ npx playwright test         # browser tests without a GPU
   stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
   presets (each checked by the WASM scene validator), the gravitational wave's
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
-  (checked by the WASM scene validator), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
+  (checked by the WASM scene validator), the wormhole's flight, stops, shapes
+  and map (its scenes too), Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
   `llms.txt`, and the prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
@@ -212,7 +219,7 @@ cp target/demo/black-hole.gpu.png site/public/demo/black-hole.png
 ```
 
 After editing Demo 2's scene, the star sky shader or the accretion disk
-([`crates/render/shaders/env_stars.wgsl`](../crates/render/shaders/env_stars.wgsl)),
+([`crates/render/shaders/accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)),
 re-render its poster:
 
 ```sh
@@ -254,6 +261,20 @@ re-render its poster:
 ```sh
 cargo run --release -p cli -- render site/public/demo/lattice.json -o target/demo/lattice.png
 cp target/demo/lattice.gpu.png site/public/demo/lattice.png
+```
+
+After editing a scene of the wormhole demo, its skies
+([`env_wormhole.wgsl`](../crates/render/shaders/env_wormhole.wgsl)), the star
+sky shader, the accretion disk's, the wormhole's metric (in
+[`metric.wgsl`](../crates/metric/shaders/metric.wgsl)) or the places beyond it
+([`crates/metric/src/destination.rs`](../crates/metric/src/destination.rs)),
+re-render its stills:
+
+```sh
+for scene in site/public/demo/wormhole*.json; do
+  cargo run --release -p cli -- render "$scene" --gpu-only -o "${scene%.json}.png"
+done
+rm -f site/public/demo/wormhole*.probes.json
 ```
 
 The gravitational-wave demo's three stills come from the same shader and
@@ -344,6 +365,9 @@ What they verify:
 - **Gravitational wave:** the wave renders live; moving the holes apart
   creates a new revision, and a shrinking orbit plays to its stop at 6 M
   without falling back.
+- **Wormhole:** the flight plays through the throat to the far side; the look
+  back from there, the Ellis wormhole, and the arrivals at the black hole and
+  the gas giant each render as a new revision without falling back.
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

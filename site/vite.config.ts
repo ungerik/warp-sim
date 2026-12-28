@@ -76,6 +76,7 @@ export default defineConfig({
         twoBlackHoles: fileURLToPath(new URL('./two-black-holes.html', import.meta.url)),
         lattice: fileURLToPath(new URL('./lattice.html', import.meta.url)),
         gravitationalWave: fileURLToPath(new URL('./gravitational-wave.html', import.meta.url)),
+        wormhole: fileURLToPath(new URL('./wormhole.html', import.meta.url)),
         s4: fileURLToPath(new URL('./s4.html', import.meta.url)),
         voyage: fileURLToPath(new URL('./voyage.html', import.meta.url)),
         editor: fileURLToPath(new URL('./editor.html', import.meta.url)),

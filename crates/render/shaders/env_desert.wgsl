@@ -61,6 +61,12 @@
 // of the far ground showing sky): a shading, the ray's last act, is bounded
 // by them.
 
+// No wormhole in this environment's scenes.
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+    return vec3f(0.0);
+}
+fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
+
 const SITE_PAPOOSE: u32 = 0u;
 const SITE_ARIZONA: u32 = 1u;
 // DesertParams.flags.

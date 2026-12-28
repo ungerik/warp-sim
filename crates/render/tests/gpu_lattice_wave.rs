@@ -55,6 +55,7 @@ fn looking(at: [f64; 3], forward: [f64; 3], fov_deg: f64, lattice: Lattice) -> G
         voyage: None,
         disk: None,
         lattice: Some(lattice),
+        destination: Default::default(),
         capture_delta: job.settings().capture_delta,
         length_unit: job.length_unit(),
         revision: job.revision(),

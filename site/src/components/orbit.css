@@ -499,7 +499,8 @@
     grid-column: auto;
   }
 
-  .warp-stat:last-child {
+  .warp-stat:last-child,
+  .warp-stat:nth-child(2):nth-last-child(2) {
     grid-column: 1 / -1;
   }
 
@@ -517,4 +518,81 @@
 
 .warp-voyage-speed-input .warp-unit {
   font-weight: 600;
+}
+
+/* The wormhole's embedding diagram (wormhole.tsx): the near universe in the
+   gas giant's amber, the far one in its nebula's teal, the camera a dot. Its
+   shape is fixed, so the dials move nothing below it. */
+.warp-wormhole-map {
+  --near: #a8641a;
+  --far: #0f766e;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.warp-wormhole-map :is(ellipse, path) {
+  fill: none;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.warp-wormhole-map ellipse {
+  stroke-opacity: 0.55;
+}
+
+.warp-wormhole-map path {
+  stroke-width: 1.75px;
+}
+
+.warp-wormhole-map [data-side='near'] {
+  stroke: var(--near);
+}
+
+.warp-wormhole-map [data-side='far'] {
+  stroke: var(--far);
+}
+
+.warp-wormhole-map [data-side='throat'] {
+  stroke: var(--ui-ink);
+  stroke-opacity: 1;
+}
+
+.warp-wormhole-map circle {
+  fill: var(--ui-accent);
+  stroke: #fff;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The dot is dragged along the line; its grip is wide enough for a finger. */
+.warp-wormhole-you {
+  cursor: grab;
+  touch-action: none;
+}
+
+.warp-wormhole-you:active {
+  cursor: grabbing;
+}
+
+.warp-wormhole-map circle[data-grip] {
+  fill: var(--ui-accent);
+  fill-opacity: 0;
+  stroke: none;
+}
+
+.warp-wormhole-you:is(:hover, :active) circle[data-grip] {
+  fill-opacity: 0.18;
+}
+
+fieldset:disabled .warp-wormhole-you {
+  pointer-events: none;
+}
+
+.warp-wormhole-near {
+  color: #a8641a;
+}
+
+.warp-wormhole-far {
+  color: #0f766e;
 }

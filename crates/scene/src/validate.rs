@@ -12,6 +12,9 @@
 
 use std::collections::HashMap;
 
+use metric::destination::{
+    BLACK_HOLE_AT, BLACK_HOLE_DISK_OUTER_RADIUS, BLACK_HOLE_NEAREST, GAS_GIANT_AT, GAS_GIANT_RADIUS,
+};
 pub use metric::flat_slice::MAX_BUBBLES;
 use metric::{FlatSlice, MetricProvider};
 pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
@@ -20,7 +23,8 @@ use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
     BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, LatticeFlowMode, ShiftLobe,
-    Site, TestParticleSet, Voyage, WarpBubble,
+    Site, TestParticleSet, Voyage, WarpBubble, Wormhole, WormholeDestination, WormholeShape,
+    WormholeSide,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -37,6 +41,7 @@ const RULES: &[Rule] = &[
     hull_parameters,
     voyage_entities,
     lattice_entities,
+    wormhole_entities,
     warp_bubbles,
     test_particle_sets,
     camera_view,
@@ -976,6 +981,90 @@ fn lattice_wave_issues(path: &str, lattice: &Lattice, issues: &mut Vec<Issue>) {
     }
 }
 
+/// The range of a wormhole's tunnel length and lensing width in throat radii
+/// (the tunnel may also have no length at all). The least width keeps the
+/// mouth's edge a scale the f32 column resolves; the longest tunnel is one a
+/// ray still crosses within its step budget.
+pub const WORMHOLE_PROPORTIONS: std::ops::RangeInclusive<f64> = 0.005..=20.0;
+
+/// A wormhole: at most one, alone in its scene (it is the scene's whole
+/// spacetime, and its far side has no coordinates for a second body), with
+/// the lengths its shape has.
+fn wormhole_entities(draft: &Draft, issues: &mut Vec<Issue>) {
+    let found: Vec<_> = wormholes(draft).collect();
+    at_most_one(
+        "wormhole per scene",
+        found.iter().map(|(l, _)| l.path()),
+        issues,
+    );
+    let Some((first, _)) = found.first() else {
+        return;
+    };
+    for other in &draft.entities {
+        if !matches!(other.entity, Entity::Wormhole(_)) {
+            issues.push(Issue::new(
+                other.path(),
+                format!(
+                    "cannot share a scene with a wormhole, have {}",
+                    first.path()
+                ),
+            ));
+        }
+    }
+    for (located, w) in &found {
+        let path = located.path();
+        let throat = w.throat_radius;
+        if !(throat.is_finite() && throat <= MAX_SKY_RADIUS) || !(throat > 0.0) {
+            issues.push(Issue::new(
+                format!("{path}.throat_radius"),
+                format!(
+                    "must be in (0, {}], got {}",
+                    format_f64(MAX_SKY_RADIUS),
+                    format_f64(throat)
+                ),
+            ));
+            continue;
+        }
+        if throat < MIN_LENGTH {
+            issues.push(too_small(format!("{path}.throat_radius"), throat));
+            continue;
+        }
+        let lengths = [
+            ("tunnel_length", w.tunnel_length, true),
+            ("lensing_width", w.lensing_width, false),
+        ];
+        for (field, length, may_vanish) in lengths {
+            let path = format!("{path}.{field}");
+            match (w.shape, length) {
+                (WormholeShape::Ellis, None) => {}
+                (WormholeShape::Ellis, Some(_)) => issues.push(Issue::new(
+                    path,
+                    "belongs to the interstellar shape: an Ellis wormhole has only its throat_radius",
+                )),
+                (WormholeShape::Interstellar, None) => {
+                    issues.push(Issue::new(path, "is required by the interstellar shape"));
+                }
+                (WormholeShape::Interstellar, Some(length)) => {
+                    let fits = WORMHOLE_PROPORTIONS.contains(&(length / throat))
+                        || (may_vanish && length == 0.0);
+                    if !fits {
+                        issues.push(Issue::new(
+                            path,
+                            format!(
+                                "must be {}{} to {} throat radii, got {}",
+                                if may_vanish { "0 or " } else { "" },
+                                format_f64(*WORMHOLE_PROPORTIONS.start()),
+                                format_f64(*WORMHOLE_PROPORTIONS.end()),
+                                format_f64(length / throat)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The issues of one shift-vector lobe's own dials, under `path`.
 fn shift_lobe_issues(path: &str, s: &ShiftLobe) -> Vec<Issue> {
     let mut found = lobe_geometry_issues(path, &s.centre, s.radius, s.wall);
@@ -1153,7 +1242,8 @@ fn camera_image(draft: &Draft, issues: &mut Vec<Issue>) {
 }
 
 /// The camera needs a static observer (strictly outside the horizon, and
-/// where no warp bubble's flow outruns light) and must start inside the sky
+/// where no warp bubble's flow outruns light), stands on one side of a
+/// wormhole's throat and must start inside the sky
 /// sphere, which must enclose the bubbles.
 fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
     let (Some(camera), Some(sky)) = (&draft.camera, &draft.sky) else {
@@ -1193,6 +1283,68 @@ fn camera_placement(draft: &Draft, issues: &mut Vec<Issue>) {
                     ),
                 ));
             }
+        }
+    }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.throat_radius.is_finite()
+        && !(distance >= w.throat_radius)
+    {
+        issues.push(Issue::new(
+            "camera.position",
+            format!(
+                "must be at least the wormhole's throat_radius {} from the origin (the throat itself: beyond it, set camera_side to the other side), got |position| = {}",
+                format_f64(w.throat_radius),
+                format_f64(distance)
+            ),
+        ));
+    }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.throat_radius.is_finite()
+        && distance >= w.throat_radius
+        && w.camera_side == WormholeSide::Far
+        && let Some((what, at, nearest)) = match w.destination {
+            WormholeDestination::GasGiant => {
+                Some(("gas giant's surface", GAS_GIANT_AT, GAS_GIANT_RADIUS))
+            }
+            WormholeDestination::BlackHole => {
+                Some(("black hole", BLACK_HOLE_AT, BLACK_HOLE_NEAREST))
+            }
+            _ => None,
+        }
+    {
+        let [x, y, z] = camera.position;
+        let place = w.metric().flat_place(&[0.0, x, y, z]);
+        let away = (0..3)
+            .map(|i| (place[i] / w.throat_radius - at[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if away < nearest {
+            issues.push(Issue::new(
+                "camera.position",
+                format!(
+                    "is too near the {what}: the camera must be at least {} throat radii from its centre, got {}",
+                    format_f64(nearest),
+                    format_f64(away)
+                ),
+            ));
+        }
+    }
+    if let Some((_, w)) = wormholes(draft).next()
+        && w.throat_radius.is_finite()
+        && w.throat_radius > 0.0
+        && w.destination == WormholeDestination::BlackHole
+    {
+        // Rays end on the sky sphere: it must hold the hole with its disk.
+        let reach = w.throat_radius * (radius(&BLACK_HOLE_AT) + BLACK_HOLE_DISK_OUTER_RADIUS);
+        if !(reach < sky.r_sky) {
+            issues.push(Issue::new(
+                "sky.r_sky",
+                format!(
+                    "must exceed the reach of the black hole's disk beyond the wormhole, {}, got {}",
+                    format_f64(reach),
+                    format_f64(sky.r_sky)
+                ),
+            ));
         }
     }
     if !(distance < sky.r_sky) {
@@ -1409,6 +1561,13 @@ fn voyages(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Voyage)> {
 fn lattices(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Lattice)> {
     entities_of(draft, |e| match e {
         Entity::Lattice(lattice) => Some(lattice),
+        _ => None,
+    })
+}
+
+fn wormholes(draft: &Draft) -> impl Iterator<Item = (&LocatedEntity, &Wormhole)> {
+    entities_of(draft, |e| match e {
+        Entity::Wormhole(wormhole) => Some(wormhole),
         _ => None,
     })
 }

@@ -608,6 +608,7 @@ mod tests {
             voyage: None,
             disk: None,
             lattice: None,
+            destination: Default::default(),
             capture_delta: job.settings().capture_delta,
             length_unit: job.length_unit(),
             revision: job.revision(),
@@ -1016,7 +1017,7 @@ mod tests {
         assert_eq!(shown(&r, &presenter, &live), still(&r, &job_at(A, FULL, 4)));
     }
 
-    // Value: protects=two previews completed in one frame count as one picture, the newer, so the budget's rate and the FPS readout count only pictures the canvas presents; fails_when=step shows and counts each completion, the older copied in and replaced before the frame is presented; why_new=red team, third pass (pictures counted that never reach the canvas); seam=frame_at(0) takes both edits up without stepping, one frame with steps enough finishes both, the clock held so the full image waits; no_claim=browser readback timing
+    // Value: protects=two previews completed in one frame count as one picture, the newer, so the budget's rate and the FPS readout count only pictures the canvas presents; fails_when=step shows and counts each completion, the older copied in and replaced before the frame is presented; why_new=red team, third pass (pictures counted that never reach the canvas); seam=frame_at(0) takes both edits up without stepping, B's session is traced ahead of the one frame that finishes both, the clock held so the full image waits; no_claim=browser readback timing
     /// Two previews that complete in the same frame are one picture: the
     /// newer edit's.
     #[test]
@@ -1032,16 +1033,20 @@ mod tests {
         )
         .expect("live render");
         until_done(&mut live);
-        // B's preview is one ray into the hole, done in its first
-        // submission, while C's needs more: it completes first. (A small
-        // one of B, 16×9, could need as many rounds as C's, and finished
-        // after it in five runs out of six, leaving B obsolete untraced.)
-        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, (1, 1), 2)))
+        live.edit(&job_at(B, FULL, 2), Some(&job_at(B, SMALL, 2)))
             .expect("edit");
         live.frame_at(0, live.now_ms).expect("frame");
         live.edit(&job_at(C, FULL, 3), Some(&job_at(C, SMALL, 3)))
             .expect("edit");
         live.frame_at(0, live.now_ms).expect("frame");
+        // B's rays are traced to the end here, unseen by the tier: its next
+        // step reports the preview done, while C's first only starts a batch.
+        // Left to the GPU's timing, C's could be read back first, which
+        // leaves B obsolete and untraced.
+        let tier = live.preview.as_mut().expect("a preview tier");
+        let older = tier.sessions.iter_mut().find(|p| p.edit == 1);
+        let older = &mut older.expect("B's session").session;
+        while !older.step().expect("step").done {}
         let before = live.pictures();
         live.frame_at(10_000, live.now_ms).expect("frame");
         assert_eq!(live.shown_edit(), Some(2), "C's preview is on the canvas");

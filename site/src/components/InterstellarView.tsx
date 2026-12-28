@@ -4,7 +4,7 @@
 // (OrbitView's `blackHole`), with two dials of the scene's own: the hole's
 // spin and the disk's look, the film's (no Doppler or gravitational shifts)
 // or the physical one. disk.ts has the rules; the renderer's disk is
-// crates/render/shaders/env_stars.wgsl ("The accretion disk").
+// crates/render/shaders/accretion_disk.wgsl ("The accretion disk").
 //
 // The section is self-contained so the page that shows it is one line:
 // <InterstellarSection />.

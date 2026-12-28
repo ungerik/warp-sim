@@ -54,6 +54,21 @@ fn lattice() -> Module {
     ))
 }
 
+fn wormhole() -> Module {
+    validated(&shader::integrator_source(
+        metric::wgsl::wormhole_metric_wgsl(),
+        &shader::wormhole_environment(),
+    ))
+}
+
+/// The wormhole's integrator with a black hole on the far side.
+fn wormhole_to_hole() -> Module {
+    validated(&shader::integrator_source(
+        metric::wgsl::wormhole_to_hole_metric_wgsl(),
+        &shader::wormhole_environment(),
+    ))
+}
+
 fn probe() -> Module {
     validated(&shader::probe_source(METRIC_WGSL))
 }
@@ -233,6 +248,13 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     let mut lat = entry_points(&lattice());
     lat.sort();
     assert_eq!(lat, want);
+    // So does the wormhole's, over its own variant of the metric module.
+    let mut worm = entry_points(&wormhole());
+    worm.sort();
+    assert_eq!(worm, want);
+    let mut worm = entry_points(&wormhole_to_hole());
+    worm.sort();
+    assert_eq!(worm, want);
     let mut desert = entry_points(&desert());
     desert.sort();
     let mut want: Vec<_> = [
@@ -463,7 +485,7 @@ fn sky_codes_match_the_shader() {
     assert_eq!(u32_constant(&m, "SKY_CAPTOR"), render::Sky::Captor.code());
 }
 
-// Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and env_stars.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
+// Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
 #[test]
 fn disk_codes_match_the_shader() {
     let m = integrator();
@@ -563,6 +585,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::Cancelled, "CLASS_CANCELLED"),
         (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
+        (TerminationClass::FarSky, "CLASS_FAR_SKY"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
     for (class, name) in names {
@@ -571,6 +594,25 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "STATUS_CLASS_MASK"), STATUS_CLASS_MASK);
     assert_eq!(u32_constant(&m, "STATUS_REJECTED"), STATUS_REJECTED);
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
+    assert_eq!(u32_constant(&m, "STATUS_AT_HOLE"), render::STATUS_AT_HOLE);
+}
+
+/// The wormhole's shader paints the destination a scene names, and the gas
+/// giant as large as the validator takes it for.
+#[test]
+fn wormhole_destinations_match_rust() {
+    use render::Destination;
+    let m = wormhole();
+    for (destination, name) in [
+        (Destination::Nebula, "DESTINATION_NEBULA"),
+        (Destination::DeepSky, "DESTINATION_DEEP_SKY"),
+        (Destination::GasGiant, "DESTINATION_GAS_GIANT"),
+        (Destination::BlackHole, "DESTINATION_BLACK_HOLE"),
+    ] {
+        assert_eq!(u32_constant(&m, name), destination.code(), "{name}");
+    }
+    let radius = f64::from(f32_constant(&m, "GIANT_RADIUS"));
+    assert_eq!(radius, metric::destination::GAS_GIANT_RADIUS);
 }
 
 // Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)
@@ -708,6 +750,20 @@ fn no_call_passes_aliased_pointers() {
         (
             "integrator (desert)",
             shader::integrator_source(METRIC_WGSL, &shader::desert_environment()),
+        ),
+        (
+            "integrator (wormhole)",
+            shader::integrator_source(
+                metric::wgsl::wormhole_metric_wgsl(),
+                &shader::wormhole_environment(),
+            ),
+        ),
+        (
+            "integrator (wormhole to a black hole)",
+            shader::integrator_source(
+                metric::wgsl::wormhole_to_hole_metric_wgsl(),
+                &shader::wormhole_environment(),
+            ),
         ),
         ("atmosphere tables", shader::atmosphere_luts_source()),
         ("probe", shader::probe_source(METRIC_WGSL)),
@@ -990,6 +1046,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         voyage: None,
         disk: None,
         lattice: None,
+        destination: Default::default(),
         revision: [0; 32],
     };
     let layer = Layer {
@@ -1014,6 +1071,20 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         }),
         ..base.clone()
     };
+    let wormhole_job = render::GpuJob {
+        metric: metric::Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 1.0,
+            shape: metric::WormholeShape::Ellis,
+            side: metric::WormholeSide::Near,
+        }),
+        ..base.clone()
+    };
+    // The live view compiles the other wormhole integrator ahead.
+    let hole_job = shader::companion_job(&wormhole_job).expect("a companion");
+    assert!(hole_job.leads_to_hole() && !wormhole_job.leads_to_hole());
+    let back = shader::companion_job(&hole_job).expect("a companion");
+    assert_eq!(shader::prewarm_modules(&back).0, "wormhole");
+    assert!(shader::companion_job(&base).is_none());
     use shader::{DENSITY_MAP_LAYOUT, DESERT_LAYOUT, FRAME_LAYOUT, REVISION_LAYOUT};
     let known_layouts = [
         FRAME_LAYOUT,
@@ -1023,6 +1094,16 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
     ];
     for (expected_key, expected_integrator_layouts, job) in [
         ("stars", &[FRAME_LAYOUT, REVISION_LAYOUT][..], &base),
+        (
+            "wormhole",
+            &[FRAME_LAYOUT, REVISION_LAYOUT][..],
+            &wormhole_job,
+        ),
+        (
+            "wormhole-to-hole",
+            &[FRAME_LAYOUT, REVISION_LAYOUT][..],
+            &hole_job,
+        ),
         (
             "desert",
             &[FRAME_LAYOUT, REVISION_LAYOUT, DESERT_LAYOUT][..],
