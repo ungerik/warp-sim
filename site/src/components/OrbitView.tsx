@@ -253,7 +253,7 @@ const PLACEHOLDER: View = {
   elevationDeg: 10,
   yawDeg: 0,
   pitchDeg: 0,
-  fovDeg: 60,
+  fovDeg: 75,
   flat: false,
   gridSky: false,
 };

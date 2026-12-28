@@ -21,7 +21,6 @@ import {
   keptSize,
   MAX_PIXELS,
   MAX_SIDE,
-  PICTURE_FOV_DEG,
   photoSceneFor,
   type PhotoView,
   type PictureStore,
@@ -83,7 +82,7 @@ describe('a picture', () => {
   it('stays the sky while the reader flies, and through the view presets', () => {
     const picture = { asset: 'ab'.repeat(32), projection: 'panorama' } as const;
     const view = facing({ ...opening, yawDeg: 20, gridSky: true }, picture);
-    expect(view).toMatchObject({ azimuthDeg: -90, yawDeg: 0, gridSky: false, distance: opening.distance, fovDeg: 75 });
+    expect(view).toMatchObject({ azimuthDeg: -90, yawDeg: 0, gridSky: false, distance: opening.distance, fovDeg: opening.fovDeg });
     const size = { width: 640, height: 360 };
     expect(photoBlackHole.drag(view, 50, 10, false, size, base).picture).toEqual(picture);
     expect(photoBlackHole.zoom(view, 0.5, base).picture).toEqual(picture);
@@ -103,7 +102,7 @@ describe('a picture', () => {
       expect((scene as { sky?: { pattern?: unknown } }).sky?.pattern, id).toEqual({ image: { asset, projection } });
       expect(view.azimuthDeg, id).toBeCloseTo(-90, 6);
       expect(view.elevationDeg, id).toBeCloseTo(elevationDeg, 6);
-      expect(view.fovDeg, id).toBe(PICTURE_FOV_DEG);
+      expect(view.fovDeg, id).toBe(opening.fovDeg);
     }
   });
 });

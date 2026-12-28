@@ -10,9 +10,11 @@
 //
 // Where the reader's picture goes, and that it goes nowhere else:
 // live/sky-photo.ts. The webcam runs only after a click, and stops at the
-// next one, when another sky or the numbered grid is chosen, when a picture
-// is saved, when the figure scrolls out of view, and when the page is hidden
-// or left; its last frame stays as the sky.
+// next one, when another sky is chosen, when a picture is saved, when the
+// figure scrolls out of view, and when the page is hidden or left; its last
+// frame stays as the sky. The numbered grid only covers it: the webcam stays
+// on behind it, its button says so, and its picture is live again when the
+// grid is switched off.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -79,8 +81,8 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
   /** Counts the reader's choices: a slower earlier one does not overtake a later. */
   const choice = useRef(0);
   /** What the listeners and the webcam's loop, set up once, need of the last render. */
-  const latest = useRef({ steer, tick, live, usable: false });
-  latest.current = { steer, tick, live, usable: file !== undefined };
+  const latest = useRef({ steer, tick, live, gridSky: false, usable: false });
+  latest.current = { steer, tick, live, gridSky: view.gridSky, usable: file !== undefined };
 
   const shown = view.gridSky ? undefined : view.picture;
   const showsOwn = own !== undefined && shown?.asset === own.picture.asset;
@@ -210,7 +212,8 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
       const next = () => {
         if (ended) return;
         const began = performance.now();
-        if (video.videoWidth > 0) {
+        // Behind the numbered grid no frame is read: none would be seen.
+        if (video.videoWidth > 0 && (first || !latest.current.gridSky)) {
           const picture = takeFrame(video, pictures);
           if (first) latest.current.steer((v) => facing(v, picture));
           else if (!latest.current.tick((v) => ({ ...v, picture }))) stop();
@@ -232,12 +235,12 @@ export function PhotoSkyControls({ view, file, steer, tick, live, engine, store 
     }
   };
 
-  // The camera is never on unseen: it stops when the picture leaves the
-  // view, when the numbered grid takes its place, when the page is hidden or
-  // left, and with these controls.
+  // The camera is never on with the figure out of sight: it stops when the
+  // picture leaves the view, when the page is hidden or left, and with these
+  // controls.
   useEffect(() => {
-    if (!live || view.gridSky) stopCamera.current?.();
-  }, [live, view.gridSky]);
+    if (!live) stopCamera.current?.();
+  }, [live]);
   useEffect(() => {
     const stop = () => stopCamera.current?.();
     const hidden = () => {
