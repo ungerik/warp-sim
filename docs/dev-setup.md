@@ -207,12 +207,14 @@ npx playwright test         # browser tests without a GPU
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
   (checked by the WASM scene validator), the wormhole's flight, stops, shapes
   and map (its scenes too), the hole-to-wormhole page's rays, river, beacon,
-  table and scenes, Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
-  `llms.txt`, and the prerender's mount and hydration.
+  table and scenes, the ray-tracing page's figures and animation stage, debug
+  layers and clicked-ray camera framing, Rust/WASM revision-id and debug-layer
+  parity, the pages' head tags, `sitemap.xml` and `llms.txt`, and the
+  prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
-  poster, the missing-terrain fallback, and each prerendered page's text and
-  hydration.
+  poster, the missing-terrain fallback, the ray-tracing page's figures and
+  WASM-failure alerts, and each prerendered page's text and hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
   `npm run check-release` tests it served by Caddy (Docker); CI runs both in
@@ -465,6 +467,12 @@ What they verify:
 - **Hole to wormhole:** the disc is black at a = 2m and full of sky at 2.01m;
   pointing at a pixel follows its light without a new picture; the beacon and
   the comparison render without falling back.
+- **Debug layers and light rays:** `?debug=ending` across all live figures;
+  switching and fading layers while leaving the underlying picture unchanged;
+  clicking pixels around the black hole and dragging to view the bent rays from
+  the side; drawing rays alone with outlines outside a superluminal warp bubble
+  where no camera can stand; and, with `WARP_SIM_UPDATE_DOCS=1`, regenerating
+  the documentation screenshots in [`docs/debug-view/`](debug-view/).
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

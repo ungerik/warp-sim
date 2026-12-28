@@ -1024,8 +1024,9 @@ the release on `main` but uploads nothing.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The site uses no `SharedArrayBuffer`. The
   live demo canvases run on the main thread, while `engine.html`,
-  `raytracing.html` and `editor.html` spawn same-origin module Web Workers for the `f64` oracle and
-  curvature diagnostics; if the host sets a Content-Security-Policy, allow
+  `raytracing.html` and `editor.html` spawn same-origin module Web Workers for
+  the `f64` oracle, curvature diagnostics and the ray-tracing figures; if the
+  host sets a Content-Security-Policy, allow
   `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self'`. If it sends
   a Permissions-Policy, leave `camera=(self)` allowed: the black-hole page
   offers the webcam as a sky.
