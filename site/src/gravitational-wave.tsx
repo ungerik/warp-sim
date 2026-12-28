@@ -95,9 +95,9 @@ function Page() {
           <strong>The colour shows one direction, and saturates.</strong> It tells how distances{' '}
           <em>around</em> the pair change. In the layer you see, distances up and down change by the
           same fraction the other way, so upright edges glow orange where they are really squeezed.
-          The colour gets paler outward as the wave weakens, but within about a wavelength of the
-          pair it is at its brightest and cannot follow the wave any further. The outermost fifth of
-          the lattice also fades out, so that it has no hard rim.
+          The colour gets paler outward as the wave weakens. Close to the pair (within about half a
+          wavelength for holes 10&nbsp;M apart) it is nearly full and hardly follows the wave any
+          more. The outermost fifth of the lattice also fades out, so that it has no hard rim.
         </li>
         <li>
           <strong>It is a snapshot, not a photograph.</strong> Every dot is shown where it is now. A
