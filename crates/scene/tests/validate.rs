@@ -1848,3 +1848,111 @@ fn a_camera_keeps_away_from_what_the_wormhole_leads_to() {
     let unknown = scene::parse(&at("andromeda", "near", [8.0, 0.0, 0.0]));
     assert!(unknown.unwrap_err().to_string().contains("andromeda"));
 }
+
+/// The wormhole scene with a black bounce of mass 1 instead, edited.
+fn bounce_with(throat: f64, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    wormhole_with(|v| {
+        v["entities"] = json!([{
+            "kind": "wormhole", "id": "hole", "shape": "black_bounce",
+            "throat_radius": throat, "mass": 1.0
+        }]);
+        v["camera"]["position"] = json!([10.0, 0.0, 0.0]);
+        edit(v);
+    })
+}
+
+#[test]
+fn a_black_bounce_parses_into_its_metric() {
+    for (throat, horizon) in [
+        (0.01, true),
+        (1.5, true),
+        (2.0, true),
+        (2.01, false),
+        (3.5, false),
+    ] {
+        let scene = scene::parse(&bounce_with(throat, |_| {})).expect("valid");
+        let metric::Analytic::Wormhole(w) = scene.analytic() else {
+            panic!("not a wormhole");
+        };
+        let b = w.black_bounce().expect("a black bounce");
+        assert_eq!((b.throat, b.mass, b.has_horizon()), (throat, 1.0, horizon));
+    }
+    let falling = scene::parse(&bounce_with(1.5, |v| {
+        v["entities"][0]["beacon"] = json!({ "from": [8.0, 1.0, 0.0], "time": 12.0 });
+    }))
+    .expect("a beacon");
+    let beacon = falling.wormhole().and_then(|w| w.beacon).expect("a beacon");
+    assert_eq!((beacon.from, beacon.time), ([8.0, 1.0, 0.0], 12.0));
+}
+
+#[test]
+fn a_black_bounce_refuses_what_it_cannot_be() {
+    let hole = "entities[0] (hole)";
+    let set = |field: &'static str, value: serde_json::Value| {
+        bounce_with(1.5, move |v| v["entities"][0][field] = value)
+    };
+    let beacon =
+        |from: f64, time: f64| set("beacon", json!({ "from": [from, 0.0, 0.0], "time": time }));
+    for (text, field, message) in [
+        (
+            set("mass", json!(null)),
+            "mass",
+            "is required by the black_bounce shape",
+        ),
+        (
+            set("mass", json!(-1.0)),
+            "mass",
+            "must be finite and positive",
+        ),
+        (
+            set("throat_radius", json!(2.005)),
+            "throat_radius",
+            "must be 0.005 to 2 masses",
+        ),
+        (
+            set("throat_radius", json!(0.001)),
+            "throat_radius",
+            "must be 0.005 to 2 masses",
+        ),
+        (
+            set("tunnel_length", json!(1.0)),
+            "tunnel_length",
+            "belongs to the interstellar shape",
+        ),
+        (
+            set("destination", json!("gas_giant")),
+            "destination",
+            "must be deep_sky or nebula",
+        ),
+        // The horizon is at 1.5 + sqrt(4 - 2.25) = 2.82.
+        (
+            beacon(2.8, 1.0),
+            "beacon.from",
+            "must lie outside the horizon",
+        ),
+        (beacon(8.0, -1.0), "beacon.time", "must be in [0, 1000"),
+    ] {
+        assert_has_issue(&text, &format!("{hole}.{field}"), message);
+    }
+    assert_has_issue(
+        &bounce_with(1.5, |v| {
+            v["entities"][0]["beacon"] = json!({ "from": [8.0, 0.0, 0.0], "time": 1.0 });
+            v["entities"][0]["camera_side"] = json!("far");
+        }),
+        &format!("{hole}.beacon"),
+        "needs the camera on the near side",
+    );
+    assert_has_issue(
+        &wormhole_with(|v| v["entities"][0]["mass"] = json!(1.0)),
+        &format!("{hole}.mass"),
+        "belongs to the black_bounce shape",
+    );
+    let camera_at =
+        |x: f64| bounce_with(1.5, move |v| v["camera"]["position"] = json!([x, 0.0, 0.0]));
+    assert_only_issue(
+        &camera_at(2.8),
+        "camera.position",
+        "must lie strictly outside the black bounce's horizon, 2.82",
+    );
+    scene::parse(&camera_at(2.85)).expect("a camera just outside");
+}

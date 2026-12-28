@@ -104,11 +104,15 @@
 //!   "camera_side": "near", "destination": "gas_giant" }
 //! ```
 //!
-//! `shape` is `interstellar` or `ellis`, which has neither a `tunnel_length`
-//! nor a `lensing_width`; `camera_side` (default `near`) is `near` or `far`.
+//! `shape` is `interstellar`, `ellis`, which has neither a `tunnel_length`
+//! nor a `lensing_width`, or `black_bounce` (the hole-to-wormhole demo), which has a
+//! `mass` instead and is a black hole while the throat's radius is at most
+//! twice that; `camera_side` (default `near`) is `near` or `far`.
 //! `destination` is what waits on the far side, painted by the GPU column only:
 //! `deep_sky` (the default), `gas_giant`, `nebula` or `black_hole`, whose rays
-//! that column traces on through the hole's curved space.
+//! that column traces on through the hole's curved space. A black bounce has
+//! only the two skies, and may have a lamp falling in, seen by the light that
+//! reaches the camera: `"beacon": { "from": [8.0, 1.0, 0.0], "time": 12.0 }`.
 
 mod canonical;
 mod charged_holes;
@@ -122,19 +126,20 @@ pub(crate) use canonical::format_f64;
 pub use charged_holes::{MAX_CHARGED_HOLES, MIN_CAPTURE_OVER_COORDINATE};
 pub use error::{Escaped, Issue, ROOT_PATH, SceneError};
 pub use model::{
-    AccretionDisk, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors, Entity,
-    Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave, OracleSettings,
-    ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyImage, SkyPattern,
-    SkyProjection, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage, WarpBubble,
-    Wormhole, WormholeDestination, WormholeShape, WormholeSide,
+    AccretionDisk, Beacon, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors,
+    Entity, Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave,
+    OracleSettings, ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyImage,
+    SkyPattern, SkyProjection, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage,
+    WarpBubble, Wormhole, WormholeDestination, WormholeShape, WormholeSide,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
 pub use validate::{
-    ARIZONA_GRIDS, CLOCK_RATE_RANGE, DISK_TEMPERATURE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED,
-    MAX_BUBBLES, MAX_ELEVATION, MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_LATTICE_CELLS_PER_RADIUS,
-    MAX_PARTICLE_COUNT, MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD,
-    MIN_LENGTH, NULL_TOLERANCE_FACTOR, WORMHOLE_PROPORTIONS,
+    ARIZONA_GRIDS, BLACK_BOUNCE_OPENS_AT, BLACK_BOUNCE_THROATS, CLOCK_RATE_RANGE,
+    DISK_TEMPERATURE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED, MAX_BUBBLES, MAX_ELEVATION,
+    MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_LATTICE_CELLS_PER_RADIUS, MAX_PARTICLE_COUNT,
+    MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD, MIN_LENGTH,
+    NULL_TOLERANCE_FACTOR, WORMHOLE_PROPORTIONS,
 };
 
 /// Parses and validates a scene, filling in defaults.

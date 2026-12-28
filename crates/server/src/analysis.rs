@@ -87,7 +87,9 @@ pub fn default_half_extent(scene: &Scene) -> f64 {
         // Out to where the mouth has opened: no point of the scene's side
         // lies nearer than the throat. The largest box the analyses take
         // (1e4) still holds a throat of thousands of units.
-        let reach = w.throat_radius + w.metric().half_length() + 12.0 * w.throat_radius;
+        let metric = w.metric();
+        let scale = w.throat_radius.max(metric.length_unit());
+        let reach = w.throat_radius + metric.half_length() + 12.0 * scale;
         return reach.clamp(4.0, 1e4);
     }
     let lobes = scene.flat_slice_lobes();
@@ -273,7 +275,7 @@ pub fn trace_geodesics(
     let length_unit = scene
         .black_hole()
         .map(|bh| bh.mass)
-        .or_else(|| scene.wormhole().map(|w| w.throat_radius))
+        .or_else(|| scene.wormhole().map(|w| w.metric().length_unit()))
         .or_else(|| {
             scene
                 .charged_black_holes()
@@ -375,8 +377,12 @@ pub fn metric_kind_label(scene: &Scene) -> String {
     } else if scene.charged_black_holes().next().is_some() {
         let holes = scene.charged_black_holes().count();
         format!("majumdar_papapetrou ({holes} holes)")
-    } else if scene.wormhole().is_some() {
-        "wormhole".to_owned()
+    } else if let Some(w) = scene.wormhole() {
+        match w.metric().black_bounce() {
+            Some(b) if b.has_horizon() => "black_bounce (black hole)".to_owned(),
+            Some(_) => "black_bounce (wormhole)".to_owned(),
+            None => "wormhole".to_owned(),
+        }
     } else if scene.flat_slice().is_some() {
         "flat_slice".to_owned()
     } else {

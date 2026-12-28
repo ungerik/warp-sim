@@ -54,7 +54,7 @@ impl Wormhole {
     pub fn far_ball(&self) -> (f64, f64) {
         let rho = self.throat_radius;
         let opening = match self.shape {
-            WormholeShape::Ellis => 0.0,
+            WormholeShape::Ellis | WormholeShape::BlackBounce { .. } => 0.0,
             WormholeShape::Interstellar { lensing_mass, .. } => lensing_mass,
         };
         // Never as far as the hole's disk.

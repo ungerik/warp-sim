@@ -116,6 +116,12 @@ export interface CameraModel<V extends { fovDeg: number }> {
   ): V;
   /** The wheel, a pinch, + and −: `factor` below 1 moves closer or forward. */
   zoom(view: V, factor: number, file: SceneFile): V;
+  /**
+   * The pointer over the picture with no button down, as fractions of its
+   * width and height, or undefined once it leaves: for a model that says
+   * something about the place pointed at. Clears neither preset nor hint.
+   */
+  point?(view: V, place: { x: number; y: number } | undefined, file: SceneFile): V;
   /** An arrow key's step of (dx, dy) degrees; `alt` is Shift. */
   arrow(view: V, dx: number, dy: number, alt: boolean, file: SceneFile): V;
   /** Another key the model knows (lower case), or undefined. */
@@ -127,6 +133,12 @@ export interface CameraModel<V extends { fovDeg: number }> {
    * view shown, when the row depends on it (Demo 6's site).
    */
   presets(start: V, view?: V): CameraPreset<V>[];
+  /**
+   * The preset `view` counts as, by name, where every view is one of them
+   * (ranges of a dial): then the row and its note follow the view instead of
+   * the button last pressed.
+   */
+  presetOf?(view: V): string;
   /** The note under the presets before the reader first steers. */
   openingNote(start?: V): string;
   /**

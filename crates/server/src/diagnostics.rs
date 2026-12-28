@@ -168,6 +168,9 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
         && scene.sky.pattern == scene::SkyPattern::Stars
     {
         gpu_only.push("wormhole (the painted skies of its two universes)".to_owned());
+        if wormhole.beacon.is_some() {
+            gpu_only.push("wormhole.beacon (the falling lamp)".to_owned());
+        }
         match wormhole.destination {
             scene::WormholeDestination::GasGiant => {
                 gpu_only.push("wormhole.destination (the gas giant and its moon)".to_owned());

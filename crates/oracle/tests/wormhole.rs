@@ -7,7 +7,8 @@ use std::f64::consts::PI;
 
 use geodesic::{Kind, RayState, TerminationClass, integrate};
 use metric::{
-    Analytic, MetricProvider, TracingDirection, Wormhole, WormholeShape, WormholeSide, spatial_norm,
+    Analytic, KerrSchildOrientation, MetricProvider, TracingDirection, Wormhole, WormholeShape,
+    WormholeSide, spatial_norm,
 };
 use oracle::{Camera, Job, PixelRecord, Settings, trace_ray};
 
@@ -86,13 +87,18 @@ fn quadrature(f: impl Fn(f64) -> f64, panels: usize) -> f64 {
     0.5 * h * sum
 }
 
-/// ∫ b dl/(r² √(1 − b²/r²)) from l0 to l1, the angle swept between the two
-/// distances; `turning` when l0 is the ray's turning point, r(l0) = b, whose
+/// f = −g_tt of the clocks at rest at `l`: 1 but for a black bounce.
+fn lapse_squared(w: &Wormhole, l: f64) -> f64 {
+    w.black_bounce().map_or(1.0, |b| b.lapse_squared(l))
+}
+
+/// ∫ b dl/(r² √(1 − f b²/r²)) from l0 to l1, the angle swept between the two
+/// distances; `turning` when l0 is the ray's turning point, r = √f b, whose
 /// square-root singularity the substitution l = l0 + s² removes.
 fn swept(w: &Wormhole, b: f64, l0: f64, l1: f64, turning: bool) -> f64 {
     let rate = |l: f64| {
         let r = w.circumference_radius(l);
-        b / (r * (r * r - b * b).sqrt())
+        b / (r * (r * r - lapse_squared(w, l) * b * b).sqrt())
     };
     // Panels grow geometrically with the distance: l = l0 + (e^u − 1) c.
     let c = 0.02;
@@ -117,12 +123,13 @@ fn swept(w: &Wormhole, b: f64, l0: f64, l1: f64, turning: bool) -> f64 {
     }
 }
 
-/// The distance at which r(l) = b, by bisection.
+/// The distance at which r = √f b, by bisection, outside the light's ring.
 fn turning_point(w: &Wormhole, b: f64) -> f64 {
-    let (mut lo, mut hi) = (w.half_length(), w.half_length() + 10.0 * b);
+    let ring = w.black_bounce().map_or(w.half_length(), |b| b.light_ring());
+    let (mut lo, mut hi) = (ring, ring + 10.0 * b);
     for _ in 0..200 {
         let mid = 0.5 * (lo + hi);
-        if w.circumference_radius(mid) < b {
+        if w.circumference_radius(mid) < lapse_squared(w, mid).sqrt() * b {
             lo = mid;
         } else {
             hi = mid;
@@ -136,7 +143,7 @@ fn turning_point(w: &Wormhole, b: f64) -> f64 {
 /// far side the sheet is mirrored along x.
 fn exit_direction(w: &Wormhole, b: f64, r_sky: f64, phi: f64, far: bool) -> [f64; 3] {
     let r = w.circumference_radius(r_sky - w.throat_radius);
-    let radial = (1.0 - (b / r).powi(2)).sqrt();
+    let radial = (1.0 - lapse_squared(w, r_sky - w.throat_radius) * (b / r).powi(2)).sqrt();
     let across = b / r * r_sky / r;
     let norm = radial.hypot(across);
     let (radial, across) = (radial / norm, across / norm);
@@ -306,4 +313,103 @@ fn a_traveller_coasts_through() {
             .change_sheet(&trace.state.x, &trace.state.k)
             .is_none()
     );
+}
+
+/// A black bounce of mass 1.
+fn bounce(throat: f64) -> Wormhole {
+    Wormhole {
+        throat_radius: throat,
+        shape: WormholeShape::BlackBounce {
+            mass: 1.0,
+            orientation: KerrSchildOrientation::Outgoing,
+        },
+        side: WormholeSide::Near,
+    }
+}
+
+/// [`ray`] with a mass: unit energy, so that `b` is the impact parameter of
+/// a ray from far away, and the k^t that energy has in the chart.
+fn bounce_ray(w: &Wormhole, radius: f64, b: f64) -> RayState {
+    let hole = w.black_bounce().expect("a black bounce");
+    let l = radius - w.throat_radius;
+    let (r, f) = (w.circumference_radius(l), hole.lapse_squared(l));
+    let radial = -(1.0 - f * (b / r).powi(2)).sqrt();
+    // g_tl of the chart: outgoing Kerr-Schild time with a horizon, else none.
+    let p = if hole.has_horizon() { -2.0 / r } else { 0.0 };
+    RayState {
+        x: [0.0, radius, 0.0, 0.0],
+        k: [(p * radial - 1.0) / f, radial, b / r * radius / r, 0.0],
+    }
+}
+
+/// The dark disc of a black bounce, and the window it becomes, ends at the
+/// impact parameter of Tsukamoto 2021 (<https://arxiv.org/abs/2011.03932>):
+/// 3√3 m whatever the throat, until that is wider than 3m.
+#[test]
+fn a_black_bounces_disc_keeps_its_size() {
+    for (throat, inside) in [
+        (0.01, TerminationClass::Captured),
+        (1.0, TerminationClass::Captured),
+        (2.0, TerminationClass::Captured),
+        (2.01, TerminationClass::FarSky),
+        (2.5, TerminationClass::FarSky),
+        (3.5, TerminationClass::FarSky),
+    ] {
+        let w = bounce(throat);
+        let job = job(w, 12.0, 500.0);
+        let want = if throat <= 3.0 {
+            27f64.sqrt()
+        } else {
+            (throat.powi(3) / (throat - 2.0)).sqrt()
+        };
+        // Lopsided, so that no guess is the ray that circles for ever.
+        let (mut through, mut back) = (0.8 * want, 1.3 * want);
+        for _ in 0..22 {
+            let b = 0.5 * (through + back);
+            let class = trace_ray(&job, bounce_ray(&w, 12.0, b)).class;
+            if class == inside {
+                through = b;
+            } else {
+                assert_eq!(class, TerminationClass::Sky, "a = {throat}, b = {b}");
+                back = b;
+            }
+        }
+        assert!(
+            (through / want - 1.0).abs() < 1e-6,
+            "a = {throat}: {through}, not {want}"
+        );
+    }
+}
+
+/// The rays of a black bounce leave where the quadrature says, bent outside
+/// it and, without a horizon, straight through to the other side.
+#[test]
+fn a_black_bounces_rays_leave_where_the_quadrature_says() {
+    let (radius, r_sky) = (12.0, 500.0);
+    for throat in [0.01, 1.0, 2.0, 2.2, 2.9, 3.5] {
+        let w = bounce(throat);
+        let job = job(w, radius, r_sky);
+        let (start, end) = (radius - throat, r_sky - throat);
+        let hole = w.black_bounce().expect("a black bounce");
+        let critical = hole.critical_impact();
+        if !hole.has_horizon() {
+            for share in [0.0, 0.2, 0.6, 0.9] {
+                let b = share * critical;
+                let phi = swept(&w, b, 0.0, start, false) + swept(&w, b, 0.0, end, false);
+                let got = trace_ray(&job, bounce_ray(&w, radius, b));
+                let want = exit_direction(&w, b, r_sky, phi, true);
+                let label = format!("a = {throat}, b = {b}");
+                assert_exit(&label, share, &got, TerminationClass::FarSky, want);
+            }
+        }
+        for share in [1.05, 1.3, 1.8] {
+            let b = share * critical;
+            let l0 = turning_point(&w, b);
+            let phi = swept(&w, b, l0, start, true) + swept(&w, b, l0, end, true);
+            let got = trace_ray(&job, bounce_ray(&w, radius, b));
+            let want = exit_direction(&w, b, r_sky, phi, false);
+            let label = format!("a = {throat}, b = {b}");
+            assert_exit(&label, share, &got, TerminationClass::Sky, want);
+        }
+    }
 }

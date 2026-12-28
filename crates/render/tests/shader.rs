@@ -61,6 +61,14 @@ fn wormhole() -> Module {
     ))
 }
 
+/// The wormhole's integrator over the black bounce's metric.
+fn black_bounce() -> Module {
+    validated(&shader::integrator_source(
+        metric::wgsl::black_bounce_metric_wgsl(),
+        &shader::wormhole_environment(),
+    ))
+}
+
 /// The wormhole's integrator with a black hole on the far side.
 fn wormhole_to_hole() -> Module {
     validated(&shader::integrator_source(
@@ -250,6 +258,9 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     assert_eq!(lat, want);
     // So does the wormhole's, over its own variant of the metric module.
     let mut worm = entry_points(&wormhole());
+    worm.sort();
+    assert_eq!(worm, want);
+    let mut worm = entry_points(&black_bounce());
     worm.sort();
     assert_eq!(worm, want);
     let mut worm = entry_points(&wormhole_to_hole());
@@ -620,6 +631,20 @@ fn wormhole_destinations_match_rust() {
     assert_eq!(radius, metric::destination::GAS_GIANT_RADIUS);
 }
 
+/// The shader reads the falling lamp's way as `metric::beacon` samples it.
+#[test]
+fn the_beacons_constants_match_rust() {
+    let m = black_bounce();
+    assert_eq!(
+        u32_constant(&m, "BEACON_SAMPLES") as usize,
+        metric::beacon::SAMPLES
+    );
+    assert_eq!(
+        f64::from(f32_constant(&m, "BEACON_FLASH_PERIOD")),
+        metric::beacon::FLASH_PERIOD
+    );
+}
+
 // Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)
 #[test]
 fn shader_flag_colours_match_the_oracle_palette() {
@@ -760,6 +785,13 @@ fn no_call_passes_aliased_pointers() {
             "integrator (wormhole)",
             shader::integrator_source(
                 metric::wgsl::wormhole_metric_wgsl(),
+                &shader::wormhole_environment(),
+            ),
+        ),
+        (
+            "integrator (black bounce)",
+            shader::integrator_source(
+                metric::wgsl::black_bounce_metric_wgsl(),
                 &shader::wormhole_environment(),
             ),
         ),
@@ -1052,6 +1084,7 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
         disk: None,
         lattice: None,
         destination: Default::default(),
+        beacon: None,
         revision: [0; 32],
     };
     let layer = Layer {
@@ -1090,6 +1123,19 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
     let back = shader::companion_job(&hole_job).expect("a companion");
     assert_eq!(shader::prewarm_modules(&back).0, "wormhole");
     assert!(shader::companion_job(&base).is_none());
+    // Nothing else can wait beyond a black bounce.
+    let bounce_job = render::GpuJob {
+        metric: metric::Analytic::Wormhole(metric::Wormhole {
+            throat_radius: 1.0,
+            shape: metric::WormholeShape::BlackBounce {
+                mass: 1.0,
+                orientation: metric::KerrSchildOrientation::Outgoing,
+            },
+            side: metric::WormholeSide::Near,
+        }),
+        ..base.clone()
+    };
+    assert!(shader::companion_job(&bounce_job).is_none());
     use shader::{DENSITY_MAP_LAYOUT, DESERT_LAYOUT, FRAME_LAYOUT, REVISION_LAYOUT};
     let known_layouts = [
         FRAME_LAYOUT,
@@ -1103,6 +1149,11 @@ fn prewarm_modules_parse_and_name_every_entry_point() {
             "wormhole",
             &[FRAME_LAYOUT, REVISION_LAYOUT][..],
             &wormhole_job,
+        ),
+        (
+            "black-bounce",
+            &[FRAME_LAYOUT, REVISION_LAYOUT][..],
+            &bounce_job,
         ),
         (
             "wormhole-to-hole",

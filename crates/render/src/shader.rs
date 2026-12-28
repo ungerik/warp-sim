@@ -244,14 +244,17 @@ pub struct PipelineModule {
 /// (with a black hole on the far side, or without), for a live view to
 /// compile ahead: its reader may choose another destination at any time.
 pub fn companion_job(job: &crate::GpuJob) -> Option<crate::GpuJob> {
-    matches!(job.metric, metric::Analytic::Wormhole(_)).then(|| crate::GpuJob {
-        destination: if job.leads_to_hole() {
-            crate::Destination::default()
-        } else {
-            crate::Destination::BlackHole
-        },
-        sky: crate::Sky::Stars,
-        ..job.clone()
+    // No black hole waits beyond a black bounce.
+    matches!(job.metric, metric::Analytic::Wormhole(w) if w.black_bounce().is_none()).then(|| {
+        crate::GpuJob {
+            destination: if job.leads_to_hole() {
+                crate::Destination::default()
+            } else {
+                crate::Destination::BlackHole
+            },
+            sky: crate::Sky::Stars,
+            ..job.clone()
+        }
     })
 }
 
@@ -279,8 +282,11 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
         )
     } else {
         let mut metric = metric::wgsl::METRIC_WGSL;
-        let (key, environment) = if matches!(job.metric, metric::Analytic::Wormhole(_)) {
-            let key = if job.leads_to_hole() {
+        let (key, environment) = if let metric::Analytic::Wormhole(w) = job.metric {
+            let key = if w.black_bounce().is_some() {
+                metric = metric::wgsl::black_bounce_metric_wgsl();
+                "black-bounce"
+            } else if job.leads_to_hole() {
                 metric = metric::wgsl::wormhole_to_hole_metric_wgsl();
                 "wormhole-to-hole"
             } else {

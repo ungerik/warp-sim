@@ -276,6 +276,42 @@ fn wormholes_match_sympy_referee() {
     }
 }
 
+#[derive(Deserialize)]
+struct BlackBounceSet {
+    a: String,
+    m: String,
+    s: String,
+    points: Vec<Point>,
+}
+
+/// The black bounce with a horizon, in both orientations of its chart, and
+/// without one: Rust picks the time coordinate from a and m as the fixture's
+/// parameter `horizon` says.
+#[test]
+fn black_bounce_matches_sympy_referee() {
+    let fixture: Fixture<BlackBounceSet> = fixture("black_bounce");
+    let mut checked = 0;
+    for set in &fixture.parameter_sets {
+        let metric = Wormhole {
+            throat_radius: rational(&set.a),
+            shape: WormholeShape::BlackBounce {
+                mass: rational(&set.m),
+                orientation: if set.s == "1" {
+                    KerrSchildOrientation::Ingoing
+                } else {
+                    KerrSchildOrientation::Outgoing
+                },
+            },
+            side: WormholeSide::Near,
+        };
+        for (i, p) in set.points.iter().enumerate() {
+            check_point(&format!("black_bounce a={} point {i}", set.a), &metric, p);
+            checked += 1;
+        }
+    }
+    assert!(checked >= 80, "only {checked} points checked");
+}
+
 /// The bubble fixture `name`, its two bubbles with `shapes`, against the
 /// FlatSlice provider, at no fewer than `least` points (each fixture's own
 /// count: a regeneration that loses points fails).

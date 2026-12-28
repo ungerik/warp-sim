@@ -47,22 +47,37 @@ fn sky_footprint(ray: ptr<function, Ray>) -> f32 {
     let radius = length((*ray).x.yzw);
     let n = (*ray).x.yzw / radius;
     let across = length((*ray).k.yzw - dot(n, (*ray).k.yzw) * n);
-    let b = wormhole_profile(radius - p.x).x * across / abs((*ray).k.x);
+    let r = wormhole_profile(radius - p.x).x;
+    var energy = abs((*ray).k.x);
+    // The impact parameter of the rays that wind without end, and how fast
+    // those beside them do.
+    var critical = p.x;
+    var winding = 1.0;
     let distance = length(render.origin.yzw);
     let camera = wormhole_profile(distance - p.x).x;
-    var off = max(abs(1.0 - b / p.x), 1e-5);
+    var sideways = camera;
+    if (is_bounce()) {
+        // With a mass the light circles outside the throat, and what a ray
+        // keeps is r |k⃗_⊥| over its energy, not over |kᵗ|.
+        let at = bounce_potential(radius - p.x, r);
+        energy = abs(at.x * (*ray).k.x - at.y * dot(n, (*ray).k.yzw));
+        let c = bounce_critical();
+        critical = c.x;
+        winding = c.y;
+        sideways = camera / sqrt(max(bounce_f(distance - p.x, camera), 1e-4));
+    } else if (p.w != 0.0) {
+        // r″ = 4/(π² M) where the film's mouth begins to open.
+        winding = sqrt(2.4674011 * p.z / p.x);
+    }
+    let b = r * across / energy;
+    var off = max(abs(1.0 - b / critical), 1e-5);
     var nearest = max(b, p.x);
     // How much of the tunnel, −a < l < a, a ray with b < ρ runs through.
     var through = clamp(distance - p.x, 0.0, p.y) + p.y;
     if (set_out_outward(ray)) {
-        off = max(off, camera / p.x - 1.0);
+        off = max(off, sideways / critical - 1.0);
         nearest = camera;
         through = 2.0 * p.y - through;
-    }
-    var winding = 1.0;
-    if (p.w != 0.0) {
-        // r″ = 4/(π² M) where the film's mouth begins to open.
-        winding = sqrt(2.4674011 * p.z / p.x);
     }
     // Only the rays with b < ρ go through the tunnel.
     let tunnel = select(0.0, through / (p.x * pow(2.0 * off, 1.5)), b < p.x);
@@ -735,6 +750,9 @@ fn env_max_step(x: vec3f, v: vec3f) -> f32 {
 
 // The accretion disk of the hole a wormhole leads to, in the hole's region.
 fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
+    if (has_beacon()) {
+        return beacon_glow(x0, k0, x1, k1, sums);
+    }
     if (!FAR_HOLE || !at_hole) {
         return sums;
     }
@@ -742,10 +760,188 @@ fn env_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
 }
 
 fn env_add_glow(code: u32, c: vec3f, glow: vec2f) -> vec3f {
+    if (has_beacon()) {
+        return beacon_over(code, c, glow);
+    }
     if (!FAR_HOLE) {
         return c;
     }
     return disk_over(code, c, glow);
+}
+
+// ---- The lamp falling into a black bounce (metric::beacon) ----
+//
+// A small round glow on the lamp's way through spacetime. A backward ray sees
+// it where the two pass each other: not in space, but at the same event. So
+// the ray's position is compared with the lamp's at the ray's own time, and
+// the light bends round the hole, comes through the throat, reddens and slows
+// down with the ray, without a rule of its own for any of it.
+//
+// Ray and lamp are compared in the coordinates (l, direction from the
+// centre) that run through both sides, the direction being the near side's.
+
+const BEACON_TEMPERATURE: f32 = 13000.0;
+// How the brightness follows the shift g; 4 is the true one.
+const BEACON_CONTRAST: f32 = 1.1;
+// The glow ends this many core radii out.
+const BEACON_REACH: f32 = 9.0;
+// metric::beacon::SAMPLES and FLASH_PERIOD (in masses).
+const BEACON_SAMPLES: u32 = 52u;
+const BEACON_FLASH_PERIOD: f32 = 2.0;
+
+fn beacon_sample(i: u32) -> vec2f {
+    let slot = i / 2u + 2u;
+    let e = scene.entities[1u + slot / 4u];
+    var pair = e.p0;
+    switch slot % 4u {
+        case 1u: { pair = e.p1; }
+        case 2u: { pair = e.p2; }
+        case 3u: { pair = e.p3; }
+        default: {}
+    }
+    return select(pair.xy, pair.zw, i % 2u == 1u);
+}
+
+// The lamp at the chart's time t: l, its own time, and dl/dt, on cubics
+// through the samples.
+fn beacon_at(t: f32) -> vec3f {
+    let head = scene.entities[1].p0;
+    let s = clamp((t - head.x) / head.y, 0.0, f32(BEACON_SAMPLES) - 1.001);
+    let i = u32(s);
+    let u = s - f32(i);
+    let a = beacon_sample(max(i, 1u) - 1u);
+    let b = beacon_sample(i);
+    let c = beacon_sample(i + 1u);
+    let d = beacon_sample(min(i + 2u, BEACON_SAMPLES - 1u));
+    let p = 0.5 * (c - a);
+    let q = 0.5 * (d - b);
+    let e = c - b;
+    let at = b + u * (p + u * ((3.0 * e - 2.0 * p - q) + u * (p + q - 2.0 * e)));
+    let rate = p.x + u * (2.0 * (3.0 * e.x - 2.0 * p.x - q.x) + 3.0 * u * (p.x + q.x - 2.0 * e.x));
+    return vec3f(at, rate / head.y);
+}
+
+// Where the lamp is as seen from the ray's event x: along l in .x, across it
+// in .yzw, as lengths of the sphere there.
+fn beacon_gap(x: vec4f) -> vec4f {
+    let throat = scene.entities[WORMHOLE_SLOT].p0.x;
+    let radius = length(x.yzw);
+    var n = x.yzw / radius;
+    var l = radius - throat;
+    if (on_far_side) {
+        n.x = -n.x;
+        l = -l;
+    }
+    let lamp = beacon_at(x.x).x;
+    let r = 0.5 * (length(vec2f(throat, l)) + length(vec2f(throat, lamp)));
+    return vec4f(lamp - l, r * (scene.entities[1].p1.xyz - n));
+}
+
+// The step from (x0, k0) to (x1, k1) at the share s of its way, dx = h k at
+// its start.
+fn beacon_ray(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, h: f32, s: f32) -> vec4f {
+    let e = x1 - x0;
+    let p = h * k0;
+    let q = h * k1;
+    return x0 + s * (p + s * ((3.0 * e - 2.0 * p - q) + s * (p + q - 2.0 * e)));
+}
+
+// The ray's brightest pass so far (.x) and its frequency shift there (.y).
+fn beacon_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
+    let head = scene.entities[1].p0;
+    let core = scene.entities[1].p1.w;
+    let reach = BEACON_REACH * core;
+    if (min(x0.x, x1.x) > head.w || max(x0.x, x1.x) < head.z) {
+        return sums;
+    }
+    let gap0 = beacon_gap(x0);
+    let moved = beacon_gap(x1) - gap0;
+    var s = clamp(-dot(gap0, moved) / max(dot(moved, moved), 1e-20), 0.0, 1.0);
+    // The way bends within a step by a small part of its length.
+    if (length(gap0 + s * moved) > reach + 0.3 * length(moved)) {
+        return sums;
+    }
+    let mean = 0.5 * (k0 + k1);
+    let h = dot(x1 - x0, mean) / dot(mean, mean);
+    for (var i = 0; i < 3; i++) {
+        let here = beacon_gap(beacon_ray(x0, k0, x1, k1, h, s));
+        let on = select(0.02, -0.02, s > 0.5);
+        let rate = (beacon_gap(beacon_ray(x0, k0, x1, k1, h, s + on)) - here) / on;
+        s = s - dot(here, rate) / max(dot(rate, rate), 1e-20);
+        if (i < 2) {
+            s = clamp(s, 0.0, 1.0);
+        }
+    }
+    // The nearest pass lies on another step (or behind the camera).
+    if (s < -0.05 || s > 1.05) {
+        return sums;
+    }
+    let x = beacon_ray(x0, k0, x1, k1, h, s);
+    if (x.x < head.z || x.x > head.w) {
+        return sums;
+    }
+    let gap = beacon_gap(x);
+    if (length(gap) > 1.5 * reach) {
+        return sums;
+    }
+
+    // The ray's momentum in the same coordinates.
+    let throat = scene.entities[WORMHOLE_SLOT].p0.x;
+    let radius = length(x.yzw);
+    let n = x.yzw / radius;
+    let k = mix(k0, k1, s);
+    var along = dot(n, k.yzw);
+    var across = (k.yzw - along * n) * wormhole_profile(radius - throat).x / radius;
+    var kt = k.x;
+    if (on_far_side) {
+        along = -along;
+        across.x = -across.x;
+    }
+    // The lamp's 4-velocity u, of length −1.
+    let lamp = beacon_at(x.x);
+    let g = bounce_potential(lamp.x, length(vec2f(throat, lamp.x)));
+    let v = lamp.z;
+    let ut = inverseSqrt(max(g.x - 2.0 * g.y * v - g.z * v * v, 1e-9));
+    let ul = v * ut;
+    let omega = g.x * kt * ut - g.y * (kt * ul + along * ut) - g.z * along * ul;
+    // How far the ray passes from the lamp, for the lamp.
+    let kd = (g.y * kt + g.z * along) * gap.x + dot(across, gap.yzw);
+    let ud = (g.y * ut + g.z * ul) * gap.x;
+    let miss2 = g.z * gap.x * gap.x + dot(gap.yzw, gap.yzw) + 2.0 * kd * ud / omega - kd * kd / (omega * omega);
+    let q = max(miss2, 0.0) / (core * core);
+    if (q > BEACON_REACH * BEACON_REACH) {
+        return sums;
+    }
+    // The energy a ray keeps, over what the camera at rest measures of it.
+    let origin = length(render.origin.yzw) - throat;
+    let camera_f = bounce_f(origin, length(vec2f(throat, origin)));
+    let energy = abs(g.x * kt - g.y * along);
+    let shift = energy / (sqrt(camera_f) * max(abs(omega), 1e-12));
+    // Smooth pulses: a sudden one would be seen to sweep across the glow, as
+    // its parts are seen at slightly different times.
+    let period = BEACON_FLASH_PERIOD * scene.entities[WORMHOLE_SLOT].p0.z;
+    let flash = exp(6.0 * (cos(6.2831853 * fract(lamp.y / period)) - 1.0));
+    let edge = 1.0 - sqrt(q) / BEACON_REACH;
+    let glow = 5.0 * exp(-q) + 0.35 * edge * edge / (1.0 + q);
+    // Its light is received g⁴ times as bright, 10⁻⁴ from a throat just wide
+    // enough: a true picture of it would show nothing where the story is. So
+    // the exponent is compressed; the shift itself, and with it the colour,
+    // the flashes' rhythm and where it fades for good, stay the metric's.
+    let light = glow * (0.3 + 1.7 * flash) * pow(min(shift, 2.5), BEACON_CONTRAST);
+    if (light > sums.x) {
+        return vec2f(light, shift);
+    }
+    return sums;
+}
+
+fn beacon_over(code: u32, c: vec3f, glow: vec2f) -> vec3f {
+    if (class_failed(code) || !(glow.x > 0.0)) {
+        return c;
+    }
+    let colour = blackbody(clamp(BEACON_TEMPERATURE * glow.y, 1700.0, 25000.0));
+    let through = exp(-glow.x * colour);
+    let behind = disk_srgb_decode(c);
+    return srgb_encode(1.0 - (1.0 - behind) * through);
 }
 
 // A pixel's angle at the distance of the camera, or of the mouth from which

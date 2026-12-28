@@ -45,6 +45,12 @@ at published sources:
      ([doi:10.1063/1.1666161](https://doi.org/10.1063/1.1666161)) and that of
      James et al. ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809), eq. 5),
      pulled back to the Cartesian coordinates of one side, |x⃗| = ρ + |l|.
+   - The the hole-to-wormhole demo black bounce
+     ([`black_bounce.json`](metrics/black_bounce.json)) must match
+     ds² = −f dt² + dl²/f + (l² + a²) dΩ² with f = 1 − 2m/√(l² + a²)
+     ([Simpson and Visser 2019](https://doi.org/10.1088/1475-7516/2019/02/042))
+     on the same coordinates, for both of its time coordinates: Kerr-Schild
+     time where it has a horizon, the time of the clocks at rest where not.
 3. **Evaluated fixtures ([`fixtures/`](fixtures/)):** written as
    `fixtures/<name>.<hash>.json`, keyed by the first 16 hex digits of the
    metric file's SHA-256.

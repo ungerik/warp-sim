@@ -12,8 +12,9 @@ use metric::{
 use naga::{Module, ScalarKind, TypeInner, VectorSize};
 
 fn module() -> Module {
-    // The wormhole's variant of the module differs in one constant.
+    // The wormholes' variants of the module differ in constants.
     parsed(metric::wgsl::wormhole_metric_wgsl());
+    parsed(metric::wgsl::black_bounce_metric_wgsl());
     parsed(METRIC_WGSL)
 }
 
@@ -282,6 +283,57 @@ fn scene_params_pack_the_wormhole() {
         pack(film, WormholeSide::Far),
         ([2.0, 0.5, 0.25, 1.0], [1.0, 0.0, 0.0, 0.0])
     );
+    let bounce = WormholeShape::BlackBounce {
+        mass: 0.75,
+        orientation: metric::KerrSchildOrientation::Outgoing,
+    };
+    assert_eq!(
+        pack(bounce, WormholeSide::Near),
+        ([2.0, 0.0, 0.75, 2.0], [0.0; 4])
+    );
+}
+
+/// The falling lamp's way fills the slots behind the wormhole's, two samples
+/// a vector after the two of its head.
+#[test]
+fn scene_params_pack_the_beacon() {
+    let bounce = metric::BlackBounce {
+        throat: 2.5,
+        mass: 1.0,
+        orientation: metric::KerrSchildOrientation::Outgoing,
+    };
+    let metric = Analytic::Wormhole(Wormhole {
+        throat_radius: 2.5,
+        shape: WormholeShape::BlackBounce {
+            mass: 1.0,
+            orientation: metric::KerrSchildOrientation::Outgoing,
+        },
+        side: WormholeSide::Near,
+    });
+    let way = metric::beacon::beacon_way(&bounce, 7.0, 9.0, 20.0);
+    let p = SceneParams::new(&metric, TracingDirection::BackwardNull, 1e4, 0.01, [0; 32])
+        .with_beacon(&way, [0.6, 0.8, 0.0], 5.0, 0.16);
+    assert_eq!(p.entity_count, 1);
+    assert_eq!(p.entities[0].p0, [2.5, 0.0, 1.0, 2.0]);
+    let vectors: Vec<[f32; 4]> = p.entities[1..]
+        .iter()
+        .flat_map(|e| [e.p0, e.p1, e.p2, e.p3])
+        .collect();
+    assert_eq!(
+        vectors[0],
+        [(5.0 + way.start) as f32, way.spacing as f32, -15.0, 1e30]
+    );
+    assert_eq!(vectors[1], [0.6, 0.8, 0.0, 0.16]);
+    assert_eq!(vectors.len(), 2 + metric::beacon::SAMPLES / 2);
+    for (i, sample) in way.samples.iter().enumerate() {
+        let v = vectors[2 + i / 2];
+        let got = if i % 2 == 0 {
+            [v[0], v[1]]
+        } else {
+            [v[2], v[3]]
+        };
+        assert_eq!(got, sample.map(|c| c as f32), "sample {i}");
+    }
 }
 
 /// The entity kind codes and the entity capacity are spelled out on both
@@ -315,6 +367,7 @@ fn entity_constants_match_rust() {
         metric::wgsl::ENTITY_CHARGED_HOLE
     );
     assert_eq!(value("ENTITY_WORMHOLE"), metric::wgsl::ENTITY_WORMHOLE);
+    assert_eq!(value("ENTITY_BEACON"), metric::wgsl::ENTITY_BEACON);
     assert_eq!(value("MAX_ENTITIES") as usize, metric::wgsl::MAX_ENTITIES);
 
     // The bubble profile's cutoff, which the shader applies itself, and the

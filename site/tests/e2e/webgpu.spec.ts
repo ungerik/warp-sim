@@ -522,7 +522,7 @@ test('Demo 6: the page stays responsive while the reader looks along the ground'
 async function blackShare(page: Page, figure: Locator): Promise<number> {
   // The voyage's HUD lies over the canvas: its dark glass is not the horizon.
   await cuePlayed(figure);
-  const shot = (await figure.locator('canvas').screenshot({ style: '.warp-hud { visibility: hidden }' })).toString(
+  const shot = (await figure.locator('canvas.warp-canvas').screenshot({ style: '.warp-hud { visibility: hidden }' })).toString(
     'base64',
   );
   return page.evaluate(async (shot) => {
@@ -834,4 +834,55 @@ test('Wormhole: arrives at the black hole and at the gas giant', async ({ page }
     expect(black).toBeGreaterThanOrEqual(leastBlack);
     expect(black).toBeLessThanOrEqual(mostBlack);
   }
+});
+
+test('Hole to wormhole: the disc turns into a window past a = 2 m, a pixel is followed, a beacon falls', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/hole-to-wormhole.html');
+  const figure = page.locator('figure.warp-orbit');
+  const frame = figure.locator('.warp-orbit-frame');
+  const kind = (name: string) => figure.getByRole('button', { name, exact: true });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  await expect(kind('Two-way wormhole')).toHaveAttribute('aria-pressed', 'true');
+
+  /** Waits for the picture of what `change` sets, and counts its black pixels. */
+  const blackAfter = async (change: () => Promise<void>) => {
+    const before = (await figure.getAttribute('data-revision')) ?? '';
+    await change();
+    await frame.scrollIntoViewIfNeeded();
+    await expect(figure).not.toHaveAttribute('data-revision', before, { timeout: 20_000 });
+    await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+    return blackShare(page, figure);
+  };
+  const width = figure.getByLabel('Tunnel width a');
+  const hole = await blackAfter(() => width.fill('2'));
+  await expect(kind('One-way wormhole')).toHaveAttribute('aria-pressed', 'true');
+  // The smallest step the slider has turns the whole disc into sky.
+  const open = await blackAfter(() => width.fill('2.01'));
+  await expect(kind('Two-way wormhole')).toHaveAttribute('aria-pressed', 'true');
+  expect(hole - open).toBeGreaterThan(0.05);
+
+  // The pointer over the window: that pixel's light, and no new picture.
+  const revision = (await figure.getAttribute('data-revision')) ?? '';
+  const box = (await frame.boundingBox())!;
+  await page.mouse.move(box.x + 0.3 * box.width, box.y + 0.45 * box.height);
+  await expect(figure.locator('.warp-bounce-pick')).toBeVisible();
+  await expect(figure.getByText('comes from the far side’s sky')).toBeVisible();
+  await page.mouse.move(box.x + 0.02 * box.width, box.y + 0.05 * box.height);
+  await expect(figure.getByText('comes from our own sky')).toBeVisible();
+  await page.mouse.move(box.x + 0.5 * box.width, box.y - 30);
+  await expect(figure.locator('.warp-bounce-pick')).toHaveCount(0);
+  await expect(figure).toHaveAttribute('data-revision', revision);
+
+  // The beacon: for a reader who wants no motion it is under way at once.
+  await blackAfter(() => figure.getByRole('button', { name: 'Drop a beacon' }).click());
+  await expect(figure.getByText('Flashes sent')).toContainText(/1\d/);
+  await blackAfter(() => figure.getByLabel('Time since the drop').fill('40'));
+  await expect(figure.getByText('Flashes seen')).toContainText(/[1-9]/);
+
+  await blackAfter(() => figure.getByRole('button', { name: 'Compare with a plain black hole' }).click());
+  await expect(figure.locator('.warp-bounce-plain img')).toBeVisible();
 });

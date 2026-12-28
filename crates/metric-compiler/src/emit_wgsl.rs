@@ -28,6 +28,7 @@ const ENTITY_SCHWARZSCHILD: u32 = 1u;
 const ENTITY_WARP_BUBBLE: u32 = 2u;
 const ENTITY_KERR: u32 = 3u;
 const ENTITY_WORMHOLE: u32 = 5u;
+const ENTITY_BEACON: u32 = 6u;
 
 struct EntityParams {
     kind: u32,

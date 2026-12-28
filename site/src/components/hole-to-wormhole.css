@@ -1,0 +1,217 @@
+/* The hole-to-wormhole figure: what lies over the picture (the map, the
+   pixel followed, the plain black hole and its divider) and under it (the
+   flashes, the story, the table), and the river's own figure. */
+
+.warp-bounce-over,
+.warp-bounce-compare {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* The map lies over the right half and fades into the picture, so the rays
+   run out of it towards the camera. */
+.warp-bounce-map {
+  position: absolute;
+  inset: 0 0 0 45%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(to right, transparent, rgb(3 5 10 / 0.96) 11%);
+  -webkit-mask-image: linear-gradient(to right, transparent 3%, #000 11%);
+  mask-image: linear-gradient(to right, transparent 3%, #000 11%);
+}
+
+.warp-bounce-row {
+  position: absolute;
+  left: 0;
+  width: 46%;
+  border-top: 1px dashed rgb(255 255 255 / 0.4);
+}
+
+.warp-bounce-pick {
+  position: absolute;
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.6);
+  transform: translate(-50%, -50%);
+}
+
+.warp-bounce-plain {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  clip-path: inset(0 calc(100% - var(--divider)) 0 0);
+}
+
+.warp-bounce-plain img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.warp-bounce-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--divider);
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.warp-bounce-divider::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: #111;
+  background: #fff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
+  font: 600 1rem/1 system-ui, sans-serif;
+  content: '\2194';
+  transform: translate(-50%, -50%);
+}
+
+.warp-bounce-tag {
+  position: absolute;
+  top: 0.6rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.4rem;
+  color: #fff;
+  background: rgb(0 0 0 / 0.65);
+  font: 600 0.8rem/1.3 system-ui, sans-serif;
+}
+
+.warp-bounce-tag[data-side='plain'] {
+  left: 0.6rem;
+}
+
+.warp-bounce-tag[data-side='this'] {
+  right: 0.6rem;
+}
+
+/* The map under the picture, only where there is no room over it. */
+.warp-bounce-map-below {
+  display: none;
+  width: 100%;
+  aspect-ratio: 1.15;
+  border-radius: 0.5rem;
+  background: #05070c;
+}
+
+@media (max-width: 40rem) {
+  .warp-bounce-map {
+    display: none;
+  }
+
+  .warp-bounce-map-below {
+    display: block;
+  }
+
+  .warp-bounce-row {
+    width: 100%;
+  }
+}
+
+/* Room for the longest story, so that nothing below moves as it changes. */
+.warp-bounce-story {
+  min-height: 4.2em;
+  margin: 0;
+}
+
+.warp-bounce-strip {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: 16px 16px;
+  align-items: center;
+  gap: 6px 0.7rem;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.warp-bounce-strip > svg {
+  grid-area: 1 / 2 / 3 / 3;
+  width: 100%;
+  height: 38px;
+}
+
+.warp-bounce-strip .ui-keep {
+  text-align: right;
+}
+
+.warp-bounce-strip-row {
+  fill: #1b1e27;
+}
+
+.warp-bounce-strip-now {
+  stroke: var(--ui-accent);
+  stroke-width: 1.5;
+}
+
+/* Wide tables scroll in their card, not the page. */
+.warp-bounce-table {
+  overflow-x: auto;
+}
+
+.warp-bounce-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.warp-bounce-table :is(th, td) {
+  padding: 0.4rem 0.7rem 0.4rem 0;
+  border-top: 1px solid var(--ui-track);
+  text-align: left;
+  vertical-align: top;
+}
+
+.warp-bounce-table thead th {
+  border-top: 0;
+  color: var(--ui-dim);
+  font-size: 0.8rem;
+}
+
+.warp-bounce-table tbody th {
+  width: 46%;
+  font-weight: 400;
+}
+
+.warp-bounce-table small {
+  color: var(--ui-dim);
+}
+
+.warp-bounce-table td {
+  width: 27%;
+}
+
+.warp-bounce-table td:last-child {
+  color: var(--ui-dim);
+}
+
+.warp-bounce-table [data-differs='true'] td:last-child {
+  color: #1b3fa8;
+  font-weight: 600;
+}
+
+/* ---- The river of space ---- */
+
+.warp-river-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.75;
+  background: #05070c;
+}
+
+@media (max-width: 40rem) {
+  .warp-river-canvas {
+    aspect-ratio: 0.95;
+  }
+}

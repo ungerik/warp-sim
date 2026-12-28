@@ -438,6 +438,65 @@ The stills are the GPU column of the scene files of the same names in
 [`site/public/demo`](site/public/demo) (`wormhole*.json`), checked by the same
 two tests as Demo 1's.
 
+### From black hole to wormhole
+
+One slider leads from a black hole to a wormhole, and the page explains what
+changes on the way, where, and who can tell
+([`site/hole-to-wormhole.html`](site/hole-to-wormhole.html)):
+
+![A round window in a starry sky where a black hole's dark disc would be: in it the reddish clouds of another sky, repeated in rings, around it the Milky Way bent into an arc beside a ringed planet](site/public/demo/hole-to-wormhole.png)
+
+- **Spacetime:** the black bounce of Simpson & Visser (2019,
+  [arXiv:1812.07114](https://arxiv.org/abs/1812.07114),
+  [doi:10.1088/1475-7516/2019/02/042](https://doi.org/10.1088/1475-7516/2019/02/042)):
+  ds² = −f dt² + dl²/f + (l² + a²) dΩ² with f = 1 − 2m/√(l² + a²). It is
+  Schwarzschild's black hole with the radius r replaced by √(l² + a²), so space
+  narrows to a throat 2πa around instead of a point. With m = 0 it is the Ellis
+  wormhole.
+- **What the width a does:** up to a = 2m the throat lies behind the horizon,
+  and nothing about it shows. Above 2m no horizon is left, and the dark disc
+  becomes a window on the far side's sky. The disc keeps its size until
+  a = 3m, because its edge is set by the ring on which light circles, 2π·3m
+  around, and not by the horizon.
+
+| a = 2m: a tunnel behind the horizon, and nothing to see | a = 2.01m: the horizon is gone |
+|---|---|
+| ![A black disc in a starry sky, edged by thin arcs of light](site/public/demo/hole-to-wormhole-one-way.png) | ![The same disc, now filled with the reddish clouds of the far side's sky in many rings](site/public/demo/hole-to-wormhole-open.png) |
+
+- **Three ways to see it, in one figure:** follow the light of any pixel on a
+  map of the tunnel; drop in a flashing beacon and watch it on the map and in
+  the picture; or drag a line between this hole and a plain black hole. A
+  table lists what can and cannot be measured from outside. A second figure
+  draws space as a river that flows inwards, faster than light inside a
+  horizon (Hamilton & Lisle 2008,
+  [arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060)).
+- **The beacon** ([`metric::beacon`](crates/metric/src/beacon.rs)) falls with
+  the river and tries to fly back at 98 % of light speed. It is drawn where a
+  ray meets it in space *and* time, so its place, its delay, its colour and the
+  beat of its flashes follow from the metric. One thing is not to scale: its
+  brightness falls as g^1.1 with the frequency shift g instead of g⁴, or it
+  would be too dim to see at the throat.
+
+| a = 1.2m: the beacon's last light, at the horizon | a = 2.5m: the beacon beyond the throat |
+|---|---|
+| ![The black disc with a small, dim orange glow on it](site/public/demo/hole-to-wormhole-beacon-lost.png) | ![The window with the beacon as a small white glow in it](site/public/demo/hole-to-wormhole-beacon-through.png) |
+
+- **Checks:** the metric matches the published line element symbolically
+  (SymPy). The f64 oracle finds the disc's edge where the light ring's formula
+  puts it, on both sides of a = 2m and 3m, and its rays leave where a separate
+  quadrature says ([`crates/oracle/tests/wormhole.rs`](crates/oracle/tests/wormhole.rs)).
+  The GPU column agrees with the oracle, and shows the beacon within a pixel of
+  where separately traced light from it arrives
+  ([`crates/render/tests/gpu_wormhole.rs`](crates/render/tests/gpu_wormhole.rs)).
+  It is labelled a *preview* until it has rows on the validation page.
+- **Not rendered:** throats between 2m and 2.01m, through which light takes
+  too long; the scene is refused with that reason.
+
+In a scene file it is a `wormhole` entity with `"shape": "black_bounce"`, a
+`mass`, and optionally a `beacon` (where it is dropped, and the time since). The
+stills are the GPU column of [`site/public/demo`](site/public/demo)
+(`hole-to-wormhole*.json`), checked by the same two tests as Demo 1's.
+
 ### Demo 6: The S4 hover test
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
@@ -505,6 +564,8 @@ of dot particles falling into a black hole),
 `http://localhost:5173/gravitational-wave.html` for the gravitational wave of
 two orbiting black holes,
 `http://localhost:5173/wormhole.html` for Demo 5 (through a wormhole),
+`http://localhost:5173/hole-to-wormhole.html` for the black hole that becomes
+a wormhole,
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
 `http://localhost:5173/editor.html` for the Spacetime Editor shell, and
 `http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
@@ -583,6 +644,16 @@ npm run build && npx vite preview
 | `Space` | Play or pause the flight |
 | `[` / `]`, `Home` | Change field of view (30°–120°), return to the starting view |
 | Controls below the picture | Play / pause and restart buttons, a timeline scrubber, stops on the way (**Approach**, **At the mouth**, **In the throat**, **The other sky**, **Look back home**; **Arrival** at the gas giant and the black hole), destinations (**Gas giant**, **Calm sky**, **Nebula**, **Black hole**), wormholes (**Short tunnel**, **As in Interstellar**, **Long tunnel**, **Ellis**), **Tunnel length** (0–6 ρ), **Mouth width** (0.01–2 ρ), field of view, **Turn round to the mouth once through**, and a map of the wormhole with you on it, a dot to drag along the flight's line |
+
+#### From black hole to wormhole
+
+| Input | Action |
+|---|---|
+| Pointer over the picture | Follow that pixel's light on the map (**Follow the light**) |
+| Drag, arrow keys | Move the pixel followed, the beacon's time, or the dividing line, whichever is shown |
+| Wheel or pinch, `+` / `-`, `[` / `]` | Magnify (field of view 20°–70°, up to 50° while comparing) |
+| `Space`, `Home` | Play or pause the beacon, return to the plain black hole |
+| Controls below the picture | **Follow the light**, **Drop a beacon** (play / pause, drop another, time, flashes sent and seen) or **Compare with a plain black hole**; **Tunnel width a** (0–4 m); **Black hole**, **Tunnel inside**, **One-way wormhole**, **Two-way wormhole**, **Wide wormhole**; field of view |
 
 #### Demo 6 (S4 hover test)
 

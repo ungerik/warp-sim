@@ -29,8 +29,8 @@ main > figure.warp-orbit {
 /* The product's name and site navigation above the page title.
    Outer negative vertical margin compensates for the 44 px link padding on
    single-line desktop layouts while flex-wrap prevents wrapped mobile rows
-   from overlapping each other's touch targets. The type is just small
-   enough that all ten names fit one line of the desktop column. */
+   from overlapping each other's touch targets. In the desktop column the
+   type is just small enough that all eleven names fit one line. */
 .product {
   display: flex;
   flex-wrap: wrap;
@@ -40,6 +40,13 @@ main > figure.warp-orbit {
   color: #555;
   font: 600 0.8rem/1.4 system-ui, sans-serif;
   text-transform: uppercase;
+}
+
+@media (min-width: 60rem) {
+  .product {
+    column-gap: 0.2rem;
+    font-size: 0.72rem;
+  }
 }
 
 .product-current,

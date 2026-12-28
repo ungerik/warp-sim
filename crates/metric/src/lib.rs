@@ -15,7 +15,9 @@
 //! Backends: [`Analytic`] (milestone 1 and the showcase's closed-form
 //! metrics), `Sampled` (milestone 2 onwards).
 
+pub mod beacon;
 pub mod binary_wave;
+pub mod black_bounce;
 pub mod bounds;
 pub mod destination;
 pub mod flat_slice;
@@ -28,6 +30,7 @@ pub mod wgsl;
 mod wormhole;
 
 pub use binary_wave::BinaryWave;
+pub use black_bounce::BlackBounce;
 pub use bounds::{BoundedProvider, BoundsGrid, CellBounds, DET_G_MARGIN, DomainBox};
 pub use flat_slice::{BubbleError, BubbleShape, FlatSlice, HEART_DIMPLE, WarpBubble};
 pub use kerr::{
@@ -329,7 +332,9 @@ impl Analytic {
             // directions.
             Self::FlatSlice(bubbles) => AnalyticProvider::FlatSlice(bubbles),
             Self::ChargedHoles(holes) => AnalyticProvider::ChargedHoles(holes),
-            Self::Wormhole(wormhole) => AnalyticProvider::Wormhole(wormhole),
+            Self::Wormhole(wormhole) => {
+                AnalyticProvider::Wormhole(wormhole.for_direction(direction))
+            }
         }
     }
 }

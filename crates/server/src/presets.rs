@@ -324,13 +324,15 @@ pub fn scene_schema_json() -> Value {
                 "fields": {
                     "kind": "wormhole",
                     "id": "optional unique string",
-                    "shape": "\"ellis\" (Ellis 1973: circumference radius sqrt(throat_radius^2 + distance^2)) | \"interstellar\" (James, von Tunzelmann, Franklin & Thorne 2015: a tunnel of constant radius, then a mouth that opens over lensing_width)",
+                    "shape": "\"ellis\" (Ellis 1973: circumference radius sqrt(throat_radius^2 + distance^2)) | \"interstellar\" (James, von Tunzelmann, Franklin & Thorne 2015: a tunnel of constant radius, then a mouth that opens over lensing_width) | \"black_bounce\" (Simpson & Visser 2019: the ellis shape with the pull of a mass, a black hole while throat_radius <= 2 mass and a wormhole beyond)",
                     "throat_radius": "f64 > 0",
                     "tunnel_length": format!("f64, interstellar only and required there: 0 or {} to {} throat radii", scene::WORMHOLE_PROPORTIONS.start(), scene::WORMHOLE_PROPORTIONS.end()),
                     "lensing_width": format!("f64, interstellar only and required there: {} to {} throat radii; how much wider than the throat the mouth is where its embedding leans at 45 degrees", scene::WORMHOLE_PROPORTIONS.start(), scene::WORMHOLE_PROPORTIONS.end()),
+                    "mass": format!("f64 > 0, black_bounce only and required there: throat_radius is {} to 2 masses (horizon at distance sqrt(4 mass^2 - throat_radius^2) from the throat; the camera must be outside) or {} to {} masses (no horizon)", scene::BLACK_BOUNCE_THROATS.start(), scene::BLACK_BOUNCE_OPENS_AT, scene::BLACK_BOUNCE_THROATS.end()),
+                    "beacon": format!("optional, black_bounce with camera_side near only: {{ from: [x, y, z], time }}, a lamp dropped at from (near side, outside the horizon) that the camera sees time (0 to {} masses) later; it falls with the river of space, flashes once in {} masses of its own time and turns back {} masses beyond the throat; GPU column only", metric::beacon::LONGEST_TIME, metric::beacon::FLASH_PERIOD, metric::beacon::TURNS_AT),
                     "camera_side": "\"near\" (default) | \"far\", the side camera.position is given on",
                     "destination": format!(
-                        "what waits on the far side, under star skies (GPU column only; the numbered grid and the oracle show the wormhole alone): \"deep_sky\" (default; stars and two small nebulae) | \"gas_giant\" (radius {}, centre {:?}) | \"black_hole\" (Kerr, mass {}, a/M {}, with an accretion disk shifted by the Doppler effect and gravity, centre {:?}) | \"nebula\" (glowing gas and a spiral galaxy); lengths and places in throat radii, in the far side's coordinates",
+                        "what waits on the far side (deep_sky or nebula beyond a black_bounce), under star skies (GPU column only; the numbered grid and the oracle show the wormhole alone): \"deep_sky\" (default; stars and two small nebulae) | \"gas_giant\" (radius {}, centre {:?}) | \"black_hole\" (Kerr, mass {}, a/M {}, with an accretion disk shifted by the Doppler effect and gravity, centre {:?}) | \"nebula\" (glowing gas and a spiral galaxy); lengths and places in throat radii, in the far side's coordinates",
                         metric::destination::GAS_GIANT_RADIUS, metric::destination::GAS_GIANT_AT,
                         metric::destination::BLACK_HOLE_MASS,
                         metric::destination::BLACK_HOLE_SPIN / metric::destination::BLACK_HOLE_MASS,
