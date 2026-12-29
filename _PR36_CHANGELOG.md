@@ -1,5 +1,5 @@
 <!-- ship-request: {"version": "v1.0.0"} -->
-## Unreleased (chore/prepare-public-release)
+## Unreleased (#36)
 
 ### Added
 
