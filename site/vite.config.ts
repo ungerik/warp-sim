@@ -68,7 +68,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), secondPublicDir(fileURLToPath(new URL('./public', import.meta.url)))],
   publicDir: '../docs/validation',
-  // Landing page, demos (black-hole, lattice, voyage, s4), engine explainer, and editor.
+  // Landing page, interactive demos, ray-tracing and engine explainers, and editor.
   build: {
     rollupOptions: {
       input: {
@@ -82,6 +82,7 @@ export default defineConfig({
         s4: fileURLToPath(new URL('./s4.html', import.meta.url)),
         voyage: fileURLToPath(new URL('./voyage.html', import.meta.url)),
         editor: fileURLToPath(new URL('./editor.html', import.meta.url)),
+        raytracing: fileURLToPath(new URL('./raytracing.html', import.meta.url)),
         engine: fileURLToPath(new URL('./engine.html', import.meta.url)),
       },
     },

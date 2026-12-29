@@ -18,6 +18,7 @@ const PAGES = [
   { path: 'wormhole.html', heading: 'Through a wormhole, into another universe' },
   { path: 'hole-to-wormhole.html', heading: 'From black hole to wormhole' },
   { path: 's4.html', heading: 'The S4 hover test' },
+  { path: 'raytracing.html', heading: 'How a picture is traced' },
   { path: 'engine.html', heading: 'How the engine works' },
 ];
 
@@ -32,7 +33,8 @@ test('s4.html names no bubble before its scene file is read', async ({ request }
   const html = await (await request.get('s4.html')).text();
   expect(html).toContain('Warp bubble');
   expect(html).not.toContain('No bubble');
-  expect(html).not.toMatch(/aria-pressed="true"/);
+  // Only the debug layers' choice is made: the poster is the plain picture.
+  expect([...html.matchAll(/aria-pressed="true">([^<]*)/g)].map((m) => m[1])).toEqual(['Picture']);
 });
 
 // Value: protects=the prerendered figures show no number their scene does not have (the dials say "…" until the scene file is read, the voyage's telemetry is its poster's 2.0c), and the engine page's controls take no input before React has the page; fails_when=OrbitView stops marking its values pending, a dial ignores it, the voyage placeholder leaves the poster's speed, or an engine control is enabled in the HTML (a move before hydration was lost); why_new=review found the S4 dials at Hover's numbers, 2.02c on the voyage and engine input lost before hydration; seam=the built pages as the server sends them; no_claim=the values once the scene is read (orbit-view.test.tsx)

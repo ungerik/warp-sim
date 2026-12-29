@@ -85,6 +85,10 @@ fn present() -> Module {
     validated(render::PRESENT_WGSL)
 }
 
+fn debug_layer() -> Module {
+    validated(render::DEBUG_LAYER_WGSL)
+}
+
 fn post_voyage() -> Module {
     validated(shader::POST_VOYAGE_WGSL)
 }
@@ -562,6 +566,29 @@ fn sky_codes_match_the_shader() {
     );
 }
 
+/// A debug layer colours by the number it names, and leaves pixels without a
+/// finished ray alone.
+#[test]
+fn debug_layer_codes_match_the_shader() {
+    let m = validated(render::DEBUG_LAYER_WGSL);
+    let code = |layer| {
+        let at = render::DebugLayer::ALL.iter().position(|&l| l == layer);
+        at.expect("a layer of ALL") as u32
+    };
+    for (name, layer) in [
+        ("LAYER_STEPS", render::DebugLayer::Steps),
+        ("LAYER_EVALUATIONS", render::DebugLayer::Evaluations),
+    ] {
+        assert_eq!(u32_constant(&m, name), code(layer), "{name}");
+    }
+    let active = TerminationClass::Active.code();
+    assert_eq!(u32_constant(&m, "CLASS_ACTIVE"), active);
+    assert_eq!(
+        u32_constant(&m, "ENDINGS"),
+        TerminationClass::ALL.len() as u32
+    );
+}
+
 // Value: protects=a disk scene paints the look it names (film or shifted) and a scene without one paints none; fails_when=render::Disk::look_code and accretion_disk.wgsl's DISK_* drift apart, so the film look shows the shifts or a job without a disk shows one; why_new=the disk is new; seam=naga's constants; no_claim=what the disk looks like (the GPU tests)
 #[test]
 fn disk_codes_match_the_shader() {
@@ -672,6 +699,7 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "STATUS_CLASS_MASK"), STATUS_CLASS_MASK);
     assert_eq!(u32_constant(&m, "STATUS_REJECTED"), STATUS_REJECTED);
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
+    assert_eq!(u32_constant(&m, "STATUS_FAR_SIDE"), render::STATUS_FAR_SIDE);
     assert_eq!(u32_constant(&m, "STATUS_AT_HOLE"), render::STATUS_AT_HOLE);
 }
 
@@ -705,6 +733,37 @@ fn the_beacons_constants_match_rust() {
         f64::from(f32_constant(&m, "BEACON_FLASH_PERIOD")),
         metric::beacon::FLASH_PERIOD
     );
+}
+
+/// The debug layer compiles, has a colour for every class, and paints the
+/// endings in the oracle's flag colours. The sky has no flag there; its
+/// colour is one no other class has.
+#[test]
+fn the_debug_layer_paints_endings_in_the_oracle_palette() {
+    let (_, bytes) = layout(&debug_layer(), "DebugLayer");
+    assert_eq!(
+        bytes as usize,
+        16 + 16 * (render::debug_layer::RAMP.len() + TerminationClass::ALL.len()),
+        "four numbers, the ramp's anchors and a colour a class"
+    );
+    let colour = render::debug_layer::ending_colour;
+    assert_ne!(
+        colour(TerminationClass::Sky),
+        colour(TerminationClass::FarSky),
+        "the two skies share a colour"
+    );
+    for class in TerminationClass::ALL {
+        if class.is_sky() {
+            continue;
+        }
+        assert_eq!(
+            colour(class),
+            oracle::sky::class_color(class)[..3],
+            "{class:?}"
+        );
+        assert_ne!(colour(class), colour(TerminationClass::Sky), "{class:?}");
+        assert_ne!(colour(class), colour(TerminationClass::FarSky), "{class:?}");
+    }
 }
 
 // Value: protects=the shader's flag colours equal the oracle palette for every non-sky class, so both stills and the D17 colour comparison agree on failure rays; fails_when=a colour in integrator.wgsl class_color or oracle::sky::class_color changes on one side only; why_new=only CAPTURED and MAX_STEPS were compared, and only on a local GPU; seam=none; no_claim=sky colours (compared on the GPU)
@@ -868,6 +927,7 @@ fn no_call_passes_aliased_pointers() {
         ("post_telescope", shader::POST_TELESCOPE_WGSL.to_owned()),
         ("probe", shader::probe_source(METRIC_WGSL)),
         ("present", render::PRESENT_WGSL.to_owned()),
+        ("debug layer", render::DEBUG_LAYER_WGSL.to_owned()),
     ] {
         let found = aliased_pointer_calls(&source);
         assert!(

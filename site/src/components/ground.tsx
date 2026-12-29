@@ -430,6 +430,7 @@ export const ground: CameraModel<GroundView> = {
   roleDescription: 'desert view',
   legend: GROUND_LEGEND,
   hint: 'Drag the picture to fly around the craft',
+  debugNote: 'Every pixel here averages several light rays; the layer shows its first one.',
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around the craft and walk under it.',
   placeholder: PLACEHOLDER,

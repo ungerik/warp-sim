@@ -17,6 +17,11 @@
 //
 //   FPS readout       over the picture's top right corner, while Show FPS
 //                     is on
+//   light rays        over the picture, while Click to draw light rays is
+//                     on: a click records the pixel's ray, and from then on
+//                     drags and zooms move the camera around what the last
+//                     one came from: the surface it met, or its bend when
+//                     it came from the sky (ray-view.ts)
 //   source line       directly below the picture: what it shows, as below
 //                     every figure
 //   lead group        what changes the picture most, right under it: the
@@ -32,8 +37,12 @@
 //                     renderer: the readout's switch (Show FPS) and the
 //                     rate the previews keep at least (Min FPS: 30, 60 or
 //                     120 new pictures a second while the reader steers),
-//                     the revision id (and Demo 1's numbered grid sky of
-//                     the validation figures), and a legend of the keys
+//                     the picture coloured by its light rays (debug.ts,
+//                     its legend over the picture; `?debug=steps` in the
+//                     page's address opens the figure with it), the switch
+//                     for the light rays (`?debug=rays`), the revision
+//                     id (and Demo 1's numbered grid sky of the validation
+//                     figures), and a legend of the keys
 //
 // The FPS readout leads with the rate Min FPS governs: how many new
 // pictures (complete previews, full images) the renderer puts on the canvas
@@ -60,9 +69,22 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 
 import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
+import type { Vec3 } from '../live/math';
 import { type CameraModel, type CameraPreset, type ControlProps, WHEEL_ZOOM, type World } from '../live/camera';
+import { type DebugLayer, debugFromSearch } from '../live/debug';
 import type { FigureState, FrameStats, Scheduler, Snapshot } from '../live/controller';
 import { type Engine, SceneError, type StartOptions } from '../live/engine';
+import {
+  approach,
+  changeOf,
+  type Frame,
+  frameOf,
+  pivotOf,
+  type RayLine,
+  shift,
+  turnAround,
+  withFrame,
+} from '../live/ray-view';
 import type { LiveSlot } from '../live/slot';
 import {
   applyPreset,
@@ -81,6 +103,8 @@ import {
   withFov,
   zoom,
 } from '../live/view';
+import { DebugLayerControls, DebugLegend, RayControls } from './DebugLayers';
+import { RayLines } from './RayLines';
 import { FigureFrame, FigureStatus, SceneText, useLiveFigure } from './Renderer';
 import { Dial, Switch, ValuesPending } from './widgets';
 import './orbit.css';
@@ -136,8 +160,17 @@ export function canvasSize(
 /** Degrees of orbit per CSS pixel dragged across a frame `width` wide: the full width turns half a circle. */
 const orbitPerPixel = (width: number) => 180 / Math.max(width, 1);
 
+/** A pointer that moved less than this, in CSS pixels, clicked instead of dragging. */
+const CLICK_SLOP = 4;
+
+/** The most light rays recorded at a time. */
+const MOST_ASKED = 8;
+
 /** Whether the picture shows the scene: live, or done rendering it. */
 const isRendered = (state: FigureState) => state === 'live' || state === 'done';
+
+/** How near the ground, in scene units (metres), the camera moved around a light ray may come. */
+const EYE_ABOVE_GROUND = 0.3;
 
 /** Steps of the keyboard controls. */
 const KEY_ORBIT_DEG = 5;
@@ -190,6 +223,12 @@ export const OWN_VIEW = 'Your own view: drag the picture, or choose a preset abo
 
 /** The preset note after a move made while the picture is not live. */
 export const PENDING_NOTE = 'Shown once the picture is back in view.';
+
+/**
+ * The preset note while the camera is moved around the light rays: the
+ * model's readouts know only its own view, the one before that.
+ */
+export const RAYS_NOTE = 'Seen from beside the light rays: the numbers shown are of the view before.';
 
 /** The preset note before the reader first steers: where the figure opens. */
 export function openingNote(start?: View): string {
@@ -365,6 +404,29 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [pending, setPending] = useState(false);
   /** New previews per second aimed for while the reader steers. */
   const [target, setTarget] = useState<number>(previewTarget);
+  /** What colours the picture by its light rays, and how far it covers it. */
+  const [debugLayer, setDebugLayer] = useState<DebugLayer>('picture');
+  const [debugOpacity, setDebugOpacity] = useState(1);
+  const fold = useRef<HTMLDetailsElement>(null);
+  /** A click on the picture draws its pixel's light ray. */
+  const [rayMode, setRayMode] = useState(false);
+  /** The light rays drawn, all through the scene as it is. */
+  const [rays, setRays] = useState<readonly RayLine[]>([]);
+  const raysRef = useRef<readonly RayLine[]>(rays);
+  raysRef.current = rays;
+  /** How many rays are being recorded. */
+  const raysAsked = useRef(0);
+  /** Bumped when the rays go, so one still being recorded is not drawn after. */
+  const rayRun = useRef(0);
+  /** Lets go of the rays still being recorded. */
+  const forgetRays = useRef(() => {});
+  /** Moves made while a ray is recorded: they wait for it, as it says what the camera turns around. */
+  const held = useRef<(() => void)[]>([]);
+  /** The camera moved around the rays, in place of the model's; the point it turns around. */
+  const rayFrame = useRef<Frame | undefined>(undefined);
+  const pivot = useRef<Vec3 | undefined>(undefined);
+  /** The scene from `rayFrame` when no camera can stand there: the lines are drawn without the picture. */
+  const bareScene = useRef<string | undefined>(undefined);
   /** The live view's ground, for a model that walks on it. */
   const world = useRef<World>({ terrainHeight: () => Number.NaN });
   const presetsId = useId();
@@ -383,6 +445,29 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const [preparing, setPreparing] = useState(false);
   /** Latest loadScene call that entered prepareStart, so stale finally blocks cannot clear it. */
   const preparingLoad = useRef(0);
+
+  /** The scene of `v`, seen from the camera moved around the light rays, if it was. */
+  const sceneOf = useCallback(
+    (file: SceneFile, v: V, canvas: readonly [number, number]) => {
+      const json = model.sceneFor(file, v, ...canvas, world.current);
+      return rayFrame.current && !bareScene.current ? withFrame(json, rayFrame.current) : json;
+    },
+    [model],
+  );
+  /** Takes the rays drawn off the picture; those being recorded go on. */
+  const hideRays = useCallback(() => {
+    raysRef.current = [];
+    setRays([]);
+    rayFrame.current = undefined;
+    bareScene.current = undefined;
+    pivot.current = undefined;
+  }, []);
+  /** Lets go of the rays being recorded, and of the moves that wait for them. */
+  const letGo = useCallback(() => {
+    rayRun.current += 1;
+    held.current = [];
+    forgetRays.current();
+  }, []);
 
   const loadScene = useCallback(async (renderer?: Promise<unknown>) => {
     // A figure back in view starts from the file it loaded; a Retry fetches
@@ -435,7 +520,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         file.camera.width,
         file.camera.height,
       );
-      json = model.sceneFor(file, viewRef.current ?? view, ...canvas, world.current);
+      json = sceneOf(file, viewRef.current ?? view, canvas);
     } catch (err) {
       throw notAScene(err);
     }
@@ -444,7 +529,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     sent.current = json;
     setReady(true);
     return json;
-  }, [scene, model, prepareStart, sceneText]);
+  }, [scene, model, sceneOf, prepareStart, sceneText]);
 
   const live = useLiveFigure({
     scene,
@@ -456,6 +541,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     slot,
     scheduler,
   });
+  forgetRays.current = () => controller.forgetRays();
   frameWidth.current = () => live.frame.current?.clientWidth ?? 0;
   const { snapshot, controller } = live;
   world.current = {
@@ -476,6 +562,19 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   }, [snapshot.state]);
   // The figure's controller aims its previews at the reader's rate.
   useEffect(() => controller.setPreviewTarget(target), [controller, target]);
+  useEffect(
+    () => controller.setDebugLayer(debugLayer, debugOpacity),
+    [controller, debugLayer, debugOpacity],
+  );
+  // The page's address can ask for a layer. Read after hydration: the
+  // prerendered page knows no address.
+  useEffect(() => {
+    const asked = debugFromSearch(window.location.search);
+    if (!asked) return;
+    if (asked === 'rays') setRayMode(true);
+    else setDebugLayer(asked);
+    if (fold.current) fold.current.open = true;
+  }, []);
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
   // The opening scene starts on presets[0] once loaded, until the reader
   // steers away (left unpressed before `start` arrives so prerendered HTML
@@ -485,7 +584,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const ownNote = ownPreset && presets.find((p) => p.name === ownPreset)?.description;
   const longestNote = useMemo(
     () =>
-      [OWN_VIEW, PENDING_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
+      [OWN_VIEW, PENDING_NOTE, RAYS_NOTE, model.openingNote(start?.view), ...presets.map((p) => p.description)].reduce(
         (a, b) => (b.length > a.length ? b : a),
       ),
     [model, presets, start],
@@ -541,9 +640,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const reground = useCallback(() => {
     const current = viewRef.current;
     if (!current || !base.current) return;
-    const json = model.sceneFor(base.current, current, ...size.current, world.current);
+    const json = sceneOf(base.current, current, size.current);
     if (json !== sent.current) sendScene(json);
-  }, [model, sendScene]);
+  }, [sceneOf, sendScene]);
   // Live on a new start: its ground is known now.
   useEffect(() => {
     if (snapshot.state === 'live') reground();
@@ -558,19 +657,124 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       const current = viewRef.current;
       if (!current || !base.current) return;
       const moved = next(current);
-      const json = model.sceneFor(base.current, moved, ...size.current, world.current);
+      const before = {
+        frame: rayFrame.current,
+        bare: bareScene.current,
+        pivot: pivot.current,
+        rays: raysRef.current,
+        held: held.current,
+      };
+      let gone = false;
+      // A view chosen now replaces the moves made before it.
+      if (chosen) held.current = [];
+      if (before.rays.length + raysAsked.current > 0) {
+        // The rays drawn hold for this scene only. A view chosen for the
+        // model's camera is seen from there, the rays still in it; the field
+        // of view changes for the camera moved around them.
+        const scene = (v: V) => model.sceneFor(base.current!, v, ...size.current, world.current);
+        const change = changeOf(scene(current), scene(moved));
+        if (change === 'scene') {
+          gone = true;
+          hideRays();
+        } else if (change === 'camera' || chosen) {
+          rayFrame.current = undefined;
+          bareScene.current = undefined;
+        } else if (before.bare && before.frame) {
+          // Where no camera can stand, none can with another field of view.
+          bareScene.current = withFrame(scene(moved), before.frame);
+          viewRef.current = moved;
+          setView(moved);
+          return;
+        }
+      }
+      const json = sceneOf(base.current, moved, size.current);
       // A move that changes nothing (a key or the wheel at a limit) leaves
       // the preset pressed and the hint shown; one that changes the view but
       // not the scene (walking or orbiting from the same camera) is kept.
-      if (json === sent.current && !chosen && JSON.stringify(moved) === JSON.stringify(current)) return;
+      if (json === sent.current && !before.bare && !chosen && JSON.stringify(moved) === JSON.stringify(current)) return;
       viewRef.current = moved;
       setView(moved);
       setPreset(chosen);
       setSteered(true);
-      if (json !== sent.current && sendMove(current, json)) reground();
+      if (json === sent.current && !before.bare) return;
+      if (sendMove(current, json)) {
+        if (gone) letGo();
+        reground();
+      } else {
+        // The picture stays, with the rays in it and the moves that wait.
+        held.current = before.held;
+        rayFrame.current = before.frame;
+        bareScene.current = before.bare;
+        pivot.current = before.pivot;
+        raysRef.current = before.rays;
+        setRays(before.rays);
+      }
     },
-    [model, sendMove, reground],
+    [model, sceneOf, hideRays, letGo, sendMove, reground],
   );
+  /**
+   * Moves the camera around what the last light ray came from (`pivotOf`),
+   * and renders the scene from there. Where the renderer refuses it (inside a
+   * hole, or where space streams faster than light) the lines are drawn
+   * without the picture. Above the ground it stays, where there is one.
+   */
+  const moveAround = useCallback(
+    (next: (frame: Frame, pivot: Vec3, fovDeg: number) => Frame) => {
+      const current = viewRef.current;
+      if (!current || !base.current || !sent.current || !pivot.current) return;
+      const { camera } = JSON.parse(bareScene.current ?? sent.current) as SceneFile;
+      const frame = next(rayFrame.current ?? frameOf(camera), pivot.current, camera.vertical_fov_deg);
+      const [x, y, z] = frame.position;
+      const ground = world.current.terrainHeight(x, y);
+      if (z < ground + EYE_ABOVE_GROUND) frame.position = [x, y, ground + EYE_ABOVE_GROUND];
+      const wasBare = bareScene.current !== undefined;
+      bareScene.current = undefined;
+      rayFrame.current = frame;
+      const json = sceneOf(base.current, current, size.current);
+      setPreset(undefined);
+      setSteered(true);
+      if ((wasBare || json !== sent.current) && !sendMove(current, json)) bareScene.current = json;
+      // Drawn anew with the lines, whose camera is this one.
+      setView({ ...current });
+    },
+    [sceneOf, sendMove],
+  );
+  /** Draws the light ray of the pixel at (u, v), shares of the picture. */
+  const drawRay = useCallback(
+    async (u: number, v: number) => {
+      const { current: json } = sent;
+      // Without a picture there is no pixel to ask; and a key held down asks
+      // for more rays than anyone can tell apart.
+      if (!json || bareScene.current || raysAsked.current >= MOST_ASKED) return;
+      const run = rayRun.current;
+      raysAsked.current += 1;
+      try {
+        const ray = await controller.recordRay(u, v);
+        // Cleared, or through a scene that is gone, meanwhile.
+        if (rayRun.current !== run || changeOf(json, sent.current ?? '') === 'scene') return;
+        pivot.current = pivotOf(ray, JSON.parse(json) as SceneFile);
+        raysRef.current = [...raysRef.current, ray];
+        setRays(raysRef.current);
+      } catch {
+        // The figure stopped, or says itself what failed.
+      } finally {
+        raysAsked.current -= 1;
+        if (raysAsked.current === 0) held.current.splice(0).forEach((move) => move());
+      }
+    },
+    [controller],
+  );
+  /** Takes the light rays off the picture, back to the camera they were clicked with. */
+  const dropRays = useCallback(() => {
+    const wasBare = bareScene.current !== undefined;
+    letGo();
+    hideRays();
+    // The picture under the lines may be this very scene: sent all the same,
+    // it takes the renderer's notice away.
+    if (wasBare && viewRef.current && base.current) {
+      sendScene(sceneOf(base.current, viewRef.current, size.current));
+    } else reground();
+  }, [hideRays, letGo, reground, sceneOf, sendScene]);
   /**
    * Advances an animated view (playback tick) without clearing the active
    * camera preset or drag hint.
@@ -581,14 +785,40 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       if (!current || !base.current) return false;
       const moved = next(current);
       if (moved === current) return true;
-      const json = model.sceneFor(base.current, moved, ...size.current, world.current);
+      if (raysAsked.current + raysRef.current.length > 0) {
+        // Light rays hold for one moment: playback that moves the camera or
+        // space stops while any is drawn, while a look-only tick (such as a
+        // webcam sky frame) goes on with the rays kept.
+        const scene = (v: V) => model.sceneFor(base.current!, v, ...size.current, world.current);
+        const change = changeOf(scene(current), scene(moved));
+        if (change !== 'look' && change !== 'none') return false;
+        if (bareScene.current && rayFrame.current) {
+          bareScene.current = withFrame(scene(moved), rayFrame.current);
+          viewRef.current = moved;
+          setView(moved);
+          return true;
+        }
+      }
+      const json = sceneOf(base.current, moved, size.current);
       if (json === sent.current && JSON.stringify(moved) === JSON.stringify(current)) return true;
       viewRef.current = moved;
       setView(moved);
       return json === sent.current || sendMove(current, json);
     },
-    [model, sendMove],
+    [model, sceneOf, sendMove],
   );
+  const zoomBy = useCallback(
+    (factor: number, file: SceneFile) => {
+      if (raysRef.current.length > 0) moveAround((frame, point) => approach(frame, point, factor));
+      else steer((v) => model.zoom(v, factor, file));
+    },
+    [model, moveAround, steer],
+  );
+  /** Makes a move of the camera now, or once the rays asked for are there. */
+  const afterRays = useCallback((move: () => void) => {
+    if (raysAsked.current > 0) held.current.push(move);
+    else move();
+  }, []);
   /** The scene file the moves are bounded by. */
   const fileOf = () => start?.file ?? base.current;
 
@@ -596,11 +826,15 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   // two pinch to zoom. The middle button keeps the browser's autoscroll.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<number | undefined>(undefined);
+  /** Where the one pointer went down, until it moves away: a click so far. */
+  const click = useRef<{ x: number; y: number } | undefined>(undefined);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!active || (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     pinch.current = undefined;
+    const alone = pointers.current.size === 1 && (e.pointerType !== 'mouse' || e.button === 0);
+    click.current = rayMode && alone && !e.shiftKey ? { x: e.clientX, y: e.clientY } : undefined;
   };
   /** Tells the model where the pointer hovers, if it asks (`point`). */
   const hover = (e: React.PointerEvent<HTMLDivElement>, over: boolean) => {
@@ -623,6 +857,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       return;
     }
     const now = { x: e.clientX, y: e.clientY };
+    // A hand that shakes a little while it clicks drags nothing.
+    if (click.current) {
+      if (Math.hypot(now.x - click.current.x, now.y - click.current.y) < CLICK_SLOP) return;
+      click.current = undefined;
+    }
     pointers.current.set(e.pointerId, now);
     if (pointers.current.size >= 2) {
       const [a, b] = [...pointers.current.values()];
@@ -630,7 +869,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       const file = fileOf();
       if (pinch.current !== undefined && spread > 0 && file) {
         const factor = pinch.current / spread;
-        steer((v) => model.zoom(v, factor, file));
+        afterRays(() => zoomBy(factor, file));
       }
       // Fingers at one point give no baseline: the next spread starts one.
       pinch.current = spread > 0 ? spread : undefined;
@@ -640,11 +879,28 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const alt = e.shiftKey || (e.buttons & 2) !== 0;
     const frameSize = { width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight };
     const file = fileOf();
-    if (file) steer((v) => model.drag(v, dx, dy, alt, frameSize, file));
+    afterRays(() => {
+      if (raysRef.current.length > 0) {
+        const [turnBy, tall] = [orbitPerPixel(frameSize.width), Math.max(frameSize.height, 1)];
+        moveAround((frame, point, fovDeg) =>
+          alt
+            ? shift(frame, point, dx / tall, dy / tall, fovDeg)
+            : turnAround(frame, point, -dx * turnBy, dy * turnBy),
+        );
+      } else if (file) {
+        steer((v) => model.drag(v, dx, dy, alt, frameSize, file));
+      }
+    });
   };
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const clicked = e.type === 'pointerup' ? click.current : undefined;
+    click.current = undefined;
     pointers.current.delete(e.pointerId);
     pinch.current = undefined;
+    if (!clicked || !active) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const [u, v] = [(clicked.x - box.left) / box.width, (clicked.y - box.top) / box.height];
+    if (u >= 0 && u < 1 && v >= 0 && v < 1) void drawRay(u, v);
   };
 
   // The wheel zooms instead of scrolling the page while the view is live
@@ -662,11 +918,11 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       e.preventDefault();
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
       const file = startFile.current;
-      if (file) steer((v) => model.zoom(v, Math.exp(delta * WHEEL_ZOOM), file));
+      if (file) afterRays(() => zoomBy(Math.exp(delta * WHEEL_ZOOM), file));
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [frameElement, steer, model]);
+  }, [afterRays, frameElement, zoomBy]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     // Browser shortcuts (Cmd or Alt with an arrow or Home, Ctrl or Cmd with
@@ -677,18 +933,26 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const shortcut = e.metaKey || (e.ctrlKey && !typed) || (e.altKey && browserKey);
     const file = fileOf();
     if (!active || shortcut || !file) return;
-    const turn = (dx: number, dy: number) => steer((v) => model.arrow(v, dx, dy, e.shiftKey, file));
+    const turn = (dx: number, dy: number) =>
+      afterRays(() => {
+        if (raysRef.current.length === 0) steer((v) => model.arrow(v, dx, dy, e.shiftKey, file));
+        else if (e.shiftKey) moveAround((f, p, fov) => shift(f, p, -dx / 100, dy / 100, fov));
+        else moveAround((f, p) => turnAround(f, p, dx, dy));
+      });
+    const closer = (factor: number) => afterRays(() => zoomBy(factor, file));
     const keys: Record<string, () => void> = {
       ArrowLeft: () => turn(-KEY_ORBIT_DEG, 0),
       ArrowRight: () => turn(KEY_ORBIT_DEG, 0),
       ArrowUp: () => turn(0, KEY_ORBIT_DEG),
       ArrowDown: () => turn(0, -KEY_ORBIT_DEG),
-      '+': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
-      '=': () => steer((v) => model.zoom(v, KEY_ZOOM, file)),
-      '-': () => steer((v) => model.zoom(v, 1 / KEY_ZOOM, file)),
+      '+': () => closer(KEY_ZOOM),
+      '=': () => closer(KEY_ZOOM),
+      '-': () => closer(1 / KEY_ZOOM),
       '[': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, 1 / KEY_FOV), file)),
       ']': () => steer((v) => model.withFov(v, steppedFov(v.fovDeg, KEY_FOV), file)),
       Home: () => presets[0] && steer((v) => presets[0].apply(v, file), presets[0]),
+      // Without a pointer: the ray in the middle of the picture.
+      ...(rayMode ? { Enter: () => void drawRay(0.5, 0.5) } : {}),
     };
     const own = model.key && viewRef.current ? model.key(viewRef.current, e.key.toLowerCase(), file) : undefined;
     const action = keys[e.key] ?? (own ? () => steer(() => own) : undefined);
@@ -706,6 +970,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     live: active,
     usable,
     world: world.current,
+    scene: () => sent.current,
   };
   const fov = Math.round(shownView.fovDeg);
   const fovDial = (
@@ -744,6 +1009,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           alt={alt}
           startingNote={preparing ? preparingNote : undefined}
           className="warp-orbit-frame"
+          data-rays={rayMode ? '' : undefined}
           data-hud={model.overlay ? '' : undefined}
           role="application"
           aria-roledescription={model.roleDescription}
@@ -759,7 +1025,20 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           onKeyDown={onKeyDown}
         >
           {model.overlay?.(shownView)}
-          {active && !steered && !cueDone && <DragCue onDone={() => setCueDone(true)} />}
+          {active && rays.length > 0 && sent.current && (
+            <RayLines
+              rays={rays}
+              sceneJson={bareScene.current ?? sent.current}
+              bare={bareScene.current !== undefined}
+            />
+          )}
+          {active && bareScene.current && (
+            <div className="warp-rays-note" aria-hidden="true">
+              No camera can stand here: light rays only
+            </div>
+          )}
+          {active && !steered && !cueDone && !rayMode && <DragCue onDone={() => setCueDone(true)} />}
+          {debugLayer !== 'picture' && active && <DebugLegend layer={debugLayer} />}
           {showFps && active && (
             <div
               className="warp-fps"
@@ -822,7 +1101,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                   line's height at every width. */}
               <p className="ui-note ui-keep warp-preset-note" data-keep={longestNote}>
                 <span aria-live="polite">
-                  {pending ? PENDING_NOTE : ownNote ? ownNote : preset ? preset.description : steered ? OWN_VIEW : model.openingNote(start?.view)}
+                  {pending
+                    ? PENDING_NOTE
+                    : rayFrame.current
+                      ? RAYS_NOTE
+                      : ownNote
+                        ? ownNote
+                        : preset
+                          ? preset.description
+                          : steered
+                            ? OWN_VIEW
+                            : model.openingNote(start?.view)}
                 </span>
               </p>
               {model.leadNote?.(controlProps)}
@@ -853,16 +1142,23 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                 </div>
               )}
             </div>
-            {snapshot.notice && (
+            {bareScene.current ? (
               <p className="warp-label" role="status">
-                This view cannot be rendered live ({snapshot.notice}); the picture shows the last one
-                that can.
+                No camera can stand here{snapshot.notice && ` (${snapshot.notice})`}, so there is no picture
+                from this side: only the light rays are drawn, with the black hole, wormhole or bubble in outline.
               </p>
+            ) : (
+              snapshot.notice && (
+                <p className="warp-label" role="status">
+                  This view cannot be rendered live ({snapshot.notice}); the picture shows the last one
+                  that can.
+                </p>
+              )
             )}
           </fieldset>
         )}
         {controls && (
-          <details className="warp-fold ui-fold">
+          <details ref={fold} className="warp-fold ui-fold">
             <summary>Renderer and keys</summary>
             {/* Usable while the picture is out of view, as the fold is at the
                 figure's end: the readout shows once the picture is live again. */}
@@ -881,6 +1177,25 @@ export function OrbitView<V extends { fovDeg: number } = View>({
                   ))}
                 </select>
               </label>
+            </fieldset>
+            <fieldset className="warp-debug" disabled={!usable}>
+              <legend className="warp-visually-hidden">Debug layers</legend>
+              <DebugLayerControls
+                layer={debugLayer}
+                opacity={debugOpacity}
+                note={model.debugNote}
+                onLayer={setDebugLayer}
+                onOpacity={setDebugOpacity}
+              />
+              <RayControls
+                on={rayMode}
+                rays={rays}
+                onSwitch={(on) => {
+                  setRayMode(on);
+                  if (!on) dropRays();
+                }}
+                onClear={dropRays}
+              />
             </fieldset>
             <fieldset className="warp-diagnostics ui-row" disabled={!usable}>
               <legend className="warp-visually-hidden">Diagnostics</legend>

@@ -11,9 +11,14 @@
 //!                   premultiplied: untraced pixels let what lies below
 //!                   show (the preview, or the poster under the canvas)
 //! ```
+//!
+//! With a debug layer on ([`crate::debug_layer`]) each image is followed by
+//! the colours of its own rays, so the full image, opaque where it is traced,
+//! covers the preview's colours as it covers the preview.
 
 use std::sync::Mutex;
 
+use crate::debug_layer::{DebugPipeline, DebugView};
 use crate::live::LiveRender;
 use crate::{RenderError, Renderer};
 
@@ -45,6 +50,8 @@ pub struct Presenter {
     /// the same textures every frame until a session or preview replaces
     /// one.
     groups: Mutex<Vec<(wgpu::Texture, Filter, wgpu::BindGroup)>>,
+    /// The debug layer's pipeline, made when one is first drawn.
+    debug: Mutex<Option<DebugPipeline>>,
 }
 
 impl Presenter {
@@ -131,6 +138,7 @@ impl Presenter {
                 nearest: sampler("warp-sim present nearest", wgpu::FilterMode::Nearest),
                 smooth: sampler("warp-sim present smooth", wgpu::FilterMode::Linear),
                 groups: Default::default(),
+                debug: Default::default(),
             })
         })
     }
@@ -140,18 +148,34 @@ impl Presenter {
         self.format
     }
 
-    /// Draws `live`'s picture ([`LiveRender::layers`]) onto a surface's
-    /// current texture (from a surface configured with
+    /// Draws `live`'s picture ([`LiveRender::layers`]), with `debug` over it
+    /// where its rays' numbers are kept ([`LiveRender::keep_diagnostics`]),
+    /// onto a surface's current texture (from a surface configured with
     /// [`Renderer::configure_surface`]) and presents it.
     pub fn present_live_surface(
         &self,
         live: &LiveRender,
+        debug: Option<DebugView>,
         texture: wgpu::SurfaceTexture,
     ) -> Result<(), RenderError> {
         let view = texture.texture.create_view(&Default::default());
-        self.present_layers(&live.layers(), &view)?;
+        self.present_live(live, debug, &view)?;
         self.renderer.queue.present(texture);
         Ok(())
+    }
+
+    /// [`Presenter::present_live_surface`] onto any target.
+    pub fn present_live(
+        &self,
+        live: &LiveRender,
+        debug: Option<DebugView>,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        let diagnostics = match debug {
+            Some(_) => live.diagnostics_layers(),
+            None => Vec::new(),
+        };
+        self.draw(&live.layers(), &diagnostics, debug, target)
     }
 
     /// Draws `layers` in order, each over the ones before it and stretched
@@ -162,7 +186,34 @@ impl Presenter {
         layers: &[(&wgpu::Texture, Filter)],
         target: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
+        self.draw(layers, &[], None, target)
+    }
+
+    /// Draws `layers`, and `debug` over each from the diagnostics texture in
+    /// its place in `diagnostics`, where there is one.
+    fn draw(
+        &self,
+        layers: &[(&wgpu::Texture, Filter)],
+        diagnostics: &[Option<&wgpu::Texture>],
+        debug: Option<DebugView>,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        let mut debug_pipeline = self.debug.lock().unwrap_or_else(|e| e.into_inner());
+        if debug.is_some() && debug_pipeline.is_none() {
+            *debug_pipeline = Some(DebugPipeline::new(&self.renderer, self.format)?);
+        }
         self.renderer.scoped(|| {
+            let debug_pipeline = match (debug, debug_pipeline.as_mut()) {
+                (Some(view), Some(pipeline)) => {
+                    pipeline.prepare(&self.renderer, view, diagnostics.iter().copied().flatten());
+                    Some(&*pipeline)
+                }
+                (None, Some(pipeline)) => {
+                    pipeline.clear();
+                    None
+                }
+                _ => None,
+            };
             let mut kept = self.groups.lock().unwrap_or_else(|e| e.into_inner());
             let groups: Vec<_> = layers
                 .iter()
@@ -217,9 +268,14 @@ impl Presenter {
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.pipeline);
-                for (_, _, group) in &groups {
+                for (i, (_, _, group)) in groups.iter().enumerate() {
                     pass.set_bind_group(0, group, &[]);
                     pass.draw(0..3, 0..1);
+                    let numbers = diagnostics.get(i).copied().flatten();
+                    if let (Some(debug), Some(numbers)) = (debug_pipeline, numbers) {
+                        debug.draw(&mut pass, numbers);
+                        pass.set_pipeline(&self.pipeline);
+                    }
                 }
             }
             self.renderer.queue.submit([encoder.finish()]);

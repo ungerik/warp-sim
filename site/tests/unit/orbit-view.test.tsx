@@ -21,6 +21,7 @@ import {
   OWN_VIEW,
   openingNote,
   PENDING_NOTE,
+  RAYS_NOTE,
   READOUT_WIDEST,
 } from '../../src/components/OrbitView';
 import { DEFAULT_UNSUPPORTED_NOTE } from '../../src/components/Renderer';
@@ -303,6 +304,304 @@ describe('OrbitView', () => {
       '9.999',
       '10.0',
     ]);
+  });
+
+  it('colours the picture by its light rays when asked, with a legend, and fades it', async () => {
+    const { engine, figure, frame } = await mount();
+    const handle = engine.handles[0];
+    const pressed = () =>
+      within(screen.getByRole('group', { name: 'Debug layers' }))
+        .getAllByRole('button')
+        .filter((b) => b.getAttribute('aria-pressed') === 'true')
+        .map((b) => b.textContent);
+    expect(pressed()).toEqual(['Picture']);
+    expect(figure.querySelector('.warp-debug-legend')).toBeNull();
+    expect(screen.queryByRole('slider', { name: 'Colours over the picture' })).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Steps' })));
+    expect(pressed()).toEqual(['Steps']);
+    expect(handle.debugLayers.at(-1)).toEqual(['steps', 1]);
+    const legend = figure.querySelector('.warp-debug-legend')!;
+    expect(legend.parentElement).toBe(frame);
+    expect(legend.textContent).toBe('Steps per light ray≤ 110100≥ 1000');
+    const slider = screen.getByRole('slider', { name: 'Colours over the picture' });
+    await act(async () => fireEvent.change(slider, { target: { value: '40' } }));
+    expect(handle.debugLayers.at(-1)).toEqual(['steps', 0.4]);
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'How it ended' })));
+    expect(handle.debugLayers.at(-1)).toEqual(['ending', 0.4]);
+    expect(figure.querySelector('.warp-debug-legend')!.textContent).toContain('horizon, no way out');
+    expect(screen.getByText('given up: too many steps')).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Picture' })));
+    expect(handle.debugLayers.at(-1)).toEqual(['picture', 0.4]);
+    expect(figure.querySelector('.warp-debug-legend')).toBeNull();
+    // No layer is a change of the scene.
+    expect(handle.updates).toEqual([]);
+  });
+
+  it("opens with the layer the page's address asks for, its controls unfolded", async () => {
+    const open = async (search: string) => {
+      window.history.replaceState(null, '', `/${search}`);
+      const { engine, figure } = await mount();
+      const fold = figure.querySelector<HTMLDetailsElement>('details.warp-fold')!;
+      const seen = [engine.handles[0].debugLayers, fold.open];
+      cleanup();
+      return seen;
+    };
+    try {
+      expect(await open('?debug=evaluations')).toEqual([[['evaluations', 1]], true]);
+      expect(await open('?debug=nonsense')).toEqual([[], false]);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  describe('light rays from clicks', () => {
+    /** A figure 160 by 90 pixels large whose clicks draw rays, each to `end`. */
+    async function drawing() {
+      const mounted = await mount();
+      const { frame, engine, scheduler } = mounted;
+      frame.getBoundingClientRect = () => ({ left: 0, top: 0, width: 160, height: 90 }) as DOMRect;
+      Object.defineProperty(frame, 'clientWidth', { value: 160 });
+      Object.defineProperty(frame, 'clientHeight', { value: 90 });
+      await act(async () => fireEvent.click(screen.getByLabelText('Click the picture to draw light rays')));
+      const handle = engine.handles[0];
+      const pointer = (kind: 'Down' | 'Move' | 'Up', x: number, y: number, more = {}) =>
+        fireEvent[`pointer${kind}`](frame, { pointerId: 1, clientX: x, clientY: y, buttons: 1, ...more });
+      const click = async (x: number, y: number, end: number[]) => {
+        const { position } = lastCamera(engine).camera;
+        const ray = { points: [position, end], steps: [0, 1], taken: 7, ending: 2, focus: 1 };
+        handle.lines.push(JSON.stringify(ray));
+        await act(async () => {
+          pointer('Down', x, y);
+          // A hand shakes.
+          pointer('Move', x + 2, y + 1);
+          pointer('Up', x, y);
+        });
+        await act(async () => {
+          scheduler.tick();
+          await settle();
+        });
+      };
+      const drag = (dx: number, dy: number, more = {}) =>
+        act(async () => {
+          pointer('Down', 80, 45, more);
+          pointer('Move', 80 + dx, 45 + dy, more);
+          pointer('Up', 80 + dx, 45 + dy, more);
+        });
+      const lines = () => frame.querySelectorAll('.warp-rays g').length;
+      const listed = () => within(screen.getByRole('list', { name: 'Light rays drawn' })).queryAllByRole('listitem');
+      return { ...mounted, handle, click, drag, lines, listed };
+    }
+    const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((c, i) => c - b[i]));
+
+    it('draws one for each click, then turns the camera around the last one\'s end', async () => {
+      const { engine, handle, click, drag, lines, listed, frame } = await drawing();
+      const start = lastCamera(engine).camera;
+      await click(40, 45, [5, 5, 5]);
+      await click(80, 9, [1, 2, 0]);
+      expect(handle.recorded).toEqual([[0.25, 0.5], [0.5, 0.1]]);
+      expect([lines(), listed().length]).toEqual([2, 2]);
+      // All it took, not only those drawn: a wormhole's line ends at the throat.
+      expect(listed()[0].textContent).toContain('7 steps');
+      // Clicks move nothing.
+      expect(handle.updates).toEqual([]);
+
+      await drag(-30, 10);
+      const turned = lastCamera(engine).camera;
+      // The distance under the picture is still the model's own.
+      expect(screen.getByText(RAYS_NOTE)).toBeTruthy();
+      expect(handle.recorded).toHaveLength(2);
+      expect(turned.position).not.toEqual(start.position);
+      expect(apart(turned.position, [1, 2, 0])).toBeCloseTo(apart(start.position, [1, 2, 0]), 9);
+      // The wheel comes closer to that point, Shift-drag moves aside.
+      await act(async () => fireEvent.wheel(frame, { deltaY: -400 }));
+      const near = lastCamera(engine).camera;
+      expect(apart(near.position, [1, 2, 0])).toBeLessThan(0.7 * apart(turned.position, [1, 2, 0]));
+      await drag(20, 0, { shiftKey: true });
+      expect(apart(lastCamera(engine).camera.position, near.position)).toBeGreaterThan(0.1);
+      expect(lines()).toBe(2);
+
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear the rays' })));
+      expect(lines()).toBe(0);
+      expect(screen.queryByText(RAYS_NOTE)).toBeNull();
+      expect(lastCamera(engine).camera).toEqual(start);
+    });
+
+    it('keeps them for another view of the scene, not for another scene', async () => {
+      const { engine, click, drag, lines } = await drawing();
+      await click(40, 45, [5, 5, 5]);
+      await drag(30, 0);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+      expect(lastCamera(engine).camera.position).toEqual([0, -3, 0]);
+      expect(lines()).toBe(1);
+      await act(async () => fireEvent.click(screen.getByLabelText('Flat space (no black hole)')));
+      expect(lines()).toBe(0);
+    });
+
+    it('draws them alone where no camera can stand, and the picture again where one can', async () => {
+      const { engine, handle, click, drag, lines, figure } = await drawing();
+      const bare = () => figure.querySelector('.warp-rays')!.hasAttribute('data-bare');
+      await click(40, 45, [5, 5, 5]);
+      await drag(10, 0);
+      const last = handle.updates.length;
+      expect(bare()).toBe(false);
+      handle.refuses = () => true;
+      await drag(10, 0);
+      expect(bare()).toBe(true);
+      expect(handle.updates).toHaveLength(last);
+      expect(figure.querySelector('.warp-ray-outline')).toBeTruthy();
+      expect(screen.getByRole('status', { name: '' }).textContent).toContain('No camera can stand here');
+      const seen = figure.querySelector('.warp-rays g path')!.getAttribute('d');
+      // It turns on, takes no click, and keeps the field of view asked for.
+      await drag(10, 0);
+      expect(figure.querySelector('.warp-rays g path')!.getAttribute('d')).not.toBe(seen);
+      await click(40, 45, [9, 9, 9]);
+      expect([lines(), handle.recorded.length]).toEqual([1, 1]);
+      await act(async () => fireEvent.change(screen.getByRole('slider'), { target: { value: '80' } }));
+      expect(screen.getByText('80°')).toBeTruthy();
+      expect(bare()).toBe(true);
+
+      handle.refuses = () => false;
+      await drag(10, 0);
+      expect(bare()).toBe(false);
+      expect(handle.updates).toHaveLength(last + 1);
+      expect(lastCamera(engine).camera.vertical_fov_deg).toBe(80);
+      expect(figure.textContent).not.toContain('No camera can stand here');
+    });
+
+    it('starts again behind the rays from a camera that can stand', async () => {
+      const { engine, handle, click, drag, figure } = await drawing();
+      const start = lastCamera(engine).camera;
+      await click(40, 45, [5, 5, 5]);
+      handle.refuses = () => true;
+      await drag(10, 0);
+      await act(async () => {
+        intersect(pictureOf(figure), false);
+        await settle();
+        intersect(pictureOf(figure), true);
+        await settle();
+      });
+      // The frame has a size now, and the canvas with it.
+      const again = { ...start, width: 160, height: 90 };
+      expect((JSON.parse(engine.scenes[1]) as SceneFile).camera).toEqual(again);
+      expect(figure.querySelector('.warp-rays')!.hasAttribute('data-bare')).toBe(true);
+      // Cleared, the picture is this one's again.
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Clear the rays' })));
+      expect(lastCamera(engine).camera).toEqual(again);
+      expect(figure.textContent).not.toContain('No camera can stand here');
+    });
+
+    it('turns around the ray just clicked even when the drag comes before it is there', async () => {
+      const { engine, handle, drag, scheduler, frame, lines } = await drawing();
+      const { position } = lastCamera(engine).camera;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await drag(30, 0);
+      expect(handle.updates).toEqual([]);
+      handle.lines.push(JSON.stringify({ points: [position, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
+      await act(async () => {
+        scheduler.tick();
+        await settle();
+      });
+      expect(lines()).toBe(1);
+      const turned = lastCamera(engine).camera.position;
+      expect(apart(turned, position)).toBeGreaterThan(1);
+      expect(apart(turned, [1, 2, 0])).toBeCloseTo(apart(position, [1, 2, 0]), 9);
+    });
+
+    it('lets go of a ray still being recorded when the clicks are switched off', async () => {
+      const { engine, handle, drag, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Click the picture to draw light rays'));
+        await settle();
+      });
+      expect(handle.forgotten).toBe(1);
+      // The next drag flies around the hole at once.
+      await drag(30, 0);
+      const flown = lastCamera(engine).camera.position;
+      expect(flown).not.toEqual(start);
+      expect(Math.hypot(...flown)).toBeCloseTo(Math.hypot(...start), 9);
+    });
+
+    it('forgets the moves that waited for a ray no longer wanted, or came before a view chosen', async () => {
+      const { engine, handle, drag, scheduler, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      const enter = () => act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      const record = () =>
+        act(async () => {
+          handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
+          scheduler.tick();
+          await settle();
+        });
+      await enter();
+      await drag(30, 0);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+      await record();
+      expect(lastCamera(engine).camera.position).toEqual([0, -3, 0]);
+      expect(screen.getByRole('button', { name: 'Photon sphere' }).getAttribute('aria-pressed')).toBe('true');
+
+      const sent = handle.updates.length;
+      await enter();
+      await drag(30, 0);
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Click the picture to draw light rays'));
+        await settle();
+      });
+      expect(handle.updates).toHaveLength(sent);
+    });
+
+    it('lets go of the first ray when its space changes, and keeps it when the change is refused', async () => {
+      const { handle, scheduler, frame, lines } = await drawing();
+      const flat = () => act(async () => fireEvent.click(screen.getByLabelText('Flat space (no black hole)')));
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      handle.refuses = () => true;
+      await flat();
+      expect(handle.forgotten).toBe(0);
+      handle.lines.push(JSON.stringify({ points: [[0, -20, 0], [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
+      await act(async () => {
+        scheduler.tick();
+        await settle();
+      });
+      expect(lines()).toBe(1);
+      handle.refuses = () => false;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await flat();
+      expect(handle.forgotten).toBe(1);
+      expect(lines()).toBe(0);
+    });
+
+    it('keeps the moves that wait for a ray when the view chosen meanwhile is refused', async () => {
+      const { engine, handle, drag, scheduler, frame } = await drawing();
+      const start = lastCamera(engine).camera.position;
+      await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+      await drag(30, 0);
+      handle.refuses = () => true;
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photon sphere' })));
+      handle.refuses = () => false;
+      await act(async () => {
+        handle.lines.push(JSON.stringify({ points: [start, [1, 2, 0]], steps: [0, 1], taken: 7, ending: 2, focus: 1 }));
+        scheduler.tick();
+        await settle();
+      });
+      // Turned around the place the ray came from, as far from it as before.
+      const turned = lastCamera(engine).camera.position;
+      expect(apart(turned, start)).toBeGreaterThan(1);
+      expect(apart(turned, [1, 2, 0])).toBeCloseTo(apart(start, [1, 2, 0]), 9);
+    });
+
+    it('is asked for in the address, and by Enter for the middle of the picture', async () => {
+      window.history.replaceState(null, '', '/?debug=rays');
+      try {
+        const { engine, frame } = await mount();
+        expect((screen.getByLabelText('Click the picture to draw light rays') as HTMLInputElement).checked).toBe(true);
+        await act(async () => fireEvent.keyDown(frame, { key: 'Enter' }));
+        expect(engine.handles[0].recorded).toEqual([[0.5, 0.5]]);
+      } finally {
+        window.history.replaceState(null, '', '/');
+      }
+    });
   });
 
   it('shows the FPS readout over the picture when asked, without a new revision', async () => {

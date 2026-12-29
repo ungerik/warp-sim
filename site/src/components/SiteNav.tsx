@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 
-export type SitePageId = 'home' | 'voyage' | 'black-hole' | 'two-black-holes' | 'lattice' | 'gravitational-wave' | 'wormhole' | 'hole-to-wormhole' | 's4' | 'engine' | 'editor';
+export type SitePageId = 'home' | 'voyage' | 'black-hole' | 'two-black-holes' | 'lattice' | 'gravitational-wave' | 'wormhole' | 'hole-to-wormhole' | 's4' | 'raytracing' | 'engine' | 'editor';
 
 export interface SiteNavItem {
   id: Exclude<SitePageId, 'home'>;
@@ -10,8 +10,8 @@ export interface SiteNavItem {
 
 /**
  * Shared top-level navigation across every page of the site, ordered with
- * the interactive demos first, followed by the technical explainer and the
- * spacetime editor.
+ * the interactive demos first, followed by the two technical explainers and
+ * the spacetime editor.
  */
 export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
   { id: 'voyage', href: 'voyage.html', label: 'Warp voyage' },
@@ -22,6 +22,7 @@ export const SITE_NAV_ITEMS: readonly SiteNavItem[] = [
   { id: 'wormhole', href: 'wormhole.html', label: 'Wormhole' },
   { id: 'hole-to-wormhole', href: 'hole-to-wormhole.html', label: 'Hole to wormhole' },
   { id: 's4', href: 's4.html', label: 'S4 hover' },
+  { id: 'raytracing', href: 'raytracing.html', label: 'Ray tracing' },
   { id: 'engine', href: 'engine.html', label: 'Engine' },
   { id: 'editor', href: 'editor.html', label: 'Editor' },
 ];

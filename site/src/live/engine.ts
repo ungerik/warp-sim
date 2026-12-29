@@ -2,6 +2,8 @@
 // lifecycle is tested without a GPU (tests/unit/controller.test.ts). The
 // default engine is the `web` crate's LiveView, compiled to WASM.
 
+import type { DebugLayer } from './debug';
+
 /** A scene rendering onto a canvas (the wasm `LiveView`). */
 export interface LiveHandle {
   /**
@@ -56,6 +58,23 @@ export interface LiveHandle {
   readonly edits: number;
   /** The most pixels the previews of later edits hold (an interactive view). */
   setPreviewPixels(pixels: number): void;
+  /**
+   * Colours the picture by its rays (`debug.ts`), covering it by `opacity`
+   * (0 to 1). True when the scene is rendered again for it, as an edit is:
+   * the rays' numbers are kept only while a layer is shown. Otherwise the
+   * next `frame()` shows it, and the view is not `done` until then.
+   */
+  setDebugLayer?(layer: DebugLayer, opacity: number): boolean;
+  /**
+   * Records the light ray of the pixel at (u, v) of the picture on the
+   * canvas, shares of its width and height from its top left: every step it
+   * took. `takeRay` gives the rays in the order asked, as JSON (`RayLine` in
+   * ray-view.ts), each a few frames later: call it once a frame until then.
+   * `cancelRays` forgets those not taken yet. A handle has all three or none.
+   */
+  recordRay?(u: number, v: number): void;
+  takeRay?(): string | undefined;
+  cancelRays?(): void;
   /**
    * The ground's height at (x, y) in the newest scene with a desert
    * environment, as the GPU draws it (NaN without one): the walking camera

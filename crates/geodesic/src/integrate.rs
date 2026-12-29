@@ -286,7 +286,7 @@ fn radial_rate(y: &State, dydt: &State) -> f64 {
 
 /// Minimum over s ∈ [0, 1] of the cubic Hermite interpolant of r(t) on a
 /// step of size `h` with end values `r0`, `r1` and rates `v0`, `v1`.
-fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
+pub fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
     let (d0, d1) = (v0 * h, v1 * h);
     // p(s) = r0 + d0 s + (3(r1−r0) − 2d0 − d1) s² + (2(r0−r1) + d0 + d1) s³
     let c2 = 3.0 * (r1 - r0) - 2.0 * d0 - d1;

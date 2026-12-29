@@ -77,6 +77,8 @@ export interface ControlProps<V> {
   usable?: boolean;
   /** The live figure's world, as the scene the view makes sees it. */
   world: World;
+  /** The scene JSON last sent to the renderer (including any orbited ray-inspection camera). */
+  scene?: () => string | undefined;
 }
 
 /** What a model's cards get: its controls' props and the camera's pieces to place. */
@@ -150,6 +152,8 @@ export interface CameraModel<V extends { fovDeg: number }> {
   readout?(props: ControlProps<V>): ReactNode;
   /** The camera's own switches, beside the field of view (unless `sceneControls` lays the cards out). */
   controls?(props: ControlProps<V>): ReactNode;
+  /** What a debug layer (debug.ts) does not say about this scene's pictures. */
+  debugNote?: string;
   /** For checking the renderer: in the fold at the figure's end. */
   diagnostics?(props: ControlProps<V>): ReactNode;
   /**

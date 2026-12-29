@@ -41,6 +41,7 @@
 
 .warp-controls,
 .warp-fps-bar,
+.warp-debug,
 .warp-diagnostics {
   /* A fieldset is no narrower than its content by default: let it fit. */
   min-width: 0;
@@ -149,6 +150,139 @@
   font: 0.75rem/1.3 ui-monospace, 'SF Mono', Menlo, monospace;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+}
+
+/* The debug layers' choice, its slider and its note, one under the other. */
+.warp-debug {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.warp-debug .ui-dial {
+  max-width: 24rem;
+}
+
+.warp-debug-note {
+  margin: 0;
+}
+
+.warp-debug-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The light rays the reader clicked, over the picture. */
+.warp-orbit:is([data-state='live'], [data-state='done']) .warp-orbit-frame[data-rays] {
+  cursor: crosshair;
+}
+
+.warp-rays {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* No camera can stand here: the lines without the picture of another one. */
+.warp-rays[data-bare] {
+  background: #0b1020;
+}
+
+.warp-rays-note {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 1;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.25rem;
+  color: #fff;
+  background: rgb(0 0 0 / 0.7);
+  font: 0.75rem/1.35 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.warp-rays path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+/* Dark around the colour, so a line reads over sand, stars and debug layers alike. */
+.warp-rays .warp-ray-halo {
+  stroke: rgb(0 0 0 / 0.55);
+  stroke-width: 5;
+}
+
+.warp-rays .warp-ray-outline {
+  stroke: rgb(170 190 230 / 0.45);
+  stroke-width: 1;
+}
+
+.warp-ray-end {
+  fill: rgb(0 0 0 / 0.4);
+  stroke-width: 2.5;
+}
+
+.warp-rays .warp-ray-eye {
+  fill: rgb(0 0 0 / 0.6);
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+/* What a debug layer's colours mean, over the picture's lower left corner:
+   the FPS readout's box. It takes no pointer, so drags over it steer. */
+.warp-debug-legend {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: 1;
+  max-width: calc(100% - 1rem);
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.25rem;
+  color: #fff;
+  background: rgb(0 0 0 / 0.7);
+  font: 0.75rem/1.35 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.warp-debug-ramp {
+  width: 14rem;
+  max-width: 100%;
+  height: 0.6rem;
+  margin: 0.25rem 0 0.1rem;
+}
+
+.warp-debug-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.warp-debug-legend ul {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 0 0.9rem;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.warp-debug-swatch {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.4em;
+  /* Black is one of the colours, on a dark box and on the page. */
+  outline: 1px solid rgb(128 128 128 / 0.8);
 }
 
 /* When the picture first goes live, until the reader steers: a hand sweeps
@@ -264,8 +398,17 @@
   transform: translateX(-50%);
 }
 
+/* The legend likewise: at the bottom centre. */
+.warp-frame[data-hud] .warp-debug-legend {
+  left: 50%;
+  width: max-content;
+  max-width: 60%;
+  transform: translateX(-50%);
+}
+
 @media (max-width: 30rem) {
-  .warp-fps {
+  .warp-fps,
+  .warp-debug-legend {
     font-size: 0.65rem;
   }
 }

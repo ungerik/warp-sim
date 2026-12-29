@@ -769,6 +769,8 @@ export const voyage: CameraModel<VoyageView> = {
   roleDescription: 'spaceship cockpit warp bubble view',
   legend: VOYAGE_LEGEND,
   hint: 'Drag to look 360° around the ship · Space to play/pause',
+  debugNote:
+    'Every pixel here averages several light rays; the layer shows its first one. Glow and exposure are added after the rays are traced, so no layer shows them.',
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly through the warp bubble in real time and look around 360°.',
   placeholder: PLACEHOLDER,

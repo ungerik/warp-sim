@@ -322,4 +322,5 @@ export const wave: CameraModel<WaveView> = {
   leadLegend: 'Orbit, wave and views',
   sceneControls: (props) => <WavePanels {...props} />,
   sceneLegend: 'Lattice and playback',
+  debugNote: 'The dots and stand-in holes end no ray; light here is not bent.',
 };

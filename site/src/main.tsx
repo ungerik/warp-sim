@@ -1,6 +1,7 @@
 // The site's landing page: a quick overview of warp-sim and its
-// interactive WebGPU demos (DEMOS below), followed by pointers to the technical explainer,
-// the spacetime editor, and validation evidence.
+// interactive WebGPU demos (DEMOS below), followed by pointers to the two
+// explainers (how a picture is traced, the engine), the spacetime editor, and
+// validation evidence.
 //
 // Also keeps the `?scene=sizes/...json` single-figure qualification route
 // used by the browser test suite.
@@ -213,6 +214,17 @@ function LandingPage() {
           Under the hood
         </h2>
         <div className="project-grid">
+          <article className="project-card">
+            <h3>How a picture is traced</h3>
+            <p>
+              Watch the renderer follow every pixel&rsquo;s light ray around a black hole and through a
+              warp bubble: how a ray is cut into steps, how it skips empty space and terrain, and how
+              thousands of rays share the GPU.
+            </p>
+            <div className="project-card-links">
+              <a href="raytracing.html">Watch the rays →</a>
+            </div>
+          </article>
           <article className="project-card">
             <h3>How the engine works</h3>
             <p>

@@ -702,6 +702,22 @@ texture view and a bind group a layer from each frame's CPU work; the GPU
 does the same draw. It was not timed on its own. It keeps every pixel:
 the GPU tests and the live WebGPU browser tests pass unchanged.
 
+### The debug view costs nothing while it is off (2026-12-28)
+
+The [debug view](designs/debug-view.md) colours the live picture by how each
+pixel's ray was traced, and records the rays of clicked pixels. Neither adds
+work to an ordinary picture: the integrator and metric shaders are unchanged,
+the tracer's numbers for each pixel are kept only while a debug layer is
+shown, a pipeline of its own (`crates/render/shaders/debug_layer.wgsl`)
+draws them, and a clicked ray is traced again in a session of one pixel.
+
+Measured against the commit before it, five runs each, A B A B, taking each
+view's fastest render: the six S4 previews took 69.0 ms together with the
+debug view in the build and 69.7 ms without, a difference smaller than that
+between two runs of one build (71.1–73.8 ms without it). All six previews are
+bit-identical. Full images were not timed. What a shown layer or a recorded
+ray costs was not measured either.
+
 ## What would help next
 
 (Two items from the second round's list — a GPU-baked plant grid with a coarse

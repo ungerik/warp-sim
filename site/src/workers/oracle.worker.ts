@@ -1,6 +1,7 @@
 // Web Worker hosting one instance of the f64 WASM oracle, Diff column,
-// curvature slices, Mode A cost diagnostics, coarse bounds slices, and
-// geodesic/particle tracers.
+// curvature slices, Mode A cost diagnostics, coarse bounds slices,
+// geodesic/particle tracers, the renderer's rays step by step, and an octree
+// over a scene's curvature.
 
 import init, {
   oracle_render_diff_tile,
@@ -9,6 +10,8 @@ import init, {
   scene_cost_diagnostics_json,
   scene_curvature_slice_json,
   scene_geodesics_json,
+  scene_ray_overview_json,
+  scene_space_tree_json,
 } from '../wasm/warp_sim';
 
 export type WorkerRequest =
@@ -64,6 +67,19 @@ export type WorkerRequest =
       maxImpact: number;
       rayCount: number;
       zPlane: number;
+    }
+  | {
+      id: number;
+      kind: 'ray_overview';
+      sceneJson: string;
+      columns: number;
+      rows: number;
+      pathEvery: number;
+    }
+  | {
+      id: number;
+      kind: 'space_tree';
+      sceneJson: string;
     };
 
 export type WorkerResponse =
@@ -197,6 +213,16 @@ workerSelf.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           req.rayCount,
           req.zPlane,
         );
+        workerSelf.postMessage({ id: req.id, ok: true, kind: 'json', json });
+        return;
+      }
+      case 'ray_overview': {
+        const json = scene_ray_overview_json(req.sceneJson, req.columns, req.rows, req.pathEvery);
+        workerSelf.postMessage({ id: req.id, ok: true, kind: 'json', json });
+        return;
+      }
+      case 'space_tree': {
+        const json = scene_space_tree_json(req.sceneJson);
         workerSelf.postMessage({ id: req.id, ok: true, kind: 'json', json });
         return;
       }

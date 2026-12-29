@@ -81,11 +81,11 @@ GPU. They are gated by `WARP_GPU_TESTS=1`; without it they return immediately,
 and with it a missing adapter fails the run:
 
 ```sh
-WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff
+WARP_GPU_TESTS=1 cargo test -p render -p cli -p diff -p server -p web
 ```
 
 Run these before merging any change to `crates/render`, `crates/metric/shaders`,
-or the camera code. Without a GPU, `cargo test -p render` still validates the
+`crates/server`, `crates/web/src/ray_steps.rs` or the camera code. Without a GPU, `cargo test -p render` still validates the
 assembled shaders and their buffer layouts with `naga`.
 
 What the GPU suite covers:
@@ -138,6 +138,14 @@ What the GPU suite covers:
   becomes a wormhole on both sides of a = 2m, and its falling beacon against
   separately traced light
   ([`crates/render/tests/gpu_wormhole.rs`](../crates/render/tests/gpu_wormhole.rs)).
+- **Debug layers and recorded rays:** each pixel of a layer in the colour of
+  its own ray, the picture under it unchanged
+  ([`crates/render/src/live.rs`](../crates/render/src/live.rs)); the ray
+  recorded for a clicked pixel against the picture's own, across black-hole,
+  desert, warp-bubble, voyage and wormhole scenes
+  ([`crates/render/src/path.rs`](../crates/render/src/path.rs)); the step
+  counts of the page "How a picture is traced" against the GPU's
+  ([`crates/web/tests/ray_steps.rs`](../crates/web/tests/ray_steps.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
 
@@ -200,12 +208,14 @@ npx playwright test         # browser tests without a GPU
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
   (checked by the WASM scene validator), the wormhole's flight, stops, shapes
   and map (its scenes too), the hole-to-wormhole page's rays, river, beacon,
-  table and scenes, Rust/WASM revision-id parity, the pages' head tags, `sitemap.xml` and
-  `llms.txt`, and the prerender's mount and hydration.
+  table and scenes, the ray-tracing page's figures and animation stage, debug
+  layers and clicked-ray camera framing, Rust/WASM revision-id and debug-layer
+  parity, the pages' head tags, `sitemap.xml` and `llms.txt`, and the
+  prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
-  poster, the missing-terrain fallback, and each prerendered page's text and
-  hydration.
+  poster, the missing-terrain fallback, the ray-tracing page's figures and
+  WASM-failure alerts, and each prerendered page's text and hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
   `npm run check-release` tests it served by Caddy (Docker); CI runs both in
@@ -458,6 +468,12 @@ What they verify:
 - **Hole to wormhole:** the disc is black at a = 2m and full of sky at 2.01m;
   pointing at a pixel follows its light without a new picture; the beacon and
   the comparison render without falling back.
+- **Debug layers and light rays:** `?debug=ending` across all live figures;
+  switching and fading layers while leaving the underlying picture unchanged;
+  clicking pixels around the black hole and dragging to view the bent rays from
+  the side; drawing rays alone with outlines outside a superluminal warp bubble
+  where no camera can stand; and, with `WARP_SIM_UPDATE_DOCS=1`, regenerating
+  the documentation screenshots in [`docs/debug-view/`](debug-view/).
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 

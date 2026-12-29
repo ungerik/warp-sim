@@ -7,8 +7,11 @@ import { loadWasm } from '../live/engine';
 
 type WasmModule = Awaited<ReturnType<typeof loadWasm>>;
 
-/** The WASM module once it has loaded; null before, or if it fails to load. */
-export function useWasmModule(): WasmModule | null {
+/**
+ * The WASM module once it has loaded; null before, or if it fails to load,
+ * which `onError` (the first render's) is told.
+ */
+export function useWasmModule(onError?: (err: unknown) => void): WasmModule | null {
   const [mod, setMod] = useState<WasmModule | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -16,8 +19,10 @@ export function useWasmModule(): WasmModule | null {
       .then((loaded) => {
         if (!cancelled) setMod(loaded);
       })
-      .catch(() => {
-        if (!cancelled) setMod(null);
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setMod(null);
+        onError?.(err);
       });
     return () => {
       cancelled = true;

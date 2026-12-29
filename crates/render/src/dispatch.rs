@@ -431,6 +431,41 @@ pub(crate) fn clear_texture(encoder: &mut wgpu::CommandEncoder, texture: &wgpu::
     });
 }
 
+/// A texture of a session's pixels, which the integrator writes.
+fn pixel_texture(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    (width, height): (u32, u32),
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            // Cleared by a render pass (`Session::retrace`).
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+/// The diagnostics texture of a session of `size`, or, when they are not
+/// kept, the 1×1 stand-in: writes outside it are dropped (or clamped onto its
+/// one texel), and nothing reads it.
+fn diagnostics_texture(device: &wgpu::Device, keep: bool, size: (u32, u32)) -> wgpu::Texture {
+    let size = if keep { size } else { (1, 1) };
+    pixel_texture(device, "warp-sim diagnostics", DIAGNOSTICS_FORMAT, size)
+}
+
 impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
     /// not pack or exceeds the device's limits, or, in a browser, when it
@@ -449,8 +484,37 @@ impl Renderer {
         if options.read_back_rays {
             crate::device::blocking_allowed()?;
         }
-        let session = self.scoped(|| Session::new(self, job, options, shared_exposure))?;
-        Ok(session)
+        self.scoped(|| Session::new(self, job, options, shared_exposure, None))
+    }
+
+    /// A session that traces only `pixel`'s ray, one trial step a round
+    /// ([`Session::encode_round`]), its first round still to come. It draws
+    /// nothing: its image is a 1×1 stand-in.
+    pub(crate) fn pixel_session(
+        &self,
+        job: &GpuJob,
+        (x, y): (u32, u32),
+    ) -> Result<Session, RenderError> {
+        let (width, height) = (job.camera.width, job.camera.height);
+        if x >= width || y >= height {
+            return Err(RenderError::Limit(format!(
+                "pixel ({x}, {y}) is outside the {width}x{height} image"
+            )));
+        }
+        let options = SessionOptions {
+            batch_size: Some(1),
+            rhs_budget: TRIAL_COST,
+            max_budget_scale: 1,
+            read_diagnostics: false,
+            ..Default::default()
+        };
+        self.scoped(|| {
+            let mut session = Session::new(self, job, options, None, Some(y * width + x))?;
+            if let Some(assignment) = session.schedule.start_next() {
+                session.begin_batch(assignment);
+            }
+            Ok(session)
+        })
     }
 
     /// Renders `job` to completion, handing each finished batch's rays to
@@ -512,6 +576,8 @@ impl Session {
         job: &GpuJob,
         options: SessionOptions,
         shared_exposure: Option<wgpu::Buffer>,
+        // The one pixel to trace, of all the image's.
+        only: Option<u32>,
     ) -> Result<Self, RenderError> {
         job.validate()?;
         options.check()?;
@@ -567,26 +633,6 @@ impl Session {
             probe_pixels.push(u32::MAX);
         }
 
-        let texture = |label, format, (width, height)| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    // Cleared by a render pass (`Session::retrace`).
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-        };
         let buffer = |label, size: u64, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -596,15 +642,9 @@ impl Session {
             })
         };
         use wgpu::BufferUsages as U;
-        let image = texture("warp-sim image", IMAGE_FORMAT, (width, height));
-        // Writes outside a 1×1 stand-in are dropped (or clamped onto its one
-        // texel); nothing reads it.
-        let diagnostics_size = if options.read_diagnostics {
-            (width, height)
-        } else {
-            (1, 1)
-        };
-        let diagnostics = texture("warp-sim diagnostics", DIAGNOSTICS_FORMAT, diagnostics_size);
+        let image_size = only.map_or((width, height), |_| (1, 1));
+        let image = pixel_texture(device, "warp-sim image", IMAGE_FORMAT, image_size);
+        let diagnostics = diagnostics_texture(device, options.read_diagnostics, (width, height));
         let rays = buffer(
             "warp-sim rays",
             u64::from(batch_size) * ray_bytes,
@@ -641,7 +681,10 @@ impl Session {
         );
         let image_view = image.create_view(&Default::default());
         let diagnostics_view = diagnostics.create_view(&Default::default());
-        let batches = schedule::batches(pixels, batch_size);
+        let batches = match only {
+            Some(pixel) => std::iter::once(pixel..pixel + 1).collect(),
+            None => schedule::batches(pixels, batch_size),
+        };
         let mut session = Self {
             renderer: renderer.clone(),
             width,
@@ -715,6 +758,32 @@ impl Session {
     /// (sRGB bytes / 255) with alpha 1, texels not traced yet are zero.
     pub(crate) fn image(&self) -> &wgpu::Texture {
         &self.image
+    }
+
+    /// Each pixel's ray in numbers (class, steps, evaluations, revision
+    /// word), zero where none has finished, if the session keeps them.
+    pub(crate) fn diagnostics(&self) -> Option<&wgpu::Texture> {
+        self.options.read_diagnostics.then_some(&self.diagnostics)
+    }
+
+    /// Keeps the diagnostics texture from now on, empty until rays write into
+    /// it, or lets go of it. False, and nothing changes, while a batch is in
+    /// flight: its dispatches still write into the texture there is.
+    pub(crate) fn keep_diagnostics(&mut self, keep: bool) -> Result<bool, RenderError> {
+        if self.options.read_diagnostics == keep {
+            return Ok(true);
+        }
+        if self.in_flight.is_some() {
+            return Ok(false);
+        }
+        let renderer = self.renderer.clone();
+        renderer.scoped(|| {
+            self.diagnostics.destroy();
+            self.diagnostics = diagnostics_texture(&renderer.device, keep, self.size());
+            self.diagnostics_view = self.diagnostics.create_view(&Default::default());
+            self.options.read_diagnostics = keep;
+            Ok(true)
+        })
     }
 
     /// The image's size in pixels.
@@ -993,19 +1062,24 @@ impl Session {
                 self.renderer.sky_picture(pixels);
             }
             if self.sky_image.is_none() {
+                // One texel where the session traces one pixel, matching
+                // `voyage_post`: a single-pixel recorder never resolves a full
+                // picture.
                 self.sky_image = Some(SkyImageTarget::new(
                     &self.renderer.device,
-                    self.width,
-                    self.height,
+                    self.image.width(),
+                    self.image.height(),
                 ));
             }
         }
         if job.telescope().is_some() && self.telescope_post.is_none() {
+            // One texel where the session traces one pixel, matching
+            // `sky_image` and `voyage_post`.
             self.telescope_post = Some(TelescopeTarget::new(
                 &self.renderer.device,
                 self.renderer.telescope_pipelines(),
-                self.width,
-                self.height,
+                self.image.width(),
+                self.image.height(),
                 &self.image_view,
             ));
         }
@@ -1020,11 +1094,14 @@ impl Session {
                     old.destroy();
                 }
                 let pipelines = self.renderer.voyage_post_pipelines();
+                // One texel where the session traces one pixel: a texture drops
+                // what is written beside it.
+                let (width, height) = (self.image.width(), self.image.height());
                 self.voyage_post = Some(VoyagePostTarget::new(
                     &self.renderer.device,
                     pipelines,
-                    self.width,
-                    self.height,
+                    width,
+                    height,
                     want_multi,
                     &self.image_view,
                     self.shared_exposure.clone(),
@@ -1109,15 +1186,19 @@ impl Session {
     }
 
     /// Publishes `job` with every ray in flight CANCELLED and clears the
-    /// image, so it shows nothing of an earlier revision: the live canvas's
-    /// edit, whose picture is replaced rather than refined. Work already
-    /// queued for the old revision runs before the clear.
+    /// image, and the diagnostics where they are kept, so it shows nothing of
+    /// an earlier revision: the live canvas's edit, whose picture is replaced
+    /// rather than refined. Work already queued for the old revision runs
+    /// before the clear.
     pub fn retrace(&mut self, job: &GpuJob) -> Result<Generation, RenderError> {
         let renderer = self.renderer.clone();
         renderer.scoped(|| {
             let generation = self.publish_scoped(job, EditPolicy::Cancel)?;
             let mut encoder = self.renderer.encoder();
             clear_texture(&mut encoder, &self.image);
+            if let Some(diagnostics) = self.diagnostics() {
+                clear_texture(&mut encoder, diagnostics);
+            }
             if let Some(vp) = &self.voyage_post {
                 vp.clear(&mut encoder);
             }
@@ -1360,30 +1441,42 @@ impl Session {
         let Some(slot) = self.counters.acquire() else {
             return;
         };
-        let pinned = self.pinned(flight.assignment.generation);
         let mut encoder = self.renderer.encoder();
         for _ in 0..self.options.rounds_per_submit {
-            {
-                let mut compute = encoder.begin_compute_pass(&Default::default());
-                pinned.bind(&mut compute, &flight.frame_group);
-                compute.set_pipeline(&pinned.integrator.advance);
-                compute.dispatch_workgroups_indirect(&self.indirect, 0);
-                compute.set_pipeline(&pinned.integrator.prepare);
-                compute.dispatch_workgroups(1, 1, 1);
-            }
-            encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
-            {
-                let mut compute = encoder.begin_compute_pass(&Default::default());
-                pinned.bind(&mut compute, &flight.frame_group);
-                compute.set_pipeline(&pinned.integrator.advance_shade);
-                compute.dispatch_workgroups_indirect(&self.indirect, 12);
-                compute.set_pipeline(&pinned.integrator.resolve_waits);
-                compute.dispatch_workgroups_indirect(&self.indirect, 24);
-            }
+            self.encode_round(&mut encoder);
         }
         encoder.copy_buffer_to_buffer(&self.finished, 0, self.counters.buffer(slot), 0, 4);
         let submission = self.renderer.queue.submit([encoder.finish()]);
         self.counters.submitted(slot, flight.serial, 4, submission);
+    }
+
+    /// Encodes one round of the batch in flight: every ray still on its way
+    /// advances by at most the budget, then every shading that has started.
+    pub(crate) fn encode_round(&self, encoder: &mut wgpu::CommandEncoder) {
+        let flight = self.in_flight.as_ref().expect("a batch is in flight");
+        let pinned = self.pinned(flight.assignment.generation);
+        {
+            let mut compute = encoder.begin_compute_pass(&Default::default());
+            pinned.bind(&mut compute, &flight.frame_group);
+            compute.set_pipeline(&pinned.integrator.advance);
+            compute.dispatch_workgroups_indirect(&self.indirect, 0);
+            compute.set_pipeline(&pinned.integrator.prepare);
+            compute.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&self.qstate, 0, &self.indirect, 0, 36);
+        {
+            let mut compute = encoder.begin_compute_pass(&Default::default());
+            pinned.bind(&mut compute, &flight.frame_group);
+            compute.set_pipeline(&pinned.integrator.advance_shade);
+            compute.dispatch_workgroups_indirect(&self.indirect, 12);
+            compute.set_pipeline(&pinned.integrator.resolve_waits);
+            compute.dispatch_workgroups_indirect(&self.indirect, 24);
+        }
+    }
+
+    /// The ray states of the batch in flight.
+    pub(crate) fn rays(&self) -> &wgpu::Buffer {
+        &self.rays
     }
 
     /// Reads the batch's rays back (if asked), gathers its probe rays and
@@ -1727,7 +1820,7 @@ impl Drop for Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bytemuck::Zeroable;
 
     use super::*;
@@ -2014,7 +2107,7 @@ mod tests {
 
     /// A flat desert seen from ten metres up, looking down at 53°: every
     /// ray meets the ground.
-    fn flat_desert_job(samples: u32) -> GpuJob {
+    pub(crate) fn flat_desert_job(samples: u32) -> GpuJob {
         use std::sync::Arc;
 
         use crate::CameraRays;

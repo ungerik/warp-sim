@@ -15,6 +15,7 @@ import { writeFileSync } from 'node:fs';
 
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
+import { ENDINGS } from '../../src/live/debug';
 import { demo, figures, settledRevision, stills } from './figures';
 
 
@@ -911,4 +912,227 @@ test('Telescope: renders live, and the blur, the angle and the black hole are re
   await after(() => figure.getByLabel('Viewing angle').fill('60'));
   await after(() => figure.getByText('Sagittarius A*', { exact: true }).click());
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+});
+
+/** The share of the canvas's pixels, as shown on screen, in a colour of an ending, and in one of a failed ray's. */
+async function endingShares(page: Page, figure: Locator): Promise<{ any: number; failed: number }> {
+  await cuePlayed(figure);
+  const shot = (
+    await figure
+      .locator('canvas.warp-canvas')
+      .screenshot({ style: '.warp-hud, .warp-debug-legend, .warp-bounce-over { visibility: hidden }' })
+  ).toString('base64');
+  return page.evaluate(
+    async ([shot, endings]) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${shot}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      const [n, count] = [data.length / 4, { any: 0, failed: 0 }];
+      for (let i = 0; i < data.length; i += 4) {
+        const ending = endings.find(({ colour }) => colour.every((v, k) => Math.abs(v - data[i + k]) <= 3));
+        if (ending) count.any += 1;
+        if (ending?.failed) count.failed += 1;
+      }
+      return { any: count.any / n, failed: count.failed / n };
+    },
+    [shot, ENDINGS] as const,
+  );
+}
+
+for (const [name, path, index] of [
+  ['the black hole', 'black-hole', 0],
+  ['the Interstellar view', 'black-hole', 1],
+  ['two black holes', 'two-black-holes', 0],
+  ['the voyage', 'voyage', 0],
+  ['the lattice', 'lattice', 0],
+  ['the gravitational wave', 'gravitational-wave', 0],
+  ['the wormhole', 'wormhole', 0],
+  ['from black hole to wormhole', 'hole-to-wormhole', 0],
+  ['the desert', 's4', 0],
+] as const) {
+  test(`Debug layers: ${name} shows how every pixel's light ray ended, asked for in the address`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`/${path}.html?debug=ending`);
+    const figure = page.locator('figure.warp-orbit').nth(index);
+    await figure.locator('.warp-frame').scrollIntoViewIfNeeded();
+    await settledRevision(figure);
+    await expect(figure.locator('.warp-debug-legend')).toBeVisible();
+    await expect(figure.getByRole('button', { name: 'How it ended' })).toHaveAttribute('aria-pressed', 'true');
+    const { any, failed } = await endingShares(page, figure);
+    console.log(`${name}: ${(100 * any).toFixed(2)} % in an ending's colour, ${(100 * failed).toFixed(3)} % failed`);
+    // The canvas's edges fall between the screen's pixels.
+    expect(any).toBeGreaterThan(0.98);
+    expect(failed).toBeLessThan(0.001);
+  });
+}
+
+test('Debug layers: a layer follows the camera, fades, and leaves the picture as it was', async ({ page }) => {
+  // The picture and the fold's controls in view together: a picture scrolled away stops.
+  await page.setViewportSize({ width: 1000, height: 1500 });
+  await page.goto('/black-hole.html');
+  await page.addStyleTag({ content: '.warp-debug-legend { visibility: hidden }' });
+  const figure = demo(page);
+  const start = await settled(page);
+  const picture = await shot(page);
+  await figure.locator('.warp-fold > summary').click();
+  const choose = (name: string) => figure.getByRole('button', { name, exact: true }).click();
+  await choose('Steps');
+  // The same revision, traced again for its rays' numbers: two shots alike
+  // are not one of the trace on its way.
+  let steps = picture;
+  await expect
+    .poll(async () => {
+      const before = steps;
+      steps = await shot(page);
+      return (await figure.getAttribute('data-state')) === 'done' && steps.equals(before) && !steps.equals(picture);
+    })
+    .toBe(true);
+  expect(await settled(page)).toBe(start);
+  await choose('Evaluations');
+  await settled(page);
+  expect(await shot(page)).not.toEqual(steps);
+
+  const opacity = figure.getByRole('slider', { name: 'Colours over the picture' });
+  await opacity.fill('0');
+  await expect.poll(async () => (await shot(page)).equals(picture), { message: 'faded out' }).toBe(true);
+  await opacity.fill('100');
+  await choose('Steps');
+  await expect.poll(async () => (await shot(page)).equals(steps), { message: 'back' }).toBe(true);
+
+  await figure.getByRole('button', { name: 'Photon sphere' }).click();
+  expect(await settled(page)).not.toBe(start);
+  const moved = await shot(page);
+  expect(moved).not.toEqual(steps);
+  await figure.getByRole('button', { name: 'Reset' }).click();
+  expect(await settled(page)).toBe(start);
+  await choose('Picture');
+  await expect.poll(async () => (await shot(page)).equals(picture), { message: 'the picture' }).toBe(true);
+});
+
+/** Clicks the figure's picture at shares (u, v) of it, and waits for each click's light ray. */
+async function drawRays(page: Page, figure: Locator, places: [number, number][]) {
+  const box = (await figure.locator('.warp-frame').boundingBox())!;
+  for (const [u, v] of places) await page.mouse.click(box.x + u * box.width, box.y + v * box.height);
+  await expect(figure.locator('.warp-rays g')).toHaveCount(places.length);
+  return box;
+}
+
+/** Drags across the picture from its middle. */
+async function dragBy(page: Page, box: { x: number; y: number; width: number; height: number }, dx: number, dy: number) {
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('Light rays: clicks around the black hole draw bent lines, seen from the side by dragging', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 1500 });
+  await page.goto('/black-hole.html?debug=rays');
+  const figure = demo(page);
+  const start = await settled(page);
+  // Past the hole on its left, into it, and far from it.
+  const box = await drawRays(page, figure, [[0.36, 0.5], [0.5, 0.5], [0.1, 0.1]]);
+  expect(await figure.locator('.warp-rays g').evaluateAll((all) => all.map((g) => g.getAttribute('data-ending')))).toEqual([
+    'sky',
+    'horizon, no way out',
+    'sky',
+  ]);
+  expect(await figure.getAttribute('data-revision'), 'a click moves nothing').toBe(start);
+
+  await dragBy(page, box, 0, 250);
+  expect(await settled(page)).not.toBe(start);
+  // How far each line leaves its chord on the screen, as a share of the chord.
+  const bend = (index: number) =>
+    figure
+      .locator('.warp-rays g > path:nth-child(2)')
+      .nth(index)
+      .evaluate((path) => {
+        const line = path as SVGPathElement;
+        const [length, points] = [line.getTotalLength(), 200];
+        const at = Array.from({ length: points + 1 }, (_, i) => line.getPointAtLength((length * i) / points));
+        const [a, b] = [at[0], at[points]];
+        const chord = Math.hypot(b.x - a.x, b.y - a.y);
+        return Math.max(...at.map((p) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)))) / chord ** 2;
+      });
+  expect(await bend(0), 'around the hole').toBeGreaterThan(0.1);
+  expect(await bend(1), 'straight into it').toBeLessThan(0.02);
+
+  await figure.getByRole('button', { name: 'Clear the rays' }).click();
+  await expect(figure.locator('.warp-rays')).toHaveCount(0);
+  expect(await settled(page), 'back at the camera of the clicks').toBe(start);
+});
+
+test('Light rays: outside a bubble faster than light the lines are drawn without a picture', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1000, height: 1500 });
+  await page.goto('/voyage.html?debug=rays');
+  const figure = page.locator('figure.warp-orbit').first();
+  await figure.locator('.warp-frame').scrollIntoViewIfNeeded();
+  const start = await settledRevision(figure);
+  const box = await drawRays(page, figure, [[0.3, 0.4], [0.8, 0.7]]);
+  // Half around the place where the last ray was bent: out of the bubble.
+  await dragBy(page, box, 400, 60);
+  await dragBy(page, box, 400, 0);
+  await expect(figure.locator('.warp-rays[data-bare] .warp-ray-outline')).toBeVisible();
+  await expect(figure.getByText('No camera can stand here (')).toBeVisible();
+  // Each line starts at the ship and never passes behind it.
+  const backwards = await figure.locator('.warp-rays g > path:nth-child(2)').evaluateAll((paths) =>
+    paths.map((path) => {
+      const line = path as SVGPathElement;
+      const [a, b] = [line.getPointAtLength(0), line.getPointAtLength(line.getTotalLength())];
+      const along = Array.from({ length: 201 }, (_, i) => {
+        const p = line.getPointAtLength((line.getTotalLength() * i) / 200);
+        return ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / Math.hypot(b.x - a.x, b.y - a.y);
+      });
+      return Math.min(...along);
+    }),
+  );
+  for (const share of backwards) expect(share).toBeGreaterThan(-1);
+  await figure.getByRole('button', { name: 'Clear the rays' }).click();
+  await figure.locator('.warp-frame').scrollIntoViewIfNeeded();
+  expect(await settledRevision(figure)).toBe(start);
+  await expect(figure.locator('.warp-label', { hasText: 'No camera' })).toHaveCount(0);
+});
+
+test('The pictures of the debug view in the documentation', async ({ page }) => {
+  test.skip(process.env.WARP_SIM_UPDATE_DOCS !== '1', 'WARP_SIM_UPDATE_DOCS=1 writes them');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1000, height: 1500 });
+  const picture = async (figure: Locator, name: string) => {
+    const frame = figure.locator('.warp-frame');
+    await frame.scrollIntoViewIfNeeded();
+    await settledRevision(figure);
+    await page.waitForTimeout(500);
+    // Playwright runs in site/.
+    await frame.screenshot({ path: `../docs/debug-view/${name}.jpg`, type: 'jpeg', quality: 85 });
+  };
+
+  await page.goto('/black-hole.html?debug=steps');
+  let figure = demo(page);
+  await settled(page);
+  await picture(figure, 'steps');
+
+  await page.goto('/black-hole.html?debug=rays');
+  figure = demo(page);
+  await settled(page);
+  let box = await drawRays(page, figure, [[0.3, 0.5], [0.36, 0.5], [0.4, 0.5], [0.5, 0.5], [0.63, 0.5]]);
+  await dragBy(page, box, 0, 230);
+  await picture(figure, 'rays');
+
+  await page.goto('/voyage.html?debug=rays');
+  figure = page.locator('figure.warp-orbit').first();
+  await figure.locator('.warp-frame').scrollIntoViewIfNeeded();
+  await settledRevision(figure);
+  box = await drawRays(page, figure, [[0.05, 0.3], [0.25, 0.6], [0.95, 0.4], [0.75, 0.7], [0.5, 0.52]]);
+  await dragBy(page, box, 400, 60);
+  await dragBy(page, box, 400, 20);
+  await page.mouse.wheel(0, 700);
+  await expect(figure.locator('.warp-rays[data-bare]')).toBeVisible();
+  await picture(figure, 'rays-alone');
 });
