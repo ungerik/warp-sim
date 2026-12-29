@@ -432,7 +432,7 @@ npm run art -- thumbs    # the small stills only
 `site/tests/unit/art.test.ts` fails when any source recorded in
 [`site/art/manifest.json`](../site/art/manifest.json) has changed since. The
 background and its crop have no test against the renderer itself, so
-after a change to how those scenes look, run `cd site && npm run art` by hand.
+after a change to how that scene looks, run `cd site && npm run art` by hand.
 
 The build also writes each page's first render into its HTML
 ([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by

@@ -94,8 +94,15 @@
 
   .hero-picture {
     /* 29rem clear the ring round the hole. In a window larger than the picture
-       the hole grows with it, by the width or by the height. */
-    height: max(clamp(29rem, 60vh, 38rem), 19vw - 3rem, 34vh - 3rem);
+       the hole grows with it, by the width or by the height; the last two keep
+       the text below the bright disk there. */
+    height: max(
+      clamp(29rem, 60vh, 38rem),
+      19vw - 3rem,
+      34vh - 3rem,
+      12.1vw + 14.5rem,
+      21.5vh + 14.5rem
+    );
   }
 
   .hero-text {

@@ -727,7 +727,7 @@ test('only a wide window loads the night sky behind the page', async ({ page }) 
   expect(await page.evaluate(() => getComputedStyle(document.body, '::before').position)).toBe('fixed');
 });
 
-// Value: protects=the black hole in the sky behind the pages is seen on the home page and covered on every other one, and a narrow window's home page shows its own picture from edge to edge; fails_when=the sheet, the picture or the space above the sheet moves so that the hole is cut off or peeks out, something hides it, or a wide window loads the hole a second time; why_new=the home page's picture became part of the background; seam=the hole's place as page.css states it; no_claim=how it looks, or windows over 2560×1440, where the picture grows
+// Value: protects=the black hole in the sky behind the pages is seen on the home page and covered on every other one, and a narrow window's home page shows its own picture from edge to edge; fails_when=the sheet, the picture or the space above the sheet moves so that the hole is cut off or peeks out, something hides it, or a wide window loads the hole a second time; why_new=the home page's picture became part of the background; seam=the hole's place as page.css states it; no_claim=how it looks, or windows wider than 2560px, where the picture grows
 test('the sky behind the pages shows its black hole on the home page only', async ({ page }) => {
   const loaded: string[] = [];
   page.on('response', (r) => r.ok() && loaded.push(r.url()));
@@ -770,6 +770,14 @@ test('the sky behind the pages shows its black hole on the home page only', asyn
     expect(cover.left, size).toBeLessThan(hole.left);
     expect(cover.right, size).toBeGreaterThan(hole.right);
   }
+  // A tall window enlarges the picture 2400/1440 times; the hole stays 290px
+  // right of the middle, and the headline below its disk.
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const scale = 2400 / 1440;
+  for (const x of [-90, 90]) expect(await light(290 + x * scale, 250 * scale), `tall, ${x}`).toBeLessThan(8);
+  expect((await sheet('.hero h1')).top).toBeGreaterThan(305 * scale);
+  expect((await sheet('main > .sheet')).top).toBeGreaterThan(hole.bottom * scale);
   expect(heroes()).toBe(0);
 
   for (const width of [390, 800, 1100]) {

@@ -33,8 +33,10 @@ main > figure.warp-orbit {
    right of the middle and 17rem below the top: the sheet covers all but the
    dim end of its disk, and only the home page leaves it clear (landing.css).
    A window larger than the picture (2560 × 1440px) enlarges it, and part of
-   the hole comes out beside the sheet. A narrow one has no room beside the
-   sheet and never loads the picture. */
+   the hole comes out beside the sheet. One that is only taller would push the
+   hole out on the right, so there the picture moves left, as far as it still
+   covers the window, to keep the hole 17rem from the middle. A narrow window
+   has no room beside the sheet and never loads the picture. */
 @media screen and (min-width: 80rem) {
   :root {
     --gutter: 2.5rem;
@@ -47,6 +49,7 @@ main > figure.warp-orbit {
     inset: 0;
     z-index: -1;
     background: url('./art/background.webp') 50% 0 / max(100%, 150.6rem, 177.78vh) auto;
+    background-position-x: calc(50% - clamp(0rem, 20.15vh - 17.06rem, 88.89vh - 50vw));
   }
 
   .sheet {
