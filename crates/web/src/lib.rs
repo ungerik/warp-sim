@@ -1,6 +1,6 @@
 //! WASM bindings for warp-sim: the live WebGPU canvas ([`LiveView`], in a
 //! browser only), the oracle in web workers (milestone 2), what the page
-//! "How a picture is traced" draws ([`ray_steps`], `space_tree`,
+//! "How it works" draws ([`ray_steps`], `space_tree`,
 //! `ground_cut`) and the scene revision id shared with the editor.
 //!
 //! The embeddable component and the explainer pages live in `site/` (task
@@ -264,7 +264,7 @@ pub fn scene_cost_diagnostics_json(
 }
 
 /// Evaluates a 2D slice of the coarse bounds grid (`BoundsGrid`) for the Tree
-/// cells tab and Explainer page 2, returning JSON.
+/// cells tab, returning JSON.
 #[wasm_bindgen]
 pub fn scene_bounds_slice_json(
     scene_json: &str,

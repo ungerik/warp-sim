@@ -6,6 +6,7 @@
   "license": "MIT OR Apache-2.0",
   "scripts": {
     "wasm": "node scripts/wasm.mjs",
+    "art": "node scripts/art.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "vite build && node scripts/prerender.mjs",

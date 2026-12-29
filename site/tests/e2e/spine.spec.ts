@@ -1,48 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-test('Explainer page 2 (engine.html) renders interactive figures, WASM revision IDs, and references', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('pageerror', (err) => errors.push(err.message));
-
-  await page.goto('engine.html');
-  await expect(page.getByRole('heading', { name: 'How the engine works' })).toBeVisible();
-
-  // Wait for Rust/WASM revision IDs and worker-backed Mode A cost panel to populate.
-  await expect(page.getByText(/WEC: Violated/)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText(/30–50× faster/)).toBeVisible();
-  await expect(page.getByRole('link', { name: /arXiv:1910\.12873/ })).toBeVisible();
-  await expect(page.getByText(/Null rays: 15/)).toBeVisible({ timeout: 20_000 });
-
-  // Value: protects=the curvature figure's field picker, a row of buttons, chooses what the slice shows: the pressed button names the field, and pressing another has the WASM worker compute that field's slice, whose title the figure then carries, with exactly one button pressed; fails_when=a button's field id is not one the worker knows (the slice turns into an error or keeps the old field), the press does not reach the slice request, or the pressed state does not follow the choice (none or two look chosen); why_new=the picker was a select and became buttons with a table of field ids of its own; nothing chose a field on this page before; seam=none (the built page and its WASM worker); no_claim=the slice's values (crates/layers tests), the five fields not pressed here
-  const sliceFigure = page.locator('figure', { has: page.getByRole('group', { name: 'GR slice' }) });
-  const fields = sliceFigure.getByRole('group', { name: 'GR slice' });
-  const pressed = () => fields.locator('button[aria-pressed="true"]');
-  await expect(fields.getByRole('button')).toHaveCount(6);
-  await expect(pressed()).toHaveText(['Observer-sampled WEC margin']);
-  await expect(sliceFigure.locator('.diag-header strong', { hasText: 'Observer-sampled WEC margin' })).toBeVisible({
-    timeout: 20_000,
-  });
-  await fields.getByRole('button', { name: 'Kretschmann K' }).click();
-  await expect(pressed()).toHaveText(['Kretschmann K']);
-  await expect(sliceFigure.locator('.diag-header strong', { hasText: 'Kretschmann scalar' })).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(sliceFigure.locator('.diag-error')).toHaveCount(0);
-
-  expect(errors).toEqual([]);
-});
-
 // The page's figures get their rays, tree and terrain from the WASM module and
 // its workers, without WebGPU, and answer their controls: a renamed function or
 // a choice that does not reach its figure shows here.
-test('Ray tracing (raytracing.html) traces its rays, builds its octree and marches the terrain', async ({ page }) => {
+test('How it works (how-it-works.html) traces its rays, builds its octree and marches the terrain', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   // Reduced motion: every figure shows its finished state at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('raytracing.html');
+  await page.goto('how-it-works.html');
   const figures = page.locator('figure.rays-figure');
   const [theatre, ray, octree, ground, herd] = [0, 1, 2, 3, 4].map((i) => figures.nth(i));
 
@@ -67,9 +33,9 @@ test('Ray tracing (raytracing.html) traces its rays, builds its octree and march
   expect(errors).toEqual([]);
 });
 
-test('Ray tracing (raytracing.html) says so where its figures cannot be computed', async ({ page }) => {
+test('How it works (how-it-works.html) says so where its figures cannot be computed', async ({ page }) => {
   await page.route('**/*.wasm', (route) => route.abort());
-  await page.goto('/raytracing.html');
+  await page.goto('/how-it-works.html');
   // Every figure: the small picture, the single ray, the octree, the ground and the thread groups.
   await expect(page.getByRole('alert').filter({ hasText: 'could not be computed' })).toHaveCount(5);
 });
@@ -85,6 +51,12 @@ test('Spacetime Editor (editor.html) runs WASM oracle worker, curvature slice, a
 
   // Mode A cost panel populates from the WASM Web Worker.
   await expect(page.getByText(/WEC: Violated/)).toBeVisible({ timeout: 20_000 });
+
+  // Value: protects=the curvature tab's field picker chooses what the slice shows, computed by the WASM worker; fails_when=an option's field id is not one the worker knows, or the choice does not reach the slice request; why_new=the engine page's test of the same slice went with that page; seam=none (the built page and its WASM worker); no_claim=the slice's values (crates/layers tests)
+  await page.getByRole('tab', { name: 'Curvature' }).click();
+  await page.getByLabel('Field:').selectOption('kretschmann');
+  await expect(page.locator('.diag-header strong', { hasText: 'Kretschmann scalar' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.diag-error')).toHaveCount(0);
 
   // Switch to Oracle tab and confirm WASM Web Workers finish tracing tiles.
   await page.getByRole('tab', { name: 'Oracle' }).click();

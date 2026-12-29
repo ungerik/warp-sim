@@ -1,272 +1,208 @@
-/* Landing page showcase sections share page.css's single --column width
-   so the header, intro, demo cards, and project strip align flush. */
+/* The landing page: the picture with the headline, then a group of cards for
+   each topic. */
 
-.landing-note {
-  margin: -0.25rem 0 0;
-  font: 400 0.92rem/1.5 system-ui, sans-serif;
-  color: #555;
+/* The picture fills the top of the sheet from edge to edge. */
+.landing {
+  padding-top: 0;
 }
 
-.landing-section {
-  margin-top: 2.25rem;
-}
-
-.landing-section-heading {
-  margin: 0 0 1.1rem;
-  font: 600 0.85rem/1.2 system-ui, sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #555;
-}
-
-/* Demo cards: clickable cards with 16:9 stills rendered by warp-sim. */
-.demo-card {
+.hero {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid #d8dde4;
-  border-radius: 12px;
-  background: #fff;
+  margin: 0 calc(-1 * var(--gutter));
   overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+  color: #fff;
+  background: #000;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .demo-card:hover {
-    border-color: #94a3b8;
-    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.09);
-  }
-}
-
-.demo-card:has(.demo-link:focus-visible) {
-  outline: 2px solid #0f172a;
-  outline-offset: 2px;
-}
-
-@supports not selector(:has(*)) {
-  .demo-card:focus-within {
-    outline: 2px solid #0f172a;
-    outline-offset: 2px;
-  }
-}
-
-.demo-card-featured {
-  display: grid;
-  grid-template-columns: 1fr;
-}
-
-@media (min-width: 54rem) {
-  .demo-card-featured {
-    grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
-    align-items: stretch;
-  }
-
-  .demo-card-featured .demo-media {
-    aspect-ratio: auto;
-    height: 100%;
-  }
-}
-
-.demo-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-  margin-top: 1.5rem;
-}
-
-@media (min-width: 46rem) {
-  .demo-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 60rem) {
-  .demo-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.demo-media {
-  position: relative;
-  min-width: 0;
-  width: 100%;
-  background: #06090f;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-}
-
-.demo-media img {
+.hero > img {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
 }
 
-.demo-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  padding: 1.35rem 1.5rem 1.5rem;
+.hero-text {
+  padding: 1.1rem var(--gutter) 1.6rem;
 }
 
-.demo-card-featured .demo-body {
-  padding: 1.6rem 1.75rem 1.75rem;
-  justify-content: center;
+.hero h1 {
+  margin: 0;
+  font-size: 1.9rem;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
 }
 
-.demo-eyebrow {
-  margin: 0 0 0.45rem;
-  font: 600 0.74rem/1.3 system-ui, sans-serif;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #475569;
+.hero p {
+  margin: 0.7rem 0 1.2rem;
+  line-height: 1.5;
 }
 
-.demo-title {
-  margin: 0 0 0.6rem;
-  font: 600 1.35rem/1.25 system-ui, sans-serif;
+.hero a {
+  display: inline-block;
+  padding: 0.75rem 1.1rem;
+  border-radius: 0.5rem;
   color: #111;
-}
-
-.demo-card-featured .demo-title {
-  font-size: 1.55rem;
-}
-
-/* Stretched link makes the entire card clickable while keeping semantic
-   link markup on the heading alone. */
-.demo-link {
-  color: inherit;
+  background: #fff;
+  font: 600 0.92rem/1.2 system-ui, sans-serif;
   text-decoration: none;
 }
 
-.demo-link::after {
+.hero a:hover {
+  background: #dfe5f5;
+}
+
+.hero a:focus-visible {
+  outline: 2px solid #8fb0ff;
+  outline-offset: 3px;
+}
+
+/* A narrow screen sees the hole, not the empty sky beside it. */
+@media (max-width: 45.99rem) {
+  .hero > img {
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    object-position: 86% 50%;
+  }
+}
+
+@media (min-width: 46rem) {
+  .hero-text {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 24rem;
+    padding-bottom: 2rem;
+  }
+
+  .hero h1 {
+    font-size: 2.3rem;
+  }
+}
+
+/* Between the two the sheet has the window's width: the text needs room. */
+@media (min-width: 46rem) and (max-width: 60rem) {
+  .hero > img {
+    height: 24rem;
+    object-fit: cover;
+    object-position: 100% 50%;
+  }
+}
+
+@media (min-width: 80rem) {
+  .hero {
+    border-radius: 0.4rem 0.4rem 0 0;
+  }
+}
+
+.landing-note {
+  margin: 1rem 0 0;
+  color: #555;
+  font: 400 0.88rem/1.5 system-ui, sans-serif;
+}
+
+.topic {
+  margin-top: 2.4rem;
+}
+
+.topic > h2 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.topic > h2 + p {
+  margin: 0.15rem 0 1rem;
+  color: #4a4a4a;
+}
+
+/* ---- Cards: a still, a title and one line; the whole card is the link. ---- */
+
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.4rem 1.2rem;
+}
+
+.card {
+  position: relative;
+  min-width: 0;
+}
+
+.card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.4rem;
+  background: #000;
+  object-fit: cover;
+}
+
+.card h3 {
+  margin: 0.55rem 0 0;
+  font: 600 1.05rem/1.3 system-ui, sans-serif;
+}
+
+.card h3 a {
+  color: #111;
+  text-decoration: none;
+}
+
+.card h3 a::after {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: 0.4rem;
 }
 
-.demo-link:focus-visible {
+.card h3 a:focus-visible {
   outline: none;
 }
 
-.demo-desc {
-  margin: 0;
-  font-size: 0.98rem;
-  line-height: 1.58;
-  color: #333;
+.card h3 a:focus-visible::after {
+  outline: 2px solid #2f5bd8;
+  outline-offset: 3px;
 }
 
-.demo-desc a {
-  position: relative;
-  z-index: 1;
-  color: #0f172a;
-  text-underline-offset: 0.2em;
-}
-
-.demo-desc a:hover {
-  color: #1d4ed8;
-}
-
-.demo-desc a:focus-visible {
-  outline: 2px solid #0f172a;
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
-.demo-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  list-style: none;
-  margin: 1rem 0 0;
-  padding: 0;
-}
-
-.demo-tags li {
-  font: 500 0.76rem/1.2 system-ui, sans-serif;
-  color: #334155;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 999px;
-  padding: 0.24rem 0.6rem;
-}
-
-.demo-cta {
-  margin-top: auto;
-  padding-top: 1.15rem;
-  font: 600 0.9rem/1.2 system-ui, sans-serif;
-  color: #0f172a;
-}
-
-.demo-card:hover .demo-cta {
+.card:hover h3 a {
+  color: #2549b4;
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
-/* Secondary strip: Engine explainer, Spacetime Editor, Validation & source. */
-.project-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.1rem;
+.card p {
+  margin: 0.15rem 0 0;
+  color: #444;
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.cards + p {
+  margin: 1.4rem 0 0;
+}
+
+/* The explainer's four small ones stand two by two on a phone. */
+.cards[data-cards='4'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 @media (min-width: 46rem) {
-  .project-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .cards {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
-}
 
-.project-card {
-  display: flex;
-  flex-direction: column;
-  padding: 1.2rem 1.35rem;
-  border: 1px solid #e2e6ec;
-  border-radius: 10px;
-  background: #f8fafc;
-}
+  .card {
+    grid-column: span 3;
+  }
 
-.project-card h3 {
-  margin: 0 0 0.45rem;
-  font: 600 1.05rem/1.3 system-ui, sans-serif;
-  color: #111;
-}
+  /* Five cards: two large, three small. */
+  .cards[data-cards='5'] > :nth-child(n + 3) {
+    grid-column: span 2;
+  }
 
-.project-card p {
-  margin: 0;
-  font-size: 0.96rem;
-  line-height: 1.55;
-  color: #3a3a3a;
-}
+  .cards[data-cards='4'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 
-.project-card-links {
-  margin-top: auto;
-  padding-top: 0.85rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-  font: 600 0.88rem/1.3 system-ui, sans-serif;
-}
-
-.project-card-links a {
-  color: #0f172a;
-  text-underline-offset: 0.2em;
-}
-
-.project-card-links a:hover {
-  color: #1d4ed8;
-}
-
-.project-card-links a:focus-visible {
-  outline: 2px solid #0f172a;
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .demo-card {
-    transition: none;
+  .cards[data-cards='4'] > .card {
+    grid-column: auto;
   }
 }

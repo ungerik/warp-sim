@@ -50,7 +50,7 @@
   }
 
   /* Stacked, the viewport comes first. */
-  .ed-body > main {
+  .ed-viewport {
     order: -1;
   }
 }

@@ -14,6 +14,18 @@
 **Priority:** P2
 **Depends on:** The milestone-1 diff harness and atlas rows existing.
 
+### Measure the validation page's render times again on a quiet machine
+
+**What:** Regenerate `docs/validation.md` with nothing else running, so its render times are current, and remove the sentence below the speed table that says they were measured for v0.8.0.
+
+**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0: the times came out 2 to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
+
+**Context:** `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page` from a clean, committed tree takes about 6 minutes. The times are the `oracle_seconds` and `gpu_seconds` fields of `docs/validation/data.json`. A full-HD frame should take about 51 ms on an Apple M5 Pro.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** An idle Mac.
+
 ### Sign and notarise the macOS release binary
 
 **What:** Developer ID signing (hardened runtime, secure timestamp) and notarisation of the `aarch64-apple-darwin` binary in the release job, so Gatekeeper runs a browser download without a workaround.
@@ -384,9 +396,9 @@
 
 ### A design pass over Demo 6's page
 
-**What:** Run /design-review on `site/s4.html`: size the first screen for the page's longer introduction (the picture and its drag hint below the fold on a laptop), weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
+**What:** Run /design-review on `site/s4.html`: weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
 
-**Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 moved the caveat into the introduction, linked the page from the front page and gave the scene's dials a group of their own.
+**Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 linked the page from the front page and gave the scene's dials a group of their own; the introduction is now two sentences, with the rest below the picture.
 
 **Context:** `site/src/page.css` (`--above` is Demo 1's), `site/src/components/OrbitView.tsx` (the rows below the picture), the poster's camera in `site/public/demo/s4/papoose.json` (regenerate the poster with `warp-sim render`, `crates/cli/tests/demo_posters.rs`).
 
@@ -622,7 +634,7 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 
 **Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
 
-**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in the engine explainer page.
+**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in `docs/engine.md`.
 
 **Effort:** S
 **Priority:** P3

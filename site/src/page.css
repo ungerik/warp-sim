@@ -18,7 +18,7 @@ body {
 main {
   max-width: var(--column);
   margin: 0 auto;
-  padding: 1.35rem var(--gutter) 4rem;
+  padding: 1.1rem var(--gutter) 4rem;
 }
 
 main > figure.warp-orbit {
@@ -26,52 +26,396 @@ main > figure.warp-orbit {
   margin-top: 1rem;
 }
 
-/* The product's name and site navigation above the page title.
-   Outer negative vertical margin compensates for the 44 px link padding on
-   single-line desktop layouts while flex-wrap prevents wrapped mobile rows
-   from overlapping each other's touch targets. In the desktop column the
-   type is just small enough that all eleven names fit one line. */
-.product {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 0.3rem;
-  margin: -0.7rem 0;
-  color: #555;
-  font: 600 0.8rem/1.4 system-ui, sans-serif;
-  text-transform: uppercase;
-}
+/* On a wide window the page is a sheet over a night sky that stays where it
+   is while the page scrolls: warp-sim's own nebula (art/background.json,
+   scripts/art.mjs). A narrower window has no room beside the sheet and never
+   loads the picture. */
+@media screen and (min-width: 80rem) {
+  :root {
+    --gutter: 2.5rem;
+    background: #0b0d12;
+  }
 
-@media (min-width: 60rem) {
-  .product {
-    column-gap: 0.2rem;
-    font-size: 0.72rem;
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: url('./art/background.webp') center / cover;
+  }
+
+  main {
+    margin: 1rem auto 3.5rem;
+    padding-bottom: 2.5rem;
+    border-radius: 0.4rem;
+    background: #fff;
+    box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 0.65);
   }
 }
 
-.product-current,
-.product a {
-  display: inline-flex;
+/* ---- The bar at the top of every page (SiteHeader.tsx) ---- */
+
+:root {
+  --bar: 3.1rem;
+  /* A place on the page (`#telescope`) stops below the bar. */
+  scroll-padding-top: calc(var(--bar) + 0.75rem);
+}
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  color: #c9cdd9;
+  background: #0b0d12;
+  font: 600 0.88rem/1.2 system-ui, sans-serif;
+}
+
+/* A window this low has no room to spare for a bar that stays. */
+@media (max-height: 30rem) {
+  .site-header {
+    /* Not static: its menus lie over the page (z-index). */
+    position: relative;
+  }
+}
+
+.site-header > nav {
+  position: relative;
+  display: flex;
   align-items: center;
-  padding: 0.7rem 0;
+  max-width: var(--column);
+  height: var(--bar);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
 }
 
-.product-current {
-  color: #1a1a1a;
-}
-
-.product a {
+.site-header a {
   color: inherit;
+  text-decoration: none;
+}
+
+.site-header :is(a, summary, button):focus-visible {
+  outline: 2px solid #8fb0ff;
+  outline-offset: -2px;
+}
+
+.site-name {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  margin-right: auto;
+  font: 700 1.02rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.site-header .site-name {
+  color: #fff;
+}
+
+.site-topics {
+  display: flex;
+  height: 100%;
+  /* The last topic's text ends where the page's text does. */
+  margin: 0 -0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-topics summary,
+.site-topic-link {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--bar);
+  padding: 0 0.8rem;
+  border-block: 3px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.site-topics summary::-webkit-details-marker {
+  display: none;
+}
+
+.site-topics summary:hover,
+.site-topic-link:hover,
+.site-topics details[open] > summary {
+  color: #fff;
+  background: #20242f;
+}
+
+.site-topics [data-current] {
+  color: #fff;
+  border-bottom-color: #8fb0ff;
+}
+
+.site-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0.5rem;
+  background: #151821;
+}
+
+.site-menu a {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.site-menu a:hover {
+  background: #272c39;
+}
+
+.site-menu a[aria-current] {
+  box-shadow: inset 0 0 0 1px #8fb0ff;
+}
+
+.site-menu img {
+  flex: none;
+  width: 6.4rem;
+  height: 3.6rem;
+  border-radius: 0.3rem;
+  background: #000;
+  object-fit: cover;
+}
+
+.site-menu strong,
+.site-menu small {
+  display: block;
+}
+
+.site-menu strong {
+  color: #fff;
+  font-weight: 600;
+}
+
+.site-menu small {
+  margin-top: 0.2rem;
+  color: #adb3c2;
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.site-unfold {
+  display: none;
+}
+
+@media (min-width: 46rem) {
+  .site-menu {
+    position: absolute;
+    top: calc(100% + 0.3rem);
+    right: calc(var(--gutter) - 0.8rem);
+    width: min(40rem, calc(100vw - 2rem));
+    max-height: calc(100vh - var(--bar) - 1.5rem);
+    box-sizing: border-box;
+    overflow-y: auto;
+    border-radius: 0.75rem;
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.14),
+      0 1rem 3rem rgb(0 0 0 / 0.55);
+  }
+}
+
+/* A narrow screen: the topics under a Menu button, one above the other,
+   each opening its pages in place. */
+@media (max-width: 45.99rem) {
+  .site-unfold {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 100%;
+    margin-right: -0.75rem;
+    padding: 0 0.75rem;
+    border: 0;
+    color: #fff;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .site-unfold svg {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+  }
+
+  .site-topics {
+    display: none;
+  }
+
+  [data-unfolded] > .site-topics {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    display: block;
+    height: auto;
+    max-height: calc(100dvh - var(--bar));
+    margin: 0;
+    overflow-y: auto;
+    background: #0b0d12;
+    box-shadow: 0 1rem 2rem rgb(0 0 0 / 0.5);
+  }
+
+  .site-topics li {
+    border-top: 1px solid #262a35;
+  }
+
+  .site-topics summary,
+  .site-topic-link {
+    padding: 0 var(--gutter);
+    font-size: 1rem;
+  }
+
+  .site-topics summary::after {
+    content: '';
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-left: auto;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  .site-topics details[open] > summary::after {
+    transform: rotate(-135deg);
+  }
+
+  .site-menu {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Large text in a very narrow window: the button's word is enough. */
+@media (max-width: 12rem) {
+  .site-unfold svg {
+    display: none;
+  }
+}
+
+/* The Menu button needs the script: with scripts switched off the topics
+   stand unfolded under the name. */
+@media (max-width: 45.99rem) and (scripting: none) {
+  .site-header {
+    position: relative;
+  }
+
+  .site-header > nav {
+    flex-wrap: wrap;
+    height: auto;
+  }
+
+  .site-name {
+    height: var(--bar);
+  }
+
+  .site-unfold {
+    display: none;
+  }
+
+  .site-topics {
+    display: block;
+    width: calc(100% + 2 * var(--gutter));
+    height: auto;
+    margin: 0 calc(-1 * var(--gutter));
+  }
+}
+
+
+@media print {
+  .site-header,
+  .next-page {
+    display: none;
+  }
+}
+
+/* ---- Links in the text ---- */
+
+main :is(p, li, figcaption) a {
+  color: #2549b4;
+  text-decoration-color: rgb(37 73 180 / 0.45);
   text-underline-offset: 0.2em;
 }
 
-.product a:hover {
+main :is(p, li, figcaption) a:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ---- The card that leads on to the next page (SitePage.tsx) ---- */
+
+.next-page {
+  margin-top: 3rem;
+}
+
+.next-page a {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
   color: #1a1a1a;
+  background: #f4f3f0;
+  font: 0.92rem/1.4 system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.next-page a:hover {
+  background: #eae8e3;
+}
+
+.next-page a:focus-visible {
+  outline: 2px solid #2f5bd8;
+  outline-offset: 2px;
+}
+
+.next-page img {
+  flex: none;
+  width: min(12rem, 34%);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.4rem;
+  background: #000;
+  object-fit: cover;
+}
+
+.next-page a > span > * {
+  display: block;
+}
+
+/* No room for words beside the picture: they go below it. */
+@media (max-width: 16rem) {
+  .next-page a {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .next-page img {
+    width: 100%;
+  }
+
+  .next-page strong {
+    overflow-wrap: break-word;
+  }
+}
+
+.next-page small {
+  color: #605d57;
+  font-size: 0.82rem;
+}
+
+.next-page strong {
+  font-size: 1.15rem;
+  line-height: 1.3;
 }
 
 /* The copyright note closing every page's main column (SiteFooter.tsx). */
 .site-footer {
-  margin-top: 3rem;
+  margin-top: 1.75rem;
   color: #555;
   font: 0.85rem/1.4 system-ui, sans-serif;
 }
@@ -85,13 +429,23 @@ main > figure.warp-orbit {
   color: #1a1a1a;
 }
 
+/* The heading and the introduction leave a laptop's first screen room for
+   the picture and the views below it (webgpu.spec.ts, 1470×830). */
 h1 {
-  margin: 0.3rem 0 0.6rem;
+  margin: 0 0 0.6rem;
   font: 600 1.9rem/1.25 system-ui, sans-serif;
+}
+
+h1 + p {
+  margin-top: 0;
 }
 
 h2 {
   font: 600 1.35rem/1.3 system-ui, sans-serif;
+}
+
+h3 {
+  font: 600 1.12rem/1.3 system-ui, sans-serif;
 }
 
 /* Demo 1's caption is a paragraph that names its figure (OrbitView.tsx). */
@@ -102,7 +456,7 @@ figcaption,
   color: #555;
 }
 
-/* A still beside the paragraph it shows (gravitational-wave.tsx). */
+/* A still beside the paragraph it shows (space-in-motion.tsx). */
 .page-figure {
   margin: 1.25rem 0 1.6rem;
 }

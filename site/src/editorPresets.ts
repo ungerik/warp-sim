@@ -1,5 +1,4 @@
-// Typed scene model and presets for the Milestone 2 React editor shell and
-// Explainer page 2 live figures. Every scene serialises directly to schema
+// Typed scene model and presets for the editor. Every scene serialises directly to schema
 // version 1 JSON validated by Rust/WASM `scene_revision_id`.
 
 export type EditorEntity =

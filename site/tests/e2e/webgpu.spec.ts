@@ -16,7 +16,7 @@ import { writeFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
 import { ENDINGS } from '../../src/live/debug';
-import { demo, figures, settledRevision, stills } from './figures';
+import { demo, figures, pictureShot, settledRevision, stills } from './figures';
 
 
 /**
@@ -199,7 +199,7 @@ async function cuePlayed(figure: Locator): Promise<void> {
 /** What Demo 1's canvas shows, as the reader sees it. */
 async function shot(page: Page): Promise<Buffer> {
   await cuePlayed(demo(page));
-  return demo(page).locator('canvas').screenshot();
+  return pictureShot(demo(page));
 }
 
 test('Demo 1: a camera change is a new revision, and the same camera gives the same frame', async ({
@@ -371,7 +371,7 @@ test('Interstellar view: the look switch and the spin are revisions that change 
   const start = await interstellarSettled(page);
   expect(start).toMatch(/^[0-9a-f]{64}$/);
   await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
-  const first = await figure.locator('canvas').screenshot();
+  const first = await pictureShot(figure);
 
   // The switch opens on the film's look, right under the picture's source
   // line and above the caption: the first control a reader meets.
@@ -386,7 +386,7 @@ test('Interstellar view: the look switch and the spin are revisions that change 
   await physics.check();
   const shifted = await interstellarSettled(page);
   expect(shifted).not.toBe(start);
-  const shiftedShot = await figure.locator('canvas').screenshot();
+  const shiftedShot = await pictureShot(figure);
   expect(shiftedShot).not.toEqual(first);
 
   // The spin moves the shadow and the disk's inner edge: another revision.
@@ -395,14 +395,14 @@ test('Interstellar view: the look switch and the spin are revisions that change 
   await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
   const spun = await interstellarSettled(page);
   expect([start, shifted]).not.toContain(spun);
-  expect(await figure.locator('canvas').screenshot()).not.toEqual(shiftedShot);
+  expect(await pictureShot(figure)).not.toEqual(shiftedShot);
 
   // Back to the film's spin and look: the first revision, byte for byte.
   await figure.getByLabel('Spin a/M').fill('0.6');
   await film.check();
   await figure.locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
   expect(await interstellarSettled(page)).toBe(start);
-  expect(await figure.locator('canvas').screenshot()).toEqual(first);
+  expect(await pictureShot(figure)).toEqual(first);
 });
 
 const desert = (page: Page) => page.locator('figure.warp-orbit');
@@ -425,7 +425,7 @@ test('Demo 6: the desert renders live; a dial is a new revision, and the same vi
   expect(start).toMatch(/^[0-9a-f]{64}$/);
   await expect(figure.locator('.warp-source')).toHaveText('f32 GPU, live');
   await cuePlayed(figure);
-  const first = await figure.locator('canvas').screenshot();
+  const first = await pictureShot(figure);
 
   const seen = new Set([start]);
   for (const preset of ['Outside the hangar', 'Under the craft', 'From the ridge', 'Circle at 40 m']) {
@@ -444,7 +444,7 @@ test('Demo 6: the desert renders live; a dial is a new revision, and the same vi
   // Back to the start: the first revision, and its frame byte for byte.
   await figure.getByRole('button', { name: 'Reset' }).click();
   expect(await desertSettled(page)).toBe(start);
-  expect(await figure.locator('canvas').screenshot()).toEqual(first);
+  expect(await pictureShot(figure)).toEqual(first);
 
   // The hour is a dial of its own: the sun moves. The scene's dials sit
   // below the camera's, and reaching one can scroll the picture out of
@@ -664,8 +664,8 @@ test('Flowing space lattice: renders live, switches flow modes, and toggles flat
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/lattice.html');
-  const figure = page.locator('figure.warp-orbit');
+  await page.goto('/space-in-motion.html');
+  const figure = page.locator('figure.warp-orbit').first();
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 
@@ -710,8 +710,8 @@ test('Gravitational wave: renders live, moves the holes apart, and plays a shrin
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/gravitational-wave.html');
-  const figure = page.locator('figure.warp-orbit');
+  await page.goto('/space-in-motion.html#waves');
+  const figure = page.locator('figure.warp-orbit').nth(1);
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
 
   const frame = figure.locator('.warp-orbit-frame');
@@ -949,8 +949,8 @@ for (const [name, path, index] of [
   ['the Interstellar view', 'black-hole', 1],
   ['two black holes', 'two-black-holes', 0],
   ['the voyage', 'voyage', 0],
-  ['the lattice', 'lattice', 0],
-  ['the gravitational wave', 'gravitational-wave', 0],
+  ['the lattice', 'space-in-motion', 0],
+  ['the gravitational wave', 'space-in-motion', 1],
   ['the wormhole', 'wormhole', 0],
   ['from black hole to wormhole', 'hole-to-wormhole', 0],
   ['the desert', 's4', 0],

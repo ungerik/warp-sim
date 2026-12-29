@@ -1,5 +1,5 @@
 // The camera and flow model for the "Gravity pulls in space" 3D cubic lattice
-// demo (lattice.html): orbits a Schwarzschild or Kerr black hole (or flat
+// demo (space-in-motion.html): orbits a Schwarzschild or Kerr black hole (or flat
 // space) inside a 3D cubic lattice whose edges are marked with glowing dot
 // particles flowing into gravity at the Gullstrand–Painlevé river speed
 // v(r) = √(2M/r) (Hamilton & Lisle 2008, arXiv:gr-qc/0411060).

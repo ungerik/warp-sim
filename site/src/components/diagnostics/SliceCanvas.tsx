@@ -1,5 +1,5 @@
 // Embeddable 2D pure-GR scalar slice widget (curvature, WEC, tidal gradient,
-// clock rate, horizon temperature). Used in both the Editor and Explainer 2.
+// clock rate, horizon temperature), for the editor.
 
 import { useEffect, useRef } from 'react';
 
@@ -103,7 +103,7 @@ export function SliceCanvas({ data, loading, error, displaySize = 320 }: SliceCa
   }
 
   return (
-    <DiagCard title={data ? data.title : 'Curvature slice'} formula={data?.formula} badge="GR · Tier-2 AD">
+    <DiagCard title={data ? data.title : 'Curvature slice'} formula={data?.formula} badge="GR · exact derivatives">
       <div className="diag-canvas-wrap">
         <canvas
           ref={canvasRef}

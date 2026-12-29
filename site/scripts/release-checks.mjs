@@ -80,6 +80,7 @@ export const TYPES = {
   '.svg': ['image/svg+xml'],
   '.ico': ['image/x-icon', 'image/vnd.microsoft.icon'],
   '.txt': ['text/plain'],
+  '.webp': ['image/webp'],
   '.xml': ['application/xml', 'text/xml'],
 };
 

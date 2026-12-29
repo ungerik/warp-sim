@@ -327,12 +327,9 @@ export function TelescopeSection() {
     <section aria-labelledby="telescope" className="warp-telescope-section">
       <h2 id="telescope">Our black hole beside the real image</h2>
       <p>
-        On 10 April 2019, the Event Horizon Telescope (EHT) published the first direct image of a black hole: M87*, at
-        the centre of the galaxy M87, 55 million light-years away. Its ring spans 42 microarcseconds (µas) on the
-        sky—roughly the apparent size of a doughnut on the Moon. In May 2022, the collaboration followed with
-        Sagittarius A*, at the centre of our own Milky Way. Below, each real image stands beside a Kerr black hole ray
-        traced by <code>warp-sim</code> at the same angular scale and blurred to the telescope&rsquo;s 20 µas
-        resolution. Switch to <em>Perfect telescope</em> to remove the blur and see the sharp structure it hides.
+        The Event Horizon Telescope (EHT) has imaged two black holes, and here each real image stands beside one
+        ray traced by <code>warp-sim</code> at the same scale and with the same blur. Switch to{' '}
+        <em>Perfect telescope</em> to see the sharp structure the blur hides.
       </p>
       <TelescopeView
         caption={
@@ -349,6 +346,12 @@ export function TelescopeSection() {
           </>
         }
       />
+      <p>
+        On 10 April 2019, the EHT published the first direct image of a black hole: M87*, at the centre of the galaxy
+        M87, 55 million light-years away. Its ring spans 42 microarcseconds (µas) on the sky—roughly the apparent size
+        of a doughnut on the Moon. In May 2022, the collaboration followed with Sagittarius A*, at the centre of our own
+        Milky Way. Our black holes are spinning ones (Kerr), blurred to the telescope&rsquo;s 20 µas resolution.
+      </p>
       <h3>What the two pictures share</h3>
       <p>
         <strong>The ring&rsquo;s diameter weighs the black hole.</strong> A black hole bends passing light so strongly

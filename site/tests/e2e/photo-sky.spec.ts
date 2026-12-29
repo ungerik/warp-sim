@@ -247,6 +247,10 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
   await demo(page).locator('summary').click();
   const grid = demo(page).getByLabel(/Numbered grid sky/);
   await grid.check();
+  // Reaching the switch can scroll the picture out of view, where the figure
+  // rests: look at it again.
+  const look = () => demo(page).locator('.warp-orbit-frame').scrollIntoViewIfNeeded();
+  await look();
   const numbered = await settledRevision(demo(page));
   // Several frames later it is still the grid, and still on.
   await page.waitForTimeout(500);
@@ -254,6 +258,7 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
   await expect(demo(page)).toHaveAttribute('data-revision', numbered);
   expect(await states()).toEqual(['video ended', 'video live']);
   await grid.uncheck();
+  await look();
   seen.clear();
   await expect
     .poll(async () => seen.add(await demo(page).getAttribute('data-revision')).size, { timeout: 15_000 })

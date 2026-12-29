@@ -241,7 +241,7 @@ describe('EDITOR_PRESETS and SpacetimeEditor', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Clocks' }));
     expect(selected()).toEqual(['Clocks']);
 
-    const viewport = within(screen.getByRole('main', { name: 'Viewport' }));
+    const viewport = within(screen.getByRole('region', { name: 'Viewport' }));
     const scrubber = viewport.getByRole('slider', { name: /^t = 0\.0$/ }) as HTMLInputElement;
     expect(viewport.getByRole('button', { name: 'Play' })).toBeTruthy();
     fireEvent.change(scrubber, { target: { value: '12.5' } });

@@ -1,4 +1,4 @@
-// The third figure of raytracing.html: the cube around a scene split level
+// The third figure of how-it-works.html: the cube around a scene split level
 // by level where light bends, then one ray passing through its boxes. The
 // renderer has no such tree; crates/web/src/space_tree.rs builds it for this.
 

@@ -1,5 +1,5 @@
 //! How the renderer finds the ground, along one cut through the Arizona
-//! site, for the page that shows it (`site/raytracing.html`).
+//! site, for the page that shows it (`site/how-it-works.html`).
 //!
 //! The renderer lays a pyramid over each height grid whose every node holds
 //! the highest ground under it, and a ray flying above a node's height

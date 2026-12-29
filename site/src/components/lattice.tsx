@@ -1,5 +1,5 @@
 // Interactive camera and river-of-space controls for the 3D cubic lattice demo
-// (lattice.html): orbits a Schwarzschild or Kerr black hole (or flat space)
+// (space-in-motion.html): orbits a Schwarzschild or Kerr black hole (or flat space)
 // subdivided into cubes whose dotted edges bend dynamically and stream into the
 // event horizon at the Gullstrand–Painlevé river speed v(r) = √(2M/r).
 

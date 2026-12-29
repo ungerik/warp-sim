@@ -18,7 +18,7 @@ function fmtSci(v: number | null | undefined, digits = 2): string {
 }
 
 export function CostPanel({ report, loading, error }: CostPanelProps) {
-  if (error) return <div className="diag-error">Mode A diagnostics error: {error}</div>;
+  if (error) return <div className="diag-error">The cost could not be computed: {error}</div>;
 
   const eb = report?.exotic_budget;
 
@@ -26,11 +26,11 @@ export function CostPanel({ report, loading, error }: CostPanelProps) {
     <section className="cost-panel" aria-label="What this metric costs">
       <DiagHeader
         title="What this metric costs"
-        formula="Mode A (unknown classical source)"
+        formula="unknown classical source"
         badge="Informational"
         badgeKind="info"
       />
-      {loading && <p className="cost-loading">Evaluating Tier-2 curvature &amp; Mode A…</p>}
+      {loading && <p className="cost-loading">Computing curvature and energy conditions…</p>}
       {report && eb && (
         <div className="cost-body">
           <div className="cost-ec-row">

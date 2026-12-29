@@ -1,4 +1,4 @@
-/* The ray-tracing page (raytracing.html): dark stages with their controls
+/* The explainer (how-it-works.html): dark stages with their controls
    under them (widgets.css). */
 
 .rays-page h2 {
@@ -205,4 +205,23 @@
   .rays-readout {
     min-height: 5.6em;
   }
+}
+
+/* The graphics card's picture beside its difference from the reference. */
+.rays-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.2rem 0;
+}
+
+.rays-pair figure {
+  margin: 0;
+}
+
+.rays-pair img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
 }

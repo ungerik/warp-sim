@@ -1,4 +1,4 @@
-// The gravitational-wave demo's controls (gravitational-wave.html): play and
+// The gravitational-wave demo's controls (space-in-motion.html): play and
 // scrub two orbiting black holes, move them apart, magnify their wave.
 
 import { useEffect, useId, useRef, useState } from 'react';
@@ -177,7 +177,7 @@ function WaveLead({ view, file, steer, tick, live }: ControlProps<WaveView>) {
         />
       </div>
 
-      <div className="ui-switches warp-wave-switches">
+      <div className="ui-switches">
         <Switch
           checked={view.inspiral}
           onChange={(inspiral) => file && steer((v) => withOrbit(v, { inspiral }, waveLimits(file)))}
