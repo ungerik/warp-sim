@@ -96,7 +96,7 @@ What the GPU suite covers:
   rays across the live canvas's camera range.
 - **Star sky:** verifying that the star sky changes no ray and that previews
   show the same stars as the full image, at the same brightness and positions.
-- **Picture sky (Demo 1):** every sky pixel shows the picture at its ray's exit
+- **Picture sky (`black-hole.html`):** every sky pixel shows the picture at its ray's exit
   direction for panoramas and mirrored photos (behind one black hole or two
   charged ones), batch boundaries and earlier revisions do not leak into new
   pixels, and the anisotropic mip-chain filter keeps the strip beside the
@@ -105,7 +105,7 @@ What the GPU suite covers:
   the CLI renders picture skies and checks that the two built-in desert
   pictures still match today's desert renders
   ([`crates/cli/tests/sky_pictures.rs`](../crates/cli/tests/sky_pictures.rs)).
-- **Demo 6 environment and warp bubbles:** ground, hull, plants, and sky tables
+- **S4 environment and warp bubbles (`s4.html`):** ground, hull, plants, and sky tables
   against analytic answers and Rust terrain; lensed shadow rays finding the sun
   and staying blocked by the hull (`env_probe` in
   [`crates/render/src/environment/probe.rs`](../crates/render/src/environment/probe.rs));
@@ -116,7 +116,7 @@ What the GPU suite covers:
   ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
   null and desert bubble scenes
   ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
-- **Accretion disk (Demo 2):** the disk paints over rays that end exactly
+- **Accretion disk (the Interstellar view):** the disk paints over rays that end exactly
   where they do without it; the physical look makes the approaching side
   outshine the receding one while the film look keeps them even; a camera in
   the disk's plane sees both halves alike

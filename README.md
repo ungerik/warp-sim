@@ -16,7 +16,7 @@ Try the interactive demos live in your browser at **[warp-sim.unger.software](ht
 
 `warp-sim` is a curved-spacetime renderer and metric lab written in Rust, WGSL, and WebGPU. Every pixel traces a light ray backwards through a spacetime metric — around a spinning black hole or two black holes at once, through traversable wormholes, inside a faster-than-light Alcubierre warp bubble, or across sculpted custom geometries.
 
-- **Verified where validated, honestly labelled elsewhere.** Real-time relativity visualizations usually approximate or fake optics. `warp-sim` pairs its live `f32` WebGPU ray tracer (**the GPU column**) with an offline double-precision `f64` CPU reference renderer (**the oracle**). Schwarzschild, Kerr, and the flat-slice warp bubbles are compiled from one symbolic definition to both Rust and WGSL, while the charged black holes, wormholes, and black bounce are hand-written pairs; every metric is checked symbolically with SymPy. The Schwarzschild black-hole validation scenes (one uncharged hole, or none) are verified against Bruneton's deflection tables, Darwin's analytic formula, and Gyoto probe rays, and compared pixel-by-pixel between the GPU column and the oracle ([`docs/validation.md`](docs/validation.md)). The warp-bubble, wormhole, black-bounce, two-black-holes, and S4 scenes — as well as GPU-only overlays such as the accretion disk and dot lattice — are labelled *previews*: their metrics pass SymPy and selected light rays are compared with the oracle, but they have not passed the full validation ladder yet.
+- **Verified where validated, honestly labelled elsewhere.** Real-time relativity visualizations usually approximate or fake optics. `warp-sim` pairs its live `f32` WebGPU ray tracer (**the GPU column**) with an offline double-precision `f64` CPU reference renderer (**the oracle**). Schwarzschild, Kerr, and the flat-slice warp bubbles are compiled from one symbolic definition to both Rust and WGSL, while the charged black holes, wormholes, and black bounce are hand-written pairs; every metric is checked symbolically with SymPy. The Schwarzschild black-hole validation scenes (one uncharged hole, or none) are verified against Bruneton's deflection tables, Darwin's analytic formula, and Gyoto probe rays, and compared pixel-by-pixel between the GPU column and the oracle ([`docs/validation.md`](docs/validation.md)). The warp-bubble, wormhole, black-bounce, and S4 scenes — as well as GPU-only overlays such as the accretion disk and dot lattice — are labelled *previews*: their metrics pass SymPy and selected light rays are compared with the oracle, but they have not passed the full validation ladder yet. The two-black-holes scene is not on the validation page yet either; its tests compare where every pixel's ray ends in fourteen images between the GPU column and the oracle.
 - **Honest optics, labelled extras.** Given a metric, the general-relativity layer renders what the equations say — no art-direction knobs. Non-GR effects (such as *Interstellar*'s unshifted accretion disk or a glowing corona) are kept in explicit, toggleable layers.
 - **Interactive physics you can steer and inspect.** Drop your own photo, 360° panorama, or webcam behind a black hole; compare a simulated Kerr black hole side by side with real Event Horizon Telescope images of M87\* and Sagittarius A\*; watch a black hole open smoothly into a wormhole; or click any pixel to inspect its bent 3D light ray from the side.
 - **Built for both humans and AI agents.** The same engine powers the live web lab, a native CLI (`warp-sim render`, `batch`, `inspect`, `diff`), and a local MCP server (`warp-sim mcp`) with a warm GPU for automated parameter sweeps and lensing analysis.
@@ -281,9 +281,10 @@ toward a grand-design spiral galaxy:
 - **Controls:** Drag to look 360° around the cockpit (or jump to **Forward**,
   **Side window**, **Horizon rim**, and **Rear view**), press the play / pause
   button (`Space`) or the restart button beside it, scrub the flight timeline, switch to
-  manual speed (0–10 c in warp, 0–0.99 c in SR), tune bubble radius and wall
-  thickness, and toggle **Doppler shift & beaming**, **Spiral galaxy**, **3D
-  foreground stars**, or **Numbered grid sky**. Under **Camera optics
+  manual speed (0–10 c in warp, 0–0.99 c in SR), set the warp voyage's **Cruise
+  speed** (0.1–100 c), tune bubble radius and wall thickness, and toggle
+  **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**,
+  **Numbered grid sky**, or **HDR output** (for HDR displays). Under **Camera optics
   (non-GR)**, you can toggle **Bloom & diffraction spikes**, **Auto-exposure
   (eye adaptation)**, and **Optical vignette** (post-processing effects outside
   general relativity).
@@ -737,7 +738,7 @@ npm run build && npx vite preview
 | `Space` | Play or pause the flight animation |
 | Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
 | `Home` | Return to the starting view |
-| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
+| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), **Cruise speed** (0.1–100 c, warp voyage only), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky**, **HDR output**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
 
 #### Two black holes at once
 

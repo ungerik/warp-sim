@@ -90,7 +90,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### Remaining planned diagnostics, editor painting, benchmark rows and gallery picker
 
-**What:** Five planned features that were never built and have no separate entry yet: quantum-plausibility Mode B ("engineered quantum vacuum", opt-in with field content as a parameter: worldline and null-contracted quantum inequalities, the smeared null energy condition, the quantum-interest ledger and the source-gap meter against Casimir energy); the Unruh wall-temperature overlay; a painted (free-form) curvature field in the editor (sculpted as ADM primitives and validity-checked per cell); the moving-bubble row of the direct-versus-sampled benchmark; and the live demo-gallery picker on the front page (task T19, letting readers select and run demo scenes directly on `index.html`).
+**What:** Five planned features that were never built and have no separate entry yet: quantum-plausibility Mode B ("engineered quantum vacuum", opt-in with field content as a parameter: worldline and null-contracted quantum inequalities, the smeared null energy condition and the quantum-interest ledger; the source-gap meter against Casimir energy already ships in Mode A); the Unruh wall-temperature overlay; a painted (free-form) curvature field in the editor (sculpted as ADM primitives and validity-checked per cell); the moving-bubble row of the direct-versus-sampled benchmark; and the live demo-gallery picker on the front page (task T19, letting readers select and run demo scenes directly on `index.html`).
 
 **Why:** All five are part of the design in [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) (premises 4 and 6, `layers`, "Product surface: explainer pages", and the editor entity library) and are not covered by the milestone entries above.
 
@@ -753,11 +753,11 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 
 ### Input caps for user-supplied metric expressions (milestone 2)
 
-**What:** Expression size and depth limits and a compile timeout before the compiler emits WGSL from editor-typed metrics; the optional render server never compiles user expressions to native code.
+**What:** A compile timeout, and the existing size and depth limits applied to editor-typed metrics, before the compiler emits WGSL from them; the optional render server never compiles user expressions to native code.
 
 **Why:** A pathological user-supplied expression can hang shader compilation in the viewer's browser.
 
-**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in `docs/engine.md`.
+**Context:** `CompileLimits` in `crates/metric-compiler/src/expr.rs` (100,000 nodes, depth 512) is already checked before lowering; the editor does not accept typed metrics yet. Record the chosen limits in `docs/engine.md`.
 
 **Effort:** S
 **Priority:** P3

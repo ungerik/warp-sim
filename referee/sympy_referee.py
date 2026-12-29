@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SymPy referee for the hand-written metrics (milestone 1 and the showcase).
+"""SymPy referee for the metrics, compiled and hand-written.
 
 For each metric definition in referee/metrics/*.json this script
 
