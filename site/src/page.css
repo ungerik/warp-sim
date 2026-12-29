@@ -291,6 +291,13 @@ main > figure.warp-orbit {
   }
 }
 
+/* Large text in a very narrow window: the button's word is enough. */
+@media (max-width: 12rem) {
+  .site-unfold svg {
+    display: none;
+  }
+}
+
 /* The Menu button needs the script: with scripts switched off the topics
    stand unfolded under the name. */
 @media (max-width: 45.99rem) and (scripting: none) {
@@ -378,6 +385,22 @@ main :is(p, li, figcaption) a:hover {
 
 .next-page a > span > * {
   display: block;
+}
+
+/* No room for words beside the picture: they go below it. */
+@media (max-width: 16rem) {
+  .next-page a {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .next-page img {
+    width: 100%;
+  }
+
+  .next-page strong {
+    overflow-wrap: break-word;
+  }
 }
 
 .next-page small {

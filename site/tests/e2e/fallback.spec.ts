@@ -678,6 +678,24 @@ test('on a narrow screen the topics unfold from the Menu button', async ({ page 
   await expect(page).toHaveURL(/\/hole-to-wormhole\.html$/);
 });
 
+// Value: protects=the bar and the card to the next page stay inside a very narrow window at a larger text size, on every page; fails_when=the name and the Menu button, or a long word beside the card's picture, no longer fit; why_new=CI's wider fonts pushed the Menu button 2 px out on one page, and nothing looked at the others; seam=Playwright viewport sizes, Chrome's default font size (CDP Page.setFontSizes); no_claim=the rest of each page at these sizes (long DOIs and some readouts reach over the edge)
+test('large text in a very narrow window: the bar and the next card fit', async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  for (const [font, width] of [[24, 248], [32, 320]] as const) {
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard: font, fixed: Math.round((font * 13) / 16) } });
+    await page.setViewportSize({ width, height: 900 });
+    for (const href of new Set(READING_ORDER.map((e) => e.href.split('#')[0]).filter((h) => !h.startsWith('http')))) {
+      await page.goto(`/${href}`);
+      const over = await page.evaluate(() =>
+        [...document.querySelectorAll('.site-header :is(.site-name, .site-unfold), .next-page :is(a, img, strong, small)')]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > document.documentElement.clientWidth)
+          .map((e) => e.className || e.tagName),
+      );
+      expect(over, `${href} at ${width} px, ${font} px text`).toEqual([]);
+    }
+  }
+});
+
 // Value: protects=the open menu lies over the page in a window too low for a bar that stays (a phone held sideways), and the topics can be reached on a phone with scripts switched off; fails_when=the bar loses its place above the page's pictures there, or only the script can show the topics; why_new=review found both; seam=a context without JavaScript; no_claim=a script that fails to load (the page's cards and the "next" card still lead on)
 test('the menu can be used in a low window, and without scripts', async ({ page, browser, baseURL }) => {
   await page.setViewportSize({ width: 800, height: 400 });
