@@ -57,12 +57,19 @@ export function SiteHeader({ current }: { current: SitePageId }) {
         location.hash = link.hash;
         // Also when the address names that part already.
         document.getElementById(link.hash.slice(1))?.scrollIntoView();
-      } else window.scrollTo(0, 0);
+      } else {
+        // The address no longer names a part the reader has left.
+        if (location.hash) history.pushState(null, '', location.pathname + location.search);
+        window.scrollTo(0, 0);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !element.contains(document.activeElement)) return;
-      const menu = document.activeElement!.closest('details[open]');
-      // From inside a menu the focus goes back to what opened it.
+      if (e.key !== 'Escape') return;
+      // The focus need not be in the bar while a menu is open: Safari gives
+      // a pressed topic none, and a press beside a menu's links takes it away.
+      const focused = document.activeElement;
+      const menu = element.contains(focused) ? focused!.closest('details[open]') : element.querySelector('details[open]');
+      // The focus goes back to what opened the menu.
       menu?.querySelector('summary')?.focus();
       if (menu) menu.removeAttribute('open');
       else {

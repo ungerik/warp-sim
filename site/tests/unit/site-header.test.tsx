@@ -50,6 +50,13 @@ describe('SiteHeader', () => {
     expect(holes.open).toBe(false);
     expect(document.activeElement).toBe(summary);
 
+    // Also when nothing in the bar has the focus.
+    holes.open = true;
+    summary.blur();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(holes.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+
     holes.open = true;
     fireEvent.pointerDown(link);
     expect(holes.open).toBe(true);
@@ -84,6 +91,9 @@ describe('SiteHeader', () => {
     );
     expect(pressed(within(menus()[1]).getByRole('link', { name: /Interstellar/, hidden: true }))).toBe(true);
     expect(location.search + location.hash).toBe('?debug=rays#interstellar');
+    // Back to the page's top: the address names no part of it any more.
+    expect(pressed(within(menus()[1]).getByRole('link', { name: /Fly around/, hidden: true }))).toBe(true);
+    expect(location.search + location.hash).toBe('?debug=rays');
     scrollTo.mockRestore();
     history.replaceState(null, '', '/');
   });

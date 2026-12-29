@@ -622,7 +622,7 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 
 **Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
 
-**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in the engine explainer page.
+**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in `docs/engine.md`.
 
 **Effort:** S
 **Priority:** P3

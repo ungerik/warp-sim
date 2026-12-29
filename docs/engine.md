@@ -48,7 +48,7 @@ independent checks:
 
 | Check | Bound |
 |---|---|
-| Critical shadow curve of Gralla & Lupsasca (2020, [arXiv:1910.12873](https://arxiv.org/abs/1910.12873)), at a/M = 0.5, 0.9 and 0.998 | 2×10⁻³ M |
+| Critical shadow curve of Gralla & Lupsasca (2020, [arXiv:1910.12873](https://arxiv.org/abs/1910.12873)), at a/M = 0.5, 0.9 and 0.998 | 1.5×10⁻³ of the shadow's radius |
 | Analytic rays of `geokerr`, Dexter & Agol (2009, [arXiv:0903.0620](https://arxiv.org/abs/0903.0620)) | 10⁻⁶ |
 | GPU column against the oracle (the difference heatmap) | no regression |
 
