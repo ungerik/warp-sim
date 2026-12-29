@@ -567,6 +567,9 @@ residual does not depend on where the sky is:</p>
 </tbody></table>
 <p>The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
 <!-- generated:end performance -->
+<p>All render times on this page were measured for v0.8.0. The renderer has not
+changed since; they were kept because the machine was busy when the page was
+regenerated for v0.9.0.</p>
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
 tolerance the image's pixel size calls for
@@ -651,7 +654,7 @@ also be rendered on its own with
 both renderers using the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-12-29 from commit <a href="https://github.com/ungerik/warp-sim/commit/10ab4a55c2c9180ff318735a491a6752dbacb132"><code>10ab4a55c2c9</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-12-29 from commit <a href="https://github.com/ungerik/warp-sim/commit/bd6595a544be7bacc6d3e99f2561db691188c028"><code>bd6595a544be</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -665,7 +668,7 @@ both renderers using the same code as this page
 <tr><td><code>crates/scene</code></td><td><code>7bbf6f96a08c5eb16c2835434807428f2c956e14</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
-<tr><td><code>Cargo.lock</code></td><td><code>4951ce5a37f7880f62b37968eec3264c63330503</code></td></tr>
+<tr><td><code>Cargo.lock</code></td><td><code>d7e4353f8374c79945b57d7e3ef115a7fc651f46</code></td></tr>
 </tbody></table>
 </details>
 <!-- generated:end provenance -->
