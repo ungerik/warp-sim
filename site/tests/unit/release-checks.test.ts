@@ -56,7 +56,7 @@ describe('checkBuild', () => {
     expect(built).toContain('assets/warp_sim-1.wasm');
   });
 
-  // Value: protects=a prerendered page's home link (`./`, SiteNav) passes as the index.html the host serves for it, and a link to a directory without one is still reported; fails_when=a directory URL is looked up as a file; why_new=prerendering put SiteNav's links into the built pages, and checkBuild refused `./`; seam=none; no_claim=how Caddy serves a directory (check-release.mjs)
+  // Value: protects=a prerendered page's home link (`./`, SiteHeader) passes as the index.html the host serves for it, and a link to a directory without one is still reported; fails_when=a directory URL is looked up as a file; why_new=prerendering put SiteHeader's links into the built pages, and checkBuild refused `./`; seam=none; no_claim=how Caddy serves a directory (check-release.mjs)
   it('takes a directory for its index.html', () => {
     const dist = build({ 's4.html': '<!doctype html><a href="./">home</a><a href="/">root</a><a href="docs/">docs</a>' });
     expect(checkBuild(dist, ['index.html', 's4.html'], [tempDir()]).problems).toEqual([

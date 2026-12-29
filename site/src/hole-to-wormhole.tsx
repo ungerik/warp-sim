@@ -8,8 +8,7 @@ import { type ReactNode, StrictMode } from 'react';
 import { holeToWormhole } from './components/hole-to-wormhole';
 import { OrbitView } from './components/OrbitView';
 import { RiverFigure } from './components/river-figure';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { mount } from './mount';
 import './page.css';
 
@@ -27,16 +26,13 @@ function Still({ name, alt, children }: { name: string; alt: string; children: R
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="hole-to-wormhole" />
+    <SitePage page="hole-to-wormhole">
       <h1>From black hole to wormhole</h1>
       <p>
-        In a black hole, space shrinks to a point. Suppose it stopped just short: instead of the
-        point there is a <strong>narrowest place, a throat</strong>, and behind it space widens
-        again into another universe. How wide would that throat have to be before you could tell
-        from outside? The slider under the picture sets its width, <code>a</code>. The answer is a
-        surprise: up to <code>a = 2 m</code> the picture stays the same black disc. One step
-        further the disc <strong>becomes a window</strong>.
+        Suppose space inside a black hole did not shrink to a point, but only to a{' '}
+        <strong>narrowest place, a throat</strong>, and widened again behind it into another
+        universe. The slider under the picture sets the throat&rsquo;s width, <code>a</code>: how wide
+        must it be before you could tell from outside?
       </p>
       <OrbitView
         scene="demo/hole-to-wormhole.json"
@@ -57,6 +53,10 @@ function Page() {
           </>
         }
       />
+      <p>
+        The answer is a surprise: up to <code>a = 2 m</code> the picture stays the same black disc.
+        One step further the disc <strong>becomes a window</strong>.
+      </p>
       <h2>Why it stays black, and then does not</h2>
       <p>
         Every pixel shows the place its light set out from. Point at the picture and the map shows that
@@ -104,7 +104,8 @@ function Page() {
       <p>
         Why can nothing come back through a horizon? One exact way to describe a black hole&rsquo;s gravity
         is as space itself flowing inwards like a river, carrying everything with it (Hamilton
-        &amp; Lisle 2008, <a href="https://arxiv.org/abs/gr-qc/0411060">arXiv:gr-qc/0411060</a>).
+        &amp; Lisle 2008, <a href="https://arxiv.org/abs/gr-qc/0411060">arXiv:gr-qc/0411060</a>; <a href="space-in-motion.html">Space in motion</a> shows it with cubes that
+        fall in).
         Light swims at light speed through the river, never faster. The narrower the
         tunnel, the faster the river, and the horizon is where it reaches light speed. Drop a beacon
         in, which flashes at a steady beat, and see which flashes make it back to the ship:
@@ -218,13 +219,7 @@ function Page() {
         through. And <code>a = 0</code>, the plain black hole, is drawn with a throat of{' '}
         <code>0.01 m</code>, far behind the horizon, where no pixel can show it.
       </p>
-      <p>
-        Next door: fly <a href="wormhole.html">through a wormhole</a> that has no gravity of its
-        own, watch <a href="lattice.html">cubes float down the river of space</a>, or{' '}
-        <a href="black-hole.html">orbit a black hole</a>.
-      </p>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

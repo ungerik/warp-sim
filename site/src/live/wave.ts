@@ -1,5 +1,5 @@
 // The camera and orbit model of the gravitational-wave demo
-// (gravitational-wave.html): two equal black holes circle each other and send
+// (space-in-motion.html): two equal black holes circle each other and send
 // a wave outward through a layer of the cubic dot lattice. The formulas are
 // crates/metric/src/binary_wave.rs's, which has their sources and tests; the
 // picture is crates/render/shaders/env_lattice_wave.wgsl's. Lengths and times

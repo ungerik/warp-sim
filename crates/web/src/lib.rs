@@ -264,7 +264,7 @@ pub fn scene_cost_diagnostics_json(
 }
 
 /// Evaluates a 2D slice of the coarse bounds grid (`BoundsGrid`) for the Tree
-/// cells tab and Explainer page 2, returning JSON.
+/// cells tab, returning JSON.
 #[wasm_bindgen]
 pub fn scene_bounds_slice_json(
     scene_json: &str,

@@ -1,0 +1,62 @@
+{
+  "site/public/art/black-hole.webp": {
+    "source": "site/public/demo/black-hole.png",
+    "sha256": "983dc752dd961980a7b77462bb566030f72635756edf1633c293cf9d9c262684"
+  },
+  "site/public/art/editor.webp": {
+    "source": "docs/validation/images/black-hole-frequency.png",
+    "sha256": "4c47a741d597dcfbb8e5cc97786a757d7101e9756dc60d3aad9418dd200744ca"
+  },
+  "site/public/art/formulas.webp": {
+    "source": "docs/validation/images/black-hole-gpu.png",
+    "sha256": "d21440e0fbbca7a46cdc4b16faf7df3fa0fe2630db6148a0b01d015b59f98420"
+  },
+  "site/public/art/hero.webp": {
+    "source": "site/art/hero.json",
+    "sha256": "8a03216ac04858deab6fe40ad764f7c0b74794cb339ff51de0a73f67d7890cda"
+  },
+  "site/public/art/hole-to-wormhole.webp": {
+    "source": "site/public/demo/hole-to-wormhole.png",
+    "sha256": "362b59132073a932b77583492477a4dced28d455252bf571f61f6b72fba29bc4"
+  },
+  "site/public/art/interstellar.webp": {
+    "source": "site/public/demo/interstellar.png",
+    "sha256": "85c456e0c55ac17ae5264a023e9f27c83c8837814dd5abcd6ab842ea7b822f88"
+  },
+  "site/public/art/rays.webp": {
+    "source": "docs/debug-view/rays.jpg",
+    "sha256": "73758086b94c52491fceb92086ff60c821b8d67cd24b516d7a098fd7c1bb23c6"
+  },
+  "site/public/art/s4.webp": {
+    "source": "site/public/demo/s4/papoose.png",
+    "sha256": "1c610c77c97a3e23728e1743a2e49e7a458cb2aef4d3706fea70de11a55425bd"
+  },
+  "site/public/art/space-in-motion.webp": {
+    "source": "site/public/demo/gravitational-wave.png",
+    "sha256": "9853ab3a3deb027432fe900ec772df3406c45b3ca245485a39e7bc62bd8aadce"
+  },
+  "site/public/art/telescope.webp": {
+    "source": "site/public/demo/telescope-m87.png",
+    "sha256": "3dd47f49a683cbec94921910007d5be81861a9c99c20b7f3026d16e2293f5600"
+  },
+  "site/public/art/two-black-holes.webp": {
+    "source": "site/public/demo/two-black-holes.png",
+    "sha256": "9059d6fff861428bc40a23d4837e316858a423521abaa64e92377c62c8672de7"
+  },
+  "site/public/art/validation.webp": {
+    "source": "docs/validation/images/black-hole-heatmap.png",
+    "sha256": "b2aa95f6eabcb41041ab20ee6b11688857579973252557dbcd9c5f52713c6fcd"
+  },
+  "site/public/art/voyage.webp": {
+    "source": "site/public/demo/voyage.png",
+    "sha256": "655bfef9c8cb20b5ce09e7ea1507a30ad47674d16b43404149697a60eec02bef"
+  },
+  "site/public/art/wormhole.webp": {
+    "source": "site/public/demo/wormhole.png",
+    "sha256": "cb91bd1f739e8fe4b7ff53ac4994007c04e0bf35ad021ef32db0344def57cce3"
+  },
+  "site/src/art/background.webp": {
+    "source": "site/art/background.json",
+    "sha256": "50a3e77ba709e3454ec4256645bfa3e9289d173eac57f4730f51bcb069e2d9c8"
+  }
+}

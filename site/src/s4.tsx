@@ -9,8 +9,7 @@ import { StrictMode } from 'react';
 
 import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { fetchAssets } from './live/assets';
 import { mount } from './mount';
 import './page.css';
@@ -25,29 +24,13 @@ async function prepareStart(sceneUrl: string, sceneJson: string, again: boolean)
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="s4" />
+    <SitePage page="s4">
       <h1>The S4 hover test</h1>
       <p>
-        A desert floor in front of the hangar doors cut into a hill at Papoose Lake, Nevada, as Bob
-        Lazar describes the site he calls S4 &mdash; featured in the 2026 documentary{' '}
-        <a href="https://projectgravitaur.com/">
-          <i>S4: The Bob Lazar Story</i>
-        </a>{' '}
-        (<a href="https://www.imdb.com/title/tt37605896/">IMDb</a>) &mdash; and the disc he calls
-        the Sport Model, 16 m across, hovering a few metres above the ground in a warp bubble. No
-        public source confirms the site or the craft: this is his account, rendered. Every pixel is
-        a light ray traced backwards from the camera through the bubble's curved spacetime until it
-        reaches the sky, the ground, a plant or the hull. <strong>Drag the picture</strong> to fly
-        around the craft and scroll or pinch to come closer; switch off <em>Orbit the craft</em> to
-        walk up to it and stand under it, where dragging looks around and scrolling walks. Below the
-        picture, move the sun through the day and tune the bubble.
-      </p>
-      <p className="page-note">
-        <strong>A preliminary experiment.</strong> The warp bubble around the craft and its
-        parameters (radius, flow, clock rate and the amplifier presets) are first guesses, not yet
-        tuned to reproduce what Lazar describes seeing. Expect them to change as we work toward a
-        faithful picture of his account.
+        A disc 16 m across hovers in a warp bubble in front of hangar doors at Papoose Lake, Nevada, as
+        Bob Lazar describes the craft and the site he calls S4; no public source confirms either.{' '}
+        <strong>Drag the picture</strong> to fly around it, scroll or pinch to come closer, and tune
+        the bubble below.
       </p>
       <OrbitView
         scene="demo/s4/papoose.json"
@@ -75,6 +58,19 @@ function Page() {
           </>
         }
       />
+      <p className="page-note">
+        <strong>A preliminary experiment.</strong> The warp bubble around the craft and its
+        parameters (radius, flow, clock rate and the amplifier presets) are first guesses, not yet
+        tuned to reproduce what Lazar describes seeing. Expect them to change as we work toward a
+        faithful picture of his account.
+      </p>
+      <p>
+        This is his account, rendered. Every pixel is a light ray traced
+        backwards from the camera through the bubble&rsquo;s curved spacetime until it reaches the
+        sky, the ground, a plant or the hull. Switch off <em>Orbit the craft</em> to walk up to it and
+        stand under it, where dragging looks around and scrolling walks; <em>Time of day</em> moves
+        the sun.
+      </p>
       {/* The bubble's "preview" label links here. */}
       <p id="bubble-preview">
         The bubble is Miguel Alcubierre's warp bubble (
@@ -141,7 +137,7 @@ function Page() {
         wall the blue glow runs through the spectrum before the horizon swallows it.
       </p>
       <p>
-        By night the sky is Demo 1&rsquo;s star field and Milky Way, made up rather than the real sky,
+        By night the sky is the same star field and Milky Way as on the black hole page, made up rather than the real sky,
         shown as a long exposure would show it. The bright light Gene Huff and others watched rise
         over the ridge from Groom Lake Road was seen at night (Mahood&rsquo;s{' '}
         <a href="https://otherhand.org/home-page/area-51-and-other-strange-places/bluefire-main/bluefire/the-bob-lazar-corner/the-lazar-synopsis/">
@@ -149,8 +145,7 @@ function Page() {
         </a>
         ).
       </p>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

@@ -414,7 +414,7 @@ function GroundPanels(props: PanelProps<GroundView>) {
             <button
               type="button"
               className="ui-btn"
-              title="The sun 35° below the horizon: the stars and the Milky Way, Demo 1's sky, over the desert, exposed for them as a long exposure would be."
+              title="The sun 35° below the horizon: the stars and the Milky Way over the desert, exposed for them as a long exposure would be."
               onClick={() => steer((v) => clampView({ ...v, hour: NIGHT_HOUR, sun: undefined }))}
             >
               Night

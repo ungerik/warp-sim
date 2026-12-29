@@ -56,4 +56,21 @@ describe('the pages as crawlers read them', () => {
     expect(llms.startsWith('# warp-sim\n\n> ')).toBe(true);
     expect(read('public/robots.txt')).toContain(`Sitemap: ${ORIGIN}sitemap.xml`);
   });
+
+  // Value: protects=links and bookmarks to the four pages that were merged lead to the page, and the part of it, that now has their text; fails_when=a page is renamed without its forwarding page, or a part's id changes; why_new=the pages were merged; seam=the files in site/public and the pages' sources; no_claim=that the browser follows them (fallback.spec.ts)
+  it.each([
+    ['lattice.html', 'space-in-motion.html', undefined],
+    ['gravitational-wave.html', 'space-in-motion.html', 'waves'],
+    ['raytracing.html', 'how-it-works.html', undefined],
+    ['engine.html', 'how-it-works.html', 'formulas'],
+  ])('the old address %s leads to %s', (old, page, part) => {
+    const html = read(`public/${old}`);
+    const target = part ? `${page}#${part}` : page;
+    expect(pages).toContain(page);
+    expect(html).toContain(`<link rel="canonical" href="${urlOf(page)}" />`);
+    expect(html).toContain('<meta name="robots" content="noindex" />');
+    expect(html).toContain(`<meta http-equiv="refresh" content="0; url=${target}" />`);
+    expect(html).toContain(`<a href="${target}">`);
+    if (part) expect(read(`src/${page.replace('.html', '.tsx')}`)).toContain(`id="${part}"`);
+  });
 });

@@ -1,4 +1,4 @@
-// The first figure of raytracing.html: the camera, its picture and the rays
+// The first figure of how-it-works.html: the camera, its picture and the rays
 // of every fourth pixel, seen from outside, all advancing one step at a time.
 
 import { type KeyboardEvent, type PointerEvent, useCallback, useMemo, useRef, useState } from 'react';

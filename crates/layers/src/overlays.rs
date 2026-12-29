@@ -19,7 +19,7 @@
 //! - Static-observer frequency shift ratio `g = (k·u_cam) / (k·u_emit)` for a
 //!   pixel grid or ray sample.
 //! - Coarse bounds / tree-cell slice (`BoundsSliceOverlay`) for the Tree cells
-//!   view tab and Explainer page 2.
+//!   view tab.
 
 use std::f64::consts::TAU;
 
@@ -368,7 +368,7 @@ fn sample_field_at<M: MetricProvider + MetricDerivatives + ?Sized>(
 }
 
 /// Cell classification inside a [`BoundsSliceOverlay`] (for the Tree cells view
-/// tab and Explainer page 2).
+/// tab).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoundsCellStatus {
@@ -391,8 +391,7 @@ pub struct BoundsCellInfo {
     pub min_abs_det_g: f64,
 }
 
-/// 2D slice through a [`BoundsGrid`] for the Tree cells view tab and
-/// Explainer page 2.
+/// 2D slice through a [`BoundsGrid`] for the Tree cells view tab.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoundsSliceOverlay {
     pub tier: OverlayTier,

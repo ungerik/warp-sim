@@ -5,26 +5,19 @@
 import { StrictMode } from 'react';
 
 import { OrbitView } from './components/OrbitView';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { twoBlackHoles } from './components/two-black-holes';
 import { mount } from './mount';
 import './page.css';
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="two-black-holes" />
+    <SitePage page="two-black-holes">
       <h1>Two black holes at once</h1>
       <p>
-        One black hole bends light around itself. Two of them bend it back and forth, so each
-        changes how the other looks: the shadow of each hole is flattened towards its neighbour, and
-        outside it hangs a second, thinner shadow of the hole on the far side.{' '}
-        <strong>Drag the picture</strong> to fly around the pair, and use the sliders below it to
-        move the holes apart and together. Real black holes carry no electric charge to speak of;
-        these two carry the most a black hole can, which holds them still. They are a mathematical
-        model that bends light much as a real pair would if it were frozen at one instant (
-        <a href="#model">what is real about it</a>).
+        One black hole bends light around itself; two of them bend it back and forth, so each changes
+        how the other looks. <strong>Drag the picture</strong> to fly around the pair, and use the
+        sliders below it to move the holes apart and together.
       </p>
       <OrbitView
         scene="demo/two-black-holes.json"
@@ -43,6 +36,13 @@ function Page() {
           </>
         }
       />
+      <p>
+        The shadow of each hole is flattened towards its neighbour, and outside it hangs a second,
+        thinner shadow of the hole on the far side. Real black holes carry no electric charge to
+        speak of; these two carry the most a black hole can, which holds them still. They are a
+        mathematical model that bends light much as a real pair would if it were frozen at one
+        instant (<a href="#model">what is real about it</a>).
+      </p>
       <h2>What to look for</h2>
       <p>
         <strong>The eyebrows.</strong> Light that skims past the orange hole can be turned by it
@@ -165,12 +165,7 @@ function Page() {
         total mass. The tests are part of the{' '}
         <a href="https://github.com/ungerik/warp-sim">source code</a>.
       </p>
-      <p>
-        Next door: <a href="black-hole.html">a single black hole</a>, as real ones are, and{' '}
-        <a href="lattice.html">gravity as flowing space</a>.
-      </p>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

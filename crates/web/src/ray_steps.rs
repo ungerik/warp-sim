@@ -1,5 +1,5 @@
 //! The renderer's rays, step by step, for the page that shows how a picture
-//! is traced (`site/raytracing.html`).
+//! is traced (`site/how-it-works.html`).
 //!
 //! The GPU column reports how many steps a ray took, not where they went; a
 //! ray recorded on it (`render::PathRecorder`) tells where, but not which

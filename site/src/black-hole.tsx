@@ -9,23 +9,18 @@ import { InterstellarSection } from './components/InterstellarView';
 import { OrbitView } from './components/OrbitView';
 import { photoBlackHole, photoEngine } from './components/photo-sky';
 import { Renderer } from './components/Renderer';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { TelescopeSection } from './components/TelescopeView';
 import { mount } from './mount';
 import './page.css';
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="black-hole" />
+    <SitePage page="black-hole">
       <h1>Fly around a black hole</h1>
       <p>
-        Every pixel below is a light ray traced backwards from the camera through the curved
-        spacetime of a black hole of mass M, until it reaches the sky or falls in.{' '}
-        <strong>Drag the picture</strong> to fly around the hole (Shift-drag looks around), and
-        scroll or pinch to move closer: your graphics card traces a preview as you move, then
-        refines to the full picture once the camera rests.
+        Every pixel is a light ray, followed backwards from the camera until it reaches the sky or falls
+        into the hole. <strong>Drag the picture</strong> to fly around, and scroll or pinch to move closer.
       </p>
       <OrbitView
         scene="demo/black-hole.json"
@@ -45,6 +40,13 @@ function Page() {
         }
       />
       <p>
+        Your graphics card traces a preview as you move, then refines it to the full picture once the
+        camera rests. Shift-drag looks around instead of flying. Distances are in units of M, the
+        hole&rsquo;s mass. Further down this page: <a href="#interstellar">the Interstellar view</a>,
+        a spinning black hole with a glowing disk, and{' '}
+        <a href="#telescope">our black hole beside the real image</a>.
+      </p>
+      <p>
         <strong>Put something you know behind the hole.</strong> Under the picture you can swap the
         stars for a photo of your room, your street or your face, and see what gravity does to it.
         Your picture lies on the sky, infinitely far away and all around, so nothing in it is ever
@@ -63,25 +65,6 @@ function Page() {
         into a shrinking bright disc overhead. The closest distance allowed, 2.001 M, is as close
         as the GPU&rsquo;s single precision can get while still tracing every ray cleanly to the
         sky or into the horizon; the farthest, 5000 M, is half the radius of the sky sphere.
-      </p>
-      <p>
-        Further down this page: <a href="#interstellar">the Interstellar view</a> (a spinning black
-        hole with a glowing accretion disk, as the film showed it and as physics predicts) and{' '}
-        <a href="#telescope">our black hole beside the real image</a> (compared at the same angular
-        scale with the Event Horizon Telescope&rsquo;s images of M87* and Sagittarius A*). Next
-        door: <a href="two-black-holes.html">two black holes at once</a> (each bending the
-        other&rsquo;s shadow), <a href="lattice.html">gravity as flowing space</a> (a 3D cubic
-        lattice of dot
-        particles bending and streaming into the event horizon at light speed),{' '}
-        <a href="gravitational-wave.html">the gravitational wave of two orbiting black holes</a> (a
-        spiral of stretching and squeezing through the same lattice),{' '}
-        <a href="wormhole.html">through a wormhole</a> (into another universe, and a look back at
-        this one), <a href="hole-to-wormhole.html">from black hole to wormhole</a> (one slider
-        that opens a tunnel in the hole),{' '}
-        <a href="voyage.html">inside a warp bubble</a> (accelerating near light speed and beyond
-        toward a spiral galaxy, then coming to a stop), and <a href="s4.html">the S4 hover test</a>
-        , a disc over the desert at Papoose Lake as Bob Lazar describes it, inside a warp bubble
-        you can tune live.
       </p>
       <InterstellarSection />
       <TelescopeSection />
@@ -119,8 +102,7 @@ function Page() {
         alt="The left half of the image is black, the right half holds the whole sky, smeared into stripes near the dividing line."
         caption="The camera on the photon sphere, r = 3 M, looking tangent to the circular light orbit: the shadow fills half the sky."
       />
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

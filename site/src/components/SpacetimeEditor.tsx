@@ -30,8 +30,7 @@ import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 import { GeodesicsPlot } from './diagnostics/GeodesicsPlot';
 import { OracleCanvas } from './diagnostics/OracleCanvas';
 import { SliceCanvas } from './diagnostics/SliceCanvas';
-import { SiteFooter } from './SiteFooter';
-import { SiteNav } from './SiteNav';
+import { SitePage } from './SitePage';
 import type {
   BoundsSliceOverlay,
   GeodesicsPayload,
@@ -718,8 +717,7 @@ export function SpacetimeEditor({
   };
 
   return (
-    <main className="editor-page">
-      <SiteNav current="editor" />
+    <SitePage page="editor" className="editor-page">
       <h1>Spacetime editor</h1>
       <p>
         Compose rotating Kerr black holes, shift lobes, and lapse lobes live, inspect curvature
@@ -937,7 +935,7 @@ export function SpacetimeEditor({
         </aside>
 
         {/* Centre: View tabs & single / 2-up viewport */}
-        <main className="ui-card ed-panel" aria-label="Viewport">
+        <section className="ui-card ed-panel ed-viewport" aria-label="Viewport">
           <div className="ed-tabs">
             <div className="ui-seg" role="tablist" aria-label="View tabs">
               {TAB_LABELS.map((t) => (
@@ -1012,7 +1010,7 @@ export function SpacetimeEditor({
               Rev: <code>{revisionId ? revisionId.slice(0, 12) : '—'}</code>
             </span>
           </p>
-        </main>
+        </section>
 
         {/* Right: Camera, Honesty diagnostics & Mode A Cost Panel */}
         <aside className="ui-card ed-panel" aria-label="Camera, diagnostics and cost">
@@ -1075,7 +1073,6 @@ export function SpacetimeEditor({
       </div>
 
       </div>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }

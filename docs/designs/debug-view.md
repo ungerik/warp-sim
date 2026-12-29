@@ -2,8 +2,8 @@
 
 **Status: stage 1 (colour the picture by its rays) and stage 2 (ask one
 pixel) are built, stage 3 (structure in the scene) is not.** Written
-2026-12-27 beside the page "How a picture is traced"
-([`site/raytracing.html`](../../site/raytracing.html)), whose figures show the
+2026-12-27 beside the page "How it works"
+([`site/how-it-works.html`](../../site/how-it-works.html)), whose figures show the
 renderer's rays on three small scenes of their own. This document says which
 of those figures can be switched on over the real demos (black hole and
 Interstellar view, two black holes, warp voyage, flowing space, gravitational

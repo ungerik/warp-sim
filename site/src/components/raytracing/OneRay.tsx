@@ -1,4 +1,4 @@
-// The second figure of raytracing.html: one ray, attempt by attempt. Each
+// The second figure of how-it-works.html: one ray, attempt by attempt. Each
 // attempt probes the curvature six times, and is kept or shortened.
 
 import { useCallback, useMemo } from 'react';

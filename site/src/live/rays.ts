@@ -1,4 +1,4 @@
-// What the ray-tracing page (raytracing.html) draws: its scenes, the rays
+// What the ray-tracing page (how-it-works.html) draws: its scenes, the rays
 // the WASM module records of them (crates/web/src/ray_steps.rs,
 // ground_cut.rs), and the arithmetic its figures share. No DOM here.
 

@@ -408,6 +408,13 @@
   transform: translateX(0.85rem);
 }
 
+/* Several switches in one group. */
+.ui-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.6rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui input[type='checkbox'],
   .ui input[type='checkbox']::after {

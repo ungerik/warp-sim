@@ -208,13 +208,14 @@ npx playwright test         # browser tests without a GPU
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
   (checked by the WASM scene validator), the wormhole's flight, stops, shapes
   and map (its scenes too), the hole-to-wormhole page's rays, river, beacon,
-  table and scenes, the ray-tracing page's figures and animation stage, debug
+  table and scenes, the how-it-works page's figures and animation stage, debug
   layers and clicked-ray camera framing, Rust/WASM revision-id and debug-layer
   parity, the pages' head tags, `sitemap.xml` and `llms.txt`, and the
   prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
-  poster, the missing-terrain fallback, the ray-tracing page's figures and
+  poster, the missing-terrain fallback, the menu on wide and narrow
+  screens, the old addresses' forwarding, the how-it-works page's figures and
   WASM-failure alerts, and each prerendered page's text and hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
@@ -378,7 +379,25 @@ icons in `site/public/`: `robots.txt`, `sitemap.xml` and
 [`llms.txt`](https://llmstxt.org/) (the site summarised for language
 models), plus each page's description, canonical URL and link-preview tags
 in its `<head>`. A new page needs all of them;
-`site/tests/unit/seo.test.ts` fails until it has them.
+`site/tests/unit/seo.test.ts` fails until it has them. It also needs its entry
+in [`site/src/siteMap.ts`](../site/src/siteMap.ts), which the menu, the home
+page's cards and the card at the end of each page are made from
+(`site/tests/unit/site-header.test.tsx`).
+
+The site's own pictures are renderings and stills of this project too: the
+night sky behind the pages ([`site/art/background.json`](../site/art/background.json)),
+the home page's black hole ([`site/art/hero.json`](../site/art/hero.json)), and
+the small stills of the menu and the cards, scaled down from the demos'
+posters. After changing one of those scenes or posters, make them again
+(needs `cwebp`, `brew install webp`):
+
+```sh
+cd site
+npm run art              # everything; renders the two scenes on the GPU
+npm run art -- thumbs    # the small stills only
+```
+
+`site/tests/unit/art.test.ts` fails when a source has changed since.
 
 The build also writes each page's first render into its HTML
 ([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by

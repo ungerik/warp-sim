@@ -316,7 +316,7 @@ pub fn cost_diagnostics_core(
 }
 
 /// Evaluates a 2D slice through the coarse [`metric::bounds::BoundsGrid`] for
-/// the Tree cells view tab and Explainer page 2.
+/// the Tree cells view tab.
 pub fn bounds_slice_core(
     scene_json: &str,
     plane: &str,

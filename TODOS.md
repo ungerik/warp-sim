@@ -384,9 +384,9 @@
 
 ### A design pass over Demo 6's page
 
-**What:** Run /design-review on `site/s4.html`: size the first screen for the page's longer introduction (the picture and its drag hint below the fold on a laptop), weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
+**What:** Run /design-review on `site/s4.html`: weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
 
-**Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 moved the caveat into the introduction, linked the page from the front page and gave the scene's dials a group of their own.
+**Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 linked the page from the front page and gave the scene's dials a group of their own; the introduction is now two sentences, with the rest below the picture.
 
 **Context:** `site/src/page.css` (`--above` is Demo 1's), `site/src/components/OrbitView.tsx` (the rows below the picture), the poster's camera in `site/public/demo/s4/papoose.json` (regenerate the poster with `warp-sim render`, `crates/cli/tests/demo_posters.rs`).
 

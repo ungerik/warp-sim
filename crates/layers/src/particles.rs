@@ -324,7 +324,7 @@ pub struct NullBundleSpec {
 }
 
 /// Traces an equatorial fan or parallel bundle of null geodesics across a
-/// spacetime for the Geodesics debug view and Explainer page 2.
+/// spacetime for the Geodesics debug view.
 ///
 /// Launches `spec.count` backward null rays from `spec.start_y` along `+y`
 /// spanning impact parameters `x ∈ [-spec.max_impact, +spec.max_impact]` at

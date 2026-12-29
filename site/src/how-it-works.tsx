@@ -1,5 +1,5 @@
-// "How a picture is traced": what the renderer does for every pixel, shown
-// on its own rays. The figures are drawn from what crates/web's step
+// "How it works": what the renderer does for every pixel, shown on its own
+// rays, and where its formulas come from. The figures are drawn from what crates/web's step
 // recorder (ray_steps.rs) and terrain march (ground_cut.rs) return; the
 // GPU tests hold the recorder's counts against the GPU's.
 
@@ -11,8 +11,7 @@ import { Octree } from './components/raytracing/Octree';
 import { OneRay, type ToleranceId, TOLERANCES } from './components/raytracing/OneRay';
 import { type Pixel, RayTheatre } from './components/raytracing/RayTheatre';
 import { Choice } from './components/raytracing/stage';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { useBrowserValue } from './hydration';
 import {
   COLUMNS,
@@ -27,7 +26,7 @@ import {
 } from './live/rays';
 import { mount } from './mount';
 import './page.css';
-import './raytracing.css';
+import './how-it-works.css';
 import { useWasmModule } from './workers/hooks';
 import { getSharedOraclePool } from './workers/pool';
 
@@ -127,19 +126,13 @@ function Page() {
   const herd = useComputed(overviewOf, herdScene);
 
   return (
-    <main className="rays-page">
-      <SiteNav current="raytracing" />
-      <h1>How a picture is traced</h1>
+    <SitePage page="how-it-works" className="rays-page">
+      <h1>How it works</h1>
       <p>
-        A camera collects light. The renderer runs that backwards: from the camera it sends one ray
-        through every pixel and follows it through curved spacetime until it falls into a black hole,
-        meets a surface or reaches the sky. What it finds there is the pixel&rsquo;s colour. In
-        general no formula gives the whole path at once, so the ray is cut into steps, and most of the engine&rsquo;s work
-        goes into making those steps <strong>as few and as long as the picture allows</strong>.
-      </p>
-      <p>
-        Below, the camera on the left looks at a black hole. Every ray takes its next step at the same
-        moment. Bright pieces are short steps: watch them crowd together where spacetime bends most.
+        A camera collects light; the renderer runs that backwards and follows one ray from every pixel
+        through curved spacetime, until it falls into a black hole, meets a surface or reaches the sky.
+        Below, the camera on the left looks at a black hole, and every ray takes its next step at the
+        same moment.
       </p>
 
       <figure className="rays-figure ui">
@@ -157,6 +150,13 @@ function Page() {
           a ray is one straight step, and the picture is done at once.
         </figcaption>
       </figure>
+
+      <p>
+        What a ray finds at its end is the pixel&rsquo;s colour. In general no formula gives the whole
+        path at once, so the ray is cut into steps, and most of the engine&rsquo;s work goes into making
+        those steps <strong>as few and as long as the picture allows</strong>. Bright pieces are short
+        steps: watch them crowd together where spacetime bends most.
+      </p>
 
       <h2>One ray: try a step, measure the error, keep it or shorten it</h2>
       <p>
@@ -251,8 +251,9 @@ function Page() {
         <strong>each ray</strong>, not space. How the plan changed is on record in the{' '}
         <a href="https://github.com/ungerik/warp-sim/blob/main/docs/designs/warp-sim.md">design document</a>
         , premise 4.
-        (The coarse cells and bricks on the <a href="engine.html">engine page</a> belong to the editor and to
-        experiments; the live pictures don&rsquo;t use them either.)
+        (The coarse cells and bricks in the{' '}
+        <a href="https://github.com/ungerik/warp-sim/blob/main/docs/engine.md">engine&rsquo;s developer notes</a>{' '}
+        belong to the editor and to experiments; the live pictures don&rsquo;t use them either.)
       </p>
 
       <h2>Where the renderer does divide up space: the ground</h2>
@@ -336,7 +337,7 @@ function Page() {
           Draw the rays you click, then drag to see them from the side:{' '}
           <a href="black-hole.html?debug=rays">bent around a black hole</a>,{' '}
           <a href="s4.html?debug=rays">through the bubble in the desert</a>,{' '}
-          <a href="lattice.html?debug=rays">falling with flowing space</a>.
+          <a href="space-in-motion.html?debug=rays">falling with flowing space</a>.
         </li>
         <li>
           Colour every pixel by the work its ray took:{' '}
@@ -358,6 +359,91 @@ function Page() {
         the step counts agree within 2&nbsp;%, and at least 95&nbsp;% of the rays are within two steps. So
         the figures need no WebGPU. How the finished pictures are checked is in the{' '}
         <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation report</a>.
+      </p>
+
+      <h2 id="formulas">Where the formulas come from</h2>
+      <p>
+        A curved spacetime is described by its <em>metric</em>, a formula that says how far apart two
+        neighbouring points are, and how much time passes between them. Everything a ray does follows
+        from it. The renderer needs that formula twice: in 32-bit numbers for the graphics card, which
+        is fast, and in 64-bit numbers for a slow program on the processor, which checks it. Written
+        twice by hand, the two would sooner or later disagree in some sign.
+      </p>
+      <p>
+        So most spacetimes here are written down <strong>once</strong>, as a symbolic formula, and a small
+        compiler turns it into both programs. It also works out the derivatives, which say how the
+        metric changes from place to place and so how light bends. Before any of it draws a picture:
+      </p>
+      <ul>
+        <li>
+          <strong>Computer algebra checks the formula.</strong> A separate program (SymPy) works the
+          compiled metrics out on its own, with 40 to 120 digits, and must agree to one part in ten
+          billion.
+        </li>
+        <li>
+          <strong>Known answers check the rays.</strong> For the spinning black hole of Kerr, exact
+          formulas give the edge of its shadow (Gralla &amp; Lupsasca 2020,{' '}
+          <a href="https://arxiv.org/abs/1910.12873">arXiv:1910.12873</a>) and the paths of its light
+          (Dexter &amp; Agol 2009, <a href="https://arxiv.org/abs/0903.0620">arXiv:0903.0620</a>). The
+          traced rays agree with the shadow to within 0.002&nbsp;M and with the paths to within a
+          millionth. In the{' '}
+          <a href="editor.html?preset=kerr">editor</a> you can spin that hole and watch its rays.
+        </li>
+        <li>
+          <strong>The slow program checks the fast one,</strong> pixel by pixel, on a sky with a
+          numbered grid:
+        </li>
+      </ul>
+      <div className="rays-pair">
+        <figure>
+          <img
+            src="images/black-hole-gpu.png"
+            width={320}
+            height={180}
+            loading="lazy"
+            alt="A black disc in the middle of a coloured, numbered grid that is pulled into rings around it."
+          />
+          <figcaption>The graphics card&rsquo;s picture of a black hole before the grid sky.</figcaption>
+        </figure>
+        <figure>
+          <img
+            src="images/black-hole-heatmap.png"
+            width={320}
+            height={180}
+            loading="lazy"
+            alt="The same view as a map of differences: dark almost everywhere, a little lighter in a narrow ring around the black disc."
+          />
+          <figcaption>
+            How far its rays end from the slow program&rsquo;s: darker is closer. They part most in the
+            ring where light circles the hole.
+          </figcaption>
+        </figure>
+      </div>
+      <p>
+        The{' '}
+        <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation report</a>{' '}
+        has every test picture with its scale and its errors. Pictures the slow program has not checked
+        yet are labelled <strong>preview</strong> on their pages.
+      </p>
+
+      <h2>What a spacetime would cost</h2>
+      <p>
+        Any metric can be written down; Einstein&rsquo;s equations then say what matter it would take.
+        For warp bubbles the answer is matter that some passing observer would measure to have{' '}
+        <strong>negative energy</strong> (Santiago, Schuster &amp; Visser 2021,{' '}
+        <a href="https://arxiv.org/abs/2105.03079">arXiv:2105.03079</a>). An observer at rest may see
+        nothing wrong, so the engine asks many: at each place it tries 70 directions and six speeds up to
+        99.5&nbsp;% of light&rsquo;s, much as the Warp Factory toolkit does (Helmerich et al. 2024,{' '}
+        <a href="https://arxiv.org/abs/2404.03095">arXiv:2404.03095</a>). Build a bubble in the{' '}
+        <a href="editor.html?preset=composed-lobes">editor</a> and it shows where that energy would have
+        to sit.
+      </p>
+      <p>
+        How the compiler, the curvature checks and the experimental sampled spacetimes are built is in the{' '}
+        <a href="https://github.com/ungerik/warp-sim/blob/main/docs/engine.md">
+          engine&rsquo;s developer notes
+        </a>
+        .
       </p>
 
       <h2>Sources</h2>
@@ -382,14 +468,63 @@ function Page() {
           tracing on GPUs. <i>High-Performance Graphics 2013</i>, 137&ndash;143.{' '}
           <a href="https://doi.org/10.1145/2492045.2492060">doi:10.1145/2492045.2492060</a>
         </li>
+        <li>
+          Alcubierre, M. (1994). <em>The warp drive: hyper-fast travel within general relativity</em>.
+          Class. Quantum Grav. 11, L73.{' '}
+          <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>
+        </li>
+        <li>
+          Dexter, J. &amp; Agol, E. (2009). <em>A Fast New Public Code for Computing Photon Orbits in a Kerr Spacetime</em> (geokerr). ApJ 696, 1616.{' '}
+          <a href="https://arxiv.org/abs/0903.0620">arXiv:0903.0620</a>
+        </li>
+        <li>
+          Gralla, S. E. &amp; Lupsasca, A. (2020). <em>Lensing by Kerr Black Holes</em>. Phys. Rev. D 101, 044031.{' '}
+          <a href="https://arxiv.org/abs/1910.12873">arXiv:1910.12873</a>
+        </li>
+        <li>
+          Müller, T. &amp; Weiskopf, D. (2010). <em>Distortion of the visual field in an Alcubierre warp drive spacetime</em>. Am. J. Phys. 78, 204.{' '}
+          <a href="https://doi.org/10.1119/1.3258282">doi:10.1119/1.3258282</a>
+        </li>
+        <li>
+          Hawking, S. W. (1975). <em>Particle Creation by Black Holes</em>. Commun. Math. Phys. 43, 199.{' '}
+          <a href="https://doi.org/10.1007/BF02345020">doi:10.1007/BF02345020</a>
+        </li>
+        <li>
+          Finazzi, S., Liberati, S. &amp; Barceló, C. (2009). <em>Semiclassical instability of dynamical warp drives</em>. Phys. Rev. D 79, 124017.{' '}
+          <a href="https://arxiv.org/abs/0904.0141">arXiv:0904.0141</a>
+        </li>
+        <li>
+          McMonigal, B., Lewis, G. F. &amp; O&apos;Byrne, P. (2012). <em>The Alcubierre Warp Drive: On the Matter of Matter</em>. Phys. Rev. D 85, 064024.{' '}
+          <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>
+        </li>
+        <li>
+          Santiago, J., Schuster, S. &amp; Visser, M. (2021). <em>Generic warp drives violate the null energy condition</em>. Phys. Rev. D 105, 064038.{' '}
+          <a href="https://arxiv.org/abs/2105.03079">arXiv:2105.03079</a>
+        </li>
+        <li>
+          Bobrick, A. &amp; Martire, G. (2021). <em>Introducing physical warp drives</em>. Class. Quantum Grav. 38, 105009.{' '}
+          <a href="https://arxiv.org/abs/2102.06824">arXiv:2102.06824</a>
+        </li>
+        <li>
+          Helmerich, C., Fuchs, J., Bobrick, A., Sellers, L., Melcher, B. &amp; Martire, G. (2024).{' '}
+          <em>Analyzing warp drive spacetimes with Warp Factory</em>. Class. Quantum Grav. 41, 095009.{' '}
+          <a href="https://arxiv.org/abs/2404.03095">arXiv:2404.03095</a>
+        </li>
+        <li>
+          Everett, A. E. (1996). <em>Warp drive and causality</em>. Phys. Rev. D 53, 7365.{' '}
+          <a href="https://doi.org/10.1103/PhysRevD.53.7365">doi:10.1103/PhysRevD.53.7365</a>
+        </li>
+        <li>
+          Shoshany, B. &amp; Snodgrass, M. (2023). <em>Warp drives and closed timelike curves</em>. Phys. Rev. D 108, 064019.{' '}
+          <a href="https://arxiv.org/abs/2309.10072">arXiv:2309.10072</a>
+        </li>
       </ul>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 
 mount(
-  'raytracing.html',
+  'how-it-works.html',
   <StrictMode>
     <Page />
   </StrictMode>,

@@ -8,28 +8,20 @@
 import { StrictMode } from 'react';
 
 import { OrbitView } from './components/OrbitView';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { voyage } from './components/voyage';
 import { mount } from './mount';
 import './page.css';
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="voyage" />
+    <SitePage page="voyage">
       <h1>Inside a warp bubble: near light speed and beyond</h1>
       <p>
-        Look out from the cockpit of a spaceship crossing interstellar space toward a spiral
-        galaxy. Every pixel is a light ray traced backwards from the ship through the curved
-        spacetime of Miguel Alcubierre&rsquo;s warp bubble (
-        <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) out into the
-        surrounding 3D starfield and galaxy, shifting each star&rsquo;s colour and brightness by
-        its exact relativistic frequency ratio. Watch the ship accelerate from rest across light
-        speed (1&thinsp;c) to 20&thinsp;c, cruise past streaming stars, and decelerate smoothly to
-        a stop right before the galaxy. <strong>Drag the picture</strong> to turn your head and
-        look 360° around the ship, including straight behind you where a black superluminal
-        horizon opens once you pass 1&thinsp;c.
+        Look out from the cockpit of a spaceship as its warp bubble carries it from rest past the
+        speed of light towards a spiral galaxy, then brakes to a stop in front of it.{' '}
+        <strong>Drag the picture</strong> to look around the ship, and straight behind you, where a
+        black horizon opens once you pass 1&thinsp;c.
       </p>
       <OrbitView
         scene="demo/voyage.json"
@@ -42,12 +34,20 @@ function Page() {
         caption={
           <>
             The spaceship sits at rest inside the flat interior of a comoving Alcubierre warp
-            bubble heading toward a procedural spiral galaxy through a 3D foreground starfield and
-            Demo 1&rsquo;s Milky Way. The still shown until your GPU takes over is the same 2&thinsp;c
+            bubble heading toward a procedural spiral galaxy through a 3D foreground starfield, with
+            a made-up Milky Way behind. The still shown until your GPU takes over is the same 2&thinsp;c
             frame rendered by <code>warp-sim render</code>.
           </>
         }
       />
+      <p>
+        Every pixel is a light ray traced backwards from the ship through the curved spacetime of
+        Miguel Alcubierre&rsquo;s warp bubble (
+        <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) out into the
+        surrounding stars and galaxy, each star&rsquo;s colour and brightness shifted by its exact
+        relativistic frequency ratio. The flight as it opens crosses light speed, cruises at
+        20&thinsp;c past streaming stars and slows down smoothly.
+      </p>
       <h2 id="voyage-preview">What happens as you accelerate, cross c, and come to a stop</h2>
       <p>
         In the spaceship&rsquo;s comoving coordinates{' '}
@@ -63,8 +63,8 @@ function Page() {
         shifts match Clark, Hiscock &amp; Larson (
         <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>) to 10<sup>&minus;7</sup>;
         each animated frame traces the instantaneous constant-velocity geometry at the ship&rsquo;s
-        current speed (the quasi-static sequence; time-dependent wall-ramp radiation on
-        light-crossing timescales is deferred to Milestone 4).
+        current speed, as if it had always flown that fast. What a wall sends out while the speed
+        changes is left out.
       </p>
       <p>
         <strong>Accelerating past 1&thinsp;c inside the warp bubble:</strong> light coming from
@@ -100,13 +100,13 @@ function Page() {
         380&ndash;740&thinsp;nm band as you blueshift, already-visible stars never vanish ahead
         &mdash; they brighten toward Rayleigh&ndash;Jeans blue &mdash; while previously invisible
         cold brown dwarfs (170&ndash;1,150&thinsp;K) and cosmologically redshifted distant infrared
-        galaxies (<code>z &approx; 4&ndash;30+</code>) emerge out of the dark sky ahead in crimson,
+        galaxies (<code>z ≈ 4&ndash;30+</code>) emerge out of the dark sky ahead in crimson,
         gold, and white as your blueshift lifts their heat into view (and fade back into infrared
         darkness when you brake). The 2.7255&thinsp;K Cosmic Microwave Background (Fixsen 2009,{' '}
         <a href="https://doi.org/10.1088/0004-637X/707/2/916">doi:10.1088/0004-637X/707/2/916</a>)
         is evaluated at <code>T<sub>obs</sub> = 2.7255&thinsp;g</code>: invisible at ordinary speeds,
         it emerges past the Draper point in deep crimson and brightens into warm white under extreme
-        blueshift (<code>g &gg; 100</code>).
+        blueshift (<code>g ≫ 100</code>).
       </p>
       <p>
         <strong>Camera optics (non-GR):</strong> the{' '}
@@ -119,8 +119,7 @@ function Page() {
         sub-pixel R2 jitter accumulation refines stars cleanly at rest without changing brightness
         between preview and full resolution.
       </p>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

@@ -1,5 +1,5 @@
 //! An octree over a scene's curvature, for the page that shows how a
-//! picture is traced (`site/raytracing.html`).
+//! picture is traced (`site/how-it-works.html`).
 //!
 //! The renderer has none: it cuts rays into steps, not space into cells
 //! (`docs/designs/warp-sim.md`, premise 4). This one shows what the idea

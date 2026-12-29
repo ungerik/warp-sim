@@ -343,7 +343,8 @@ validator refuses it without a `charged_black_hole`.
 ### Gravity as flowing space
 
 Space cut into cubes whose edges carry glowing dot particles, around a
-black hole ([`site/lattice.html`](site/lattice.html)). It shows the river model
+black hole ([`site/space-in-motion.html`](site/space-in-motion.html), the
+page's first figure). It shows the river model
 of black holes (Hamilton & Lisle 2008,
 [arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060),
 [doi:10.1119/1.2830526](https://doi.org/10.1119/1.2830526)): in
@@ -378,7 +379,8 @@ checked by the same two tests as Demo 1's.
 
 Two equal black holes circle each other and send a wave of stretched and
 squeezed space outward through one layer of the same cubes
-([`site/gravitational-wave.html`](site/gravitational-wave.html)). Orange marks
+([`site/space-in-motion.html`](site/space-in-motion.html), the page's second
+figure). Orange marks
 places where distances around the pair are stretched, blue where they are
 squeezed; the colour shows distances around the pair only, while up-and-down
 distances in the layer change the opposite way. The pair looks the same after
@@ -646,18 +648,23 @@ Open `http://localhost:5173/` for the project overview and demo gallery,
 Demo 2 (the Interstellar view), and our black hole beside the Event Horizon
 Telescope's images,
 `http://localhost:5173/two-black-holes.html` for two black holes at once,
-`http://localhost:5173/lattice.html` for the flowing-space lattice (cubes
-of dot particles falling into a black hole),
-`http://localhost:5173/gravitational-wave.html` for the gravitational wave of
-two orbiting black holes,
+`http://localhost:5173/space-in-motion.html` for the flowing-space lattice
+(cubes of dot particles falling into a black hole) and the gravitational wave
+of two orbiting black holes,
 `http://localhost:5173/wormhole.html` for Demo 5 (through a wormhole),
 `http://localhost:5173/hole-to-wormhole.html` for the black hole that becomes
 a wormhole,
 `http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
-`http://localhost:5173/raytracing.html` for "How a picture is traced"
-(the renderer's rays, an octree and the terrain's pyramid, animated),
-`http://localhost:5173/editor.html` for the Spacetime Editor shell, and
-`http://localhost:5173/engine.html` for Explainer page 2 ("How the engine works").
+`http://localhost:5173/how-it-works.html` for "How it works" (the renderer's
+rays, an octree and the terrain's pyramid, animated, and where the formulas
+come from), and
+`http://localhost:5173/editor.html` for the Spacetime Editor shell.
+
+The bar at the top of every page, the home page's cards and the card at the end
+of each page all come from one list, [`site/src/siteMap.ts`](site/src/siteMap.ts).
+Pages that were merged into others (`lattice.html`, `gravitational-wave.html`,
+`raytracing.html`, `engine.html`) forward to where their text is now. The
+engine's notes for developers are in [`docs/engine.md`](docs/engine.md).
 
 To serve the optimised static bundle (`site/dist/`) as it would be published:
 
@@ -1023,8 +1030,8 @@ the release on `main` but uploads nothing.
     `/demo/photo-sky/assets/`) that the new release lacks into it.
 - **Not needed:** cross-origin isolation (`Cross-Origin-Opener-Policy`,
   `Cross-Origin-Embedder-Policy`). The site uses no `SharedArrayBuffer`. The
-  live demo canvases run on the main thread, while `engine.html`,
-  `raytracing.html` and `editor.html` spawn same-origin module Web Workers for
+  live demo canvases run on the main thread, while
+  `how-it-works.html` and `editor.html` spawn same-origin module Web Workers for
   the `f64` oracle, curvature diagnostics and the ray-tracing figures; if the
   host sets a Content-Security-Policy, allow
   `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self'`. If it sends

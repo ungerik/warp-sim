@@ -6,8 +6,7 @@
 import { type ReactNode, StrictMode } from 'react';
 
 import { OrbitView } from './components/OrbitView';
-import { SiteFooter } from './components/SiteFooter';
-import { SiteNav } from './components/SiteNav';
+import { SitePage } from './components/SitePage';
 import { wormhole } from './components/wormhole';
 import { mount } from './mount';
 import './page.css';
@@ -24,18 +23,12 @@ function Still({ name, alt, children }: { name: string; alt: string; children: R
 
 function Page() {
   return (
-    <main>
-      <SiteNav current="wormhole" />
+    <SitePage page="wormhole">
       <h1>Through a wormhole, into another universe</h1>
       <p>
-        A wormhole is a shortcut: two places, here two whole universes, joined by a throat a ship
-        can fly through. It looks like no tunnel. Its mouth is a <strong>ball hanging in
-        space</strong>, and in the ball you see the entire sky of the other side. Press play, or
-        scroll, to fly in; <strong>drag the picture</strong> to look around on the way. There is
-        no edge to cross and nothing to feel: the ball grows, opens around you, and once you are
-        through, the sky you came from is the one in the ball, the blue planet behind you at the
-        start included. Under the picture you choose the <strong>destination</strong>: a gas
-        giant, one of two skies, or a spinning black hole.
+        A wormhole is a shortcut between two places, here two whole universes, and its mouth is a{' '}
+        <strong>ball hanging in space</strong> that holds the entire sky of the other side. Press
+        play, or scroll, to fly in; <strong>drag the picture</strong> to look around on the way.
       </p>
       <OrbitView
         scene="demo/wormhole.json"
@@ -49,13 +42,18 @@ function Page() {
           <>
             Four throat radii from a wormhole of the kind made for the film <i>Interstellar</i>.
             Lengths are in units of <code>&rho;</code>, the throat&rsquo;s radius: one kilometre
-            in the film, any size here. The skies are painted (the near one is Demo 1&rsquo;s star
-            sky with a gas giant and a blue planet, the far ones are invented); how light gets
+            in the film, any size here. The skies are painted (the near one is the black hole page&rsquo;s stars with a gas giant and a blue planet, the far ones are invented); how light gets
             from them to you is computed. This page is a <strong>preview</strong>. The still shown until
             your GPU takes over is rendered by <code>warp-sim render</code>.
           </>
         }
       />
+      <p>
+        There is no edge to cross and nothing to feel: the ball grows, opens around you, and once you
+        are through, the sky you came from is the one in the ball, the blue planet behind you at the
+        start included. Under the picture you choose the <strong>destination</strong>: a gas giant,
+        one of two skies, or a spinning black hole.
+      </p>
       <h2>Why the way in is a ball</h2>
       <p>
         A door between two rooms is a flat opening in a flat wall. A door in space itself can be
@@ -239,14 +237,7 @@ function Page() {
         </a>
         . To check it by eye, switch on the numbered grid skies under <i>Renderer and keys</i>.
       </p>
-      <p>
-        Next door: <a href="black-hole.html">fly around the black hole</a> itself, spin it up and
-        compare its disk with the film&rsquo;s, watch{' '}
-        <a href="hole-to-wormhole.html">a black hole become a wormhole</a>, and{' '}
-        <a href="lattice.html">gravity as flowing space</a>.
-      </p>
-      <SiteFooter />
-    </main>
+    </SitePage>
   );
 }
 

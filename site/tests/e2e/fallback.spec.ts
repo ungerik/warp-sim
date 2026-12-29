@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 
 import { TYPES } from '../../scripts/release-checks.mjs';
+import { EDITOR, READING_ORDER, REPOSITORY, TOPICS, topicOf } from '../../src/siteMap';
 import { demo, figures, stills } from './figures';
 
 /**
@@ -204,7 +205,7 @@ test('the single-figure route refuses paths outside scenes/', async ({ page }) =
     await page.goto(`/?scene=${encodeURIComponent(scene)}`);
     await expect(figures(page), scene).toHaveCount(0);
     await expect(
-      page.getByRole('heading', { level: 1, name: 'A visual exploration of spacetime manipulation' }),
+      page.getByRole('heading', { level: 1, name: 'See what bent space looks like' }),
       scene,
     ).toBeVisible();
   }
@@ -408,7 +409,7 @@ test("Demo 1: the drag hint stands at the far end of the presets' line, without 
 
 // Value: protects=hovering or pressing the chosen segment keeps its chosen look (the soft fill, and the accent fill on a lead row) while an unchosen one still answers the hover; fails_when=the hover or active rule outranks the pressed rule again; why_new=review found the restyled hover rule (0,3,1) beat the pressed rules (0,2,1); seam=none; no_claim=the look itself (widgets.css), only that hover leaves the chosen one alone
 test('segmented buttons: hovering the chosen one keeps it looking chosen', async ({ page }) => {
-  await page.goto('/lattice.html');
+  await page.goto('/space-in-motion.html');
   // The real stylesheet, on buttons made here: without a GPU the page's own
   // segmented buttons are disabled and take no hover at all.
   // No transitions: the hover look applies at once, so reading it right
@@ -539,278 +540,167 @@ test('telescope section on black-hole.html: both pictures at one scale, with sti
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-// Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
-test('landing page presents the project and the eight demos in order with loaded stills', async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
-  });
+// Value: protects=the home page leads to every page: each topic's cards with their stills, a card pressed anywhere opens its page, and nothing scrolls sideways; fails_when=a card, its still or its link is lost, the link no longer covers the card, or a width overflows; why_new=the home page's cards now come by topic from siteMap.ts; seam=no GPU in the browser; no_claim=external links are reachable (only their addresses are checked)
+test('the home page shows every topic with its cards and stills', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(
-    page.getByRole('heading', { level: 1, name: 'A visual exploration of spacetime manipulation' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'See what bent space looks like' })).toBeVisible();
+  await expect(page.locator('.hero img')).toHaveJSProperty('naturalWidth', 2108);
 
-  const cards = page.locator('article.demo-card');
-  await expect(cards).toHaveCount(8);
-  const expected = [
-    { href: 'voyage.html', img: 'demo/voyage.png', title: /Inside a warp bubble/ },
-    { href: 'black-hole.html', img: 'demo/interstellar-physics.png', title: /Fly around a black hole/ },
-    { href: 'two-black-holes.html', img: 'demo/two-black-holes.png', title: /Two black holes at once/ },
-    { href: 'lattice.html', img: 'demo/lattice.png', title: /Gravity as flowing space/ },
-    { href: 'gravitational-wave.html', img: 'demo/gravitational-wave.png', title: /Gravitational waves/ },
-    { href: 'wormhole.html', img: 'demo/wormhole.png', title: /Through a wormhole/ },
-    { href: 'hole-to-wormhole.html', img: 'demo/hole-to-wormhole.png', title: /From black hole to wormhole/ },
-    { href: 's4.html', img: 'demo/s4/papoose.png', title: /The S4 hover test/ },
-  ];
-  for (let i = 0; i < expected.length; i += 1) {
-    const card = cards.nth(i);
-    await expect(card.locator('a.demo-link')).toHaveAttribute('href', expected[i].href);
-    await expect(card.locator('h3')).toHaveText(expected[i].title);
-    const img = card.locator('img');
-    await expect(img).toBeVisible();
-    await expect(img).toHaveAttribute('src', expected[i].img);
-    await expect(img).toHaveJSProperty('naturalWidth', 1280);
+  const topics = page.locator('section.topic');
+  await expect(topics.locator('h2')).toHaveText(TOPICS.map((t) => t.label));
+  for (const [i, topic] of TOPICS.entries()) {
+    const entries = topic.id === 'how-it-works' ? [...topic.entries, EDITOR] : topic.entries;
+    const cards = topics.nth(i).locator('article.card');
+    await expect(cards).toHaveCount(entries.length);
+    for (const [k, entry] of entries.entries()) {
+      const link = cards.nth(k).getByRole('link');
+      await expect(link).toHaveText(entry.label);
+      await expect(link).toHaveAttribute('href', entry.href);
+      const img = cards.nth(k).locator('img');
+      await img.scrollIntoViewIfNeeded();
+      await expect(img).not.toHaveJSProperty('naturalWidth', 0);
+    }
   }
 
-  // On desktop the featured card sits side by side with zero overlap between
-  // its 16:9 image frame and its text column.
-  const featuredMedia = (await cards.first().locator('.demo-media').boundingBox())!;
-  const featuredBody = (await cards.first().locator('.demo-body').boundingBox())!;
-  expect(featuredMedia.x + featuredMedia.width).toBeLessThanOrEqual(featuredBody.x + 1);
-
-  // The S4 card links directly to the documentary website and IMDb listing above the stretched card link.
-  const s4Card = cards.nth(7);
-  await expect(s4Card.getByRole('link', { name: 'S4: The Bob Lazar Story' })).toHaveAttribute(
-    'href',
-    'https://projectgravitaur.com/',
-  );
-  await expect(s4Card.getByRole('link', { name: 'IMDb' })).toHaveAttribute(
-    'href',
-    'https://www.imdb.com/title/tt37605896/',
-  );
-
-  // Under the hood cards link to the two explainers, editor, validation report, and GitHub.
-  const projectCards = page.locator('article.project-card');
-  await expect(projectCards).toHaveCount(4);
-  await expect(page.getByRole('link', { name: /Watch the rays/ })).toHaveAttribute('href', 'raytracing.html');
-  await expect(page.getByRole('link', { name: /Read the explainer/ })).toHaveAttribute('href', 'engine.html');
-  await expect(page.getByRole('link', { name: /Open the editor/ })).toHaveAttribute('href', 'editor.html');
-  await expect(page.getByRole('link', { name: /Validation report/ })).toHaveAttribute(
-    'href',
-    'https://github.com/ungerik/warp-sim/blob/main/docs/validation.md',
-  );
-  await expect(page.getByRole('link', { name: /GitHub/ })).toHaveAttribute(
-    'href',
-    'https://github.com/ungerik/warp-sim',
-  );
-
-  for (const width of [390, 1440]) {
+  for (const width of [390, 768, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scroll, `${width}px: no sideways scroll`).toBeLessThanOrEqual(width);
   }
 
-  // On mobile (390px) the featured card stacks its image above its body without overlap.
-  await page.setViewportSize({ width: 390, height: 900 });
-  const mobileMedia = (await cards.first().locator('.demo-media').boundingBox())!;
-  const mobileBody = (await cards.first().locator('.demo-body').boundingBox())!;
-  expect(mobileMedia.y + mobileMedia.height).toBeLessThanOrEqual(mobileBody.y + 1);
-
-  // Clicking the non-heading CTA area follows the stretched .demo-link::after overlay.
-  const featuredCta = cards.first().locator('.demo-cta');
-  await featuredCta.scrollIntoViewIfNeeded();
-  const ctaBox = (await featuredCta.boundingBox())!;
-  await page.mouse.click(ctaBox.x + ctaBox.width / 2, ctaBox.y + ctaBox.height / 2);
+  // The link covers its whole card, the still included (`force`: the press
+  // is meant to land on what covers the still).
+  await topics.first().locator('article.card img').first().click({ force: true });
   await expect(page).toHaveURL(/\/voyage\.html$/);
-  await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
 });
 
-// Value: protects=every page uses the same SiteNav (.product) header and closes its main column with the SiteFooter copyright note linking unger.software, identical main column width, h1 typography/position, and first-paragraph layout/measure across all pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link or the footer, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
-test('every page shares the same header, column width, and first-paragraph layout', async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
-  });
-  const pages = [
-    { url: '/', current: 'warp-sim', contentSelector: 'section.landing-section' },
-    { url: '/voyage.html', current: 'Warp voyage', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/black-hole.html', current: 'Black hole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/two-black-holes.html', current: 'Two black holes', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/lattice.html', current: 'Flowing space', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/gravitational-wave.html', current: 'Waves', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/wormhole.html', current: 'Wormhole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/hole-to-wormhole.html', current: 'Hole to wormhole', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/s4.html', current: 'S4 hover', contentSelector: 'figure.warp-orbit .warp-orbit-frame' },
-    { url: '/raytracing.html', current: 'Ray tracing', contentSelector: 'figure.rays-figure' },
-    { url: '/engine.html', current: 'Engine', contentSelector: 'figure.engine-figure' },
-    { url: '/editor.html', current: 'Editor', contentSelector: '.ed-shell' },
-  ];
-  const navTargets = [
-    { label: 'warp-sim', href: './' },
-    { label: 'Warp voyage', href: 'voyage.html' },
-    { label: 'Black hole', href: 'black-hole.html' },
-    { label: 'Two black holes', href: 'two-black-holes.html' },
-    { label: 'Flowing space', href: 'lattice.html' },
-    { label: 'Waves', href: 'gravitational-wave.html' },
-    { label: 'Wormhole', href: 'wormhole.html' },
-    { label: 'Hole to wormhole', href: 'hole-to-wormhole.html' },
-    { label: 'S4 hover', href: 's4.html' },
-    { label: 'Ray tracing', href: 'raytracing.html' },
-    { label: 'Engine', href: 'engine.html' },
-    { label: 'Editor', href: 'editor.html' },
-  ];
-
+// Value: protects=every page has the same bar, column, heading place and footer, says in the menu where it is, and leads on to the next page; fails_when=a page diverges in the bar, the h1's place or type, the figure's column or the footer; why_new=the bar with the topics' menus replaces the row of tabs; seam=no GPU in the browser; no_claim=live WebGPU rendering
+test('every page shares the same bar, column, heading and footer', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  type PageMetrics = {
-    url: string;
-    scrollWidth: number;
-    columnLeft: number;
-    columnWidth: number;
-    navLeft: number;
-    navTop: number;
-    navFont: string;
-    h1Left: number;
-    h1Top: number;
-    h1FontSize: string;
-    h1FontFamily: string;
-    pLeft: number;
-    pGapFromH1: number;
-    pWidth: number;
-    pFontSize: string;
-    pLineHeight: string;
-    pFontFamily: string;
-    contentLeft: number;
-    contentWidth: number;
+  const contents: Record<string, string> = {
+    'how-it-works.html': 'figure.rays-figure',
+    'editor.html': '.ed-shell',
   };
-  const measured: PageMetrics[] = [];
+  const measured = [];
+  for (const [i, entry] of READING_ORDER.entries()) {
+    await page.goto(entry.href);
+    const nav = page.getByRole('navigation', { name: 'Site' });
+    await expect(nav.locator('summary')).toHaveText(TOPICS.map((t) => t.label));
+    await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('href', entry.href);
+    await expect(nav.locator('[data-current]')).toHaveText(topicOf(entry.page!)?.label ?? 'Editor');
 
-  for (const entry of pages) {
-    await page.goto(entry.url);
-    const nav = page.locator('nav.product[aria-label="Site"]');
-    await expect(nav, entry.url).toBeVisible();
-    await expect(nav.locator('[aria-current="page"]'), entry.url).toHaveText(entry.current);
-    for (const target of navTargets) {
-      if (target.label === entry.current) continue;
-      const link = nav.getByRole('link', { name: target.label, exact: true });
-      await expect(link, `${entry.url} -> ${target.label}`).toBeVisible();
-      await expect(link, `${entry.url} -> ${target.label} href`).toHaveAttribute('href', target.href);
-    }
     const footer = page.locator('main > footer.site-footer:last-child');
-    await expect(footer, `${entry.url} footer`).toContainText('© Erik Unger');
-    await expect(footer.getByRole('link', { name: 'unger.software' }), `${entry.url} footer link`).toHaveAttribute(
-      'href',
-      'https://unger.software',
+    await expect(footer).toContainText('© Erik Unger');
+    await expect(footer.getByRole('link', { name: 'unger.software' })).toHaveAttribute('href', 'https://unger.software');
+    await expect(footer.getByRole('link', { name: 'source code on GitHub' })).toHaveAttribute('href', REPOSITORY);
+    const next = READING_ORDER[i + 1];
+    const lead = page.getByRole('navigation', { name: 'Next page' }).getByRole('link');
+    if (next) await expect(lead).toHaveAttribute('href', next.href);
+    else await expect(lead).toHaveCount(0);
+
+    const content = contents[entry.href] ?? 'figure.warp-orbit .warp-orbit-frame';
+    measured.push(
+      await page.evaluate((selector) => {
+        const main = document.querySelector('main')!;
+        const place = (e: Element) => {
+          const r = e.getBoundingClientRect();
+          return { left: Math.round(r.left), width: Math.round(r.width) };
+        };
+        const h1 = main.querySelector(':scope > h1')!;
+        const type = getComputedStyle(h1);
+        return {
+          scroll: document.documentElement.scrollWidth,
+          sheet: place(main),
+          bar: place(document.querySelector('.site-header nav')!),
+          heading: { ...place(h1), top: Math.round(h1.getBoundingClientRect().top), font: `${type.fontSize} ${type.fontFamily}` },
+          content: place(main.querySelector(selector)!),
+        };
+      }, content),
     );
+    expect(measured[i], entry.href).toEqual(measured[0]);
+  }
+  expect(measured[0].scroll).toBeLessThanOrEqual(1440);
+  // The figure spans the text's column.
+  expect(measured[0].content).toEqual({ left: measured[0].heading.left, width: measured[0].heading.width });
+});
 
-    const metrics = await page.evaluate(({ url, contentSelector }) => {
-      const main = document.querySelector('main')!;
-      const mainCs = getComputedStyle(main);
-      const navEl = document.querySelector('nav.product[aria-label="Site"]')!;
-      const h1 = main.querySelector(':scope > h1')!;
-      const p = main.querySelector(':scope > p')!;
-      const content = main.querySelector(contentSelector)!;
-      const mainRect = main.getBoundingClientRect();
-      const padLeft = parseFloat(mainCs.paddingLeft);
-      const padRight = parseFloat(mainCs.paddingRight);
-      const navRect = navEl.getBoundingClientRect();
-      const h1Rect = h1.getBoundingClientRect();
-      const pRect = p.getBoundingClientRect();
-      const contentRect = content.getBoundingClientRect();
-      const navCs = getComputedStyle(navEl);
-      const h1Cs = getComputedStyle(h1);
-      const pCs = getComputedStyle(p);
-      return {
-        url,
-        scrollWidth: document.documentElement.scrollWidth,
-        columnLeft: mainRect.left + padLeft,
-        columnWidth: main.clientWidth - padLeft - padRight,
-        navLeft: navRect.left,
-        navTop: navRect.top,
-        navFont: `${navCs.fontSize} ${navCs.fontFamily}`,
-        h1Left: h1Rect.left,
-        h1Top: h1Rect.top,
-        h1FontSize: h1Cs.fontSize,
-        h1FontFamily: h1Cs.fontFamily,
-        pLeft: pRect.left,
-        pGapFromH1: pRect.top - h1Rect.bottom,
-        pWidth: pRect.width,
-        pFontSize: pCs.fontSize,
-        pLineHeight: pCs.lineHeight,
-        pFontFamily: pCs.fontFamily,
-        contentLeft: contentRect.left,
-        contentWidth: contentRect.width,
-      };
-    }, entry);
-    expect(metrics.scrollWidth, `${entry.url} 1440px: no sideways scroll`).toBeLessThanOrEqual(1440);
-    expect(Math.abs(metrics.pWidth - metrics.columnWidth), `${entry.url}: first <p> spans full column`).toBeLessThanOrEqual(1);
-    expect(Math.abs(metrics.contentLeft - metrics.columnLeft), `${entry.url}: main content aligns with column left`).toBeLessThanOrEqual(1);
-    expect(Math.abs(metrics.contentWidth - metrics.columnWidth), `${entry.url}: main content spans full column`).toBeLessThanOrEqual(1);
-    measured.push(metrics);
+// Value: protects=the menu works with a mouse: one topic open at a time, its stills load, and its links lead to their pages, also to a part of the page that is open; fails_when=two menus stay open, a menu hangs outside the window, or a part of the page stops under the bar; why_new=the menu is new; seam=no GPU in the browser; no_claim=closing by Escape or a press outside (site-header.test.tsx)
+test("the bar's menus open one at a time and lead to their pages", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.goto('/voyage.html');
+  const nav = page.getByRole('navigation', { name: 'Site' });
+  for (const topic of TOPICS) {
+    await nav.locator('summary', { hasText: topic.label }).click();
+    await expect(nav.locator('details[open] summary')).toHaveText(topic.label);
+    const menu = nav.locator('details[open] .site-menu');
+    await expect(menu.getByRole('link')).toHaveCount(topic.entries.length);
+    await expect(menu.locator('img').first()).toHaveJSProperty('naturalWidth', 960);
+    const box = (await menu.boundingBox())!;
+    expect(box.x, topic.label).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, topic.label).toBeLessThanOrEqual(1000);
   }
 
-  const baseline = measured[0];
-  for (const m of measured.slice(1)) {
-    expect(Math.abs(m.columnLeft - baseline.columnLeft), `${m.url}: column left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.columnWidth - baseline.columnWidth), `${m.url}: column width matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.navLeft - baseline.navLeft), `${m.url}: nav left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.navTop - baseline.navTop), `${m.url}: nav top matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(m.navFont, `${m.url}: nav font matches ${baseline.url}`).toBe(baseline.navFont);
-    expect(Math.abs(m.h1Left - baseline.h1Left), `${m.url}: h1 left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.h1Top - baseline.h1Top), `${m.url}: h1 top matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(m.h1FontSize, `${m.url}: h1 font-size matches ${baseline.url}`).toBe(baseline.h1FontSize);
-    expect(m.h1FontFamily, `${m.url}: h1 font-family matches ${baseline.url}`).toBe(baseline.h1FontFamily);
-    expect(Math.abs(m.pLeft - baseline.pLeft), `${m.url}: first <p> left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.pGapFromH1 - baseline.pGapFromH1), `${m.url}: h1-to-p gap matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.pWidth - baseline.pWidth), `${m.url}: first <p> rendered width matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(m.pFontSize, `${m.url}: first <p> font-size matches ${baseline.url}`).toBe(baseline.pFontSize);
-    expect(m.pLineHeight, `${m.url}: first <p> line-height matches ${baseline.url}`).toBe(baseline.pLineHeight);
-    expect(m.pFontFamily, `${m.url}: first <p> font-family matches ${baseline.url}`).toBe(baseline.pFontFamily);
-    expect(Math.abs(m.contentLeft - baseline.contentLeft), `${m.url}: content left matches ${baseline.url}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(m.contentWidth - baseline.contentWidth), `${m.url}: content width matches ${baseline.url}`).toBeLessThanOrEqual(1);
-  }
+  await nav.locator('summary', { hasText: 'Black holes' }).click();
+  await nav.getByRole('link', { name: /Beside the real image/ }).click();
+  await expect(page).toHaveURL(/\/black-hole\.html#telescope$/);
+  await nav.locator('summary', { hasText: 'Black holes' }).click();
+  await nav.getByRole('link', { name: /Interstellar/ }).click();
+  await expect(page).toHaveURL(/\/black-hole\.html#interstellar$/);
+  await expect(nav.locator('details[open]')).toHaveCount(0);
+  const bar = (await page.locator('.site-header').boundingBox())!;
+  await expect
+    .poll(async () => (await page.locator('#interstellar').boundingBox())!.y)
+    .toBeGreaterThanOrEqual(bar.y + bar.height);
+});
 
-  // At 390px, SiteNav wraps cleanly without overflow or vertical hit-box overlap on editor.html and /,
-  // and clicking nav links navigates accurately.
-  await page.setViewportSize({ width: 390, height: 900 });
-  for (const url of ['/editor.html', '/']) {
+// Value: protects=on a phone the topics fold behind the Menu button and every page can be reached with nothing outside the window; fails_when=the button is lost, a link hangs over the edge, or the page scrolls sideways; why_new=the bar folds where the tabs wrapped; seam=no GPU in the browser; no_claim=touch behaviour of a real phone
+test('on a narrow screen the topics unfold from the Menu button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const url of ['/', '/editor.html']) {
     await page.goto(url);
-    const scroll = await page.evaluate(() => document.documentElement.scrollWidth);
-    expect(scroll, `${url} 390px: no sideways scroll`).toBeLessThanOrEqual(390);
-    const siteNavLinks = page.locator('nav.product a');
-    await expect(siteNavLinks).toHaveCount(navTargets.length - 1);
-    const siteNavBoxes = await siteNavLinks.evaluateAll((els) =>
-      els.map((el) => {
-        const r = el.getBoundingClientRect();
-        return { label: el.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-      }),
-    );
-    const distinctRows = new Set(siteNavBoxes.map((b) => Math.round(b.top)));
-    expect(distinctRows.size, `${url} 390px: wraps across multiple rows`).toBeGreaterThan(1);
-    for (let i = 0; i < siteNavBoxes.length; i += 1) {
-      expect(siteNavBoxes[i].right, `${url} 390px: "${siteNavBoxes[i].label}" stays in viewport`).toBeLessThanOrEqual(390);
-      for (let j = i + 1; j < siteNavBoxes.length; j += 1) {
-        const a = siteNavBoxes[i];
-        const b = siteNavBoxes[j];
-        const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1;
-        const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
-        expect(horizOverlap && vertOverlap, `${url} 390px: "${a.label}" overlaps "${b.label}"`).toBe(false);
+    const nav = page.getByRole('navigation', { name: 'Site' });
+    await expect(nav.locator('summary').first()).toBeHidden();
+    await nav.getByRole('button', { name: 'Menu' }).click();
+    for (const topic of TOPICS) {
+      await nav.locator('summary', { hasText: topic.label }).click();
+      for (const link of await nav.locator('details[open]').getByRole('link').all()) {
+        const box = (await link.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(390);
       }
     }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
-
-  // Click navigation from editor.html -> black-hole.html and from / lower-half row-1 link -> voyage.html.
-  await page.goto('/editor.html');
-  await page.locator('nav.product').getByRole('link', { name: 'Black hole', exact: true }).click();
-  await expect(page).toHaveURL(/\/black-hole\.html$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Fly around a black hole' })).toBeVisible();
-
-  await page.goto('/');
-  const voyageNavLink = page.locator('nav.product').getByRole('link', { name: 'Warp voyage', exact: true });
-  const voyageBox = (await voyageNavLink.boundingBox())!;
-  await page.mouse.click(voyageBox.x + voyageBox.width / 2, voyageBox.y + voyageBox.height * 0.75);
-  await expect(page).toHaveURL(/\/voyage\.html$/);
-  await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Site' });
+  await nav.locator('summary', { hasText: 'Wormholes' }).click();
+  await nav.getByRole('link', { name: /From black hole to wormhole/ }).click();
+  await expect(page).toHaveURL(/\/hole-to-wormhole\.html$/);
 });
+
+// Value: protects=the night sky shows, and is loaded, only where the window has room beside the page, and stays where it is while the page scrolls; fails_when=a phone downloads the picture, or it scrolls with the page; why_new=the background is new; seam=none; no_claim=how it looks
+test('only a wide window loads the night sky behind the page', async ({ page }) => {
+  const loaded: string[] = [];
+  page.on('request', (r) => loaded.push(r.url()));
+  const sky = () => loaded.filter((u) => /background-[^/]*\.webp$/.test(u)).length;
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.goto('/voyage.html', { waitUntil: 'networkidle' });
+  expect(sky()).toBe(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect.poll(sky).toBe(1);
+  expect(await page.evaluate(() => getComputedStyle(document.body, '::before').position)).toBe('fixed');
+});
+
+// Value: protects=links and bookmarks to the four pages that were merged still arrive, with the ray view they ask for (?debug=); fails_when=a forwarding page drops the query or the part of the page; why_new=the pages were merged; seam=the preview server; no_claim=the deployed host's answers (check-release)
+for (const [old, now] of [
+  ['lattice.html?debug=rays', 'space-in-motion.html?debug=rays'],
+  ['gravitational-wave.html?debug=steps', 'space-in-motion.html?debug=steps#waves'],
+  ['raytracing.html', 'how-it-works.html'],
+  ['engine.html', 'how-it-works.html#formulas'],
+]) {
+  test(`the old address ${old} leads to ${now}`, async ({ page, baseURL }) => {
+    await page.goto(old);
+    await expect(page).toHaveURL(new URL(now, baseURL).href);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+}
