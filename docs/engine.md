@@ -14,8 +14,12 @@ To try the diagnostics on a scene of your own, open the
 
 ## Two tiers of metric provider, one source of formulas
 
-Every spacetime backend implements a two-tier contract in
-[`crates/metric`](../crates/metric):
+Every spacetime backend implements Tier 1 (`MetricProvider`) in
+[`crates/metric`](../crates/metric); the analytic backends (`AnalyticProvider`:
+`Minkowski`, `Schwarzschild`, `Kerr`, `FlatSlice`, `MajumdarPapapetrou` and
+`Wormhole`, including `BlackBounce`) also implement Tier 2
+(`MetricDerivatives`), while the experimental sampled backend (`SampledMetric`)
+implements Tier 1 and `Christoffel` only:
 
 - **Tier 1** (`MetricProvider`) sits on the ray tracer's hot path. It supplies
   `g_μν`, `g^μν` and the geodesic acceleration `a^μ = −Γ^μ_αβ k^α k^β` directly,
@@ -26,20 +30,29 @@ Every spacetime backend implements a two-tier contract in
 
 Separate Rust (f64) and WGSL (f32) formulas, kept in step by hand, would risk a
 silent sign or index error between the CPU oracle and the GPU.
-[`crates/metric-compiler`](../crates/metric-compiler) therefore compiles each
-metric once, from a single symbolic expression tree, with forward-mode automatic
-differentiation, common-subexpression elimination, and a `let_implicit` node for
-implicit coordinate functions such as the Kerr–Schild radius `r(x, y, z)`. It
-emits the Rust and the WGSL at build time. Every emitted metric is checked
-against the SymPy referee ([`referee/`](../referee/README.md)) to a relative
-tolerance of 10⁻¹⁰.
+[`crates/metric-compiler`](../crates/metric-compiler) therefore compiles
+`Schwarzschild`, `Kerr` and `FlatSlice` (composed ADM warp bubbles and
+shift/lapse lobes) once at build time
+([`crates/metric/build.rs`](../crates/metric/build.rs)), from a single symbolic
+expression tree, with forward-mode automatic differentiation,
+common-subexpression elimination, and a `let_implicit` node for implicit
+coordinate functions such as the Kerr–Schild radius `r(x, y, z)`. It emits both
+the Rust and the WGSL. The remaining analytic metrics (`Minkowski`,
+`MajumdarPapapetrou` in
+[`shaders/charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl), and
+`Wormhole` / `BlackBounce` in
+[`shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl)) are written by
+hand. Both the compiled and the hand-written metrics are checked against the
+SymPy referee ([`referee/`](../referee/README.md)) to a relative tolerance of
+10⁻¹⁰.
 
 Geodesics are integrated with a non-affine Dormand–Prince RK45 solver
 parametrised by coordinate time `t` (`dλ/dt = 1/k^t`): backward null camera rays
 (`g(k, k) = 0`) in outgoing Kerr–Schild coordinates, forward timelike test
 particles (`g(u, u) = −1`) in ingoing ones. Coordinate time avoids the stall of
-the affine parameter at superluminal warp-bubble walls (Müller & Weiskopf 2010,
-[doi:10.1119/1.3258282](https://doi.org/10.1119/1.3258282)).
+the affine parameter at superluminal warp-bubble walls (Müller & Weiskopf 2012,
+*Detailed study of null and timelike geodesics in the Alcubierre warp
+spacetime*, [arXiv:1107.5650](https://arxiv.org/abs/1107.5650), appendix B).
 
 ## The gate the Kerr metric passed
 
@@ -51,6 +64,14 @@ independent checks:
 | Critical shadow curve of Gralla & Lupsasca (2020, [arXiv:1910.12873](https://arxiv.org/abs/1910.12873)), at a/M = 0.5, 0.9 and 0.998 | 1.5×10⁻³ of the shadow's radius |
 | Analytic rays of `geokerr`, Dexter & Agol (2009, [arXiv:0903.0620](https://arxiv.org/abs/0903.0620)) | 10⁻⁶ |
 | GPU column against the oracle (the difference heatmap) | no regression |
+
+| f32 GPU column | Displacement heatmap against the f64 oracle |
+|:---:|:---:|
+| ![A black disc in the middle of a coloured, numbered grid pulled into rings around it](validation/images/black-hole-gpu.png) | ![Displacement heatmap between the GPU column and the f64 oracle: dark almost everywhere, brighter in a narrow ring around the shadow](validation/images/black-hole-heatmap.png) |
+
+*The black-hole validation scene (Schwarzschild, 30 M, 320 × 180) from
+[`validation.md`](validation.md): the GPU column (left) and how far each
+pixel's ray ends from the f64 oracle (right; darker is closer).*
 
 ## Curvature, energy conditions and coarse bounds
 
@@ -81,7 +102,8 @@ face, measures the null drift, projects `k^t` back onto the light cone and disca
 the stale first-same-as-last slope.
 
 Errors of the sampled first shift lobe against direct evaluation
-([`crates/diff/tests/sampled_proof.rs`](../crates/diff/tests/sampled_proof.rs),
+(`static_reconstruction_proof_on_first_shift_lobe` in
+[`crates/diff/tests/sampled_proof.rs`](../crates/diff/tests/sampled_proof.rs),
 R = 6, wall = 2, domain [−32, 32]³; observed order 3.56):
 
 | Bricks | Cell spacing h | Deflection angle (rad) | Relative travel time | Relative frequency shift | Null drift |
@@ -93,7 +115,11 @@ R = 6, wall = 2, domain [−32, 32]³; observed order 3.56):
 
 The same backend on metrics that do have a closed form shows why those are always
 evaluated directly: direct evaluation is 30 to 50 times faster at machine
-precision, while the sampled error falls at order 3.95 as the bricks are halved.
+precision, while the sampled error falls at order 3.95 as the bricks are halved
+(`direct_vs_sampled_benchmark_schwarzschild_and_kerr` in
+[`crates/diff/tests/sampled_proof.rs`](../crates/diff/tests/sampled_proof.rs);
+the wall-clock timings below are from a run of that test on an unrecorded
+machine):
 
 | Spacetime | Bricks (h) | Active / invalid | GPU storage | Metric L∞ error | Deflection error | Direct vs sampled |
 |---|---|---|---|---|---|---|
@@ -104,9 +130,8 @@ precision, while the sampled error falls at order 3.95 as the bricks are halved.
 
 ## Five failure modes the design avoids
 
-Before the sampled backend and the curvature diagnostics were written, five
-failure modes were built as executable witnesses
-([`docs/reviews/tree-counterexamples.py`](reviews/tree-counterexamples.py)):
+The integrator, sampled backend and curvature diagnostics avoid five common
+failure modes:
 
 1. **The affine parameter stalls at a warp bubble's rim.** Affinely parametrised
    photons lose precision exponentially at a superluminal shift horizon.
@@ -127,3 +152,12 @@ failure modes were built as executable witnesses
 5. **A silent step at the sampled domain's wall.** Cutting off a compactly
    supported field within 2h of the outer boundary makes a jump against the flat
    space outside. A flat collar of at least 2h removes it.
+
+Separately, [`docs/reviews/tree-counterexamples.py`](reviews/tree-counterexamples.py)
+holds five small arithmetic witnesses from the spacetime-tree design review:
+that linearly interpolating two Lorentzian metrics (`β = ±2`) can yield a
+non-Lorentzian average (`diag(3, 1, 1, 1)`), that separately interpolated
+derivatives break metric compatibility and produce null drift (`0.5` in the
+example), that matching coarse and fine values at interface nodes still leaves
+unequal traces between nodes, that converting to global `f32` before rebasing
+loses a unit offset, and the byte cost of storing full derivative jets per cell.

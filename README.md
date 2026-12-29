@@ -6,6 +6,7 @@ reference renderer (**the oracle**, f64) that serves as the precision authority.
 
 - **Validation & evidence:** [`docs/validation.md`](docs/validation.md) (standalone HTML: [`docs/validation.html`](docs/validation.html))
 - **GPU performance:** [`docs/performance.md`](docs/performance.md)
+- **Engine developer notes:** [`docs/engine.md`](docs/engine.md)
 - **Agent CLI & MCP server:** [Automate it](#automate-it-agent-cli-and-mcp-server), reference in [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)
 - **Developer setup:** [`docs/dev-setup.md`](docs/dev-setup.md)
 - **Design:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md), [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md) and [`docs/designs/debug-view.md`](docs/designs/debug-view.md)

@@ -144,7 +144,7 @@ What the GPU suite covers:
   recorded for a clicked pixel against the picture's own, across black-hole,
   desert, warp-bubble, voyage and wormhole scenes
   ([`crates/render/src/path.rs`](../crates/render/src/path.rs)); the step
-  counts of the page "How a picture is traced" against the GPU's
+  counts of the page "How it works" against the GPU's
   ([`crates/web/tests/ray_steps.rs`](../crates/web/tests/ray_steps.rs)).
 - **Posters and CLI parity:** demo posters matching today's GPU stills, and the
   GPU image and CLI GPU probe dump against the oracle.
@@ -160,6 +160,10 @@ and commit them with the code they came from:
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 ```
+
+If any image in `docs/validation/images/` changed, also run
+`cd site && npm run art -- thumbs` to update the site's card and menu stills
+made from them (`site/tests/unit/art.test.ts` fails otherwise).
 
 After editing only the prose of `docs/validation.md`, re-render the HTML without
 a GPU (CI fails if the Markdown and HTML disagree):
@@ -238,7 +242,11 @@ posters live in [`site/public/demo/`](../site/public/demo/) (served at `/demo/`)
 `cargo test -p web --test demo_files` checks that each poster matches its scene
 file, and the GPU suite's
 [`crates/cli/tests/demo_posters.rs`](../crates/cli/tests/demo_posters.rs) checks
-it against today's shader on the adapter recorded in the poster.
+it against today's shader on the adapter recorded in the poster. After
+re-rendering any poster that has a small copy in
+[`site/scripts/art.mjs`](../site/scripts/art.mjs), run
+`cd site && npm run art -- thumbs` so the site's card and menu stills match
+(`site/tests/unit/art.test.ts` fails otherwise).
 
 After editing Demo 1's scene or the star sky shader
 ([`crates/render/shaders/sky_stars.wgsl`](../crates/render/shaders/sky_stars.wgsl)),
@@ -286,7 +294,7 @@ re-render its poster:
 ```sh
 cargo run --release -p cli -- render site/public/demo/interstellar.json -o target/demo/interstellar.png
 cp target/demo/interstellar.gpu.png site/public/demo/interstellar.png
-# The same view as physics says it, the landing page's black-hole card.
+# The same view as physics says it (used for link previews and the favicon).
 cargo run --release -p cli -- render site/public/demo/interstellar-physics.json -o target/demo/interstellar-physics.png
 cp target/demo/interstellar-physics.gpu.png site/public/demo/interstellar-physics.png
 ```
@@ -387,9 +395,17 @@ page's cards and the card at the end of each page are made from
 The site's own pictures are renderings and stills of this project too: the
 night sky behind the pages ([`site/art/background.json`](../site/art/background.json)),
 the home page's black hole ([`site/art/hero.json`](../site/art/hero.json)), and
-the small stills of the menu and the cards, scaled down from the demos'
-posters. After changing one of those scenes or posters, make them again
-(needs `cwebp`, `brew install webp`):
+the small stills of the menu and the cards (`THUMBS` in
+[`site/scripts/art.mjs`](../site/scripts/art.mjs)). Most of those small stills
+are scaled down from the demos' posters, and four come from elsewhere in
+`docs/`: `rays` from [`docs/debug-view/rays.jpg`](debug-view/rays.jpg), and
+`formulas`, `validation` and `editor` from
+[`docs/validation/images/`](validation/images/) (`black-hole-gpu.png`,
+`black-hole-heatmap.png` and `black-hole-frequency.png`).
+
+After regenerating the validation page, the debug-view screenshots or any demo
+poster whose image changed, make the small stills again (needs `cwebp`,
+`brew install webp`):
 
 ```sh
 cd site
@@ -397,7 +413,10 @@ npm run art              # everything; renders the two scenes on the GPU
 npm run art -- thumbs    # the small stills only
 ```
 
-`site/tests/unit/art.test.ts` fails when a source has changed since.
+`site/tests/unit/art.test.ts` fails when any source recorded in
+[`site/art/manifest.json`](../site/art/manifest.json) has changed since. The
+background and the home picture have no test against the renderer itself, so
+after a change to how those scenes look, run `cd site && npm run art` by hand.
 
 The build also writes each page's first render into its HTML
 ([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by
@@ -492,7 +511,8 @@ What they verify:
   clicking pixels around the black hole and dragging to view the bent rays from
   the side; drawing rays alone with outlines outside a superluminal warp bubble
   where no camera can stand; and, with `WARP_SIM_UPDATE_DOCS=1`, regenerating
-  the documentation screenshots in [`docs/debug-view/`](debug-view/).
+  the documentation screenshots in [`docs/debug-view/`](debug-view/) (run
+  `cd site && npm run art -- thumbs` if `rays.jpg` changed).
 - **Prerendered pages:** each page but the editor hydrates its prerendered
   HTML without a mismatch while WebGPU is present.
 
