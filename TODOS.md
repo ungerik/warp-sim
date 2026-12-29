@@ -141,7 +141,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** Regenerate `docs/validation.md` with nothing else running, so its render times are current, and remove the sentence below the speed table that says they were measured for v0.8.0.
 
-**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0: the times came out 2 to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
+**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0 and again for v1.0.0: the times came out up to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
 
 **Context:** `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page` from a clean, committed tree takes about 6 minutes. The times are the `oracle_seconds` and `gpu_seconds` fields of `docs/validation/data.json`. A full-HD frame should take about 51 ms on an Apple M5 Pro.
 
