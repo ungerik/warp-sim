@@ -309,6 +309,21 @@ install imagemagick`):
 scripts/favicon.sh
 ```
 
+The picture GitHub shows when someone shares a link to the repository
+([`docs/social-preview/warp-sim.png`](social-preview/warp-sim.png)) is the same
+scene at 2:1, with the hole moved to the right and the title from
+[`title.svg`](social-preview/title.svg) laid over it. The title and the disk
+stay 80 pixels inside the edges, the margin GitHub's template asks for. This
+makes it again (needs ImageMagick 7, `brew install librsvg` and macOS's Avenir
+Next font); then upload it by hand under Settings, Social preview, because
+GitHub has no API for it:
+
+```sh
+cargo run --release -p cli -- render --gpu-only site/public/demo/interstellar-physics.json --width 2560 --height 1280 --fov 20 --camera-look-at=-6,0,0.2 -o target/demo/social-preview.png
+rsvg-convert docs/social-preview/title.svg -o target/demo/social-preview-title.png
+magick target/demo/social-preview.png -filter Lanczos -resize 1280x640 target/demo/social-preview-title.png -composite -strip -depth 8 PNG24:docs/social-preview/warp-sim.png
+```
+
 After editing the telescope view's scenes, the accretion disk
 ([`accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)) or the
 blur and colour scale

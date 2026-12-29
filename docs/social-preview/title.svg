@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" font-family="Avenir Next">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>
+<rect x="0" y="0" width="640" height="640" fill="url(#g)"/>
+<text x="88" y="448" font-size="84" font-weight="700" fill="#fff">warp-sim</text>
+<text x="92" y="498" font-size="29" font-weight="500" fill="#f0d9b5">Black holes, wormholes and warp</text>
+<text x="92" y="536" font-size="29" font-weight="500" fill="#f0d9b5">bubbles, ray traced in your browser</text>
+</svg>
