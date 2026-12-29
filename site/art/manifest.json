@@ -11,10 +11,6 @@
     "source": "docs/validation/images/black-hole-gpu.png",
     "sha256": "d21440e0fbbca7a46cdc4b16faf7df3fa0fe2630db6148a0b01d015b59f98420"
   },
-  "site/public/art/hero.webp": {
-    "source": "site/art/hero.json",
-    "sha256": "8a03216ac04858deab6fe40ad764f7c0b74794cb339ff51de0a73f67d7890cda"
-  },
   "site/public/art/hole-to-wormhole.webp": {
     "source": "site/public/demo/hole-to-wormhole.png",
     "sha256": "362b59132073a932b77583492477a4dced28d455252bf571f61f6b72fba29bc4"
@@ -57,6 +53,10 @@
   },
   "site/src/art/background.webp": {
     "source": "site/art/background.json",
-    "sha256": "50a3e77ba709e3454ec4256645bfa3e9289d173eac57f4730f51bcb069e2d9c8"
+    "sha256": "5d3633d5a073138ed157825c344394179320536d1779ad72c508e5bc2f88618a"
+  },
+  "site/src/art/hero.webp": {
+    "source": "site/art/background.json",
+    "sha256": "5d3633d5a073138ed157825c344394179320536d1779ad72c508e5bc2f88618a"
   }
 }

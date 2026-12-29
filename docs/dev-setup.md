@@ -219,8 +219,9 @@ npx playwright test         # browser tests without a GPU
 - `npx playwright test` (without a GPU) checks the built site: poster-first
   loading, WebGPU fallbacks, lazy activation, demo files, black-hole page layout, S4 page
   poster, the missing-terrain fallback, the menu on wide and narrow
-  screens, the old addresses' forwarding, the how-it-works page's figures and
-  WASM-failure alerts, and each prerendered page's text and hydration.
+  screens, the sky behind the pages and the home page's black hole, the old
+  addresses' forwarding, the how-it-works page's figures and WASM-failure
+  alerts, and each prerendered page's text and hydration.
 - `npm run wasm -- --dev` builds faster without optimisations.
 - `npm run release` packs the deployable site from a clean checkout, and
   `npm run check-release` tests it served by Caddy (Docker); CI runs both in
@@ -408,13 +409,23 @@ page's cards and the card at the end of each page are made from
 (`site/tests/unit/site-header.test.tsx`).
 
 The site's own pictures are renderings and stills of this project too: the
-night sky behind the pages ([`site/art/background.json`](../site/art/background.json)),
-the home page's black hole ([`site/art/hero.json`](../site/art/hero.json)), and
-the small stills of the menu and the cards (`THUMBS` in
-[`site/scripts/art.mjs`](../site/scripts/art.mjs)). Most of those small stills
-are scaled down from the demos' posters, and four come from elsewhere in
-`docs/`: `rays` from [`docs/debug-view/rays.jpg`](debug-view/rays.jpg), and
-`formulas`, `validation` and `editor` from
+night sky with the black hole behind the pages
+([`site/art/background.json`](../site/art/background.json); in windows up to
+2560 × 1440 px the page covers the hole everywhere but on the home page, while
+in windows narrower than 1280 px no page has the sky behind it and only the
+home page shows a crop of the same rendering, `hero.webp`), and the small
+stills of the menu and the cards (`THUMBS` in
+[`site/scripts/art.mjs`](../site/scripts/art.mjs)). The hole's place in the sky
+is set by the camera in `site/art/background.json`; moving it means changing
+the crop in `site/scripts/art.mjs`,
+[`site/src/page.css`](../site/src/page.css),
+[`site/src/landing.css`](../site/src/landing.css) and the test "the sky behind
+the pages shows its black hole on the home page only" in
+[`site/tests/e2e/fallback.spec.ts`](../site/tests/e2e/fallback.spec.ts) too.
+Most of those small stills are scaled down from the demos' posters, and four
+come from elsewhere in `docs/`: `rays` from
+[`docs/debug-view/rays.jpg`](debug-view/rays.jpg), and `formulas`,
+`validation` and `editor` from
 [`docs/validation/images/`](validation/images/) (`black-hole-gpu.png`,
 `black-hole-heatmap.png` and `black-hole-frequency.png`).
 
@@ -424,14 +435,14 @@ poster whose image changed, make the small stills again (needs `cwebp`,
 
 ```sh
 cd site
-npm run art              # everything; renders the two scenes on the GPU
+npm run art              # everything; renders the sky on the GPU
 npm run art -- thumbs    # the small stills only
 ```
 
 `site/tests/unit/art.test.ts` fails when any source recorded in
 [`site/art/manifest.json`](../site/art/manifest.json) has changed since. The
-background and the home picture have no test against the renderer itself, so
-after a change to how those scenes look, run `cd site && npm run art` by hand.
+background and its crop have no test against the renderer itself, so
+after a change to how that scene looks, run `cd site && npm run art` by hand.
 
 The build also writes each page's first render into its HTML
 ([`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), run by

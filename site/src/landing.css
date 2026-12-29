@@ -1,23 +1,13 @@
 /* The landing page: the picture with the headline, then a group of cards for
    each topic. */
 
-/* The picture fills the top of the sheet from edge to edge. */
-.landing {
-  padding-top: 0;
-}
-
+/* The headline over the black hole, above the sheet. */
 .hero {
   position: relative;
-  margin: 0 calc(-1 * var(--gutter));
-  overflow: hidden;
   color: #fff;
   background: #000;
-}
-
-.hero > img {
-  display: block;
-  width: 100%;
-  height: auto;
+  /* On paper too, behind the white text. */
+  print-color-adjust: exact;
 }
 
 .hero-text {
@@ -55,22 +45,39 @@
   outline-offset: 3px;
 }
 
-/* A narrow screen sees the hole, not the empty sky beside it. */
-@media (max-width: 45.99rem) {
-  .hero > img {
-    aspect-ratio: 16 / 10;
-    object-fit: cover;
-    object-position: 86% 50%;
+/* A window without the sky behind the page gets a picture of its own, cut
+   from the same rendering (scripts/art.mjs). */
+@media (max-width: 79.99rem) {
+  .hero-picture {
+    background: url('./art/hero.webp') 100% 30% / cover;
   }
 }
 
-@media (min-width: 46rem) {
+/* A narrow screen sees the hole, not the empty sky beside it, and the text
+   below the picture: beside the hole it would lie on the bright disk. */
+@media (max-width: 63.99rem) {
+  .hero-picture {
+    height: min(62.5vw, 26rem);
+    background-position: 80% 50%;
+  }
+}
+
+@media (min-width: 64rem) {
+  .hero-picture {
+    height: clamp(25rem, 38.75vw, 50rem);
+  }
+
+  /* The text stands in the page's column. */
   .hero-text {
     position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 24rem;
+    inset: auto 0 0;
+    max-width: var(--column);
+    margin: 0 auto;
     padding-bottom: 2rem;
+  }
+
+  .hero :is(h1, p) {
+    max-width: 24rem;
   }
 
   .hero h1 {
@@ -78,18 +85,42 @@
   }
 }
 
-/* Between the two the sheet has the window's width: the text needs room. */
-@media (min-width: 46rem) and (max-width: 60rem) {
-  .hero > img {
-    height: 24rem;
-    object-fit: cover;
-    object-position: 100% 50%;
+/* A wide window has the black hole in the sky behind every page (page.css).
+   Here the sheet starts below it, and slides over it as the page scrolls. */
+@media screen and (min-width: 80rem) {
+  .hero {
+    background: none;
+  }
+
+  .hero-picture {
+    /* 29rem clear the ring round the hole. In a window larger than the picture
+       the hole grows with it, by the width or by the height; the last two keep
+       the text below the bright disk there, and already add a little space in
+       a wide, low window. */
+    height: max(
+      clamp(29rem, 60vh, 38rem),
+      19vw - 3rem,
+      34vh - 3rem,
+      12.1vw + 14.5rem,
+      21.5vh + 14.5rem
+    );
+  }
+
+  .hero-text {
+    /* Above the sheet's shadow. */
+    z-index: 1;
+    padding-bottom: 2.5rem;
   }
 }
 
-@media (min-width: 80rem) {
-  .hero {
-    border-radius: 0.4rem 0.4rem 0 0;
+/* Paper gets the headline alone: a wide window has not loaded the picture. */
+@media print {
+  .hero-picture {
+    display: none;
+  }
+
+  .hero-text {
+    position: static;
   }
 }
 

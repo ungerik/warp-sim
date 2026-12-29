@@ -617,7 +617,7 @@ The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 ste
 
 All render times on this page were measured for v0.8.0. The renderer has not
 changed since; they were kept because the machine was busy when the page was
-regenerated for v0.9.0 and v1.0.0.
+regenerated for v0.9.0, v1.0.0 and v1.0.1.
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -709,7 +709,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-29 from commit [`b722b20e7825`](https://github.com/ungerik/warp-sim/commit/b722b20e782599136c87081f50b7aced736de8c1) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-29 from commit [`8384eb748f38`](https://github.com/ungerik/warp-sim/commit/8384eb748f382d570fbef03cfa7dfeda24f07759) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -728,7 +728,7 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `32299e8f742d8440b98bdc6bd2777b5e55910119` |
+| `Cargo.lock` | `5c47cb917c07205546e6c249f6b99df14c5f2069` |
 
 </details>
 <!-- generated:end provenance -->

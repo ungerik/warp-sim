@@ -10,30 +10,30 @@
       "tunnel_length": 0.02,
       "lensing_width": 0.2,
       "camera_side": "far",
-      "destination": "nebula"
+      "destination": "black_hole"
     }
   ],
   "camera": {
     "model": "pinhole",
     "time": 0.0,
     "position": [
-      -8.0,
-      0.0,
-      0.0
+      5.03640153,
+      -31.25958741,
+      -0.55375829
     ],
     "look_at": [
-      -8.46,
-      0.888,
-      0.0
+      -62.43977759,
+      -14.40608067,
+      -26.12199174
     ],
     "up": [
       0.0,
       0.0,
       1.0
     ],
-    "vertical_fov_deg": 60.0,
-    "width": 2560,
-    "height": 1440
+    "vertical_fov_deg": 53.289701,
+    "width": 3840,
+    "height": 2160
   },
   "sky": {
     "r_sky": 1000.0,

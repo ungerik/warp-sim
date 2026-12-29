@@ -1,5 +1,5 @@
-// Makes the site's own pictures: the sky behind the pages, the picture on
-// top of the home page, and the small stills of the menu and the cards. Each
+// Makes the site's own pictures: the sky with the black hole behind the pages,
+// and the small stills of the menu and the cards. Each
 // one is warp-sim's rendering of a scene file or a smaller copy of a still
 // another test keeps current; none is drawn or edited by hand:
 //
@@ -20,11 +20,17 @@ const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const repo = dirname(site);
 const manifestFile = join(site, 'art/manifest.json');
 
-/** Rendered from a scene file: made picture → scene, both relative to the repository. */
-const RENDERS = {
-  // CSS names it, so the build gives it a hashed name.
-  'site/src/art/background.webp': 'site/art/background.json',
-  'site/public/art/hero.webp': 'site/art/hero.json',
+/**
+ * The sky behind the pages, 3840×2160. The crop below, page.css, landing.css
+ * and tests/e2e/fallback.spec.ts count on the hole's place in it.
+ */
+const SKY = 'site/art/background.json';
+/** Pictures made from its rendering, with cwebp's options. CSS names them, so the build gives them hashed names. */
+const SKY_PICTURES = {
+  'site/src/art/background.webp': [],
+  // The black hole and the sky around it, most of it to the left, on top of the home page where the
+  // window is too narrow for the sky behind the page: x, y, width, height.
+  'site/src/art/hero.webp': ['-crop', '610', '0', '2494', '966'],
 };
 
 /** Smaller copies of stills: `site/public/art/<name>.webp` → the still. */
@@ -65,15 +71,13 @@ function webp(from, made, source, options) {
 if (!only) {
   const tmp = mkdtempSync(join(tmpdir(), 'warp-sim-art-'));
   try {
-    for (const [made, scene] of Object.entries(RENDERS)) {
-      const png = join(tmp, 'still.png');
-      execFileSync(
-        'cargo',
-        ['run', '--release', '--locked', '-q', '-p', 'cli', '--', 'render', scene, '-o', png, '--gpu-only'],
-        { cwd: repo, stdio: 'inherit' },
-      );
-      webp(png, made, scene, ['-q', '78']);
-    }
+    const png = join(tmp, 'still.png');
+    execFileSync(
+      'cargo',
+      ['run', '--release', '--locked', '-q', '-p', 'cli', '--', 'render', SKY, '-o', png, '--gpu-only'],
+      { cwd: repo, stdio: 'inherit' },
+    );
+    for (const [made, options] of Object.entries(SKY_PICTURES)) webp(png, made, SKY, [...options, '-q', '78']);
   } finally {
     rmSync(tmp, { recursive: true });
   }
