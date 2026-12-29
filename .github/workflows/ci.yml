@@ -163,9 +163,9 @@ jobs:
 
   # Uploads the site's release to the server, after every other job passed,
   # for pushes to main only. The server's forced command for the key unpacks
-  # it to /opt/hosted/warp-sim/releases/<commit>/ and points current at it
-  # (the hosting contract: "Hosting other projects" in ungerik/website's
-  # README.md). Rollback: `ssh deploy-warp-sim@<server> rollback`.
+  # it to /opt/hosted/warp-sim/releases/<commit>/ and points current at it.
+  # Rollback: `ssh deploy-warp-sim@<server> rollback`. What the host has to
+  # do: README.md, "Deploying the site".
   #
   # Setup: the environment production, deployable from main only, with the
   # secrets SSH_HOST (the server's address), SSH_PRIVATE_KEY (the

@@ -2,7 +2,7 @@
   "provenance": {
     "date": "2026-12-29",
     "fingerprint": {
-      "commit": "bd6595a544be7bacc6d3e99f2561db691188c028",
+      "commit": "b722b20e782599136c87081f50b7aced736de8c1",
       "trees": [
         [
           "crates/metric-compiler",
@@ -42,7 +42,7 @@
         ],
         [
           "Cargo.lock",
-          "d7e4353f8374c79945b57d7e3ef115a7fc651f46"
+          "32299e8f742d8440b98bdc6bd2777b5e55910119"
         ]
       ],
       "dirty": false
@@ -715,7 +715,7 @@
             "angle_max_rad": 0.00014618744577180615,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 272.1062847222222
+            "gpu_mean_rhs": 272.1060821759259
           },
           {
             "tolerance": 5e-7,
@@ -724,7 +724,7 @@
             "angle_max_rad": 0.00014319775348084734,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 272.3876195987654
+            "gpu_mean_rhs": 272.38764660493825
           },
           {
             "tolerance": 3e-7,
@@ -795,7 +795,7 @@
             "angle_max_rad": 0.00015334016881732445,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 272.36801070601854
+            "gpu_mean_rhs": 272.3680782214506
           },
           {
             "tolerance": 3e-7,
@@ -831,7 +831,7 @@
             "angle_max_rad": 0.00008353212375075225,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 326.5570008680556
+            "gpu_mean_rhs": 326.5570177469136
           },
           {
             "tolerance": 1.1920928955078125e-7,
@@ -866,7 +866,7 @@
             "angle_max_rad": 0.00026461897399206825,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 246.02853636188271
+            "gpu_mean_rhs": 246.02854733314044
           },
           {
             "tolerance": 5e-7,
@@ -875,7 +875,7 @@
             "angle_max_rad": 0.0001569405423037178,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 272.3714545958719
+            "gpu_mean_rhs": 272.3714858217593
           },
           {
             "tolerance": 3e-7,
@@ -884,7 +884,7 @@
             "angle_max_rad": 0.00011383247441197566,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 293.99847800925926
+            "gpu_mean_rhs": 293.99847632137346
           },
           {
             "tolerance": 2e-7,
@@ -893,7 +893,7 @@
             "angle_max_rad": 0.00009064718919948544,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 312.601734302662
+            "gpu_mean_rhs": 312.60174611786266
           },
           {
             "tolerance": 1.5e-7,
@@ -911,7 +911,7 @@
             "angle_max_rad": 0.00008043631391916807,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 338.2708236882716
+            "gpu_mean_rhs": 338.2708194685571
           }
         ]
       }

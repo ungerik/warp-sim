@@ -1,30 +1,45 @@
 # warp-sim
 
-A curved-spacetime renderer and inverse-engineering lab: a real-time WebGPU ray
-tracer (**the GPU column**, f32) paired with an offline double-precision CPU
-reference renderer (**the oracle**, f64) that serves as the precision authority.
+[![Live demos](https://img.shields.io/badge/live%20demos-warp--sim.unger.software-2ea44f)](https://warp-sim.unger.software)
+[![CI](https://github.com/ungerik/warp-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/ungerik/warp-sim/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ungerik/warp-sim)](https://github.com/ungerik/warp-sim/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#licence)
+[![Rust 1.99+](https://img.shields.io/badge/rust-1.99%2B-orange)](Cargo.toml)
 
+**Real-time WebGPU general-relativity ray tracer for black holes, warp bubbles, and wormholes — with its black-hole validation scenes verified pixel-by-pixel against an `f64` CPU oracle, and preview demos checked symbolically.**
+
+![A spinning black hole's black shadow with a thin glowing accretion disk across its middle, brighter and whiter on its left side where the gas turns towards the camera and darker orange on its right, its far side bent over the top and under the bottom of the shadow](site/public/demo/interstellar-physics.png)
+
+Try the interactive demos live in your browser at **[warp-sim.unger.software](https://warp-sim.unger.software)** (needs a WebGPU-capable browser for live rendering; every demo figure falls back to a project-rendered still).
+
+## What it is and why it's interesting
+
+`warp-sim` is a curved-spacetime renderer and metric lab written in Rust, WGSL, and WebGPU. Every pixel traces a light ray backwards through a spacetime metric — around a spinning black hole or two black holes at once, through traversable wormholes, inside a faster-than-light Alcubierre warp bubble, or across sculpted custom geometries.
+
+- **Verified where validated, honestly labelled elsewhere.** Real-time relativity visualizations usually approximate or fake optics. `warp-sim` pairs its live `f32` WebGPU ray tracer (**the GPU column**) with an offline double-precision `f64` CPU reference renderer (**the oracle**). Schwarzschild, Kerr, and the flat-slice warp bubbles are compiled from one symbolic definition to both Rust and WGSL, while the charged black holes, wormholes, and black bounce are hand-written pairs; every metric is checked symbolically with SymPy. The Schwarzschild black-hole validation scenes (one uncharged hole, or none) are verified against Bruneton's deflection tables, Darwin's analytic formula, and Gyoto probe rays, and compared pixel-by-pixel between the GPU column and the oracle ([`docs/validation.md`](docs/validation.md)). The warp-bubble, wormhole, black-bounce, and S4 scenes — as well as GPU-only overlays such as the accretion disk and dot lattice — are labelled *previews*: their metrics pass SymPy and selected light rays are compared with the oracle, but they have not passed the full validation ladder yet. The two-black-holes scene is not among the scenes measured on the validation page either; its tests compare where every pixel's ray ends in fourteen images between the GPU column and the oracle.
+- **Honest optics, labelled extras.** Given a metric, the general-relativity layer renders what the equations say — no art-direction knobs. Non-GR effects (such as *Interstellar*'s unshifted accretion disk or a glowing corona) are kept in explicit, toggleable layers.
+- **Interactive physics you can steer and inspect.** Drop your own photo, 360° panorama, or webcam behind a black hole; compare a simulated Kerr black hole side by side with real Event Horizon Telescope images of M87\* and Sagittarius A\*; watch a black hole open smoothly into a wormhole; or click any pixel to inspect its bent 3D light ray from the side.
+- **Built for both humans and AI agents.** The same engine powers the live web lab, a native CLI (`warp-sim render`, `batch`, `inspect`, `diff`), and a local MCP server (`warp-sim mcp`) with a warm GPU for automated parameter sweeps and lensing analysis.
+
+### Quick links
+
+- **Live demos:** [warp-sim.unger.software](https://warp-sim.unger.software)
 - **Validation & evidence:** [`docs/validation.md`](docs/validation.md) (standalone HTML: [`docs/validation.html`](docs/validation.html))
 - **GPU performance:** [`docs/performance.md`](docs/performance.md)
 - **Engine developer notes:** [`docs/engine.md`](docs/engine.md)
-- **Agent CLI & MCP server:** [Automate it](#automate-it-agent-cli-and-mcp-server), reference in [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)
+- **Agent CLI & MCP server:** [Automate it](#automate-it-agent-cli-and-mcp-server) · [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)
 - **Developer setup:** [`docs/dev-setup.md`](docs/dev-setup.md)
-- **Design:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md), [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md) and [`docs/designs/debug-view.md`](docs/designs/debug-view.md)
+- **Design docs:** [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md), [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md), and [`docs/designs/debug-view.md`](docs/designs/debug-view.md)
 
 ## Demos
 
-The interactive demos run in the browser on your own GPU. Each figure shows a
-rendered still at once and, in a browser with WebGPU, switches to the live f32
-GPU renderer once it scrolls into view (one figure renders live at a time).
+Every interactive demo runs live at **[warp-sim.unger.software](https://warp-sim.unger.software)** on your own GPU. Each figure shows a project-rendered still immediately and, in a browser with WebGPU, switches to the live `f32` GPU renderer once it scrolls into view (one figure renders live at a time).
 
-### Demo 1: Fly around a black hole
+### Fly around a black hole
 
-A Schwarzschild black hole ([`site/black-hole.html`](site/black-hole.html)) in front of a procedural star field and Milky Way
-(`"pattern": "stars"`, painted by the GPU column only). It opens at a 75°
-vertical field of view. You can orbit the hole,
-move towards the horizon (never across it), jump to preset views, toggle flat
-space for comparison, or switch to the numbered 10° grid sky used in the
-validation figures.
+[Try it live](https://warp-sim.unger.software/black-hole.html) · source: [`site/black-hole.html`](site/black-hole.html)
+
+A Schwarzschild black hole in front of a procedural star field and Milky Way (`"pattern": "stars"`, painted by the GPU column only). It opens at a 75° vertical field of view. You can orbit the hole, move towards the horizon (never across it), jump to preset views, toggle flat space for comparison, or switch to the numbered 10° grid sky used in the validation figures.
 
 ![A black hole 20 M away in front of a procedural star field: its shadow, and the Milky Way bent into a ring around it](site/public/demo/black-hole.png)
 
@@ -139,14 +154,15 @@ webcam is a browser control only and has no scene-file equivalent.
 The stills are the GPU column of
 [`panorama.json`](site/public/demo/photo-sky/panorama.json) and
 [`photo.json`](site/public/demo/photo-sky/photo.json), checked by the same two
-tests as Demo 1's.
+demo-file and poster tests as the black-hole still above.
 
-### Demo 2: The Interstellar view
+### The Interstellar view
 
-The black-hole page's second figure ([`site/black-hole.html`](site/black-hole.html)), below Demo 1: a Kerr black hole spinning at the
-film *Interstellar*'s a/M = 0.6 with a thin accretion disk glowing as a 4500 K
-blackbody from its innermost stable circular orbit out to 20 M, seen from the
-film's camera position (James et al. 2015,
+[Try it live](https://warp-sim.unger.software/black-hole.html#interstellar) (second figure on the black-hole page) · source: [`site/black-hole.html`](site/black-hole.html)
+
+A Kerr black hole spinning at the film *Interstellar*'s a/M = 0.6 with a thin
+accretion disk glowing as a 4500 K blackbody from its innermost stable circular
+orbit out to 20 M, seen from the film's camera position (James et al. 2015,
 [arXiv:1502.03808](https://arxiv.org/abs/1502.03808)). It opens in the film
 look, without the disk's Doppler and gravitational shifts as the film showed it
 (a labelled non-GR layer); one click switches to what physics says. A spin
@@ -156,14 +172,15 @@ only the GPU column paints it, and the oracle traces the same rays without it.
 ![A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades, its far side bent over the top of the shadow and under its bottom](site/public/demo/interstellar.png)
 
 The still is the GPU column of [`site/public/demo/interstellar.json`](site/public/demo/interstellar.json),
-checked by the same two tests as Demo 1's.
+checked by the same two demo-file and poster tests.
 
 ### Our black hole beside the real image
 
-The black-hole page's third figure ([`site/black-hole.html`](site/black-hole.html)),
-below the Interstellar view: the Event Horizon Telescope's (EHT) published radio
-images of M87\* and Sagittarius A\*, each shown beside a `warp-sim` Kerr black
-hole at the same angular scale and 20 µas resolution:
+[Try it live](https://warp-sim.unger.software/black-hole.html#telescope) (third figure on the black-hole page) · source: [`site/black-hole.html`](site/black-hole.html)
+
+The Event Horizon Telescope's (EHT) published radio images of M87\* and
+Sagittarius A\*, each shown beside a `warp-sim` Kerr black hole at the same
+angular scale and 20 µas resolution:
 
 | Ours, blurred to 20 µas | The real image | Ours, no blur |
 |---|---|---|
@@ -222,15 +239,18 @@ the blurred false-colour image. The stills are the GPU column of the scene files
 beside them ([`telescope-m87.json`](site/public/demo/telescope-m87.json) and its
 siblings).
 
-### Demo 4: Inside a warp bubble (near light speed and beyond)
+### Inside a warp bubble (near light speed and beyond)
 
-View from inside a spaceship's cockpit traveling through interstellar space toward a
-grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
+[Try it live](https://warp-sim.unger.software/voyage.html) · source: [`site/voyage.html`](site/voyage.html)
+
+View from inside a spaceship's cockpit traveling through interstellar space
+toward a grand-design spiral galaxy:
 
 - **Spacetime:** Alcubierre's top-hat warp bubble in the spaceship's comoving
   frame ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)), where the
   ship sits in flat space at 0 g while external space streams past at −v (from
-  0 c through 0.9 c, across 1 c, and up to 10 c). Forward axial light
+  0 c across 1 c, up to 10 c in manual mode and up to 100 c in the warp voyage,
+  which opens at a 20 c peak). Forward axial light
   blueshifts by 1 + v and rear light redshifts by 1 − v until a black
   superluminal event horizon opens behind the ship at 1 c
   ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019),
@@ -261,18 +281,23 @@ grand-design spiral galaxy ([`site/voyage.html`](site/voyage.html)):
 - **Controls:** Drag to look 360° around the cockpit (or jump to **Forward**,
   **Side window**, **Horizon rim**, and **Rear view**), press the play / pause
   button (`Space`) or the restart button beside it, scrub the flight timeline, switch to
-  manual speed (0–10 c in warp, 0–0.99 c in SR), tune bubble radius and wall
-  thickness, and toggle **Doppler shift & beaming**, **Spiral galaxy**, **3D
-  foreground stars**, or **Numbered grid sky**.
+  manual speed (0–10 c in warp, 0–0.99 c in SR), set the warp voyage's **Cruise
+  speed** (0.1–100 c), tune bubble radius and wall thickness, and toggle
+  **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**,
+  **Numbered grid sky**, or **HDR output** (for HDR displays). Under **Camera optics
+  (non-GR)**, you can toggle **Bloom & diffraction spikes**, **Auto-exposure
+  (eye adaptation)**, and **Optical vignette** (post-processing effects outside
+  general relativity).
 
 ![View from inside a spaceship warp bubble traveling at twice the speed of light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way](site/public/demo/voyage.png)
 
 ### Two black holes at once
 
-Two black holes the reader flies around, moves apart and together, and shifts
-mass between ([`site/two-black-holes.html`](site/two-black-holes.html)). Each
-bends the light on its way to the other, so their shadows are not two discs side
-by side:
+[Try it live](https://warp-sim.unger.software/two-black-holes.html) · source: [`site/two-black-holes.html`](site/two-black-holes.html)
+
+Two black holes you can fly around, move apart and together, and shift mass
+between. Each bends the light on its way to the other, so their shadows are not
+two discs side by side:
 
 - **Eyebrows:** a ray that passes just outside one hole can swing around behind
   it into the other, so beside each shadow hangs a thin second shadow of the hole
@@ -335,7 +360,7 @@ What is checked:
 The stills are the GPU column of
 [`site/public/demo/two-black-holes.json`](site/public/demo/two-black-holes.json)
 and the scenes in [`site/public/demo/two-black-holes/`](site/public/demo/two-black-holes/),
-checked by the same two tests as Demo 1's. A scene file can hold one to four
+checked by the same two demo-file and poster tests. A scene file can hold one to four
 `charged_black_hole` entities, each with a `mass` and a `position` of the form
 `[x, y, z]`. No other kind of entity may share the scene. For coloured shadows, set
 `"pattern": "captor"` in `sky`. Only the GPU column paints this pattern. The
@@ -343,9 +368,10 @@ validator refuses it without a `charged_black_hole`.
 
 ### Gravity as flowing space
 
-Space cut into cubes whose edges carry glowing dot particles, around a
-black hole ([`site/space-in-motion.html`](site/space-in-motion.html), the
-page's first figure). It shows the river model
+[Try it live](https://warp-sim.unger.software/space-in-motion.html) (first figure on the page) · source: [`site/space-in-motion.html`](site/space-in-motion.html)
+
+Space cut into cubes whose edges carry glowing dot particles, around a black
+hole. It shows the river model
 of black holes (Hamilton & Lisle 2008,
 [arXiv:gr-qc/0411060](https://arxiv.org/abs/gr-qc/0411060),
 [doi:10.1119/1.2830526](https://doi.org/10.1119/1.2830526)): in
@@ -374,14 +400,14 @@ flowing-space visualization by Alessandro Roussel.
 ![Cubes of glowing dots around a black shadow, their straight edges curving inward and around the hole, silver-white far out and gold to crimson near the horizon](site/public/demo/lattice.png)
 
 The still is the GPU column of [`site/public/demo/lattice.json`](site/public/demo/lattice.json),
-checked by the same two tests as Demo 1's.
+checked by the same two demo-file and poster tests.
 
 ### Gravitational waves from two orbiting black holes
 
+[Try it live](https://warp-sim.unger.software/space-in-motion.html#waves) (second figure on the page) · source: [`site/space-in-motion.html`](site/space-in-motion.html)
+
 Two equal black holes circle each other and send a wave of stretched and
-squeezed space outward through one layer of the same cubes
-([`site/space-in-motion.html`](site/space-in-motion.html), the page's second
-figure). Orange marks
+squeezed space outward through one layer of the same cubes. Orange marks
 places where distances around the pair are stretched, blue where they are
 squeezed; the colour shows distances around the pair only, while up-and-down
 distances in the layer change the opposite way. The pair looks the same after
@@ -437,13 +463,14 @@ test compares the picture's colours and drawn positions with them. The stills
 render from [`gravitational-wave.json`](site/public/demo/gravitational-wave.json),
 [`-above`](site/public/demo/gravitational-wave-above.json) and
 [`-inspiral`](site/public/demo/gravitational-wave-inspiral.json), and are checked
-by the same two tests as Demo 1's.
+by the same two demo-file and poster tests.
 
-### Demo 5: Through a wormhole
+### Through a wormhole
+
+[Try it live](https://warp-sim.unger.software/wormhole.html) · source: [`site/wormhole.html`](site/wormhole.html)
 
 A flight through the throat of a traversable wormhole into another universe,
-to a destination of your choice ([`site/wormhole.html`](site/wormhole.html);
-task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
+to a destination of your choice:
 
 ![A wormhole's mouth, a ball hanging in a starry sky beside a ringed gas giant; inside it the sky of another universe with a striped planet and its broad ring, around it the Milky Way bent into a ring](site/public/demo/wormhole.png)
 
@@ -470,8 +497,8 @@ task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
   their bending around the Ellis wormhole matches Tsukamoto's closed form
   ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)); the GPU column agrees
   with the oracle ([`crates/render/tests/gpu_wormhole.rs`](crates/render/tests/gpu_wormhole.rs)).
-  It is labelled a *preview* until it has rows on the validation page
-  (milestone 4). The skies are painted, by the GPU column only.
+  It is labelled a *preview* until it has rows on the validation page.
+  The skies are painted, by the GPU column only.
 - **Destinations:** a banded gas giant with a moon, above whose ring the
   wormhole opens, a calm dark sky, a nebula, or a spinning black hole
   (Kerr, a/M = 0.6), whose accretion disk is the physical one: brighter and
@@ -503,13 +530,14 @@ task T18 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)):
 
 The stills are the GPU column of the scene files of the same names in
 [`site/public/demo`](site/public/demo) (`wormhole*.json`), checked by the same
-two tests as Demo 1's.
+two demo-file and poster tests.
 
 ### From black hole to wormhole
 
+[Try it live](https://warp-sim.unger.software/hole-to-wormhole.html) · source: [`site/hole-to-wormhole.html`](site/hole-to-wormhole.html)
+
 One slider leads from a black hole to a wormhole, and the page explains what
-changes on the way, where, and who can tell
-([`site/hole-to-wormhole.html`](site/hole-to-wormhole.html)):
+changes on the way, where, and who can tell:
 
 ![A round window in a starry sky where a black hole's dark disc would be: in it the reddish clouds of another sky, repeated in rings, around it the Milky Way bent into an arc beside a ringed planet](site/public/demo/hole-to-wormhole.png)
 
@@ -582,14 +610,14 @@ In a scene file it is a `wormhole` entity with `"shape": "black_bounce"`, a
 camera placed between the light rings of an open black bounce (throat 2.01 to
 3 m) sees light that circles for ever as black (trapped) pixels. The stills are
 the GPU column of [`site/public/demo`](site/public/demo)
-(`hole-to-wormhole*.json`), checked by the same two tests as Demo 1's.
+(`hole-to-wormhole*.json`), checked by the same two demo-file and poster tests.
 
-### Demo 6: The S4 hover test
+### The S4 hover test
+
+[Try it live](https://warp-sim.unger.software/s4.html) · source: [`site/s4.html`](site/s4.html) · design: [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md)
 
 Bob Lazar's "Sport Model" hovering in a warp bubble over the desert in front of
-the S4 hangar doors at Papoose Lake, Nevada ([`site/s4.html`](site/s4.html);
-tasks T20–T22 of [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md), planned
-in [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md)).
+the S4 hangar doors at Papoose Lake, Nevada.
 
 - **Spacetime:** Alcubierre's top-hat warp bubble
   ([arXiv:gr-qc/0009013](https://arxiv.org/abs/gr-qc/0009013)) with its centre
@@ -600,7 +628,7 @@ in [`docs/designs/s4-demo.md`](docs/designs/s4-demo.md)).
 - **Environment:** Nested grids of USGS 3DEP elevation with the hangar doors cut
   into the hill, surface colours after Sentinel-2 imagery of the site (contains
   modified Copernicus Sentinel data 2026), hashed desert plants, Hillaire's sky
-  ([doi:10.1111/cgf.14050](https://doi.org/10.1111/cgf.14050)), Demo 1's star
+  ([doi:10.1111/cgf.14050](https://doi.org/10.1111/cgf.14050)), the procedural star
   field by night, and 16 anti-aliasing samples once the view rests. A second,
   procedural Arizona desert is available from the Desert menu.
 - **Controls:** Orbit the craft or walk across the ground, move the sun into
@@ -643,23 +671,20 @@ npm run wasm     # build the browser renderer; re-run after changing Rust code
 npm run dev      # serve the site at http://localhost:5173/
 ```
 
-Open `http://localhost:5173/` for the project overview and demo gallery,
-`http://localhost:5173/voyage.html` for Demo 4 (inside a warp bubble),
-`http://localhost:5173/black-hole.html` for Demo 1 (fly around a black hole),
-Demo 2 (the Interstellar view), and our black hole beside the Event Horizon
-Telescope's images,
-`http://localhost:5173/two-black-holes.html` for two black holes at once,
-`http://localhost:5173/space-in-motion.html` for the flowing-space lattice
-(cubes of dot particles falling into a black hole) and the gravitational wave
-of two orbiting black holes,
-`http://localhost:5173/wormhole.html` for Demo 5 (through a wormhole),
-`http://localhost:5173/hole-to-wormhole.html` for the black hole that becomes
-a wormhole,
-`http://localhost:5173/s4.html` for Demo 6 (the S4 hover test),
-`http://localhost:5173/how-it-works.html` for "How it works" (the renderer's
-rays, an octree and the terrain's pyramid, animated, and where the formulas
-come from), and
-`http://localhost:5173/editor.html` for the Spacetime Editor shell.
+Pages served locally at `http://localhost:5173/` (and live at `https://warp-sim.unger.software/`):
+
+| Page | Path | What it shows |
+|---|---|---|
+| Home | `/` | Project overview and the cards of all demos |
+| Past the speed of light | `/voyage.html` | Inside an Alcubierre warp bubble (0 → 100 c) vs. Special-Relativity rocket |
+| The S4 hover test | `/s4.html` | Hovering disc in a tunable warp bubble over Papoose Lake terrain |
+| Black holes | `/black-hole.html` | Fly around a black hole (with photo/panorama/webcam sky), the *Interstellar* accretion disk, and EHT M87\* / Sgr A\* comparison |
+| Two black holes at once | `/two-black-holes.html` | Two black holes and their shadows in shadows (Majumdar–Papapetrou) |
+| Space in motion | `/space-in-motion.html` | River-model dot lattice falling into a black hole, and the gravitational wave of two orbiting ones |
+| Through a wormhole | `/wormhole.html` | Fly through a traversable wormhole (*Interstellar* and Ellis metrics) |
+| From black hole to wormhole | `/hole-to-wormhole.html` | Simpson–Visser black bounce: one slider from black hole to wormhole |
+| How it works | `/how-it-works.html` | The renderer's rays, an octree and the terrain's pyramid, animated, and where the formulas come from |
+| Editor | `/editor.html` | Interactive spacetime editor shell |
 
 The bar at the top of every page, the home page's cards and the card at the end
 of each page all come from one list, [`site/src/siteMap.ts`](site/src/siteMap.ts).
@@ -675,7 +700,7 @@ npm run build && npx vite preview
 
 ### Controls
 
-#### Demo 1 (Black hole)
+#### Fly around a black hole
 
 | Input | Action |
 |---|---|
@@ -692,11 +717,11 @@ npm run build && npx vite preview
 | **Webcam** / **Stop webcam** | Your webcam's picture as the sky, mirrored as in a mirror, until you stop it |
 | **Save picture** | Saves the finished picture as a PNG file |
 
-#### Demo 2 (Interstellar view)
+#### The Interstellar view
 
 | Input | Action |
 |---|---|
-| Drag, wheel, keys | As in Demo 1: orbit, look around, move closer or farther (no nearer than just outside the spinning hole's ergosphere) |
+| Drag, wheel, keys | As in the black-hole demo: orbit, look around, move closer or farther (no nearer than just outside the spinning hole's ergosphere) |
 | Controls below the picture | **As in the film (no shifts)** or **As physics says (Doppler and gravitational shifts)**, first under the picture; preset views (**The film's camera**, **Edge on**, **From above**, **Close in**), field of view (10°–120°), **Spin a/M** (0–0.99) |
 
 #### Our black hole beside the real image (third figure on `black-hole.html`)
@@ -705,7 +730,7 @@ npm run build && npx vite preview
 |---|---|
 | Controls below the pictures | **M87\*** or **Sagittarius A\***, **Show measured ring**, **EHT resolution (20 µas)** or **Perfect telescope**, **Blur (µas)** (0–40 µas), **Viewing angle** (1°–89° from the spin axis), **Spin a/M** (0–0.99). The view is fixed to Earth's vantage point, so dragging does nothing. Without WebGPU, the lead controls still switch between the project-rendered stills |
 
-#### Demo 4 (Warp bubble voyage)
+#### Inside a warp bubble (warp voyage)
 
 | Input | Action |
 |---|---|
@@ -713,20 +738,20 @@ npm run build && npx vite preview
 | `Space` | Play or pause the flight animation |
 | Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
 | `Home` | Return to the starting view |
-| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky** |
+| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), **Cruise speed** (0.1–100 c, warp voyage only), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky**, **HDR output**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
 
 #### Two black holes at once
 
 | Input | Action |
 |---|---|
-| Drag, wheel, keys | As in Demo 1: orbit both holes, look around, move closer or farther (no nearer than just outside the outer hole) |
+| Drag, wheel, keys | As in the black-hole demo: orbit both holes, look around, move closer or farther (no nearer than just outside the outer hole) |
 | Controls below the picture | **Distance between the holes** (0.2–8 M, M their total mass), **Blue hole's share of the mass** (10–90 %), **Colour by hole**, **As the eye sees it** or **Numbered grid**, preset views (**From the side**, **Along the line**, **Shadows in shadows**, **Nearly one**, **Far apart**, **Big and small**), field of view (1°–120°), **Flat space (no black holes)** |
 
 #### Gravity as flowing space
 
 | Input | Action |
 |---|---|
-| Drag, wheel, keys | As in Demo 1: orbit, look around, move closer or farther, down to just outside the horizon (farther out as the spin grows) |
+| Drag, wheel, keys | As in the black-hole demo: orbit, look around, move closer or farther, down to just outside the horizon (farther out as the spin grows) |
 | `Space` | Play or pause the flow |
 | Controls below the picture | Play / pause and restart (from the straight grid) buttons, a timeline scrubber (in **Single collapse**), preset views (**3/4 view**, **Grid tunnel**, **Inside the lattice**, **Photon sphere**, **Far overview**), **Continuous river**, **Single collapse** or **Flow along edges**, **Flat space (no gravity)**, **River-speed colours (v/c)**, **Numbered 10° sky grid**, **Cube size** (4–12 M), **Dots per edge** (8–36), **Spin a/M** (0–0.95), **Flow speed** (0–3 M/s), field of view (30°–120°) |
 
@@ -734,11 +759,11 @@ npm run build && npx vite preview
 
 | Input | Action |
 |---|---|
-| Drag, wheel, keys | As in Demo 1: orbit the pair, look around, move closer or farther (30–1500 M) |
+| Drag, wheel, keys | As in the black-hole demo: orbit the pair, look around, move closer or farther (30–1500 M) |
 | `Space` | Play or pause the orbit |
 | Controls below the picture | Play / pause button, timeline scrubber, preset views (**3/4 view**, **From above**, **Among the cubes**, **The pair**), **Distance between the holes** (6–12 M, or 7–12 M when shrinking), **Wave drawn larger by** (0–120×, lowered where the lattice would come near folding), **Let the orbit shrink as the wave carries energy away**, **Sound while the orbit runs (the pitch of two holes of 10 suns each)**, **Playback speed** (5–120 M/s), **Cube size** (12–30 M), field of view (30°–100°), **Colour by stretch (orange) and squeeze (blue)**, **Undisturbed lattice, faint, for comparison**, **Numbered 10° sky grid** |
 
-#### Demo 5 (Through a wormhole)
+#### Through a wormhole
 
 | Input | Action |
 |---|---|
@@ -759,7 +784,7 @@ npm run build && npx vite preview
 | Controls below the picture | **Follow the light**, **Drop a beacon** (play / pause, drop another, time, flashes sent and seen) or **Compare with a plain black hole**; **Tunnel width a** (0–4 m); **Black hole**, **Tunnel inside**, **One-way wormhole**, **Two-way wormhole**, **Wide wormhole**; field of view |
 | Controls below the second figure (space as a river) | Play / pause, **Drop another beacon**, flashes sent and seen, **Tunnel width a** (0–4 m), and the five kinds (**Black hole**, **Tunnel inside**, **One-way wormhole**, **Two-way wormhole**, **Wide wormhole**) |
 
-#### Demo 6 (S4 hover test)
+#### The S4 hover test
 
 | Input | Action |
 |---|---|
@@ -779,18 +804,19 @@ The controls nearest the picture are the ones that change it most (views and
 presets); cards of dials follow the caption. What is for checking the renderer
 sits in **Renderer and keys**, a fold at the end of each live figure, closed
 until opened: **Show FPS**, **Min FPS**, the picture's light rays (below),
-**Numbered grid sky** (Demos 1, 4 and 5, and **From black hole to wormhole**,
-where it is disabled while comparing), the scene's revision id and the key
-legend.
+**Numbered grid sky** (the black-hole, warp-voyage, wormhole, and
+hole-to-wormhole figures, where it is disabled while comparing), the scene's
+revision id and the key legend.
 
 - **Min FPS** sets the target rate of new preview pictures per second while you
-  steer (30, 60, or 120). The starting rate is 60 for Demos 1 and 2 and
-  **Two black holes at once**, and 30 for Demos 4, 5 and 6, **From black hole
-  to wormhole**, the flowing-space lattice and the gravitational waves. The page
+  steer (30, 60, or 120). The starting rate is 60 for the black-hole,
+  Interstellar, and **Two black holes at once** figures, and 30 for the warp
+  voyage, wormhole, S4 hover test, **From black hole to wormhole**,
+  flowing-space lattice, and gravitational-wave figures. The page
   automatically enlarges the preview while your GPU keeps up and shrinks it when
   previews have to wait.
 - **Show FPS** toggles a readout in the picture's top right corner (top
-  centre in Demo 4, clear of its HUD) showing:
+  centre in the warp voyage, clear of its HUD) showing:
   1. New pictures per second from the renderer (the rate governed by **Min FPS**).
   2. The screen's refresh rate (e.g. 120 Hz on a ProMotion display while the page
      keeps up, regardless of **Min FPS**) and the longest frame time.
@@ -975,8 +1001,7 @@ own run deploys that one):
    missing file is a 404, and runs the browser tests against that server.
 3. **Upload.** The `deploy-site` job in
    [`.github/workflows/ci.yml`](.github/workflows/ci.yml) sends the tar to the
-   server, under the hosting contract of Erik's server ("Hosting other
-   projects" in the `ungerik/website` README):
+   static host over SSH:
    `ssh deploy-warp-sim@<server> release <commit> < release.tar.gz`. The server
    unpacks it next to the earlier releases and switches the site to it.
    `ssh deploy-warp-sim@<server> rollback` switches back.
@@ -1009,7 +1034,7 @@ only once the repository variable `DEPLOY_SITE` is `true`
 (`gh variable set DEPLOY_SITE --body true`): until then CI builds and tests
 the release on `main` but uploads nothing.
 
-**What the host must provide** (its manifest, kind `static`):
+**What the host must provide** (a static file server):
 
 - **Required:**
   - `file_server` serves the release's `public/` at the root of
@@ -1069,7 +1094,7 @@ the release on `main` but uploads nothing.
 | [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice, wormholes) and BLAKE3 revision ids |
 | [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
 | [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
-| [`fit`](crates/fit) | Inverse fitting to observation targets (milestone 3) |
+| [`fit`](crates/fit) | Inverse fitting to observation targets (planned) |
 | [`metric-compiler`](crates/metric-compiler) | Symbolic expression DAG + AD (`let_implicit` for Kerr-Schild radius) emitting f64 Rust & f32 WGSL |
 | [`cli`](crates/cli) | `warp-sim` native renderer and development harness |
 | [`server`](crates/server) | Warm GPU engine behind `warp-sim batch` and the local MCP server (`warp-sim mcp`, [`docs/agent-cli-mcp.md`](docs/agent-cli-mcp.md)) |

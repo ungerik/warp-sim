@@ -352,12 +352,19 @@ disagrees, the fault is in the physics, not in the stepper.</p>
 <p><strong>SymPy and the Catalogue of Spacetimes</strong> (<a href="#sources">Müller &amp; Grave 2009</a>;
 <a href="https://www.sympy.org">SymPy</a>) recompute the metric and its Christoffel
 symbols symbolically from a published source: if they agree, the fault is
-not in the hand-written metric.</p>
+not in the metric kernel (compiled from one symbolic definition for
+Schwarzschild, Kerr, and the flat-slice warp bubbles, or hand-written for
+the charged black holes, wormholes, and black bounce).</p>
 </li>
 </ul>
 <h2 id="the-gpus-metric">The GPU's metric</h2>
-<p>The GPU evaluates the metric with its own hand-written f32 code
-(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/metric.wgsl"><code>crates/metric/shaders/metric.wgsl</code></a>).
+<p>The GPU evaluates Schwarzschild, Kerr, and the flat-slice warp bubbles with
+f32 WGSL generated from the same symbolic definition as the f64 Rust metric
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/build.rs"><code>crates/metric/build.rs</code></a>), paired with provider
+helpers and hand-written wormhole and charged-hole kernels in
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/metric.wgsl"><code>crates/metric/shaders/metric.wgsl</code></a>
+and
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/charged_holes.wgsl"><code>charged_holes.wgsl</code></a>.
 A probe harness runs it on the GPU at points from just outside the horizon to
 the sky, in both Kerr-Schild orientations, and compares it with the f64 Rust
 metric at the same inputs:</p>
@@ -569,7 +576,7 @@ residual does not depend on where the sky is:</p>
 <!-- generated:end performance -->
 <p>All render times on this page were measured for v0.8.0. The renderer has not
 changed since; they were kept because the machine was busy when the page was
-regenerated for v0.9.0.</p>
+regenerated for v0.9.0 and v1.0.0.</p>
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
 tolerance the image's pixel size calls for
@@ -636,9 +643,9 @@ and chart is built from <code>data.json</code> by
 rebuilds and verifies them so the page cannot drift from its data.</p>
 </li>
 <li>
-<p><strong>When to regenerate:</strong> after any change to <code>crates/metric</code>,
-<code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>, <code>crates/diff</code>,
-<code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
+<p><strong>When to regenerate:</strong> after any change to <code>crates/metric-compiler</code>,
+<code>crates/metric</code>, <code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>,
+<code>crates/diff</code>, <code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
 <code>fixtures/bruneton</code>, or <code>Cargo.lock</code> (all recorded below as the evidence
 fingerprint).</p>
 </li>
@@ -654,7 +661,7 @@ also be rendered on its own with
 both renderers using the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-12-29 from commit <a href="https://github.com/ungerik/warp-sim/commit/bd6595a544be7bacc6d3e99f2561db691188c028"><code>bd6595a544be</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-12-29 from commit <a href="https://github.com/ungerik/warp-sim/commit/b722b20e782599136c87081f50b7aced736de8c1"><code>b722b20e7825</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -668,7 +675,7 @@ both renderers using the same code as this page
 <tr><td><code>crates/scene</code></td><td><code>7bbf6f96a08c5eb16c2835434807428f2c956e14</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>
-<tr><td><code>Cargo.lock</code></td><td><code>d7e4353f8374c79945b57d7e3ef115a7fc651f46</code></td></tr>
+<tr><td><code>Cargo.lock</code></td><td><code>32299e8f742d8440b98bdc6bd2777b5e55910119</code></td></tr>
 </tbody></table>
 </details>
 <!-- generated:end provenance -->

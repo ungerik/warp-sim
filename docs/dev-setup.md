@@ -96,7 +96,7 @@ What the GPU suite covers:
   rays across the live canvas's camera range.
 - **Star sky:** verifying that the star sky changes no ray and that previews
   show the same stars as the full image, at the same brightness and positions.
-- **Picture sky (Demo 1):** every sky pixel shows the picture at its ray's exit
+- **Picture sky (`black-hole.html`):** every sky pixel shows the picture at its ray's exit
   direction for panoramas and mirrored photos (behind one black hole or two
   charged ones), batch boundaries and earlier revisions do not leak into new
   pixels, and the anisotropic mip-chain filter keeps the strip beside the
@@ -105,7 +105,7 @@ What the GPU suite covers:
   the CLI renders picture skies and checks that the two built-in desert
   pictures still match today's desert renders
   ([`crates/cli/tests/sky_pictures.rs`](../crates/cli/tests/sky_pictures.rs)).
-- **Demo 6 environment and warp bubbles:** ground, hull, plants, and sky tables
+- **S4 environment and warp bubbles (`s4.html`):** ground, hull, plants, and sky tables
   against analytic answers and Rust terrain; lensed shadow rays finding the sun
   and staying blocked by the hull (`env_probe` in
   [`crates/render/src/environment/probe.rs`](../crates/render/src/environment/probe.rs));
@@ -116,7 +116,7 @@ What the GPU suite covers:
   ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
   null and desert bubble scenes
   ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
-- **Accretion disk (Demo 2):** the disk paints over rays that end exactly
+- **Accretion disk (the Interstellar view):** the disk paints over rays that end exactly
   where they do without it; the physical look makes the approaching side
   outshine the receding one while the film look keeps them even; a camera in
   the disk's plane sees both halves alike
@@ -130,7 +130,7 @@ What the GPU suite covers:
   the f64 reference (`metric::binary_wave`), no sky tint from a camera in the
   orbital plane, and rays passing between small distant stand-in holes
   ([`crates/render/tests/gpu_lattice_wave.rs`](../crates/render/tests/gpu_lattice_wave.rs)).
-- **Wormhole (Demo 5):** the WGSL metric against the f64 one and images from
+- **Wormhole (`wormhole.html`):** the WGSL metric against the f64 one and images from
   both sides of the throat against the oracle's; rays handed on to the black
   hole beyond against an f64 trace of the two metrics, and its disk against the
   same hole's without a wormhole; no ray lost circling in the tunnel, and no
@@ -200,10 +200,10 @@ npx playwright test         # browser tests without a GPU
 
 - `npm test` (Vitest) covers the figure lifecycle and its labels (no WebGPU,
   a slow GPU), the slow-GPU detector, tile queue, the shared slider of the
-  widget kit, Demo 1 controls, preview budget and photo sky (picture sizing,
+  widget kit, black-hole controls, preview budget and photo sky (picture sizing,
   panorama detection, built-in scene assets, webcam start/stop and grid rules,
-  overtaken choices and save capture), Demo 2's spin and look
-  dials and the disk's inner edge (the prograde ISCO), Demo 6 walking
+  overtaken choices and save capture), the Interstellar view's spin and look
+  dials and the disk's inner edge (the prograde ISCO), S4 page walking
   camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
   the telescope view's scenes, orientation on the sky, stills and image credit,
   the two-black-holes demo's sliders, camera limits, presets and their
@@ -217,7 +217,7 @@ npx playwright test         # browser tests without a GPU
   parity, the pages' head tags, `sitemap.xml` and `llms.txt`, and the
   prerender's mount and hydration.
 - `npx playwright test` (without a GPU) checks the built site: poster-first
-  loading, WebGPU fallbacks, lazy activation, demo files, Demo 1 layout, Demo 6
+  loading, WebGPU fallbacks, lazy activation, demo files, black-hole page layout, S4 page
   poster, the missing-terrain fallback, the menu on wide and narrow
   screens, the old addresses' forwarding, the how-it-works page's figures and
   WASM-failure alerts, and each prerendered page's text and hydration.
@@ -248,7 +248,7 @@ re-rendering any poster that has a small copy in
 `cd site && npm run art -- thumbs` so the site's card and menu stills match
 (`site/tests/unit/art.test.ts` fails otherwise).
 
-After editing Demo 1's scene or the star sky shader
+After editing the black-hole scene or the star sky shader
 ([`crates/render/shaders/sky_stars.wgsl`](../crates/render/shaders/sky_stars.wgsl)),
 re-render its poster:
 
@@ -270,7 +270,7 @@ for name in panorama photo; do
 done
 ```
 
-The two pictures themselves are renders of Demo 6's desert. Changing Demo 6's
+The two pictures themselves are renders of the S4 page's desert. Changing the S4 page's
 desert scene or its shaders can make them outdated
 (`the_built_in_sky_pictures_are_the_projects_own_renders` in
 [`crates/cli/tests/sky_pictures.rs`](../crates/cli/tests/sky_pictures.rs) fails
@@ -287,7 +287,7 @@ WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p cli --test sky_pictures
 The close-up of the ring in the README (`docs/photo-sky/ring.png`) comes from
 `WARP_SIM_UPDATE_DOCS=1 WARP_GPU_TESTS=1 cargo test -p render --test gpu_sky_image`.
 
-After editing Demo 2's scene, the star sky shader or the accretion disk
+After editing the Interstellar scene, the star sky shader or the accretion disk
 ([`crates/render/shaders/accretion_disk.wgsl`](../crates/render/shaders/accretion_disk.wgsl)),
 re-render its poster:
 
@@ -307,6 +307,21 @@ install imagemagick`):
 
 ```sh
 scripts/favicon.sh
+```
+
+The picture GitHub shows when someone shares a link to the repository
+([`docs/social-preview/warp-sim.png`](social-preview/warp-sim.png)) is the same
+scene at 2:1, with the hole moved to the right and the title from
+[`title.svg`](social-preview/title.svg) laid over it. The title and the disk
+stay 80 pixels inside the edges, the margin GitHub's template asks for. This
+makes it again (needs ImageMagick 7, `brew install librsvg` and macOS's Avenir
+Next font); then upload it by hand under Settings, Social preview, because
+GitHub has no API for it:
+
+```sh
+cargo run --release -p cli -- render --gpu-only site/public/demo/interstellar-physics.json --width 2560 --height 1280 --fov 20 --camera-look-at=-6,0,0.2 -o target/demo/social-preview.png
+rsvg-convert docs/social-preview/title.svg -o target/demo/social-preview-title.png
+magick target/demo/social-preview.png -filter Lanczos -resize 1280x640 target/demo/social-preview-title.png -composite -strip -depth 8 PNG24:docs/social-preview/warp-sim.png
 ```
 
 After editing the telescope view's scenes, the accretion disk
@@ -430,7 +445,7 @@ hydration the prerendered value and the browser's from the next render.
 `site/tests/e2e/prerender.spec.ts` fails on a hydration mismatch, with and
 without WebGPU. The editor is not prerendered.
 
-After editing Demo 6's scene, its terrain, the desert shaders
+After editing the S4 scene, its terrain, the desert shaders
 ([`env_desert.wgsl`](../crates/render/shaders/env_desert.wgsl),
 [`plant_bake.wgsl`](../crates/render/shaders/plant_bake.wgsl),
 [`atmosphere.wgsl`](../crates/render/shaders/atmosphere.wgsl),
@@ -465,21 +480,21 @@ What they verify:
   oracle still; only one canvas is live at a time; device-lost fallback and
   **Retry** recover cleanly; the page stays responsive while full-HD and 4K
   frames trace.
-- **Demo 1:** every view change creates a new revision; identical cameras
+- **Black hole (`black-hole.html`):** every view change creates a new revision; identical cameras
   produce identical frames; dragging keeps the page painting with more than 45
   new pictures per second.
-- **Photo sky (Demo 1):** choosing, dropping or filming a picture (using
+- **Photo sky (`black-hole.html`):** choosing, dropping or filming a picture (using
   Chrome's simulated camera) replaces the sky while making no network request
   and writing nothing to browser storage; panorama detection and its manual
   switch, **Save picture**, and the webcam's stop rules (page hidden, another
   sky, whole figure out of view, and staying on without reading frames behind
   the numbered grid or when only the picture scrolls away)
   ([`site/tests/e2e/photo-sky.spec.ts`](../site/tests/e2e/photo-sky.spec.ts)).
-- **Demo 2:** the disk renders live; the look switch sits first under the
+- **Interstellar view:** the disk renders live; the look switch sits first under the
   picture; switching to physics and moving the spin each create a new revision
   with a new picture, and the film's spin and look give back the first frame
   byte for byte.
-- **Demo 6:** the desert renders live on its terrain; every preset, site switch,
+- **S4 hover test (`s4.html`):** the desert renders live on its terrain; every preset, site switch,
   and hangar-door toggle creates a new revision while identical views match byte
   for byte; looking along the ground keeps frames under 50 ms at Min FPS 30
   (at least 27 new pictures per second); a superluminal flow renders black

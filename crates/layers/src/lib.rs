@@ -9,7 +9,8 @@
 //!   and Hawking readout, chronology checks, energy-flux causality,
 //!   semiclassical reliability gauge, and informational Casimir source-gap meter.
 //!
-//! Non-GR visual layers arrive in milestone 4 and are never on by default.
+//! Non-GR visual layers are not in this crate: the ones built so far are
+//! painted by `render` (`docs/designs/warp-sim.md`, premises 5 and 6).
 
 pub mod curvature;
 pub mod overlays;

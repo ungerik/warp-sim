@@ -24,8 +24,8 @@ origin north (UTM grid north, 0.7 degrees from true north here), z up.
 Usage (downloads go to their own empty directory, the outputs to another):
 
     python3 -I scripts/fetch_papoose_terrain.py \\
-        --download-dir .context/downloads/usgs-3dep-YYYYMMDD \\
-        --out-dir .context/terrain
+        --download-dir target/downloads/usgs-3dep-YYYYMMDD \\
+        --out-dir target/terrain
 
 The outputs are papoose-{near,mid,far}.png and papoose-terrain.provenance.json.
 Needs Python 3.10+ with numpy; nothing else beyond the standard library.

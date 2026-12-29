@@ -1,7 +1,10 @@
 # Symbolic referee
 
-The hand-written metrics are verified against SymPy in a chain that terminates
-at published sources:
+The metrics — compiled from a single symbolic definition to f64 Rust and f32
+WGSL for Schwarzschild, Kerr, and the flat-slice warp bubbles
+([`crates/metric/build.rs`](../crates/metric/build.rs)), and hand-written pairs
+for the charged black holes, wormholes, and black bounce — are verified against
+SymPy in a chain that terminates at published sources:
 
 ## Verification chain
 
@@ -11,15 +14,24 @@ at published sources:
    Kerr-Schild charts derived from them.
    [`catalogue/check_catalogue.py`](catalogue/check_catalogue.py) verifies the
    transcription and the coordinate derivations symbolically.
-2. **Metric definitions ([`metrics/`](metrics/)):** symbolic metric strings
-   (the format the milestone-2 compiler will consume).
+2. **Metric definitions ([`metrics/`](metrics/)):** symbolic metric
+   definitions checked independently of the build-time compiler in
+   [`crates/metric-compiler`](../crates/metric-compiler).
    [`sympy_referee.py`](sympy_referee.py) checks each definition against its
    anchor, then evaluates the metric, inverse, Christoffel symbols, and
    geodesic acceleration at fixed sample points in 40-digit arithmetic (or the
    definition's `precision_digits`):
    - [`schwarzschild_kerr_schild.json`](metrics/schwarzschild_kerr_schild.json)
      must match the catalogue-derived Kerr-Schild charts.
-   - The Showcase Demo 6 warp bubbles
+   - [`kerr_kerr_schild.json`](metrics/kerr_kerr_schild.json), the spinning
+     black hole ([Kerr 1963](https://doi.org/10.1103/PhysRevLett.11.237);
+     [Visser 2007](https://arxiv.org/abs/0706.0622), eqs. 27-29), must equal the
+     catalogue-derived Schwarzschild charts at a test point when the spin is
+     zero. With spin, at another test point, it must drag space along with the
+     rotation in both its ingoing and its outgoing form, and solve the vacuum
+     Einstein equation: every component of its Ricci tensor stays below 10⁻¹⁸ in
+     40-digit arithmetic.
+   - The S4 page's warp bubbles
      ([`flat_slice_bubbles.json`](metrics/flat_slice_bubbles.json) and
      [`flat_slice_heart.json`](metrics/flat_slice_heart.json), Lazar's
      heart-shaped bubble beside a sphere) must match their ADM line element
@@ -29,6 +41,14 @@ at published sources:
      rescaled by 2⁻²⁴ just as the Rust and WGSL implementations do. These are
      evaluated at 120 digits because SymPy differentiates `tanh` as `1 − tanh²`,
      which suffers cancellation at 40 digits deep inside a thin-walled bubble.
+   - The warp voyage's bubble
+     ([`flat_slice_comoving.json`](metrics/flat_slice_comoving.json)) is
+     described in coordinates that travel with the ship, where the stars outside
+     stream past at the constant shift −v_s
+     ([Clark, Hiscock and Larson 1999](https://arxiv.org/abs/gr-qc/9907019)). It
+     must match the same ADM line element, and is evaluated at 120 digits for the
+     same reason: at 0.9 c, at 5 c, and flying obliquely faster than light with
+     slowed clocks.
    - The charged black holes at rest
      ([`majumdar_papapetrou.json`](metrics/majumdar_papapetrou.json)) must have
      a harmonic potential, solve the Einstein-Maxwell equations with the
@@ -38,7 +58,7 @@ at published sources:
      [Papapetrou (1947)](https://inspirehep.net/literature/4126) for the
      solution and [Hartle and Hawking (1972)](https://doi.org/10.1007/BF01645696)
      for its interpretation as several black holes at rest.
-   - The Showcase Demo 5 wormholes
+   - The wormhole page's two wormholes
      ([`wormhole_ellis.json`](metrics/wormhole_ellis.json) and
      [`wormhole_interstellar.json`](metrics/wormhole_interstellar.json)) must
      match ds² = −dt² + dl² + r(l)² dΩ² with Ellis's r(l)

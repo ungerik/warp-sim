@@ -1,5 +1,128 @@
 # TODOS
 
+## Roadmap
+
+The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)). Each ships as its own pull request or several.
+
+### Finish the accretion disk (rest of T15)
+
+**What:** A DISK class for rays that cross the disk, in both integrators; an oracle still of the disk scene; anti-aliasing that refines while the camera rests.
+
+**Why:** The disk is a glowing sheet painted by the GPU column only, so the oracle cannot check it and its scenes stay previews.
+
+**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17, the Interstellar figure opens in the film look). Check the crossing radius against the analytic one on probe rays; the thin-disk isoradials of [Luminet 1979](https://inspirehep.net/literature/1730378) (Astronomy & Astrophysics 75, 228; INSPIRE lists no DOI) are a follow-up row, not a gate.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** None.
+
+### A warp bubble seen from outside as it passes (rest of T17)
+
+**What:** An outside camera for "Inside a warp bubble" (`voyage.html`): the bubble crosses the view with scene time, with play, pause and scrub.
+
+**Why:** `voyage.html` shows the flight from the cockpit only.
+
+**Context:** The bubble's metric exists (`metric::FlatSlice`); a moving centre is β(x − vt). Scrubbing to a time twice must give the same frame.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** None.
+
+### The validation-ladder figure on the first explainer page (rest of T10)
+
+**What:** `black-hole.html` ends with the oracle still, the GPU picture and the heatmap of their difference side by side.
+
+**Why:** The page says the two agree and links to the validation page, but does not show the difference itself.
+
+**Context:** `site/src/black-hole.tsx`, "How we know the picture is right"; the images exist in `docs/validation/images/`. The page's design pass is its own entry under "Site".
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Fit a metric to a witness account (milestone 3)
+
+**What:** The observation targets T1 to T5, the `fit` crate with gradient-free search (CMA-ES or Nelder-Mead over entity parameters), the routing shell as a scene entity, a predicted second viewpoint, and an explainer page for the Lazar case.
+
+**Why:** This is the project's inverse question: which geometry, if any, reproduces what was seen, and what would it cost?
+
+**Context:** The design's "Observation target model", "Routing shell" and decision D11 A (how a routing shell is certified). `crates/fit` is a placeholder. Done when target T1 (hidden from below, visible from one hull radius aside) either returns a candidate family with its cost and a predicted second viewpoint, or reports every searched family (shift, lapse, routing shell) as exhausted with its best residual. The f64 oracle re-scores every candidate before it is shown. Starts from the desert, hull and bubble of "The S4 hover test" (`s4.html`). Two notes from milestone 2's review: reverse-mode differentiation (`crates/metric-compiler/src/ad.rs`) does not guard `Select` branches, and sampled bricks at a domain's edge need one-sided halos (`crates/metric/src/sampled.rs`).
+
+**Effort:** XL
+**Priority:** P2
+**Depends on:** None.
+
+### Validate the warp and wormhole previews (milestone 4)
+
+**What:** Rows on the validation page, and an oracle still and heatmap for each scene, so they can leave "preview".
+
+**Why:** They pass SymPy and spot checks, not the validation ladder.
+
+**Context:** Two targets already have oracle unit tests: `crates/oracle/tests/tiles.rs` checks Clark, Hiscock and Larson's axial frequency shifts ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)) and `crates/oracle/tests/wormhole.rs` checks Tsukamoto's Ellis deflection ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)). Validation-page targets: Alcubierre horizon angles within 1° of Müller and Weiskopf ([arXiv:1107.5650](https://arxiv.org/abs/1107.5650)); the bridge view's redshift within a relative 1e-4 of Clark, Hiscock and Larson ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)); Ellis deflection within 1e-6 of Tsukamoto ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)); and the Interstellar wormhole against the figures of James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)) within the 0.5 px line of decision D17 (what "within 0.5 px" measures).
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** None.
+
+### Warp scenes that change while light crosses them (milestone 4)
+
+**What:** The time-dependent reconstruction proof, Berger-Oliger time levels, a bubble ramping up, the Van Den Broeck pocket with an orb-to-craft scene (`flux_concentration`, `neck_radiance`, `apparent_angular_size`), and further labelled non-GR layers.
+
+**Why:** Today's scenes take the metric as constant during a ray's flight; these cannot.
+
+**Context:** The design's "Sampled backend", relativistic mode and proof gates. The proof comes first: a time-dependent analytic field with unequal time levels and coarse-fine crossings must converge as the static one did (`crates/diff/tests/sampled_proof.rs`).
+
+**Effort:** XL
+**Priority:** P3
+**Depends on:** None.
+
+### Evolved spacetimes and mergers (milestone 5)
+
+**What:** Ingest numerical-relativity output (NRPy 2 first, then AthenaK or the Einstein Toolkit), a black-hole merger scene, and a warp bubble escaping between two rotating holes.
+
+**Why:** Two holes that really merge have no closed-form metric.
+
+**Context:** The design's "Validation referees", numerical-relativity producers, and `docs/research/integration-matrix-solvers-and-oracles.md`. Done when a head-on binary from NRPy reproduces its own horizon area and waveform along rendered rays, a merger renders with its invalid zones visible, and the escape scene reports escape class, constraint residual and exotic budget together.
+
+**Effort:** XL
+**Priority:** P3
+**Depends on:** Warp scenes that change while light crosses them.
+
+### Remaining planned diagnostics, editor painting, benchmark rows and gallery picker
+
+**What:** Five planned features that were never built and have no separate entry yet: quantum-plausibility Mode B ("engineered quantum vacuum", opt-in with field content as a parameter: worldline and null-contracted quantum inequalities, the smeared null energy condition and the quantum-interest ledger; the source-gap meter against Casimir energy already ships in Mode A); the Unruh wall-temperature overlay; a painted (free-form) curvature field in the editor (sculpted as ADM primitives and validity-checked per cell); the moving-bubble row of the direct-versus-sampled benchmark; and the live demo-gallery picker on the front page (task T19, letting readers select and run demo scenes directly on `index.html`).
+
+**Why:** All five are part of the design in [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) (premises 4 and 6, `layers`, "Product surface: explainer pages", and the editor entity library) and are not covered by the milestone entries above.
+
+**Context:** `crates/layers/src/plausibility.rs` already defines an unused `PlausibilityMode::ModeBEngineeredVacuum` variant, with formulas and sources in [`docs/research/quantum-limits-on-spacetime-engineering.md`](docs/research/quantum-limits-on-spacetime-engineering.md). `crates/layers/src/overlays.rs` currently provides a local horizon-temperature proxy rather than an Unruh wall-temperature overlay. Free-form painted fields must be stored as ADM primitives in the sampled brick grid (`crates/metric/src/sampled.rs`), never as interpolated metric components, so reconstruction keeps Lorentzian signature. The moving-bubble benchmark row belongs to milestone 4, complementing the static Schwarzschild and Kerr benchmark rows recorded in [`docs/engine.md`](docs/engine.md). The front page (`site/src/main.tsx`) currently renders a hero picture and static topic cards linking to each demo page; the live gallery picker also builds on the per-scene `OrbitView` changes tracked under "Site" ("OrbitView for any scene (the demo gallery, T19)").
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** Warp scenes that change while light crosses them (for the moving-bubble benchmark row and milestone-4 overlays); "OrbitView for any scene (the demo gallery, T19)" under Site (for the live gallery picker).
+
+### Open design questions
+
+**What:** Questions to answer when the work that needs them starts.
+
+- **Lazar configurations.** Which to encode first for the fit, since the 1989, 1991 and 2019 accounts contradict each other? Which class of geometry, if any, shows sky where the hull is? That is routing around the hull, not lensing by a positive or negative mass.
+- **Target values.** T1's edge recovery is provisionally one hull radius aside; the 1989 account gives no value. T2 provisionally wants the hull more than 0.8 visible beyond one hull radius. T5 assumes constant velocity.
+- **Shots to compare with.** Which shots in the documentary "S4: The Bob Lazar Story" (2026) show a place whose camera and witness positions are known? A fit needs both, and "The S4 hover test" (`s4.html`) already has the site.
+- **The f32 acceptance line.** 0.5 px outside the critical mask is provisional; very narrow views still miss it (decision D17, what "within 0.5 px" measures).
+- **A photo star map.** A public-domain or CC BY all-sky panorama for the showcase sky, with its licence recorded. A picture sky can already show one.
+- **Hull models.** Which original meshes to make for a saucer, a tic-tac and a starship.
+- **Moving between media without a splash.** Three competing explanations, none assumed: (H1) a pocket that is tiny outside and large inside, so the medium hardly meets it; (H2) matter routed around the hull, noting that a plain Alcubierre bubble sweeps matter up in front of it instead (McMonigal, Lewis & O'Byrne 2012, [arXiv:1202.5708](https://arxiv.org/abs/1202.5708)); (H3) only the lensed image crosses the surface. When do test particles stop being enough, so that a hydrodynamics layer is needed?
+- **Orbs that grow into craft.** (H4) A pocket whose opening neck concentrates ambient light, or lets the inside's heat out; warming of the air near it needs hydrodynamics. (H5) A cross-section of something with more dimensions: the tool has no physics for this and could only show a surface that changes with time, labelled as such.
+- **Sources with worldlines.** Three tiers are proposed: prescribed (a formula per source, with the constraint residual shown), superposed with true trajectories, and evolved by an external solver. The fit would then search over sources rather than raw metrics.
+- **Later, if asked for:** modelled infrared and phone cameras, a differentiable fit, a render server for several users.
+
+**Why:** They were open in the design document and depend on work that has not started.
+
+**Context:** Carried over from [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) when the design document was trimmed to what the code builds on; each question belongs to the corresponding Roadmap item above.
+
+**Effort:** S each
+**Priority:** P3
+**Depends on:** The entries above.
+
 ## Infrastructure
 
 ### Move the GPU column of the validation ladder into CI on Mesa lavapipe
@@ -8,7 +131,7 @@
 
 **Why:** GPU tests are local-only by decision D7 B (plan-eng-review, 2026-10-18); the committed posters plus the fingerprint check are the only automated guard. This is the recorded upgrade path.
 
-**Context:** See the CI paragraph in docs/designs/warp-sim.md (Distribution Plan) and the decision log entry for D7 B. Trigger: a second contributor joins, or a shader regression reaches a published page. Start from the existing ci.yml; lavapipe f32 results differ from real GPUs, so they get their own atlas row and never replace the Metal row.
+**Context:** See docs/designs/warp-sim.md, "Distribution and CI" and decision D7 B. Trigger: a second contributor joins, or a shader regression reaches a published page. Start from the existing ci.yml; lavapipe f32 results differ from real GPUs, so they get their own atlas row and never replace the Metal row.
 
 **Effort:** M
 **Priority:** P2
@@ -18,7 +141,7 @@
 
 **What:** Regenerate `docs/validation.md` with nothing else running, so its render times are current, and remove the sentence below the speed table that says they were measured for v0.8.0.
 
-**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0: the times came out 2 to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
+**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0 and again for v1.0.0: the times came out up to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
 
 **Context:** `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page` from a clean, committed tree takes about 6 minutes. The times are the `oracle_seconds` and `gpu_seconds` fields of `docs/validation/data.json`. A full-HD frame should take about 51 ms on an Apple M5 Pro.
 
@@ -44,7 +167,7 @@
 
 **What:** The in-browser f64 oracle renders every 8th pixel first, then fills in, so a 1 Mpx still shows structure within seconds instead of tens of seconds.
 
-**Why:** Section 4 P2 of the eng review: a 1 Mpx f64 still at 1e-12 tolerance is roughly 4e11 flops [estimated], tens of seconds across 8 workers.
+**Why:** A 1 Mpx f64 still at 1e-12 tolerance takes roughly 4e11 flops (estimated), tens of seconds across 8 workers, so without a coarse first pass the user waits with no preview.
 
 **Context:** The oracle is a pure tile function (decision C3); the scheduling lives in the `web` worker driver (decision D5 A: independent instances, postMessage tiles). Add a probe pass before the tile pass; the diff heatmap can display from probes immediately.
 
@@ -204,7 +327,7 @@
 
 **What:** When a live figure's frame changes size (a window resize, a rotated phone), give its canvas the new size in device pixels: new sessions at the new size on the same device, pipelines and surface, the picture previewed first as after an edit.
 
-**Why:** Demo 1's canvas takes the frame's size once, when the figure goes live (`site/src/components/OrbitView.tsx`, `canvasSize`); CSS scales it afterwards, so a window made larger shows a soft picture until the figure leaves the view and comes back.
+**Why:** The black-hole figure's canvas (`black-hole.html`) takes the frame's size once, when the figure goes live (`site/src/components/OrbitView.tsx`, `canvasSize`); CSS scales it afterwards, so a window made larger shows a soft picture until the figure leaves the view and comes back.
 
 **Context:** `crates/render/src/live.rs` `LiveRender` keeps its image sizes for life (`edit` refuses another size); a resize is a new `LiveRender` beside the presenter, or a `resize` that rebuilds both sessions. The surface needs `configure_surface` with the new size. A `ResizeObserver` on the frame would trigger it, debounced.
 
@@ -286,7 +409,7 @@
 
 ### A GPU step floor for distant cameras
 
-**What:** Widen the live canvas's camera range (`render::CAMERA_DISTANCE_RANGE`, now 2.001 M to 3 × 10⁴ M) once the error atlas has measured cameras beyond 3 × 10⁴ M, and carry τ as a compensated two-float sum before a time-dependent metric (Demo 4's moving bubble, T17) reads it.
+**What:** Widen the live canvas's camera range (`render::CAMERA_DISTANCE_RANGE`, now 2.001 M to 3 × 10⁴ M) once the error atlas has measured cameras beyond 3 × 10⁴ M, and carry τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
 
 **Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). Black-hole cameras out to 10⁶ M now end no ray in a failure class (`the_camera_range_ends_no_ray_in_a_failure_class` with its far end moved there), but the live range keeps its far end until the error atlas has measured beyond it. A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops.
 
@@ -298,11 +421,11 @@
 
 ### Real shape for the S4 demo's near ground
 
-**What:** Give the near ground of the S4 demo (Demo 6) real geometry, gravel and gullies on top of the 10 m elevation data, with every level of the height pyramid padded by the detail's amplitude and a Rust copy of the detail function for the walking camera.
+**What:** Give the near ground of the S4 demo (`s4.html`) real geometry, gravel and gullies on top of the 10 m elevation data, with every level of the height pyramid padded by the detail's amplitude and a Rust copy of the detail function for the walking camera.
 
 **Why:** The S4 eng review chose shading-only near-field detail (D13 B, `docs/designs/s4-demo.md`, R2) so the terrain march cannot tunnel and the walking height is exact; close up, the ground's outline therefore stays as smooth as the 10 m grid.
 
-**Context:** Trigger: a close-up shot, for a host or the documentary team, where the smooth ground shows. The padded-pyramid bound follows Tevs, Ihrke and Seidel 2008 ([doi:10.1145/1342250.1342279](https://doi.org/10.1145/1342250.1342279)); the CPU-GPU parity test for `terrain_height` must then cover the detail function too. Start in the environment module's terrain march (`render::environment`, task T20).
+**Context:** Trigger: a close-up shot where the smooth ground shows. The padded-pyramid bound follows Tevs, Ihrke and Seidel 2008 ([doi:10.1145/1342250.1342279](https://doi.org/10.1145/1342250.1342279)); the CPU-GPU parity test for `terrain_height` must then cover the detail function too. Start in the environment module's terrain march (`render::environment`, task T20).
 
 **Effort:** M
 **Priority:** P3
@@ -314,7 +437,7 @@
 
 **Why:** Outside every bubble's support sphere a ray is straight, so a z-buffer gives the exact first hit at a fraction of the cost of the heightfield march; it is the path to an average laptop if the march dominates the frame time (S4 eng review D28, `docs/designs/s4-demo.md`, R17).
 
-**Context:** Trigger: T20's measurement (previews per second on the M5 Pro with Demo 1's harness, and the laptop estimate) shows the S4 scene below Demo 1's preview rate or too slow for the laptop estimate. The footprint is the projection of each support sphere plus a margin for rays bent into it from outside; shadows and the sky stay in the environment module.
+**Context:** Trigger: T20's measurement (previews per second on the M5 Pro with the black-hole figure's harness, and the laptop estimate) shows the S4 scene below the black-hole figure's preview rate or too slow for the laptop estimate. The footprint is the projection of each support sphere plus a margin for rays bent into it from outside; shadows and the sky stay in the environment module.
 
 **Effort:** L
 **Priority:** P3
@@ -344,9 +467,9 @@
 **Priority:** P3
 **Depends on:** T20 (S4 demo, part 1).
 
-### A rare frame difference in Demo 6's same-view browser test
+### A rare frame difference in the S4 page's same-view browser test
 
-**What:** Find why Demo 6's "the same view gives the same frame" check (`site/tests/e2e/webgpu.spec.ts`) once saw a different frame for the same revision after a run of edits, and make the live canvas's anti-aliased frames reproducible there as the CLI's are.
+**What:** Find why the S4 page's (`s4.html`) "the same view gives the same frame" check (`site/tests/e2e/webgpu.spec.ts`) once saw a different frame for the same revision after a run of edits, and make the live canvas's anti-aliased frames reproducible there as the CLI's are.
 
 **Why:** In T20 the anti-aliasing exposed a race: a batch's parameters and the finished counter were rewritten through the queue between batches, and Metal let the next pass read them before the write landed, so whole SIMD groups averaged a sample with the wrong weight. Batches now have immutable parameters and a counter that is never cleared, and five CLI renders came out byte-identical; afterwards the browser test failed once (the same revision, about 21 000 bytes of the screenshot different) and passed in nine runs since.
 
@@ -382,7 +505,7 @@
 
 ### Build the procedural Arizona terrain off the browser's main thread
 
-**What:** Build Demo 6's Arizona terrain (1.8 million procedural heights and their pyramids) in a Web Worker or on the GPU, or ship it as hash-named assets like Papoose's, so switching the Desert menu does not stall the page.
+**What:** Build the S4 page's Arizona terrain (1.8 million procedural heights and their pyramids) in a Web Worker or on the GPU, or ship it as hash-named assets like Papoose's, so switching the Desert menu does not stall the page.
 
 **Why:** The terrain is built synchronously inside the edit, on the main thread: about 0.4 s for the heights alone in WASM, a visible freeze on the first switch to Arizona (T20 review, item 12).
 
@@ -394,19 +517,19 @@
 
 ## Site
 
-### A design pass over Demo 6's page
+### A design pass over the S4 page
 
 **What:** Run /design-review on `site/s4.html`: weigh the diagnostics (FPS, revision) below the scene's controls, and compose a stronger poster (the craft larger, less empty sky, a light that shows the doors).
 
 **Why:** Codex's design review in T20's /ship (P1 for a showcase page): the page reads more like a test harness than a guided demo, and the poster, the page's first impression and its fallback, undersells the scene. T20 linked the page from the front page and gave the scene's dials a group of their own; the introduction is now two sentences, with the rest below the picture.
 
-**Context:** `site/src/page.css` (`--above` is Demo 1's), `site/src/components/OrbitView.tsx` (the rows below the picture), the poster's camera in `site/public/demo/s4/papoose.json` (regenerate the poster with `warp-sim render`, `crates/cli/tests/demo_posters.rs`).
+**Context:** `site/src/page.css` (`--above` is the black-hole page's), `site/src/components/OrbitView.tsx` (the rows below the picture), the poster's camera in `site/public/demo/s4/papoose.json` (regenerate the poster with `warp-sim render`, `crates/cli/tests/demo_posters.rs`).
 
 **Effort:** M
 **Priority:** P2
 **Depends on:** T20 (S4 demo, part 1).
 
-### Coalesce Demo 1's pointer moves per animation frame
+### Coalesce the black-hole figure's pointer moves per animation frame
 
 **What:** Keep the newest view from pointer moves and send one `LiveView.update` per animation frame.
 
@@ -418,7 +541,7 @@
 **Priority:** P3
 **Depends on:** None.
 
-### Safari's trackpad pinch on Demo 1
+### Safari's trackpad pinch on the black-hole figure
 
 **What:** Zoom the camera on Safari's `gesturestart`/`gesturechange` over the live view, as Chrome's ctrl+wheel does.
 
@@ -490,7 +613,7 @@
 **Priority:** P4
 **Depends on:** None.
 
-### A sharper poster for Demo 1 on wide 2× screens
+### A sharper poster for the black-hole figure on wide 2× screens
 
 **What:** Render a 2560×1440 still and offer it through `srcset` and `sizes`, so only wide 2× screens download it.
 
@@ -504,9 +627,9 @@
 
 ### OrbitView for any scene (the demo gallery, T19)
 
-**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`). Since T20 the component takes a camera model (`site/src/live/camera.ts`: Demo 1's black hole by default, Demo 6's ground model in `site/src/components/ground.tsx`), so a gallery scene brings its own; the items above are still open.
+**What:** Reset the component's per-scene state when its `scene` changes; size the canvas within both live limits (a tall scene at 2× is refused today); keep the camera range sane for a small sky sphere (`limitsFor` can invert it); keep a scene camera's roll (`viewOfScene` drops its `up`). Since T20 the component takes a camera model (`site/src/live/camera.ts`: the black-hole figure's by default, the S4 page's ground model in `site/src/components/ground.tsx`), so a gallery scene brings its own; the items above are still open.
 
-**Why:** Codex's adversarial and structured reviews of /ship of T14. Demo 1's scene reaches none of these; the gallery will.
+**Why:** Codex's adversarial and structured reviews of /ship of T14. The black-hole figure's scene reaches none of these; the gallery will.
 
 **Context:** `site/src/components/OrbitView.tsx` (`loadScene`, `canvasSize`), `site/src/live/view.ts` (`limitsFor`, `viewOfScene`).
 
@@ -514,7 +637,7 @@
 **Priority:** P3
 **Depends on:** T19.
 
-### The revision Demo 1 names while the reader steers
+### The revision the black-hole figure names while the reader steers
 
 **What:** Decide what the revision id under the picture names while the view changes: the newest accepted revision (today), or the one on the canvas, labelled as such.
 
@@ -540,11 +663,11 @@
 
 ### Measure the preview budget at the presets on a slow GPU
 
-**What:** Drag Demo 1 at every preset on a GPU 3 to 5 times slower than the M5 Pro and read the preview's size and rate; if a preset's rate does not follow the size, keep the size there instead of halving it to the smallest.
+**What:** Drag the black-hole figure at every preset on a GPU 3 to 5 times slower than the M5 Pro and read the preview's size and rate; if a preset's rate does not follow the size, keep the size there instead of halving it to the smallest.
 
 **Why:** The Claude adversarial review of /ship of T14 (eighth pass) reasons that a session submits at most six rounds of steps a frame (3 counter slots, 2 rounds a submit), so near the photon ring, where the slowest ray's steps barely shrink with the image, the rate could be bound by readbacks rather than pixels; the budget would then shrink the previews to 133×75 for nothing and take about 20 s to grow back. On the M5 Pro every preset holds 60 previews a second at the full 748×421.
 
-**Context:** `site/src/live/budget.ts`, `crates/render/src/dispatch.rs` (counter slots, `rounds_per_submit`), `DEFAULT_RHS_BUDGET`. Since 2026-11-21 a preview spends up to 8 times the budget a ray (`SessionOptions::max_budget_scale`, `render::PREVIEW_BUDGET_BATCH`), qualified on the M5 Pro only: measure the page's frame rate while steering Demo 6 there too, and lower one of the two if frames run long (docs/performance.md, "A budget is for a dispatch, not for a ray").
+**Context:** `site/src/live/budget.ts`, `crates/render/src/dispatch.rs` (counter slots, `rounds_per_submit`), `DEFAULT_RHS_BUDGET`. Since 2026-11-21 a preview spends up to 8 times the budget a ray (`SessionOptions::max_budget_scale`, `render::PREVIEW_BUDGET_BATCH`), qualified on the M5 Pro only: measure the page's frame rate while steering the S4 figure there too, and lower one of the two if frames run long (docs/performance.md, "A budget is for a dispatch, not for a ray").
 
 **Effort:** S
 **Priority:** P3
@@ -564,7 +687,7 @@
 
 ### Leave a wheel gesture that starts sideways to the browser
 
-**What:** Decide a trackpad gesture over Demo 1 by its first wheel event: one that starts sideways (a swipe back, a horizontal scroll) stays the browser's for the whole gesture, one that starts vertical zooms; check it on a Mac trackpad in Chrome, Safari and Firefox.
+**What:** Decide a trackpad gesture over the black-hole figure by its first wheel event: one that starts sideways (a swipe back, a horizontal scroll) stays the browser's for the whole gesture, one that starts vertical zooms; check it on a Mac trackpad in Chrome, Safari and Firefox.
 
 **Why:** Browsers let the rest of a wheel gesture be cancelled only if its first event was (Chrome), or apply the first event's answer to the whole block (Firefox), so judging each event alone, as the eighth round did, let a gesture that started sideways scroll the page while it zoomed (Claude and Codex adversarial reviews, /ship of T14, ninth pass). The ninth round went back to every wheel event over the live view steering it (the owner's decision), so a swipe back over the picture does nothing there.
 
@@ -576,7 +699,7 @@
 
 ### The revision id and the field of view at very large text on narrow phones
 
-**What:** Let the revision line under Demo 1 wrap (or shorten the id) when even its one line is wider than the column.
+**What:** Let the revision line under the black-hole figure wrap (or shorten the id) when even its one line is wider than the column.
 
 **Why:** At a 24 px default font on screens up to about 233 px, and at 32 px up to about 311 px, the monospace `revision` and its id, kept on one line since the sixth round, scroll the page sideways (measured in Chrome during the ninth and tenth passes of /ship of T14). The field of view's slider, at its 4rem floor beside its value, also overflows there once it is under its label (at 32 px text below about 265 px, at 24 px at 200 px): let it give way below 4rem on a line of its own, and add those sizes to the CI layout test (red team, tenth pass).
 
@@ -586,9 +709,9 @@
 **Priority:** P4
 **Depends on:** None.
 
-### Keep Demo 1's controls in reach on a short screen
+### Keep the black-hole figure's controls in reach on a short screen
 
-**What:** Keep the controls below Demo 1's picture usable when the picture has scrolled off a short screen: keep the figure live while any of it is on screen (the quarter-of-the-picture rule only for going live), or keep the camera controls enabled on the poster once the scene is loaded (an edit then reaches the next start, previewed first).
+**What:** Keep the controls below the black-hole figure's picture usable when the picture has scrolled off a short screen: keep the figure live while any of it is on screen (the quarter-of-the-picture rule only for going live), or keep the camera controls enabled on the poster once the scene is loaded (an edit then reaches the next start, previewed first).
 
 **Why:** The figure goes back to its poster once its picture leaves the screen, and the poster disables every control, so on a 390×664 phone, a landscape phone or a 1280×720 window at 200 % zoom the Numbered grid sky toggle is disabled whenever it is on screen, and at 24 px text every camera control is (Claude adversarial review, /ship of T14, tenth pass).
 
@@ -598,13 +721,13 @@
 **Priority:** P2
 **Depends on:** None.
 
-### Demo 1's small layout and readout leftovers
+### The black-hole figure's small layout and readout leftovers
 
-**What:** Keep a freeze in the FPS readout for the second after it (trim the samples by the end of the oldest interval, `samples[1]`, not its start); set `margin-inline: 0` on the field-of-view slider (or add Chrome's 2 px margins to the group's basis) and tie the basis to the input's and value's widths with custom properties; derive `READOUT_WIDEST` from the scene's distance limits (it holds while the far limit stays below 10 000 M; Demo 1's is 5 000 M) and share the reserved-width CSS with the preset note; set the preset and the drag hint only once the renderer takes a steer; move the `formatDistance` test's Value card back above its test.
+**What:** Keep a freeze in the FPS readout for the second after it (trim the samples by the end of the oldest interval, `samples[1]`, not its start); set `margin-inline: 0` on the field-of-view slider (or add Chrome's 2 px margins to the group's basis) and tie the basis to the input's and value's widths with custom properties; derive `READOUT_WIDEST` from the scene's distance limits (it holds while the far limit stays below 10 000 M; the black-hole scene's is 5 000 M) and share the reserved-width CSS with the preset note; set the preset and the drag hint only once the renderer takes a steer; move the `formatDistance` test's Value card back above its test.
 
 Also reserve the source line's place (its longest live label, as the preset note does) or shorten "preview while the view changes", so the row below the picture no longer drops 17 to 34 px at every steer on a narrow phone or at large text.
 
-**Why:** Tenth pass of /ship of T14: the source line wraps to a second line while the reader steers at 280 px, and at 300 to 390 px with 24 px text (red team); a freeze of 1 s or more shows for one 250 ms publish only (testing, state-machines and Claude adversarial reviews); in a 4 px band above the wrap point the field of view's value pokes up to 3.75 px into the gutter (design review, Claude adversarial); a refused steer presses the preset and hides the hint (state-machines; hard to reach with Demo 1's clamped controls); the rest is maintainability and simplification review.
+**Why:** Tenth pass of /ship of T14: the source line wraps to a second line while the reader steers at 280 px, and at 300 to 390 px with 24 px text (red team); a freeze of 1 s or more shows for one 250 ms publish only (testing, state-machines and Claude adversarial reviews); in a 4 px band above the wrap point the field of view's value pokes up to 3.75 px into the gutter (design review, Claude adversarial); a refused steer presses the preset and hides the hint (state-machines; hard to reach with the black-hole figure's clamped controls); the rest is maintainability and simplification review.
 
 **Context:** `site/src/live/controller.ts` `measure`, `site/src/components/orbit.css` (`.warp-fov-slider`, `.warp-readout`, `.warp-preset-note`), `site/src/components/OrbitView.tsx` (`READOUT_WIDEST`, `steer`), `site/tests/unit/orbit-view.test.tsx`.
 
@@ -612,7 +735,7 @@ Also reserve the source line's place (its longest live label, as the preset note
 **Priority:** P3
 **Depends on:** None.
 
-### Demo 1's controls for the explainer's design pass (T10)
+### The black-hole figure's controls for the explainer's design pass (T10)
 
 **What:** Visible labels for the control groups, Reset as an action rather than a pressed preset, a caption that leaves the renderer's provenance to the source line, feedback for assistive technology while the reader steers (a summary of the view once it rests), DOI or arXiv sources for the page's physics (the horizon, the innermost stable orbit, the photon sphere), and the narrow text blocks centred under the wide figure.
 
@@ -630,11 +753,11 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 
 ### Input caps for user-supplied metric expressions (milestone 2)
 
-**What:** Expression size and depth limits and a compile timeout before the compiler emits WGSL from editor-typed metrics; the optional render server never compiles user expressions to native code.
+**What:** A compile timeout, and the existing size and depth limits applied to editor-typed metrics, before the compiler emits WGSL from them; the optional render server never compiles user expressions to native code.
 
-**Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
+**Why:** A pathological user-supplied expression can hang shader compilation in the viewer's browser.
 
-**Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in `docs/engine.md`.
+**Context:** `CompileLimits` in `crates/metric-compiler/src/expr.rs` (100,000 nodes, depth 512) is already checked before lowering; the editor does not accept typed metrics yet. Record the chosen limits in `docs/engine.md`.
 
 **Effort:** S
 **Priority:** P3

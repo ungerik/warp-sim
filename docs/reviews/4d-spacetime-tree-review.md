@@ -246,7 +246,7 @@ The existing reviewer-concerns section already notices the storage-binding limit
 Four arithmetic witnesses and payload accounting are reproducible with:
 
 ```bash
-python3 .context/reviews/tree-counterexamples.py
+python3 docs/reviews/tree-counterexamples.py
 ```
 
 These verify failure modes of possible implementations; they do not benchmark the unbuilt tree. Browser throughput, the 100 ms rebuild target, choice of reconstruction basis and best GPU hierarchy remain unmeasured. Primary-source checks and the executable witnesses support the review; no independent external reviewer or agent was run.
