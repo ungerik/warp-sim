@@ -151,6 +151,93 @@ fn accretion_disk_must_lie_between_the_horizon_and_the_sky() {
     );
 }
 
+// Value: protects=the telescope view's bounds; fails_when=a scene without an angular
+// scale, with a beam that is negative or wider than MAX_TELESCOPE_BEAM_RADII, or with the
+// film look beside it slips through; why_new=the telescope field is new;
+// seam=scene::parse; no_claim=the picture.
+#[test]
+fn a_telescope_needs_a_scale_and_a_beam_it_can_blur_with() {
+    let telescope = |edit: fn(&mut serde_json::Value)| {
+        with(|v| {
+            v["entities"][0]["disk"] = json!({
+                "outer_radius": 20.0, "temperature": 4500.0,
+                "telescope": {"gravitational_radius_uas": 3.8, "beam_fwhm_uas": 20.0}
+            });
+            edit(&mut v["entities"][0]["disk"]);
+        })
+    };
+    let canonical = scene::canonical_json(&telescope(|_| {})).expect("a valid telescope");
+    assert!(!canonical.contains("scale_bar_uas"), "{canonical}");
+    assert!(scene::parse(&telescope(|d| d["telescope"]["beam_fwhm_uas"] = json!(0.0))).is_ok());
+    let path = "entities[0] (bh).disk.telescope";
+    assert_only_issue(
+        &telescope(|d| d["telescope"]["gravitational_radius_uas"] = json!(0.0)),
+        &format!("{path}.gravitational_radius_uas"),
+        "must be finite, positive and representable in f32",
+    );
+    assert_only_issue(
+        &telescope(|d| d["telescope"]["gravitational_radius_uas"] = json!(1e308)),
+        &format!("{path}.gravitational_radius_uas"),
+        "must be finite, positive and representable in f32",
+    );
+    let bad_both = scene::parse(&telescope(|d| {
+        d["telescope"]["gravitational_radius_uas"] = json!(0.0);
+        d["telescope"]["beam_fwhm_uas"] = json!(-1.0);
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(!bad_both.contains("inf"), "{bad_both}");
+    assert!(bad_both.contains("must be finite and >= 0"), "{bad_both}");
+    // 30 gravitational radii of 3.8 µas are 114 µas.
+    for beam in [-1.0, 115.0] {
+        assert_only_issue(
+            &telescope(if beam < 0.0 {
+                |d| d["telescope"]["beam_fwhm_uas"] = json!(-1.0)
+            } else {
+                |d| d["telescope"]["beam_fwhm_uas"] = json!(115.0)
+            }),
+            &format!("{path}.beam_fwhm_uas"),
+            "must be finite and in [0, 114.0]",
+        );
+    }
+    assert_only_issue(
+        &telescope(|d| d["telescope"]["scale_bar_uas"] = json!(0.0)),
+        &format!("{path}.scale_bar_uas"),
+        "must be finite, positive and representable in f32",
+    );
+    assert_only_issue(
+        &telescope(|d| d["film_look"] = json!(true)),
+        path,
+        "cannot be combined with film_look",
+    );
+    // Camera-dependent telescope limits match GpuJob::validate so `warp-sim validate`
+    // and MCP `validate_scene` never accept a scene the GPU rejects.
+    let m87 = include_str!("../../../site/public/demo/telescope-m87.json");
+    let mut wide_bar: serde_json::Value = serde_json::from_str(m87).unwrap();
+    wide_bar["entities"][0]["disk"]["telescope"]["scale_bar_uas"] = json!(200.0);
+    assert_only_issue(
+        &wide_bar.to_string(),
+        &format!("{path}.scale_bar_uas"),
+        "wider than the picture",
+    );
+    let mut narrow_fov: serde_json::Value = serde_json::from_str(m87).unwrap();
+    narrow_fov["camera"]["vertical_fov_deg"] = json!(0.5);
+    narrow_fov["entities"][0]["disk"]["telescope"]["scale_bar_uas"] = json!(1.0);
+    assert_only_issue(
+        &narrow_fov.to_string(),
+        &format!("{path}.beam_fwhm_uas"),
+        "blurs over more than 1024 pixels",
+    );
+    let mut huge_blur: serde_json::Value = serde_json::from_str(m87).unwrap();
+    huge_blur["camera"]["width"] = json!(4096);
+    huge_blur["camera"]["height"] = json!(4096);
+    assert_only_issue(
+        &huge_blur.to_string(),
+        &format!("{path}.beam_fwhm_uas"),
+        "texture reads",
+    );
+}
+
 // Value: protects=the revision ids of every scene saved before the disk existed;
 // fails_when=an absent disk or a film_look of false is written to the canonical form;
 // why_new=new optional fields; seam=scene::canonical_json; no_claim=-.
@@ -166,6 +253,7 @@ fn a_disk_left_out_or_off_keeps_the_canonical_form() {
     assert!(canonical.contains("\"disk\""), "{canonical}");
     assert!(!canonical.contains("film_look"), "{canonical}");
     assert!(!canonical.contains("inner_radius"), "{canonical}");
+    assert!(!canonical.contains("telescope"), "{canonical}");
 }
 
 #[test]

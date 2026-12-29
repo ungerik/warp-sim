@@ -2036,6 +2036,7 @@ fn an_accretion_disk_paints_over_unchanged_rays_and_shifts_only_in_the_physical_
             outer_radius: 15.0,
             temperature: 4500.0,
             film_look,
+            telescope: None,
         }),
         ..plain.clone()
     };
@@ -2167,6 +2168,7 @@ fn later_disk_crossings_are_dimmed_by_the_disk_in_front() {
             outer_radius: 15.0,
             temperature: 4500.0,
             film_look: true,
+            telescope: None,
         }),
         ..gpu_job(&oracle)
     };
@@ -2233,6 +2235,7 @@ fn a_camera_in_the_disk_plane_sees_both_halves_alike() {
             outer_radius: 30.0,
             temperature: 4500.0,
             film_look: false,
+            telescope: None,
         }),
         ..plain.clone()
     };

@@ -130,8 +130,8 @@ pub use model::{
     AccretionDisk, Beacon, BlackHole, BubbleShape, Camera, CameraModel, ChargedBlackHole, Doors,
     Entity, Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave,
     OracleSettings, ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyImage,
-    SkyPattern, SkyProjection, Sun, TERRAIN_HEIGHT_STEP, TerrainGrid, TestParticleSet, Voyage,
-    WarpBubble, Wormhole, WormholeDestination, WormholeShape, WormholeSide,
+    SkyPattern, SkyProjection, Sun, TERRAIN_HEIGHT_STEP, Telescope, TerrainGrid, TestParticleSet,
+    Voyage, WarpBubble, Wormhole, WormholeDestination, WormholeShape, WormholeSide,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};
@@ -139,8 +139,8 @@ pub use validate::{
     ARIZONA_GRIDS, BLACK_BOUNCE_OPENS_AT, BLACK_BOUNCE_THROATS, CLOCK_RATE_RANGE,
     DISK_TEMPERATURE_RANGE, MAX_BUBBLE_EXTENT, MAX_BUBBLE_SPEED, MAX_BUBBLES, MAX_ELEVATION,
     MAX_HULL_OFFSET, MAX_IMAGE_SIDE, MAX_LATTICE_CELLS_PER_RADIUS, MAX_PARTICLE_COUNT,
-    MAX_SKY_RADIUS, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD, MIN_LENGTH,
-    NULL_TOLERANCE_FACTOR, WORMHOLE_PROPORTIONS,
+    MAX_SKY_RADIUS, MAX_TELESCOPE_BEAM_RADII, MAX_TERRAIN_SAMPLES, MAX_TOLERANCE, MAX_WAVE_FOLD,
+    MIN_LENGTH, NULL_TOLERANCE_FACTOR, WORMHOLE_PROPORTIONS,
 };
 
 /// Parses and validates a scene, filling in defaults.

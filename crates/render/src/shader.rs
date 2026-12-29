@@ -91,6 +91,18 @@ pub const BLOOM_UPSAMPLE: &str = "bloom_upsample";
 pub const DIFFRACTION_SPIKES: &str = "diffraction_spikes";
 pub const POST_COMPOSITE: &str = "post_composite";
 
+/// The telescope view's module: the beam's blur, the brightest pixel and
+/// the false-colour scale of a disk seen through a radio telescope
+/// (`crate::telescope`).
+pub const POST_TELESCOPE_WGSL: &str = include_str!("../shaders/post_telescope.wgsl");
+
+pub const TELESCOPE_ACCUMULATE: &str = "accumulate";
+pub const TELESCOPE_BLUR_X: &str = "blur_x";
+pub const TELESCOPE_BLUR_Y: &str = "blur_y";
+pub const TELESCOPE_ROW_PEAKS: &str = "row_peaks";
+pub const TELESCOPE_IMAGE_PEAK: &str = "image_peak";
+pub const TELESCOPE_COLOURISE: &str = "colourise";
+
 /// The voyage sky, a piece of the stars environment that only voyage jobs
 /// compile ([`voyage_environment`]): its spectral tables, galaxy and
 /// foreground stars would otherwise cost every stars scene registers in the

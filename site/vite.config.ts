@@ -68,7 +68,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), secondPublicDir(fileURLToPath(new URL('./public', import.meta.url)))],
   publicDir: '../docs/validation',
-  // Landing page, demos (black-hole, voyage, s4), engine explainer, and editor.
+  // Landing page, demos (black-hole, lattice, voyage, s4), engine explainer, and editor.
   build: {
     rollupOptions: {
       input: {

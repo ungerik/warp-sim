@@ -46,6 +46,7 @@ use crate::schedule::{self, Assignment, EditPolicy, Generation, Schedule};
 use crate::shader::WORKGROUP_SIZE;
 use crate::sky_image::SkyImageTarget;
 use crate::staging::StagingRing;
+use crate::telescope::{TelescopeParams, TelescopeTarget};
 use crate::{GpuJob, RenderError, Renderer, Sky};
 
 /// Largest default batch: about 117 MB of ray state (112 bytes a ray).
@@ -254,6 +255,9 @@ struct Pinned {
     /// A voyage star sky's flags for its post-processing, which only it
     /// has.
     post_flags: Option<u32>,
+    /// A telescope view's blur and colour parameters, which only a job
+    /// whose disk has a telescope has.
+    telescope: Option<TelescopeParams>,
 }
 
 impl Pinned {
@@ -362,6 +366,13 @@ pub struct Session {
     sky_image: Option<SkyImageTarget>,
     /// The revision whose rays that target holds.
     sky_image_of: Option<Generation>,
+    /// The telescope view's targets (raw intensities, blur, brightest
+    /// pixel), made when the first revision with a telescope is pinned.
+    telescope_post: Option<TelescopeTarget>,
+    /// When true (set by `Session::finish` for offline stills), intermediate
+    /// telescope samples only accumulate means and skip the blur/colourise
+    /// passes until the final sample.
+    defer_telescope_colourise: bool,
     /// Optional eye-adaptation buffer shared by [`crate::LiveRender`] across
     /// preview resizes and full-res refinement.
     shared_exposure: Option<wgpu::Buffer>,
@@ -671,12 +682,14 @@ impl Session {
             voyage_post: None,
             sky_image: None,
             sky_image_of: None,
+            telescope_post: None,
+            defer_telescope_colourise: false,
             shared_exposure,
             post_dt_sec: 0.0,
             batch_size,
             options,
         };
-        if job.desert.is_some() {
+        if job.desert.is_some() || job.telescope().is_some() {
             check_means(&limits, width, height)?;
         }
         session.pin(0, job);
@@ -954,6 +967,8 @@ impl Session {
             d.samples
         } else if post_flags.is_some() {
             job.voyage.as_ref().map_or(1, |v| v.samples)
+        } else if let Some(telescope) = job.telescope() {
+            telescope.samples
         } else {
             1
         };
@@ -969,6 +984,7 @@ impl Session {
             _plants: pinned_plants,
             samples,
             post_flags,
+            telescope: job.telescope().and_then(|t| t.params(job)),
         });
         if let Some(image) = job.sky.image() {
             // Uploaded now, not at the first batch's end: a picture the
@@ -983,6 +999,15 @@ impl Session {
                     self.height,
                 ));
             }
+        }
+        if job.telescope().is_some() && self.telescope_post.is_none() {
+            self.telescope_post = Some(TelescopeTarget::new(
+                &self.renderer.device,
+                self.renderer.telescope_pipelines(),
+                self.width,
+                self.height,
+                &self.image_view,
+            ));
         }
         if is_voyage_star_sky(job) {
             let want_multi = job.voyage.as_ref().is_some_and(|v| v.samples > 1);
@@ -1051,11 +1076,11 @@ impl Session {
                 self.width, self.height, job.camera.width, job.camera.height
             )));
         }
-        if job.desert.is_some() {
+        if job.desert.is_some() || job.telescope().is_some() {
             check_means(&self.renderer.limits(), self.width, self.height)?;
-            if has_bubbles(job) {
-                check_shades(&self.renderer.limits(), self.batch_size)?;
-            }
+        }
+        if job.desert.is_some() && has_bubbles(job) {
+            check_shades(&self.renderer.limits(), self.batch_size)?;
         }
         let (generation, cancelled) = self.schedule.publish(policy);
         self.sample = 0;
@@ -1095,6 +1120,9 @@ impl Session {
             clear_texture(&mut encoder, &self.image);
             if let Some(vp) = &self.voyage_post {
                 vp.clear(&mut encoder);
+            }
+            if let Some(telescope) = &self.telescope_post {
+                telescope.clear(&mut encoder);
             }
             self.renderer.queue.submit([encoder.finish()]);
             Ok(generation)
@@ -1210,6 +1238,7 @@ impl Session {
             &pinned.density_map,
             pinned.post_flags.is_some(),
             pinned.sky_image().is_some(),
+            pinned.telescope.is_some(),
         );
         let traces_picture = pinned.sky_image().is_some();
         let mut encoder = self.renderer.encoder();
@@ -1255,6 +1284,7 @@ impl Session {
         density_map: &wgpu::TextureView,
         use_voyage_post: bool,
         use_sky_image: bool,
+        use_telescope: bool,
     ) -> wgpu::BindGroup {
         let renderer = &self.renderer;
         let target_view = if use_sky_image {
@@ -1262,6 +1292,11 @@ impl Session {
                 .as_ref()
                 .expect("the pending texture is made when a picture sky is pinned")
                 .pending_view()
+        } else if use_telescope {
+            self.telescope_post
+                .as_ref()
+                .expect("telescope target pinned for a telescope job")
+                .raw_view()
         } else if use_voyage_post {
             self.voyage_post
                 .as_ref()
@@ -1409,6 +1444,22 @@ impl Session {
                     dt,
                 );
             }
+            // The telescope's blur and its normalisation need every pixel.
+            let params = self.pinned(flight.assignment.generation).telescope;
+            if self.schedule.is_done()
+                && let Some(params) = params
+                && let Some(telescope) = &self.telescope_post
+            {
+                let colourise = !self.defer_telescope_colourise || !self.more_samples();
+                telescope.encode(
+                    &self.renderer.queue,
+                    &mut encoder,
+                    self.renderer.telescope_pipelines(),
+                    params,
+                    flight.sample,
+                    colourise,
+                );
+            }
         }
         // The picture pass, over the batch's rows and the rows beside them.
         let mut picture_params = None;
@@ -1488,6 +1539,7 @@ impl Session {
     /// and the probes back. Blocks, so not in a browser.
     pub fn finish(mut self, mut visit: impl FnMut(BatchReadback)) -> Result<Frame, RenderError> {
         crate::device::blocking_allowed()?;
+        self.defer_telescope_colourise = true;
         loop {
             let progress = self.step()?;
             progress.batches.into_iter().for_each(&mut visit);
@@ -1647,6 +1699,9 @@ impl Drop for Session {
         }
         if let Some(target) = &self.sky_image {
             target.destroy();
+        }
+        if let Some(telescope) = &self.telescope_post {
+            telescope.destroy();
         }
         for buffer in [
             &self.rays,

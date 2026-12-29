@@ -253,7 +253,7 @@ pub struct RenderRequest {
     pub input: SceneInput,
     #[serde(default)]
     pub mode: RenderMode,
-    /// Override anti-aliasing sample count on desert/voyage GPU scenes.
+    /// Override anti-aliasing sample count on desert/voyage/telescope GPU scenes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub samples: Option<u32>,
     /// Also trace the flat-space baseline (all warp/black-hole entities
@@ -1353,6 +1353,9 @@ fn build_gpu_job(
         }
         if let Some(voyage) = &mut job.voyage {
             voyage.samples = clamped;
+        }
+        if let Some(telescope) = job.disk.as_mut().and_then(|d| d.telescope.as_mut()) {
+            telescope.samples = clamped;
         }
     }
     // 8-bit PNG readback clamps to [0, 255]; match CLI SDR tone mapping for voyage HDR.

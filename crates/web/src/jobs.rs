@@ -168,6 +168,8 @@ pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<
     grounds.attach(&mut inputs)?;
     crate::sky::attach(&mut inputs, &grounds.assets)?;
     let full = job(&inputs, revision)?;
+    full.validate()
+        .map_err(|err| format!("{}: {}", err.field, err.message))?;
     let preview = match preview {
         Some(pixels) => {
             let (width, height) =
@@ -188,6 +190,12 @@ pub fn live_jobs(json: &str, preview: Option<u64>, grounds: &Grounds) -> Result<
             if let Some(voyage) = &mut preview.voyage {
                 voyage.samples = 1;
             }
+            if let Some(telescope) = preview.disk.as_mut().and_then(|d| d.telescope.as_mut()) {
+                telescope.samples = 1;
+            }
+            preview
+                .validate()
+                .map_err(|err| format!("{}: {}", err.field, err.message))?;
             Some(preview)
         }
         None => None,
@@ -343,6 +351,28 @@ mod tests {
             (render::environment::SAMPLES, 1)
         );
         assert!(std::sync::Arc::ptr_eq(&full.terrain, &small.terrain));
+
+        // A telescope preview traces 1 sample while the full frame traces all
+        // TELESCOPE_SAMPLES; an unrenderable blur radius fails as a scene error.
+        let m87 = include_str!("../../../site/public/demo/telescope-m87.json");
+        let telescope_jobs = live_jobs(m87, Some(PREVIEW_PIXELS), &Grounds::default()).unwrap();
+        assert_eq!(
+            (
+                telescope_jobs.full.telescope().unwrap().samples,
+                telescope_jobs
+                    .preview
+                    .as_ref()
+                    .unwrap()
+                    .telescope()
+                    .unwrap()
+                    .samples,
+            ),
+            (render::TELESCOPE_SAMPLES, 1)
+        );
+        let mut narrow: serde_json::Value = serde_json::from_str(m87).unwrap();
+        narrow["camera"]["vertical_fov_deg"] = serde_json::json!(0.5);
+        let err = live_jobs(&narrow.to_string(), None, &Grounds::default()).unwrap_err();
+        assert!(err.contains("beam_fwhm_uas"), "{err}");
     }
 
     // Value: protects=an edit that keeps a desert's terrain (the camera, the sun) reuses the ground built for it, a switch of site builds the other one, a switch back finds the first again, and the walking camera's ground (terrainHeight) is always the newest scene the canvas renders, never one it refused; fails_when=same_terrain ignores the grids or the seed, a reused terrain is not made the current one (the walker would stand on the other site's ground), building a scene's ground moves the walker before the canvas accepts it, or a scene without ground keeps the old one; why_new=Grounds is new (T20) and no test edits a desert scene; seam=none; no_claim=the GPU's copy of the ground (render's env_probe tests)

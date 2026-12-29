@@ -1,0 +1,94 @@
+/* The telescope section and figure (TelescopeView.tsx, on black-hole.html):
+   two square pictures side by side at one scale, stacking vertically where
+   each would be too small to read. */
+
+.warp-telescope-section {
+  overflow-wrap: break-word;
+}
+
+.warp-telescope-section a {
+  overflow-wrap: anywhere;
+}
+
+figure.warp-telescope {
+  width: 100%;
+  margin: 1rem 0 0;
+}
+
+.warp-telescope .ui-switch {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.warp-telescope-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 0.75rem;
+  row-gap: 0;
+}
+
+.warp-telescope-pane {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  align-content: start;
+}
+
+@media (max-width: 34rem) {
+  .warp-telescope-pair {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.75rem;
+  }
+
+  .warp-telescope-pane {
+    display: block;
+    grid-row: auto;
+  }
+}
+
+.warp-telescope-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-height: 1.6rem;
+  margin: 0 0 0.3rem;
+  color: #555;
+  font: 0.9rem/1.3 system-ui, sans-serif;
+}
+
+.warp-telescope-title strong {
+  color: #1a1a1a;
+}
+
+.warp-telescope-pane .warp-frame {
+  background: #000;
+}
+
+.warp-telescope-credit {
+  margin: 0.35rem 0 0;
+  color: #555;
+  font: 0.8rem/1.4 system-ui, sans-serif;
+}
+
+/* Over the live canvas, which the controller puts in after it. */
+.warp-telescope-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.warp-telescope-ring circle {
+  fill: none;
+  stroke: #9fd8ff;
+  stroke-width: 0.6;
+  stroke-dasharray: 2.4 1.6;
+}
+
+.warp-telescope > .warp-lead-controls,
+.warp-telescope > .warp-controls {
+  margin-top: 0.75rem;
+}

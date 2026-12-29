@@ -89,6 +89,10 @@ fn post_voyage() -> Module {
     validated(shader::POST_VOYAGE_WGSL)
 }
 
+fn post_telescope() -> Module {
+    validated(shader::POST_TELESCOPE_WGSL)
+}
+
 /// (member name, offset) of a struct and its size.
 fn layout(module: &Module, name: &str) -> (Vec<(String, u32)>, u32) {
     let ty = module
@@ -301,6 +305,63 @@ fn entry_points_are_the_ones_the_pipelines_name() {
     assert_eq!(got_post, want_post);
 }
 
+// Value: protects=the telescope passes' uniforms and entry points as render::telescope builds them, and the radio gas's look code; fails_when=a field of TelescopeParams moves on one side only, a pass is renamed or resized (its dispatch then misses pixels), or DISK_RADIO differs from Disk::look_code; why_new=post_telescope.wgsl is new; seam=naga; no_claim=what the passes compute (tests/gpu_telescope.rs)
+#[test]
+fn post_telescope_layouts_and_entry_points_match_rust() {
+    use render::telescope::TelescopeParams;
+    let m = post_telescope();
+    assert_layout(
+        &m,
+        "TelescopeParams",
+        size_of::<TelescopeParams>(),
+        &[
+            ("width", offset_of!(TelescopeParams, width)),
+            ("height", offset_of!(TelescopeParams, height)),
+            ("radius", offset_of!(TelescopeParams, radius)),
+            ("bar_thickness", offset_of!(TelescopeParams, bar_thickness)),
+            ("sigma", offset_of!(TelescopeParams, sigma)),
+            ("bar_length", offset_of!(TelescopeParams, bar_length)),
+            ("bar_margin", offset_of!(TelescopeParams, bar_margin)),
+            ("sample", offset_of!(TelescopeParams, sample)),
+        ],
+    );
+    let mut got = entry_points(&m);
+    got.sort();
+    let mut want = vec![
+        (shader::TELESCOPE_ACCUMULATE.to_string(), [8, 8, 1]),
+        (shader::TELESCOPE_BLUR_X.to_string(), [8, 8, 1]),
+        (shader::TELESCOPE_BLUR_Y.to_string(), [8, 8, 1]),
+        (shader::TELESCOPE_ROW_PEAKS.to_string(), [64, 1, 1]),
+        (shader::TELESCOPE_IMAGE_PEAK.to_string(), [1, 1, 1]),
+        (shader::TELESCOPE_COLOURISE.to_string(), [8, 8, 1]),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(
+        bindings(&m),
+        vec![
+            ("params".to_string(), 0, 0),
+            ("src".to_string(), 0, 1),
+            ("peaks".to_string(), 0, 2),
+            ("dst".to_string(), 0, 3),
+            ("means".to_string(), 0, 4),
+        ]
+    );
+    let radio = render::Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        temperature: 4500.0,
+        film_look: false,
+        telescope: Some(render::Telescope {
+            gravitational_radius_uas: 3.8,
+            beam_fwhm_uas: 20.0,
+            scale_bar_uas: None,
+            samples: 1,
+        }),
+    };
+    assert_eq!(u32_constant(&integrator(), "DISK_RADIO"), radio.look_code());
+}
+
 #[test]
 fn post_voyage_layouts_match_rust() {
     let m = post_voyage();
@@ -510,6 +571,7 @@ fn disk_codes_match_the_shader() {
         outer_radius: 20.0,
         temperature: 4500.0,
         film_look,
+        telescope: None,
     };
     assert_eq!(u32_constant(&m, "DISK_NONE"), 0);
     assert_eq!(u32_constant(&m, "DISK_SHIFTED"), disk(false).look_code());
@@ -803,6 +865,7 @@ fn no_call_passes_aliased_pointers() {
             ),
         ),
         ("atmosphere tables", shader::atmosphere_luts_source()),
+        ("post_telescope", shader::POST_TELESCOPE_WGSL.to_owned()),
         ("probe", shader::probe_source(METRIC_WGSL)),
         ("present", render::PRESENT_WGSL.to_owned()),
     ] {

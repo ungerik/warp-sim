@@ -12,6 +12,7 @@ use crate::layout::{
     VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
 };
 use crate::sky_image::SkyImage;
+use crate::telescope::{MAX_BLUR_RADIUS, MAX_BLUR_TAPS};
 
 /// The camera's backward pixel rays: the event and the orthonormal tetrad of
 /// its static observer, computed in f64 on the CPU (the oracle's camera
@@ -170,13 +171,46 @@ pub struct Disk {
     /// The film look (Interstellar): no Doppler and gravitational shifts, a
     /// labelled non-GR layer.
     pub film_look: bool,
+    /// The telescope view: the disk as transparent radio-bright gas, blurred
+    /// to a telescope's resolution and shown in false colour
+    /// (`crate::telescope`), instead of the blackbody sheet.
+    pub telescope: Option<Telescope>,
 }
 
+/// A radio telescope looking at the disk, the scene's `disk.telescope`
+/// (`scene::Telescope` has the model and its simplifications). Angles on the
+/// sky are in microarcseconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Telescope {
+    /// The angle the hole's gravitational radius GM/c² spans on the sky.
+    pub gravitational_radius_uas: f64,
+    /// The full width at half maximum of the beam, a round Gaussian; 0 is a
+    /// perfect telescope.
+    pub beam_fwhm_uas: f64,
+    /// The length of the scale bar drawn into the picture, if any.
+    pub scale_bar_uas: Option<f64>,
+    /// Rays traced per pixel ([`TELESCOPE_SAMPLES`], 1 for previews): the
+    /// images of light that circled the hole are thinner than a pixel, and
+    /// one ray a pixel breaks them into dots.
+    pub samples: u32,
+}
+
+/// Anti-aliasing samples of a telescope view's stills and resting live
+/// pictures; previews take 1.
+pub const TELESCOPE_SAMPLES: u32 = 16;
+
 impl Disk {
-    /// `RenderParams.disk_look`: WGSL `DISK_SHIFTED` (1) or `DISK_FILM` (2);
-    /// 0, `DISK_NONE`, is a job without a disk.
+    /// `RenderParams.disk_look`: WGSL `DISK_SHIFTED` (1), `DISK_FILM` (2) or
+    /// `DISK_RADIO` (3, the telescope view's gas); 0, `DISK_NONE`, is a job
+    /// without a disk.
     pub fn look_code(&self) -> u32 {
-        if self.film_look { 2 } else { 1 }
+        if self.telescope.is_some() {
+            3
+        } else if self.film_look {
+            2
+        } else {
+            1
+        }
     }
 }
 
@@ -427,6 +461,20 @@ fn vec4_f32(field: &'static str, v: &[f64; 4]) -> Result<[f32; 4], JobError> {
 }
 
 impl GpuJob {
+    /// The black hole's mass M in the scene's unit of length, if the job
+    /// has a hole.
+    pub fn hole_mass(&self) -> Option<f64> {
+        match self.metric {
+            Analytic::Schwarzschild { mass } | Analytic::Kerr { mass, .. } => Some(mass),
+            _ => None,
+        }
+    }
+
+    /// The telescope the job's disk is seen through, if any.
+    pub fn telescope(&self) -> Option<&Telescope> {
+        self.disk.as_ref()?.telescope.as_ref()
+    }
+
     /// The first word of the revision id (little-endian), as the shader
     /// writes it into every ray and diagnostics texel.
     pub fn revision_word(&self) -> u32 {
@@ -687,6 +735,57 @@ impl GpuJob {
                     "disk",
                     "an accretion disk renders in the stars environment only",
                 );
+            }
+            if let Some(telescope) = &disk.telescope {
+                if disk.film_look {
+                    return invalid("disk.telescope", "cannot be combined with the film look");
+                }
+                positive_f32(
+                    "disk.telescope.gravitational_radius_uas",
+                    telescope.gravitational_radius_uas,
+                )?;
+                if !(telescope.beam_fwhm_uas >= 0.0 && telescope.beam_fwhm_uas.is_finite()) {
+                    return invalid(
+                        "disk.telescope.beam_fwhm_uas",
+                        "must be finite and not negative",
+                    );
+                }
+                if let Some(bar) = telescope.scale_bar_uas {
+                    positive_f32("disk.telescope.scale_bar_uas", bar)?;
+                }
+                if telescope.samples == 0 {
+                    return invalid("disk.telescope.samples", "must be at least 1");
+                }
+                if let Some(p) = telescope.params(self) {
+                    if p.radius > MAX_BLUR_RADIUS {
+                        return invalid(
+                            "disk.telescope.beam_fwhm_uas",
+                            format!(
+                                "the beam blurs over more than {MAX_BLUR_RADIUS} pixels each way: widen the field of view, render a smaller picture or narrow the beam"
+                            ),
+                        );
+                    }
+                    let taps = u64::from(p.width)
+                        .saturating_mul(u64::from(p.height))
+                        .saturating_mul(u64::from(p.radius) * 2 + 1);
+                    if p.radius > 0 && taps > MAX_BLUR_TAPS {
+                        return invalid(
+                            "disk.telescope.beam_fwhm_uas",
+                            format!(
+                                "the blur pass requires {taps} texture reads (limit {MAX_BLUR_TAPS}): render a smaller picture, widen the field of view, or narrow the beam"
+                            ),
+                        );
+                    }
+                    if telescope.scale_bar_uas.is_some()
+                        && (!p.bar_length.is_finite()
+                            || 2.0 * p.bar_margin + p.bar_length > self.camera.width as f32)
+                    {
+                        return invalid(
+                            "disk.telescope.scale_bar_uas",
+                            "the scale bar is wider than the picture: shorten it or widen the field of view",
+                        );
+                    }
+                }
             }
             // The scene validator's bounds again (scene::DISK_TEMPERATURE_RANGE
             // and the disk's radii), for jobs built without a scene: outside
@@ -967,6 +1066,7 @@ fn far_disk(w: &metric::Wormhole) -> Disk {
         outer_radius: metric::destination::BLACK_HOLE_DISK_OUTER_RADIUS * w.throat_radius,
         temperature: metric::destination::BLACK_HOLE_DISK_TEMPERATURE,
         film_look: false,
+        telescope: None,
     }
 }
 
@@ -1474,6 +1574,7 @@ pub(crate) mod tests {
         outer_radius: 20.0,
         temperature: 4500.0,
         film_look: false,
+        telescope: None,
     };
 
     // Value: protects=RenderParams.disk_look, .disk and .disk_hole, which tell accretion_disk.wgsl whether, where and how to paint the disk and how its gas orbits; fails_when=render_params swaps the radii, drops the temperature, or packs a look code for a job without a disk (the shader then paints a disk of radius 0); why_new=no test read the disk's packing; seam=none; no_claim=the codes matching the shader (tests/shader.rs)
@@ -1574,6 +1675,89 @@ pub(crate) mod tests {
         j.validate().unwrap();
         j.destination = Destination::BlackHole;
         assert_eq!(j.validate().unwrap_err().field, "destination");
+    }
+
+    // Value: protects=GpuJob::validate refuses a telescope the passes cannot run (no angular scale, no samples, a beam wider than the blur's kernel may reach, the film look beside it), and the look code and blur of one it takes; fails_when=a check is dropped (a beam of thousands of taps then stalls the GPU, zero samples never finish) or the blur's width takes the FWHM for the standard deviation; why_new=the telescope view is new; seam=none; no_claim=the scene validator's messages (scene/tests/validate.rs), the pixels (tests/gpu_telescope.rs)
+    #[test]
+    fn a_telescope_is_checked_and_sets_the_blur() {
+        const TELESCOPE: Telescope = Telescope {
+            gravitational_radius_uas: 3.8,
+            beam_fwhm_uas: 20.0,
+            scale_bar_uas: Some(50.0),
+            samples: 16,
+        };
+        let with = |telescope, film_look| {
+            let mut j = job();
+            j.disk = Some(Disk {
+                film_look,
+                telescope: Some(telescope),
+                ..DISK
+            });
+            j
+        };
+        let j = with(TELESCOPE, false);
+        j.validate().unwrap();
+        assert_eq!(j.render_params().disk_look, 3);
+        let per_pixel = TELESCOPE.microarcseconds_per_pixel(&j).unwrap();
+        let p = TELESCOPE.params(&j).unwrap();
+        let sigma = 20.0 / (8.0 * 2.0_f64.ln()).sqrt() / per_pixel;
+        assert!((f64::from(p.sigma) - sigma).abs() < 1e-5 * sigma);
+        assert_eq!(p.radius, (3.0 * sigma).ceil() as u32);
+        assert!((f64::from(p.bar_length) - 50.0 / per_pixel).abs() < 1e-3);
+        for (telescope, film_look, field) in [
+            (TELESCOPE, true, "disk.telescope"),
+            (
+                Telescope {
+                    gravitational_radius_uas: 0.0,
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.gravitational_radius_uas",
+            ),
+            (
+                Telescope {
+                    beam_fwhm_uas: f64::NAN,
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.beam_fwhm_uas",
+            ),
+            (
+                Telescope {
+                    beam_fwhm_uas: 1e6 * per_pixel,
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.beam_fwhm_uas",
+            ),
+            (
+                Telescope {
+                    scale_bar_uas: Some(-1.0),
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.scale_bar_uas",
+            ),
+            (
+                Telescope {
+                    scale_bar_uas: Some(1e6),
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.scale_bar_uas",
+            ),
+            (
+                Telescope {
+                    samples: 0,
+                    ..TELESCOPE
+                },
+                false,
+                "disk.telescope.samples",
+            ),
+        ] {
+            let err = with(telescope, film_look).validate().unwrap_err();
+            assert!(err.to_string().contains(field), "{field}: {err}");
+        }
     }
 
     /// A camera time beyond the f32 range is fine: only τ reaches the GPU.

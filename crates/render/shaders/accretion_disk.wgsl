@@ -51,6 +51,18 @@
 const DISK_NONE: u32 = 0u;
 const DISK_SHIFTED: u32 = 1u;
 const DISK_FILM: u32 = 2u;
+// The telescope view's gas (render::telescope, scene::Telescope): transparent
+// gas on the same orbits, glowing in radio light. Each crossing of the plane
+// at radius r adds (r_in / r)⁴ · g⁴ to Ray.glow, nothing dims it, and the
+// ray's sum is written as it is, a linear intensity that post_telescope.wgsl
+// blurs and colours; the sky behind is black. g⁴ is how the brightness of
+// gas summed over all frequencies changes with its shift g (I_ν / ν³ is
+// invariant along a ray), and the sum over crossings is the thin-disk toy
+// model of Gralla, Holz & Wald (2019, arXiv:1906.00873, section III).
+const DISK_RADIO: u32 = 3u;
+// How steeply the radio gas fades outwards: its brightness falls as
+// (r_in / r)^DISK_RADIO_FALLOFF.
+const DISK_RADIO_FALLOFF: f32 = 4.0;
 // The disk's emission S at its inner edge is about 1; this exposure takes it
 // well onto the shoulder of the tone curve, so the inner disk burns to cream
 // white and only the outer disk keeps its colour, as in the film's frames.
@@ -189,6 +201,18 @@ fn disk_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
     if (r < render.disk.x || r > render.disk.y) {
         return sums;
     }
+    if (render.disk_look == DISK_RADIO) {
+        let g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
+        if (!(g > 0.0)) {
+            return sums;
+        }
+        // The same soft inner edge as the blackbody sheet's.
+        let r_in = render.disk.x;
+        let rise = smoothstep(r_in, r_in * 1.09, r);
+        let fade = 1.0 - smoothstep(mix(r_in, render.disk.y, 0.5), render.disk.y, r);
+        let g2 = g * g;
+        return vec2f(sums.x + rise * fade * pow(r_in / r, DISK_RADIO_FALLOFF) * g2 * g2, sums.y);
+    }
     // A pixel's footprint on the plane, in M: its angle at the camera's
     // distance, stretched by how obliquely the step meets the plane.
     let chord = x1.yzw - x0.yzw;
@@ -216,6 +240,17 @@ fn disk_srgb_decode(c: vec3f) -> vec3f {
 
 // The disk's summed light over what the ray ended on (see above).
 fn disk_over(code: u32, c: vec3f, glow: vec2f) -> vec3f {
+    if (render.disk_look == DISK_RADIO) {
+        // Linear and unencoded: the telescope passes make the picture. Remove
+        // the static camera's own gravitational blueshift (-g_tt)^2 (uniform
+        // across every pixel, so peak normalisation cancels it at large
+        // distances while keeping near-horizon cameras well below f16 max)
+        // and clamp to finite f16 range. A failed ray has no light, only its
+        // mark.
+        let g_tt = max(-metric_at(render.origin).g[0][0], 0.0);
+        let scaled = min(max(glow.x * g_tt * g_tt, 0.0), 65000.0);
+        return select(vec3f(scaled, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), class_failed(code));
+    }
     if (render.disk_look == DISK_NONE || class_failed(code)) {
         return c;
     }

@@ -130,7 +130,7 @@ pub struct BatchArgs {
     /// Override camera height for all variants.
     #[arg(long, value_name = "PIXELS")]
     pub height: Option<u32>,
-    /// Override AA sample count on desert/voyage GPU scenes.
+    /// Override AA sample count on desert/voyage/telescope GPU scenes.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
     pub samples: Option<u32>,
     /// Measure flat-space baseline hull pixels to report

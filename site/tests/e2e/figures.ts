@@ -6,8 +6,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const figures = (page: Page) => page.locator('figure.warp-figure');
 /** Demo 1, the page's first steerable figure (the Interstellar view follows it). */
 export const demo = (page: Page) => page.locator('figure.warp-orbit').first();
-/** The figures of oracle stills, below Demo 1. */
-export const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit)');
+/** The figures of oracle stills, below the interactive demos on black-hole.html. */
+export const stills = (page: Page) => page.locator('figure.warp-figure:not(.warp-orbit):not(.warp-telescope)');
 
 /** A figure's revision once its newest revision is traced and shown. */
 export async function settledRevision(figure: Locator, timeout = 30_000): Promise<string> {

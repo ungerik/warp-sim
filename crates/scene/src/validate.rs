@@ -22,9 +22,9 @@ pub use metric::{MAX_SKY_RADIUS, MIN_LENGTH, NULL_TOLERANCE_FACTOR};
 use crate::error::Issue;
 use crate::format_f64;
 use crate::model::{
-    BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice, LatticeFlowMode, ShiftLobe,
-    Site, SkyPattern, TestParticleSet, Voyage, WarpBubble, Wormhole, WormholeDestination,
-    WormholeShape, WormholeSide,
+    AccretionDisk, BlackHole, Doors, Entity, Environment, Hull, LapseLobe, Lattice,
+    LatticeFlowMode, ShiftLobe, Site, SkyPattern, TestParticleSet, Voyage, WarpBubble, Wormhole,
+    WormholeDestination, WormholeShape, WormholeSide,
 };
 use crate::parse::{Draft, LocatedEntity};
 
@@ -48,6 +48,7 @@ const RULES: &[Rule] = &[
     camera_image,
     camera_placement,
     sky_image,
+    telescope_frame_limits,
     sky_radius,
     oracle_settings,
 ];
@@ -232,6 +233,7 @@ fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issu
             ),
         ));
     }
+    telescope_parameters(path, disk, issues);
     let (lo, hi) = DISK_TEMPERATURE_RANGE;
     if !(lo..=hi).contains(&disk.temperature) {
         issues.push(Issue::new(
@@ -243,6 +245,182 @@ fn disk_parameters(path: &str, bh: &BlackHole, r_sky: f64, issues: &mut Vec<Issu
                 format_f64(disk.temperature)
             ),
         ));
+    }
+}
+
+/// The widest telescope beam, in gravitational radii of the hole: several
+/// times the shadow, whose diameter is about 10, so the picture is one blob.
+pub const MAX_TELESCOPE_BEAM_RADII: f64 = 30.0;
+
+/// A disk's telescope view: a positive angular scale, a beam from 0 (no
+/// blur) to [`MAX_TELESCOPE_BEAM_RADII`], a positive scale bar, and not
+/// beside the film look, which is another way to show the same gas.
+fn telescope_parameters(path: &str, disk: &AccretionDisk, issues: &mut Vec<Issue>) {
+    let Some(telescope) = &disk.telescope else {
+        return;
+    };
+    let scale = telescope.gravitational_radius_uas;
+    let scale_ok = scale.is_finite()
+        && scale > 0.0
+        && (scale as f32).is_normal()
+        && (MAX_TELESCOPE_BEAM_RADII * scale).is_finite();
+    if !scale_ok {
+        issues.push(Issue::new(
+            format!("{path}.disk.telescope.gravitational_radius_uas"),
+            format!(
+                "must be finite, positive and representable in f32 (microarcseconds), got {}",
+                format_f64(scale)
+            ),
+        ));
+    }
+    let beam = telescope.beam_fwhm_uas;
+    if scale_ok {
+        let widest = MAX_TELESCOPE_BEAM_RADII * scale;
+        if !(beam.is_finite() && (0.0..=widest).contains(&beam)) {
+            issues.push(Issue::new(
+                format!("{path}.disk.telescope.beam_fwhm_uas"),
+                format!(
+                    "must be finite and in [0, {}] microarcseconds ({} gravitational radii), got {}",
+                    format_f64(widest),
+                    format_f64(MAX_TELESCOPE_BEAM_RADII),
+                    format_f64(beam)
+                ),
+            ));
+        }
+    } else if !(beam.is_finite() && beam >= 0.0) {
+        issues.push(Issue::new(
+            format!("{path}.disk.telescope.beam_fwhm_uas"),
+            format!(
+                "must be finite and >= 0 (microarcseconds), got {}",
+                format_f64(beam)
+            ),
+        ));
+    }
+    if let Some(bar) = telescope.scale_bar_uas
+        && !(bar.is_finite() && bar > 0.0 && (bar as f32).is_normal())
+    {
+        issues.push(Issue::new(
+            format!("{path}.disk.telescope.scale_bar_uas"),
+            format!(
+                "must be finite, positive and representable in f32 (microarcseconds), got {}",
+                format_f64(bar)
+            ),
+        ));
+    }
+    if disk.film_look {
+        issues.push(Issue::new(
+            format!("{path}.disk.telescope"),
+            "cannot be combined with film_look: the telescope view always shows the shifted gas",
+        ));
+    }
+}
+
+/// The widest telescope blur kernel in pixels each way (mirrored by
+/// `render::telescope::MAX_BLUR_RADIUS`).
+const MAX_TELESCOPE_BLUR_RADIUS: u64 = 1024;
+/// Maximum 1-D blur texture reads per pass (mirrored by
+/// `render::telescope::MAX_BLUR_TAPS`).
+const MAX_TELESCOPE_BLUR_TAPS: u64 = 6_000_000_000;
+/// Gaussian FWHM / sigma: 2·√(2·ln 2).
+const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
+
+/// Checks telescope limits that depend on both the hole and the camera: the
+/// blur kernel radius, total 1-D blur reads per pass, and that any scale bar
+/// fits inside the rendered frame. Keeping these in `scene::validate` ensures
+/// `warp-sim validate`, MCP `validate_scene`, and `GpuJob::validate` agree.
+fn telescope_frame_limits(draft: &Draft, issues: &mut Vec<Issue>) {
+    let Some(camera) = &draft.camera else {
+        return;
+    };
+    let Some((located, bh)) = black_holes(draft).next() else {
+        return;
+    };
+    let Some(telescope) = bh.disk.as_ref().and_then(|d| d.telescope.as_ref()) else {
+        return;
+    };
+    if !draft.entities_complete
+        || !(bh.mass.is_finite() && bh.mass > 0.0)
+        || !(bh.spin.is_finite() && bh.spin.abs() < 1.0)
+        || !(camera.vertical_fov_deg > 0.0 && camera.vertical_fov_deg < 180.0)
+        || !(1..=MAX_IMAGE_SIDE).contains(&camera.width)
+        || !(1..=MAX_IMAGE_SIDE).contains(&camera.height)
+    {
+        return;
+    }
+    let scale = telescope.gravitational_radius_uas;
+    if !(scale.is_finite() && scale > 0.0 && (scale as f32).is_normal()) {
+        return;
+    }
+    let distance = radius(&camera.position);
+    let redshift = if bh.spin == 0.0 {
+        if !(distance > 2.0 * bh.mass) {
+            return;
+        }
+        (1.0 - 2.0 * bh.mass / distance).sqrt()
+    } else {
+        let kerr = metric::Kerr::new(
+            bh.mass,
+            bh.spin * bh.mass,
+            metric::KerrSchildOrientation::Outgoing,
+        );
+        let [x, y, z] = camera.position;
+        let Some(u) = kerr.stationarity_frame(&[camera.time, x, y, z]) else {
+            return;
+        };
+        if !(u[0].is_finite() && u[0] > 0.0) {
+            return;
+        }
+        1.0 / u[0]
+    };
+    let tan_half_fov = (camera.vertical_fov_deg * 0.5).to_radians().tan();
+    let pixel = 2.0 * tan_half_fov / f64::from(camera.height);
+    let per_pixel = scale * distance * pixel / (bh.mass * redshift);
+    if !(per_pixel.is_finite() && per_pixel > 0.0) {
+        return;
+    }
+    let path = located.path();
+    let beam = telescope.beam_fwhm_uas;
+    if beam.is_finite() && beam >= 0.0 {
+        let sigma = beam / FWHM_PER_SIGMA / per_pixel;
+        let blur_radius = if sigma > 0.1 {
+            (3.0 * sigma).ceil() as u64
+        } else {
+            0
+        };
+        if blur_radius > MAX_TELESCOPE_BLUR_RADIUS {
+            issues.push(Issue::new(
+                format!("{path}.disk.telescope.beam_fwhm_uas"),
+                format!(
+                    "the beam blurs over more than {MAX_TELESCOPE_BLUR_RADIUS} pixels each way: widen the field of view, render a smaller picture or narrow the beam"
+                ),
+            ));
+        } else if blur_radius > 0 {
+            let taps = u64::from(camera.width)
+                .saturating_mul(u64::from(camera.height))
+                .saturating_mul(2 * blur_radius + 1);
+            if taps > MAX_TELESCOPE_BLUR_TAPS {
+                issues.push(Issue::new(
+                    format!("{path}.disk.telescope.beam_fwhm_uas"),
+                    format!(
+                        "the blur pass requires {taps} texture reads (limit {MAX_TELESCOPE_BLUR_TAPS}): render a smaller picture, widen the field of view, or narrow the beam"
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some(bar) = telescope.scale_bar_uas
+        && bar.is_finite()
+        && bar > 0.0
+        && (bar as f32).is_normal()
+    {
+        let bar_margin = (f64::from(camera.height) * 0.05).max(4.0);
+        let bar_length = bar / per_pixel;
+        if !bar_length.is_finite() || 2.0 * bar_margin + bar_length > f64::from(camera.width) {
+            issues.push(Issue::new(
+                format!("{path}.disk.telescope.scale_bar_uas"),
+                "the scale bar is wider than the picture: shorten it or widen the field of view",
+            ));
+        }
     }
 }
 

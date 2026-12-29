@@ -280,7 +280,7 @@ pub fn scene_schema_json() -> Value {
                     "mass": "f64 > 0",
                     "spin": "f64 in (-1, 1)",
                     "position": "[0, 0, 0]",
-                    "disk": "optional { inner_radius?: f64, outer_radius: f64, temperature: f64, film_look?: bool (default false; labelled non-GR layer: omits Doppler & gravitational shifts) }"
+                    "disk": "optional { inner_radius?: f64, outer_radius: f64, temperature: f64 (required, [1000, 10000] K even when telescope is set), film_look?: bool (default false; labelled non-GR layer: omits Doppler & gravitational shifts; cannot be combined with telescope), telescope?: { gravitational_radius_uas: f64 (> 0, f32-normal; GM/(c^2 D) in microarcseconds), beam_fwhm_uas: f64 ([0, 30 * gravitational_radius_uas], GPU blur radius <= 1024 px; 0 = none), scale_bar_uas?: f64 (> 0, f32-normal, must fit inside the frame) } (GPU-only labelled non-GR layer: transparent radio-bright toy gas, Gaussian beam blur, false-colour scale; cannot be combined with film_look) }"
                 }
             },
             "charged_black_hole": {

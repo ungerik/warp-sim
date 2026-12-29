@@ -502,6 +502,43 @@ test('Warp bubble voyage: without WebGPU, shows its poster with the fallback lab
   }
 });
 
+// Value: protects=a reader without WebGPU sees both pictures of the telescope section on black-hole.html, side by side at one size on a desktop and one under the other on a phone, the published image with its credit; fails_when=a still or a published image is missing from the build, the two pictures get different sizes, or the page scrolls sideways; why_new=the section moved to black-hole.html; seam=the built page in Chromium without navigator.gpu; no_claim=the live picture (webgpu.spec.ts)
+test('telescope section on black-hole.html: both pictures at one scale, with stills and credit', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/black-hole.html');
+  const figure = page.locator('figure.warp-telescope');
+  await figure.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-state', 'unsupported');
+  const pictures = figure.locator('img');
+  await expect(pictures).toHaveCount(2);
+  const boxes = async () => [(await pictures.nth(0).boundingBox())!, (await pictures.nth(1).boundingBox())!];
+  for (const target of ['M87*', 'Sagittarius A*']) {
+    await figure.getByText(target, { exact: true }).click();
+    for (const sharpness of ['Perfect telescope', 'EHT resolution (20 µas)']) {
+      await figure.getByRole('button', { name: sharpness }).click();
+      for (const picture of await pictures.all()) await expect(picture).toHaveJSProperty('naturalWidth', 720);
+    }
+  }
+  const [ours, real] = await boxes();
+  expect(ours.width).toBeCloseTo(real.width, 1);
+  expect(ours.y).toBeCloseTo(real.y, 1);
+  expect(ours.x + ours.width).toBeLessThan(real.x);
+  const sourceBox = (await figure.locator('.warp-source').boundingBox())!;
+  const labelBox = (await figure.locator('.warp-label').boundingBox())!;
+  expect(sourceBox.y + sourceBox.height).toBeLessThanOrEqual(labelBox.y + 1);
+  await expect(figure.getByRole('link', { name: 'EHT Collaboration' })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await figure.scrollIntoViewIfNeeded();
+  const [above, below] = await boxes();
+  expect(above.width).toBeCloseTo(below.width, 1);
+  expect(above.y + above.height).toBeLessThan(below.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 // Value: protects=landing page demo cards, Under the hood links (engine, editor, validation, GitHub), mobile stacking, stretched-card click, and no sideways scroll; fails_when=demo or project cards/links go missing, stills fail to load, mobile stacks overlap, stretched link breaks, or page overflows horizontally; why_new=extended existing landing test to cover Under the hood links, mobile featured stacking, and stretched-card click navigation; seam=none; no_claim=external GitHub links are reachable (only href attributes checked)
 test('landing page presents the project and the eight demos in order with loaded stills', async ({
   page,
@@ -589,7 +626,7 @@ test('landing page presents the project and the eight demos in order with loaded
   await expect(page.getByRole('heading', { level: 1, name: /Inside a warp bubble/ })).toBeVisible();
 });
 
-// Value: protects=every page uses the same SiteNav (.product) header and closes its main column with the SiteFooter copyright note linking unger.software, identical main column width, h1 typography/position, and first-paragraph layout/measure across all 6 pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link or the footer, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
+// Value: protects=every page uses the same SiteNav (.product) header and closes its main column with the SiteFooter copyright note linking unger.software, identical main column width, h1 typography/position, and first-paragraph layout/measure across all pages, with clean navigation and non-overlapping 390px wrap; fails_when=any page diverges in nav/h1/first-paragraph x/y/width/typography, omits a section link or the footer, points Black hole to the wrong href, or overflows horizontally; why_new=updated after unifying editor.html header and index/engine/editor column width & intro layout with the demo pages; seam=none; no_claim=live WebGPU rendering
 test('every page shares the same header, column width, and first-paragraph layout', async ({
   page,
 }) => {
