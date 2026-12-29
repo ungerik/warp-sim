@@ -27,15 +27,33 @@ function NextPage({ page }: { page: SitePageId }) {
   );
 }
 
-export function SitePage({ page, className, children }: { page: SitePageId; className?: string; children: ReactNode }) {
+interface SitePageProps {
+  page: SitePageId;
+  className?: string;
+  /** Spans the window above the sheet (the home page's headline over the black hole). */
+  lead?: ReactNode;
+  children: ReactNode;
+}
+
+export function SitePage({ page, className, lead, children }: SitePageProps) {
+  const sheet = (
+    <>
+      {children}
+      <NextPage page={page} />
+      <SiteFooter />
+    </>
+  );
   return (
     <>
       <SiteHeader current={page} />
-      <main className={className}>
-        {children}
-        <NextPage page={page} />
-        <SiteFooter />
-      </main>
+      {lead ? (
+        <main className="led">
+          {lead}
+          <div className={className ? `sheet ${className}` : 'sheet'}>{sheet}</div>
+        </main>
+      ) : (
+        <main className={className}>{sheet}</main>
+      )}
     </>
   );
 }

@@ -41,27 +41,32 @@ function Topic({ topic, entries = topic.entries, children }: { topic: SiteTopic;
   );
 }
 
+/** The headline over the black hole: in a wide window that is the sky behind every page, which only this page leaves clear (landing.css). */
+function Hero() {
+  return (
+    <div className="hero">
+      <div
+        className="hero-picture"
+        role="img"
+        aria-label="A black hole’s shadow with a glowing disk of gas across it, before stars and glowing clouds. Gravity bends the disk’s far side up over the top of the shadow and down under it; the side turning towards us blazes white, the other fades to dark orange."
+      />
+      <div className="hero-text">
+        <h1>See what bent space looks like</h1>
+        <p>
+          Fly around black holes, through wormholes and past the speed of light. Your graphics card
+          traces every pixel&rsquo;s light ray through curved spacetime, live.
+        </p>
+        <a href="black-hole.html">Fly around a black hole</a>
+      </div>
+    </div>
+  );
+}
+
 function LandingPage() {
   const demos = TOPICS.slice(0, -1);
   const explainer = TOPICS[TOPICS.length - 1];
   return (
-    <SitePage page="home" className="landing">
-      <div className="hero">
-        <img
-          src="art/hero.webp"
-          width={2108}
-          height={860}
-          alt="A black hole’s shadow with a glowing disk of gas across it. Gravity bends the disk’s far side up over the top of the shadow and down under it; the side turning towards us blazes white, the other fades to dark orange."
-        />
-        <div className="hero-text">
-          <h1>See what bent space looks like</h1>
-          <p>
-            Fly around black holes, through wormholes and past the speed of light. Your graphics card
-            traces every pixel&rsquo;s light ray through curved spacetime, live.
-          </p>
-          <a href="black-hole.html">Fly around a black hole</a>
-        </div>
-      </div>
+    <SitePage page="home" className="landing" lead={<Hero />}>
       <p className="landing-note">
         The scenes run live in browsers with WebGPU (Chrome, Edge, or Safari and Firefox with WebGPU
         enabled) and show the project&rsquo;s own stills everywhere else.

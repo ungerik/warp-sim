@@ -408,9 +408,10 @@ page's cards and the card at the end of each page are made from
 (`site/tests/unit/site-header.test.tsx`).
 
 The site's own pictures are renderings and stills of this project too: the
-night sky behind the pages ([`site/art/background.json`](../site/art/background.json)),
-the home page's black hole ([`site/art/hero.json`](../site/art/hero.json)), and
-the small stills of the menu and the cards (`THUMBS` in
+night sky with the black hole behind the pages
+([`site/art/background.json`](../site/art/background.json); the page covers the
+hole everywhere but on the home page, and narrow windows get a crop of the same
+rendering, `hero.webp`), and the small stills of the menu and the cards (`THUMBS` in
 [`site/scripts/art.mjs`](../site/scripts/art.mjs)). Most of those small stills
 are scaled down from the demos' posters, and four come from elsewhere in
 `docs/`: `rays` from [`docs/debug-view/rays.jpg`](debug-view/rays.jpg), and
@@ -424,13 +425,13 @@ poster whose image changed, make the small stills again (needs `cwebp`,
 
 ```sh
 cd site
-npm run art              # everything; renders the two scenes on the GPU
+npm run art              # everything; renders the sky on the GPU
 npm run art -- thumbs    # the small stills only
 ```
 
 `site/tests/unit/art.test.ts` fails when any source recorded in
 [`site/art/manifest.json`](../site/art/manifest.json) has changed since. The
-background and the home picture have no test against the renderer itself, so
+background and its crop have no test against the renderer itself, so
 after a change to how those scenes look, run `cd site && npm run art` by hand.
 
 The build also writes each page's first render into its HTML

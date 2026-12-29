@@ -545,7 +545,6 @@ test('the home page shows every topic with its cards and stills', async ({ page 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'See what bent space looks like' })).toBeVisible();
-  await expect(page.locator('.hero img')).toHaveJSProperty('naturalWidth', 2108);
 
   const topics = page.locator('section.topic');
   await expect(topics.locator('h2')).toHaveText(TOPICS.map((t) => t.label));
@@ -726,6 +725,46 @@ test('only a wide window loads the night sky behind the page', async ({ page }) 
   await page.setViewportSize({ width: 1600, height: 900 });
   await expect.poll(sky).toBe(1);
   expect(await page.evaluate(() => getComputedStyle(document.body, '::before').position)).toBe('fixed');
+});
+
+// Value: protects=the black hole in the sky behind the pages is seen on the home page and covered on every other one, and a narrow window's home page shows its own picture from edge to edge; fails_when=the sheet, the picture's place or the space above the sheet moves so that the hole is cut off or peeks out, or a wide window loads the hole a second time; why_new=the home page's picture became part of the background; seam=the hole's place as page.css states it; no_claim=how it looks, or windows over 2560×1440, where the picture grows
+test('the sky behind the pages shows its black hole on the home page only', async ({ page }) => {
+  const loaded: string[] = [];
+  page.on('request', (r) => loaded.push(r.url()));
+  const heroes = () => loaded.filter((u) => /hero-[^/]*\.webp$/.test(u)).length;
+  // The ring round the shadow reaches 200px from its centre, which is 290px
+  // right of the middle and 290px below the top.
+  const hole = { left: 90, right: 490, bottom: 490 };
+  const sheet = async (selector: string) => {
+    const box = (await page.locator(selector).boundingBox())!;
+    const middle = (await page.evaluate(() => document.body.clientWidth)) / 2;
+    return { top: box.y, left: box.x - middle, right: box.x + box.width - middle };
+  };
+  for (const [width, height] of [
+    [1280, 720],
+    [1470, 830],
+    [2560, 1300],
+  ] as const) {
+    const size = `${width}×${height}`;
+    await page.setViewportSize({ width, height });
+    await page.goto('/', { waitUntil: 'networkidle' });
+    expect((await sheet('main > .sheet')).top, size).toBeGreaterThan(hole.bottom);
+    await page.goto('/voyage.html');
+    const cover = await sheet('main');
+    expect(cover.top, size).toBeLessThan(90);
+    expect(cover.left, size).toBeLessThan(hole.left);
+    expect(cover.right, size).toBeGreaterThan(hole.right);
+  }
+  expect(heroes()).toBe(0);
+
+  for (const width of [390, 800, 1100]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/', { waitUntil: 'networkidle' });
+    const picture = (await page.locator('.hero-picture').boundingBox())!;
+    expect(picture.x).toBe(0);
+    expect(picture.width).toBe(await page.evaluate(() => document.body.clientWidth));
+  }
+  expect(heroes()).toBeGreaterThan(0);
 });
 
 // Value: protects=links and bookmarks to the four pages that were merged still arrive, with the ray view they ask for (?debug=); fails_when=a forwarding page drops the query or the part of the page; why_new=the pages were merged; seam=the preview server; no_claim=the deployed host's answers (check-release)
