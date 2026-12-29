@@ -20,12 +20,15 @@ const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const repo = dirname(site);
 const manifestFile = join(site, 'art/manifest.json');
 
-/** The sky behind the pages, 3840×2160. page.css and landing.css count on the hole's place in it. */
+/**
+ * The sky behind the pages, 3840×2160. The crop below, page.css, landing.css
+ * and tests/e2e/fallback.spec.ts count on the hole's place in it.
+ */
 const SKY = 'site/art/background.json';
 /** Pictures made from its rendering, with cwebp's options. CSS names them, so the build gives them hashed names. */
 const SKY_PICTURES = {
   'site/src/art/background.webp': [],
-  // The black hole and the sky to its left, on top of the home page where the
+  // The black hole and the sky around it, most of it to the left, on top of the home page where the
   // window is too narrow for the sky behind the page: x, y, width, height.
   'site/src/art/hero.webp': ['-crop', '610', '0', '2494', '966'],
 };

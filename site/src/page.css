@@ -15,7 +15,6 @@ body {
   margin: 0;
 }
 
-main:not(.led),
 .sheet {
   max-width: var(--column);
   margin: 0 auto;
@@ -28,12 +27,14 @@ main > figure.warp-orbit {
 }
 
 /* On a wide window the page is a sheet over a night sky that stays where it
-   is while the page scrolls: warp-sim's own rendering of a black hole with
-   nebulae below it (art/background.json, scripts/art.mjs). The picture is
-   2560px wide or more, whatever the window's width, so the hole stays 290px
-   right of the middle and 290px below the top: the sheet covers all but the
+   is while the page scrolls: warp-sim's own rendering of a black hole among
+   stars and nebulae (art/background.json, scripts/art.mjs). The picture is
+   150.6rem wide (2560px) whatever the window's width, so the hole stays 17rem
+   right of the middle and 17rem below the top: the sheet covers all but the
    dim end of its disk, and only the home page leaves it clear (landing.css).
-   A narrower window has no room beside the sheet and never loads the picture. */
+   A window larger than the picture (2560 × 1440px) enlarges it, and part of
+   the hole comes out beside the sheet. A narrow one has no room beside the
+   sheet and never loads the picture. */
 @media screen and (min-width: 80rem) {
   :root {
     --gutter: 2.5rem;
@@ -45,10 +46,9 @@ main > figure.warp-orbit {
     position: fixed;
     inset: 0;
     z-index: -1;
-    background: url('./art/background.webp') 50% 0 / max(100%, 2560px, 177.78vh) auto;
+    background: url('./art/background.webp') 50% 0 / max(100%, 150.6rem, 177.78vh) auto;
   }
 
-  main:not(.led),
   .sheet {
     margin: 1rem auto 3.5rem;
     padding-bottom: 2.5rem;

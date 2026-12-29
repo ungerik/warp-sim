@@ -66,7 +66,7 @@ function LandingPage() {
   const demos = TOPICS.slice(0, -1);
   const explainer = TOPICS[TOPICS.length - 1];
   return (
-    <SitePage page="home" className="landing" lead={<Hero />}>
+    <SitePage page="home" lead={<Hero />}>
       <p className="landing-note">
         The scenes run live in browsers with WebGPU (Chrome, Edge, or Safari and Firefox with WebGPU
         enabled) and show the project&rsquo;s own stills everywhere else.
@@ -96,7 +96,7 @@ function LandingPage() {
  */
 function Single({ scene }: { scene: string }) {
   return (
-    <main>
+    <main className="sheet">
       <Renderer scene={scene} poster="" alt={`The scene ${scene}`} />
     </main>
   );

@@ -6,6 +6,8 @@
   position: relative;
   color: #fff;
   background: #000;
+  /* On paper too, behind the white text. */
+  print-color-adjust: exact;
 }
 
 .hero-text {
@@ -85,19 +87,32 @@
 
 /* A wide window has the black hole in the sky behind every page (page.css).
    Here the sheet starts below it, and slides over it as the page scrolls. */
-@media (min-width: 80rem) {
+@media screen and (min-width: 80rem) {
   .hero {
     background: none;
   }
 
   .hero-picture {
-    height: clamp(29rem, 60vh, 38rem);
+    /* 29rem clear the ring round the hole. In a window larger than the picture
+       the hole grows with it, by the width or by the height. */
+    height: max(clamp(29rem, 60vh, 38rem), 19vw - 3rem, 34vh - 3rem);
   }
 
   .hero-text {
     /* Above the sheet's shadow. */
     z-index: 1;
     padding-bottom: 2.5rem;
+  }
+}
+
+/* Paper gets the headline alone: a wide window has not loaded the picture. */
+@media print {
+  .hero-picture {
+    display: none;
+  }
+
+  .hero-text {
+    position: static;
   }
 }
 

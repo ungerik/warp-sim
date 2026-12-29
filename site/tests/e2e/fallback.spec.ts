@@ -727,11 +727,23 @@ test('only a wide window loads the night sky behind the page', async ({ page }) 
   expect(await page.evaluate(() => getComputedStyle(document.body, '::before').position)).toBe('fixed');
 });
 
-// Value: protects=the black hole in the sky behind the pages is seen on the home page and covered on every other one, and a narrow window's home page shows its own picture from edge to edge; fails_when=the sheet, the picture's place or the space above the sheet moves so that the hole is cut off or peeks out, or a wide window loads the hole a second time; why_new=the home page's picture became part of the background; seam=the hole's place as page.css states it; no_claim=how it looks, or windows over 2560×1440, where the picture grows
+// Value: protects=the black hole in the sky behind the pages is seen on the home page and covered on every other one, and a narrow window's home page shows its own picture from edge to edge; fails_when=the sheet, the picture or the space above the sheet moves so that the hole is cut off or peeks out, something hides it, or a wide window loads the hole a second time; why_new=the home page's picture became part of the background; seam=the hole's place as page.css states it; no_claim=how it looks, or windows over 2560×1440, where the picture grows
 test('the sky behind the pages shows its black hole on the home page only', async ({ page }) => {
   const loaded: string[] = [];
-  page.on('request', (r) => loaded.push(r.url()));
+  page.on('response', (r) => r.ok() && loaded.push(r.url()));
   const heroes = () => loaded.filter((u) => /hero-[^/]*\.webp$/.test(u)).length;
+  /** The brightness (0 to 255) of the pixel `x` right of the middle and `y` below the top. */
+  const light = async (x: number, y: number) => {
+    const middle = (await page.evaluate(() => document.body.clientWidth)) / 2;
+    const png = await page.screenshot({ clip: { x: Math.round(middle + x), y, width: 1, height: 1 } });
+    return page.evaluate(async (base64) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+      const context = new OffscreenCanvas(1, 1).getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+      return (r + g + b) / 3;
+    }, png.toString('base64'));
+  };
   // The ring round the shadow reaches 200px from its centre, which is 290px
   // right of the middle and 290px below the top.
   const hole = { left: 90, right: 490, bottom: 490 };
@@ -749,6 +761,9 @@ test('the sky behind the pages shows its black hole on the home page only', asyn
     await page.setViewportSize({ width, height });
     await page.goto('/', { waitUntil: 'networkidle' });
     expect((await sheet('main > .sheet')).top, size).toBeGreaterThan(hole.bottom);
+    // The black shadow, and left of it the disk where it blazes white.
+    expect(await light(290, 250), size).toBeLessThan(8);
+    expect(await light(140, 290), size).toBeGreaterThan(180);
     await page.goto('/voyage.html');
     const cover = await sheet('main');
     expect(cover.top, size).toBeLessThan(90);

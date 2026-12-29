@@ -36,6 +36,7 @@ interface SitePageProps {
 }
 
 export function SitePage({ page, className, lead, children }: SitePageProps) {
+  const classes = className ? `sheet ${className}` : 'sheet';
   const sheet = (
     <>
       {children}
@@ -47,12 +48,12 @@ export function SitePage({ page, className, lead, children }: SitePageProps) {
     <>
       <SiteHeader current={page} />
       {lead ? (
-        <main className="led">
+        <main>
           {lead}
-          <div className={className ? `sheet ${className}` : 'sheet'}>{sheet}</div>
+          <div className={classes}>{sheet}</div>
         </main>
       ) : (
-        <main className={className}>{sheet}</main>
+        <main className={classes}>{sheet}</main>
       )}
     </>
   );
