@@ -1,5 +1,114 @@
 # TODOS
 
+## Roadmap
+
+The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/warp-sim.md)). Each ships as its own pull request or several.
+
+### Finish the accretion disk (rest of T15)
+
+**What:** A DISK class for rays that cross the disk, in both integrators; an oracle still of the disk scene; anti-aliasing that refines while the camera rests.
+
+**Why:** The disk is a glowing sheet painted by the GPU column only, so the oracle cannot check it and its scenes stay previews.
+
+**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17). Check the crossing radius against the analytic one on probe rays; the Luminet thin-disk isoradials are a follow-up row, not a gate.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** None.
+
+### A warp bubble seen from outside as it passes (rest of T17)
+
+**What:** An outside camera for Demo 4: the bubble crosses the view with scene time, with play, pause and scrub.
+
+**Why:** `voyage.html` shows the flight from the cockpit only.
+
+**Context:** The bubble's metric exists (`metric::FlatSlice`); a moving centre is β(x − vt). Scrubbing to a time twice must give the same frame.
+
+**Effort:** M
+**Priority:** P2
+**Depends on:** None.
+
+### The validation-ladder figure on the first explainer page (rest of T10)
+
+**What:** `black-hole.html` ends with the oracle still, the GPU picture and the heatmap of their difference side by side.
+
+**Why:** The page says the two agree and links to the validation page, but does not show the difference itself.
+
+**Context:** `site/src/black-hole.tsx`, "How we know the picture is right"; the images exist in `docs/validation/images/`. The page's design pass is its own entry under "Site".
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None.
+
+### Fit a metric to a witness account (milestone 3)
+
+**What:** The observation targets T1 to T5, the `fit` crate with gradient-free search (CMA-ES or Nelder-Mead over entity parameters), the routing shell as a scene entity, a predicted second viewpoint, and an explainer page for the Lazar case.
+
+**Why:** This is the project's inverse question: which geometry, if any, reproduces what was seen, and what would it cost?
+
+**Context:** The design's "Observation target model", "Routing shell" and decision D11 A. `crates/fit` is a placeholder. Done when target T1 (hidden from below, visible from one hull radius aside) either returns a candidate family with its cost and a predicted second viewpoint, or reports every searched family (shift, lapse, routing shell) as exhausted with its best residual. The f64 oracle re-scores every candidate before it is shown. Starts from Demo 6's desert, hull and bubble. Two notes from milestone 2's review: reverse-mode differentiation (`crates/metric-compiler/src/ad.rs`) does not guard `Select` branches, and sampled bricks at a domain's edge need one-sided halos (`crates/metric/src/sampled.rs`).
+
+**Effort:** XL
+**Priority:** P2
+**Depends on:** None.
+
+### Validate the warp and wormhole previews (milestone 4)
+
+**What:** Rows on the validation page, and an oracle still and heatmap for each scene, so they can leave "preview".
+
+**Why:** They pass SymPy and spot checks, not the validation ladder.
+
+**Context:** Targets: Alcubierre horizon angles within 1° of Müller and Weiskopf ([arXiv:1107.5650](https://arxiv.org/abs/1107.5650)); the bridge view's redshift within a relative 1e-4 of Clark, Hiscock and Larson ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)); Ellis deflection within 1e-6 of Tsukamoto; the Interstellar wormhole against the figures of James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)) within the 0.5 px line of decision D17.
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** None.
+
+### Warp scenes that change while light crosses them (milestone 4)
+
+**What:** The time-dependent reconstruction proof, Berger-Oliger time levels, a bubble ramping up, the Van Den Broeck pocket with an orb-to-craft scene (`flux_concentration`, `neck_radiance`, `apparent_angular_size`), and further labelled non-GR layers.
+
+**Why:** Today's scenes take the metric as constant during a ray's flight; these cannot.
+
+**Context:** The design's "Sampled backend", relativistic mode and proof gates. The proof comes first: a time-dependent analytic field with unequal time levels and coarse-fine crossings must converge as the static one did (`crates/diff/tests/sampled_proof.rs`).
+
+**Effort:** XL
+**Priority:** P3
+**Depends on:** None.
+
+### Evolved spacetimes and mergers (milestone 5)
+
+**What:** Ingest numerical-relativity output (NRPy 2 first, then AthenaK or the Einstein Toolkit), a black-hole merger scene, and a warp bubble escaping between two rotating holes.
+
+**Why:** Two holes that really merge have no closed-form metric.
+
+**Context:** The design's "Validation referees", numerical-relativity producers, and `docs/research/integration-matrix-solvers-and-oracles.md`. Done when a head-on binary from NRPy reproduces its own horizon area and waveform along rendered rays, a merger renders with its invalid zones visible, and the escape scene reports escape class, constraint residual and exotic budget together.
+
+**Effort:** XL
+**Priority:** P3
+**Depends on:** Warp scenes that change while light crosses them.
+
+### Open design questions
+
+**What:** Questions to answer when the work that needs them starts.
+
+- **Lazar configurations.** Which to encode first for the fit, since the 1989, 1991 and 2019 accounts contradict each other? Which class of geometry, if any, shows sky where the hull is? That is routing around the hull, not lensing by a positive or negative mass.
+- **Target values.** T1's edge recovery is provisionally one hull radius aside; the 1989 account gives no value. T2 provisionally wants the hull more than 0.8 visible beyond one hull radius. T5 assumes constant velocity.
+- **Shots to compare with.** Which shots in the documentary "S4: The Bob Lazar Story" (2026) show a place whose camera and witness positions are known? A fit needs both, and Demo 6 already has the site.
+- **The f32 acceptance line.** 0.5 px outside the critical mask is provisional; very narrow views still miss it (decision D17).
+- **A photo star map.** A public-domain or CC BY all-sky panorama for the showcase sky, with its licence recorded. A picture sky can already show one.
+- **Hull models.** Which original meshes to make for a saucer, a tic-tac and a starship.
+- **Moving between media without a splash.** Three competing explanations, none assumed: (H1) a pocket that is tiny outside and large inside, so the medium hardly meets it; (H2) matter routed around the hull, noting that a plain Alcubierre bubble sweeps matter up in front of it instead (McMonigal et al. 2012); (H3) only the lensed image crosses the surface. When do test particles stop being enough, so that a hydrodynamics layer is needed?
+- **Orbs that grow into craft.** (H4) A pocket whose opening neck concentrates ambient light, or lets the inside's heat out; warming of the air near it needs hydrodynamics. (H5) A cross-section of something with more dimensions: the tool has no physics for this and could only show a surface that changes with time, labelled as such.
+- **Sources with worldlines.** Three tiers are proposed: prescribed (a formula per source, with the constraint residual shown), superposed with true trajectories, and evolved by an external solver. The fit would then search over sources rather than raw metrics.
+- **Later, if asked for:** modelled infrared and phone cameras, a differentiable fit, a render server for several users.
+
+**Why:** They were open in the design document and depend on work that has not started.
+
+**Effort:** S each
+**Priority:** P3
+**Depends on:** The entries above.
+
 ## Infrastructure
 
 ### Move the GPU column of the validation ladder into CI on Mesa lavapipe
@@ -8,7 +117,7 @@
 
 **Why:** GPU tests are local-only by decision D7 B (plan-eng-review, 2026-10-18); the committed posters plus the fingerprint check are the only automated guard. This is the recorded upgrade path.
 
-**Context:** See the CI paragraph in docs/designs/warp-sim.md (Distribution Plan) and the decision log entry for D7 B. Trigger: a second contributor joins, or a shader regression reaches a published page. Start from the existing ci.yml; lavapipe f32 results differ from real GPUs, so they get their own atlas row and never replace the Metal row.
+**Context:** See docs/designs/warp-sim.md, "Distribution and CI" and decision D7 B. Trigger: a second contributor joins, or a shader regression reaches a published page. Start from the existing ci.yml; lavapipe f32 results differ from real GPUs, so they get their own atlas row and never replace the Metal row.
 
 **Effort:** M
 **Priority:** P2
