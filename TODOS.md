@@ -10,7 +10,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **Why:** The disk is a glowing sheet painted by the GPU column only, so the oracle cannot check it and its scenes stay previews.
 
-**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17). Check the crossing radius against the analytic one on probe rays; the Luminet thin-disk isoradials are a follow-up row, not a gate.
+**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17, the Interstellar figure opens in the film look). Check the crossing radius against the analytic one on probe rays; the Luminet 1979 thin-disk isoradials are a follow-up row, not a gate.
 
 **Effort:** M
 **Priority:** P2
@@ -18,7 +18,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### A warp bubble seen from outside as it passes (rest of T17)
 
-**What:** An outside camera for Demo 4: the bubble crosses the view with scene time, with play, pause and scrub.
+**What:** An outside camera for "Inside a warp bubble" [Demo 4]: the bubble crosses the view with scene time, with play, pause and scrub.
 
 **Why:** `voyage.html` shows the flight from the cockpit only.
 
@@ -46,7 +46,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **Why:** This is the project's inverse question: which geometry, if any, reproduces what was seen, and what would it cost?
 
-**Context:** The design's "Observation target model", "Routing shell" and decision D11 A. `crates/fit` is a placeholder. Done when target T1 (hidden from below, visible from one hull radius aside) either returns a candidate family with its cost and a predicted second viewpoint, or reports every searched family (shift, lapse, routing shell) as exhausted with its best residual. The f64 oracle re-scores every candidate before it is shown. Starts from Demo 6's desert, hull and bubble. Two notes from milestone 2's review: reverse-mode differentiation (`crates/metric-compiler/src/ad.rs`) does not guard `Select` branches, and sampled bricks at a domain's edge need one-sided halos (`crates/metric/src/sampled.rs`).
+**Context:** The design's "Observation target model", "Routing shell" and decision D11 A (how a routing shell is certified). `crates/fit` is a placeholder. Done when target T1 (hidden from below, visible from one hull radius aside) either returns a candidate family with its cost and a predicted second viewpoint, or reports every searched family (shift, lapse, routing shell) as exhausted with its best residual. The f64 oracle re-scores every candidate before it is shown. Starts from the desert, hull and bubble of "The S4 hover test" [Demo 6]. Two notes from milestone 2's review: reverse-mode differentiation (`crates/metric-compiler/src/ad.rs`) does not guard `Select` branches, and sampled bricks at a domain's edge need one-sided halos (`crates/metric/src/sampled.rs`).
 
 **Effort:** XL
 **Priority:** P2
@@ -58,7 +58,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **Why:** They pass SymPy and spot checks, not the validation ladder.
 
-**Context:** Targets: Alcubierre horizon angles within 1° of Müller and Weiskopf ([arXiv:1107.5650](https://arxiv.org/abs/1107.5650)); the bridge view's redshift within a relative 1e-4 of Clark, Hiscock and Larson ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)); Ellis deflection within 1e-6 of Tsukamoto; the Interstellar wormhole against the figures of James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)) within the 0.5 px line of decision D17.
+**Context:** Two targets already have oracle unit tests: `crates/oracle/tests/tiles.rs` checks Clark, Hiscock and Larson's axial frequency shifts ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)) and `crates/oracle/tests/wormhole.rs` checks Tsukamoto's Ellis deflection ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)). Validation-page targets: Alcubierre horizon angles within 1° of Müller and Weiskopf ([arXiv:1107.5650](https://arxiv.org/abs/1107.5650)); the bridge view's redshift within a relative 1e-4 of Clark, Hiscock and Larson ([arXiv:gr-qc/9907019](https://arxiv.org/abs/gr-qc/9907019)); Ellis deflection within 1e-6 of Tsukamoto ([arXiv:1607.01120](https://arxiv.org/abs/1607.01120)); and the Interstellar wormhole against the figures of James et al. 2015 ([arXiv:1502.03809](https://arxiv.org/abs/1502.03809)) within the 0.5 px line of decision D17 (what "within 0.5 px" measures).
 
 **Effort:** L
 **Priority:** P3
@@ -88,22 +88,36 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Priority:** P3
 **Depends on:** Warp scenes that change while light crosses them.
 
+### Remaining planned diagnostics, editor painting, benchmark rows and gallery picker
+
+**What:** Five planned features that were never built and have no separate entry yet: quantum-plausibility Mode B ("engineered quantum vacuum", opt-in with field content as a parameter: worldline and null-contracted quantum inequalities, the smeared null energy condition, the quantum-interest ledger and the source-gap meter against Casimir energy); the Unruh wall-temperature overlay; a painted (free-form) curvature field in the editor (sculpted as ADM primitives and validity-checked per cell); the moving-bubble row of the direct-versus-sampled benchmark; and the live demo-gallery picker on the front page (task T19, letting readers select and run demo scenes directly on `index.html`).
+
+**Why:** All five are part of the design in [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) (premises 4 and 6, `layers`, "Product surface: explainer pages", and the editor entity library) and are not covered by the milestone entries above.
+
+**Context:** `crates/layers/src/plausibility.rs` already defines an unused `PlausibilityMode::ModeBEngineeredVacuum` variant, with formulas and sources in [`docs/research/quantum-limits-on-spacetime-engineering.md`](docs/research/quantum-limits-on-spacetime-engineering.md). `crates/layers/src/overlays.rs` currently provides a local horizon-temperature proxy rather than an Unruh wall-temperature overlay. Free-form painted fields must be stored as ADM primitives in the sampled brick grid (`crates/metric/src/sampled.rs`), never as interpolated metric components, so reconstruction keeps Lorentzian signature. The moving-bubble benchmark row belongs to milestone 4, complementing the static Schwarzschild and Kerr benchmark rows recorded in [`docs/engine.md`](docs/engine.md). The front page (`site/src/main.tsx`) currently renders a hero picture and static topic cards linking to each demo page; the live gallery picker also builds on the per-scene `OrbitView` changes tracked under "Site" ("OrbitView for any scene (the demo gallery, T19)").
+
+**Effort:** L
+**Priority:** P3
+**Depends on:** Warp scenes that change while light crosses them (for the moving-bubble benchmark row and milestone-4 overlays); "OrbitView for any scene (the demo gallery, T19)" under Site (for the live gallery picker).
+
 ### Open design questions
 
 **What:** Questions to answer when the work that needs them starts.
 
 - **Lazar configurations.** Which to encode first for the fit, since the 1989, 1991 and 2019 accounts contradict each other? Which class of geometry, if any, shows sky where the hull is? That is routing around the hull, not lensing by a positive or negative mass.
 - **Target values.** T1's edge recovery is provisionally one hull radius aside; the 1989 account gives no value. T2 provisionally wants the hull more than 0.8 visible beyond one hull radius. T5 assumes constant velocity.
-- **Shots to compare with.** Which shots in the documentary "S4: The Bob Lazar Story" (2026) show a place whose camera and witness positions are known? A fit needs both, and Demo 6 already has the site.
-- **The f32 acceptance line.** 0.5 px outside the critical mask is provisional; very narrow views still miss it (decision D17).
+- **Shots to compare with.** Which shots in the documentary "S4: The Bob Lazar Story" (2026) show a place whose camera and witness positions are known? A fit needs both, and "The S4 hover test" [Demo 6] already has the site.
+- **The f32 acceptance line.** 0.5 px outside the critical mask is provisional; very narrow views still miss it (decision D17, what "within 0.5 px" measures).
 - **A photo star map.** A public-domain or CC BY all-sky panorama for the showcase sky, with its licence recorded. A picture sky can already show one.
 - **Hull models.** Which original meshes to make for a saucer, a tic-tac and a starship.
-- **Moving between media without a splash.** Three competing explanations, none assumed: (H1) a pocket that is tiny outside and large inside, so the medium hardly meets it; (H2) matter routed around the hull, noting that a plain Alcubierre bubble sweeps matter up in front of it instead (McMonigal et al. 2012); (H3) only the lensed image crosses the surface. When do test particles stop being enough, so that a hydrodynamics layer is needed?
+- **Moving between media without a splash.** Three competing explanations, none assumed: (H1) a pocket that is tiny outside and large inside, so the medium hardly meets it; (H2) matter routed around the hull, noting that a plain Alcubierre bubble sweeps matter up in front of it instead (McMonigal, Lewis & O'Byrne 2012, [arXiv:1202.5708](https://arxiv.org/abs/1202.5708)); (H3) only the lensed image crosses the surface. When do test particles stop being enough, so that a hydrodynamics layer is needed?
 - **Orbs that grow into craft.** (H4) A pocket whose opening neck concentrates ambient light, or lets the inside's heat out; warming of the air near it needs hydrodynamics. (H5) A cross-section of something with more dimensions: the tool has no physics for this and could only show a surface that changes with time, labelled as such.
 - **Sources with worldlines.** Three tiers are proposed: prescribed (a formula per source, with the constraint residual shown), superposed with true trajectories, and evolved by an external solver. The fit would then search over sources rather than raw metrics.
 - **Later, if asked for:** modelled infrared and phone cameras, a differentiable fit, a render server for several users.
 
 **Why:** They were open in the design document and depend on work that has not started.
+
+**Context:** Carried over from [`docs/designs/warp-sim.md`](docs/designs/warp-sim.md) when the design document was trimmed to what the code builds on; each question belongs to the corresponding Roadmap item above.
 
 **Effort:** S each
 **Priority:** P3
@@ -153,7 +167,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** The in-browser f64 oracle renders every 8th pixel first, then fills in, so a 1 Mpx still shows structure within seconds instead of tens of seconds.
 
-**Why:** Section 4 P2 of the eng review: a 1 Mpx f64 still at 1e-12 tolerance is roughly 4e11 flops [estimated], tens of seconds across 8 workers.
+**Why:** A 1 Mpx f64 still at 1e-12 tolerance takes roughly 4e11 flops (estimated), tens of seconds across 8 workers, so without a coarse first pass the user waits with no preview.
 
 **Context:** The oracle is a pure tile function (decision C3); the scheduling lives in the `web` worker driver (decision D5 A: independent instances, postMessage tiles). Add a probe pass before the tile pass; the diff heatmap can display from probes immediately.
 
@@ -411,7 +425,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **Why:** The S4 eng review chose shading-only near-field detail (D13 B, `docs/designs/s4-demo.md`, R2) so the terrain march cannot tunnel and the walking height is exact; close up, the ground's outline therefore stays as smooth as the 10 m grid.
 
-**Context:** Trigger: a close-up shot, for a host or the documentary team, where the smooth ground shows. The padded-pyramid bound follows Tevs, Ihrke and Seidel 2008 ([doi:10.1145/1342250.1342279](https://doi.org/10.1145/1342250.1342279)); the CPU-GPU parity test for `terrain_height` must then cover the detail function too. Start in the environment module's terrain march (`render::environment`, task T20).
+**Context:** Trigger: a close-up shot where the smooth ground shows. The padded-pyramid bound follows Tevs, Ihrke and Seidel 2008 ([doi:10.1145/1342250.1342279](https://doi.org/10.1145/1342250.1342279)); the CPU-GPU parity test for `terrain_height` must then cover the detail function too. Start in the environment module's terrain march (`render::environment`, task T20).
 
 **Effort:** M
 **Priority:** P3
@@ -741,7 +755,7 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 
 **What:** Expression size and depth limits and a compile timeout before the compiler emits WGSL from editor-typed metrics; the optional render server never compiles user expressions to native code.
 
-**Why:** Section 1 A11 of the eng review: a pathological expression can hang shader compilation in the viewer's browser.
+**Why:** A pathological user-supplied expression can hang shader compilation in the viewer's browser.
 
 **Context:** `metric-compiler` entry point; limits are checked on the expression tree before emission. Record the chosen limits in `docs/engine.md`.
 

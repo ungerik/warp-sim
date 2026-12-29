@@ -1,7 +1,10 @@
 # Symbolic referee
 
-The hand-written metrics are verified against SymPy in a chain that terminates
-at published sources:
+The metrics — compiled from a single symbolic definition to f64 Rust and f32
+WGSL for Schwarzschild, Kerr, and the flat-slice warp bubbles
+([`crates/metric/build.rs`](../crates/metric/build.rs)), and hand-written pairs
+for the charged black holes, wormholes, and black bounce — are verified against
+SymPy in a chain that terminates at published sources:
 
 ## Verification chain
 
@@ -11,8 +14,9 @@ at published sources:
    Kerr-Schild charts derived from them.
    [`catalogue/check_catalogue.py`](catalogue/check_catalogue.py) verifies the
    transcription and the coordinate derivations symbolically.
-2. **Metric definitions ([`metrics/`](metrics/)):** symbolic metric strings
-   (the format the milestone-2 compiler will consume).
+2. **Metric definitions ([`metrics/`](metrics/)):** symbolic metric
+   definitions checked independently of the build-time compiler in
+   [`crates/metric-compiler`](../crates/metric-compiler).
    [`sympy_referee.py`](sympy_referee.py) checks each definition against its
    anchor, then evaluates the metric, inverse, Christoffel symbols, and
    geodesic acceleration at fixed sample points in 40-digit arithmetic (or the

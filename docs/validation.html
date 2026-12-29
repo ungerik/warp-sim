@@ -352,12 +352,19 @@ disagrees, the fault is in the physics, not in the stepper.</p>
 <p><strong>SymPy and the Catalogue of Spacetimes</strong> (<a href="#sources">Müller &amp; Grave 2009</a>;
 <a href="https://www.sympy.org">SymPy</a>) recompute the metric and its Christoffel
 symbols symbolically from a published source: if they agree, the fault is
-not in the hand-written metric.</p>
+not in the metric kernel (compiled from one symbolic definition for
+Schwarzschild, Kerr, and the flat-slice warp bubbles, or hand-written for
+the charged black holes, wormholes, and black bounce).</p>
 </li>
 </ul>
 <h2 id="the-gpus-metric">The GPU's metric</h2>
-<p>The GPU evaluates the metric with its own hand-written f32 code
-(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/metric.wgsl"><code>crates/metric/shaders/metric.wgsl</code></a>).
+<p>The GPU evaluates Schwarzschild, Kerr, and the flat-slice warp bubbles with
+f32 WGSL generated from the same symbolic definition as the f64 Rust metric
+(<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/build.rs"><code>crates/metric/build.rs</code></a>), paired with provider
+helpers and hand-written wormhole and charged-hole kernels in
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/metric.wgsl"><code>crates/metric/shaders/metric.wgsl</code></a>
+and
+<a href="https://github.com/ungerik/warp-sim/blob/main/crates/metric/shaders/charged_holes.wgsl"><code>charged_holes.wgsl</code></a>.
 A probe harness runs it on the GPU at points from just outside the horizon to
 the sky, in both Kerr-Schild orientations, and compares it with the f64 Rust
 metric at the same inputs:</p>
@@ -636,9 +643,9 @@ and chart is built from <code>data.json</code> by
 rebuilds and verifies them so the page cannot drift from its data.</p>
 </li>
 <li>
-<p><strong>When to regenerate:</strong> after any change to <code>crates/metric</code>,
-<code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>, <code>crates/diff</code>,
-<code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
+<p><strong>When to regenerate:</strong> after any change to <code>crates/metric-compiler</code>,
+<code>crates/metric</code>, <code>crates/geodesic</code>, <code>crates/oracle</code>, <code>crates/render</code>,
+<code>crates/diff</code>, <code>crates/scene</code>, the referee fixtures in <code>fixtures/gyoto</code> and
 <code>fixtures/bruneton</code>, or <code>Cargo.lock</code> (all recorded below as the evidence
 fingerprint).</p>
 </li>

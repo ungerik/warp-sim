@@ -350,12 +350,19 @@ part of the oracle, so a failure points at its cause.
 - **SymPy and the Catalogue of Spacetimes** ([Müller & Grave 2009](#sources);
   [SymPy](https://www.sympy.org)) recompute the metric and its Christoffel
   symbols symbolically from a published source: if they agree, the fault is
-  not in the hand-written metric.
+  not in the metric kernel (compiled from one symbolic definition for
+  Schwarzschild, Kerr, and the flat-slice warp bubbles, or hand-written for
+  the charged black holes, wormholes, and black bounce).
 
 ## The GPU's metric
 
-The GPU evaluates the metric with its own hand-written f32 code
-([`crates/metric/shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl)).
+The GPU evaluates Schwarzschild, Kerr, and the flat-slice warp bubbles with
+f32 WGSL generated from the same symbolic definition as the f64 Rust metric
+([`crates/metric/build.rs`](../crates/metric/build.rs)), paired with provider
+helpers and hand-written wormhole and charged-hole kernels in
+[`crates/metric/shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl)
+and
+[`charged_holes.wgsl`](../crates/metric/shaders/charged_holes.wgsl).
 A probe harness runs it on the GPU at points from just outside the horizon to
 the sky, in both Kerr-Schild orientations, and compares it with the f64 Rust
 metric at the same inputs:
@@ -684,9 +691,9 @@ writing).
   [`atlas.rs`](../crates/diff/src/atlas.rs), and CI
   ([`validation_files.rs`](../crates/diff/tests/validation_files.rs))
   rebuilds and verifies them so the page cannot drift from its data.
-- **When to regenerate:** after any change to `crates/metric`,
-  `crates/geodesic`, `crates/oracle`, `crates/render`, `crates/diff`,
-  `crates/scene`, the referee fixtures in `fixtures/gyoto` and
+- **When to regenerate:** after any change to `crates/metric-compiler`,
+  `crates/metric`, `crates/geodesic`, `crates/oracle`, `crates/render`,
+  `crates/diff`, `crates/scene`, the referee fixtures in `fixtures/gyoto` and
   `fixtures/bruneton`, or `Cargo.lock` (all recorded below as the evidence
   fingerprint).
 - **Prose-only edits (no GPU needed):** re-render `docs/validation.html` with:
