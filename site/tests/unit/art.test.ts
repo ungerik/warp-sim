@@ -18,7 +18,7 @@ const manifest = JSON.parse(readFileSync(join(repo, 'site/art/manifest.json'), '
 >;
 
 describe("the site's own pictures", () => {
-  // Value: protects=the menu's and the cards' stills show what the demos show today: a poster rendered again needs its small copy made again; fails_when=a source file changes and `npm run art` is not run; why_new=the small stills and the background are new copies; seam=the files as committed; no_claim=that a scene file's rendering still matches the renderer (the posters' tests cover the shaders)
+  // Value: protects=the menu's and the cards' stills show what the demos show today: a poster rendered again needs its small copy made again; fails_when=a source file changes and `npm run art` is not run; why_new=the small stills and the background are new copies; seam=the files as committed; no_claim=that the background and the home page's black hole still match today's renderer (run npm run art after a change to how they look)
   it.each(Object.entries(manifest))('%s was made from its source as it is now', (made, { source, sha256 }) => {
     expect(existsSync(join(repo, made))).toBe(true);
     const now = createHash('sha256').update(readFileSync(join(repo, source))).digest('hex');

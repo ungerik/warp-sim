@@ -69,7 +69,11 @@ describe('the pages as crawlers read them', () => {
     expect(pages).toContain(page);
     expect(html).toContain(`<link rel="canonical" href="${urlOf(page)}" />`);
     expect(html).toContain('<meta name="robots" content="noindex" />');
-    expect(html).toContain(`<meta http-equiv="refresh" content="0; url=${target}" />`);
+    // The script keeps the query; the refresh, which cannot, is for a
+    // browser without scripts. None is written into the page, where the
+    // host's Content-Security-Policy may refuse it.
+    expect(html.match(/<script[^>]*>[^<]*/g)).toEqual([`<script src="moved.js" data-to="${target}">`]);
+    expect(html).toContain(`<noscript><meta http-equiv="refresh" content="0; url=${target}" /></noscript>`);
     expect(html).toContain(`<a href="${target}">`);
     if (part) expect(read(`src/${page.replace('.html', '.tsx')}`)).toContain(`id="${part}"`);
   });

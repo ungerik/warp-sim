@@ -1,5 +1,5 @@
 // React hooks for the pages that ask the WASM module and the worker pool
-// (pool.ts) for figures: the editor and "How the engine works".
+// (pool.ts) for figures: the editor and "How it works".
 
 import { type DependencyList, useEffect, useRef, useState } from 'react';
 

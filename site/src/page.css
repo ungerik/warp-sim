@@ -73,7 +73,8 @@ main > figure.warp-orbit {
 /* A window this low has no room to spare for a bar that stays. */
 @media (max-height: 30rem) {
   .site-header {
-    position: static;
+    /* Not static: its menus lie over the page (z-index). */
+    position: relative;
   }
 }
 
@@ -289,6 +290,35 @@ main > figure.warp-orbit {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The Menu button needs the script: with scripts switched off the topics
+   stand unfolded under the name. */
+@media (max-width: 45.99rem) and (scripting: none) {
+  .site-header {
+    position: relative;
+  }
+
+  .site-header > nav {
+    flex-wrap: wrap;
+    height: auto;
+  }
+
+  .site-name {
+    height: var(--bar);
+  }
+
+  .site-unfold {
+    display: none;
+  }
+
+  .site-topics {
+    display: block;
+    width: calc(100% + 2 * var(--gutter));
+    height: auto;
+    margin: 0 calc(-1 * var(--gutter));
+  }
+}
+
 
 @media print {
   .site-header,

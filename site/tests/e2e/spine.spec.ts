@@ -54,7 +54,9 @@ test('Spacetime Editor (editor.html) runs WASM oracle worker, curvature slice, a
 
   // Value: protects=the curvature tab's field picker chooses what the slice shows, computed by the WASM worker; fails_when=an option's field id is not one the worker knows, or the choice does not reach the slice request; why_new=the engine page's test of the same slice went with that page; seam=none (the built page and its WASM worker); no_claim=the slice's values (crates/layers tests)
   await page.getByRole('tab', { name: 'Curvature' }).click();
-  await expect(page.locator('.diag-header strong').first()).toBeVisible({ timeout: 20_000 });
+  await page.getByLabel('Field:').selectOption('kretschmann');
+  await expect(page.locator('.diag-header strong', { hasText: 'Kretschmann scalar' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.diag-error')).toHaveCount(0);
 
   // Switch to Oracle tab and confirm WASM Web Workers finish tracing tiles.
   await page.getByRole('tab', { name: 'Oracle' }).click();

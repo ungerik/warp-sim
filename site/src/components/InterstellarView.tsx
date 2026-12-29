@@ -148,11 +148,8 @@ export function InterstellarSection() {
       <h2 id="interstellar">The Interstellar view: a disk around a spinning hole</h2>
       <p>
         The black hole of the film <i>Interstellar</i> (2014) is the image most people now picture when they hear the
-        words: a black disc with a glowing ring of gas wrapped over its top and under its bottom. Here is the same kind
-        of hole, spinning at the film&rsquo;s a/M = 0.6, with a thin disk of gas orbiting in its equatorial plane, seen
-        from the film&rsquo;s camera position, 74.1 M away and 3.44° above the disk. Every pixel is again a light ray
-        traced back from the camera through the hole&rsquo;s curved spacetime; where it passes through the disk, it
-        picks up the disk&rsquo;s glow.
+        words. Here is the same kind of hole with a thin disk of gas around it, seen from the film&rsquo;s camera
+        position.
       </p>
       <OrbitView
         scene="demo/interstellar.json"
@@ -172,6 +169,11 @@ export function InterstellarSection() {
           </>
         }
       />
+      <p>
+        The hole spins at the film&rsquo;s a/M = 0.6, the gas orbits in its equatorial plane, and the camera stands
+        74.1 M away and 3.44° above the disk. Every pixel is again a light ray traced back from the camera through the
+        hole&rsquo;s curved spacetime; where it passes through the disk, it picks up the disk&rsquo;s glow.
+      </p>
       <h3>Why the disk wraps over and under the hole</h3>
       <p>
         The disk is flat, and we see it almost edge on. The band across the middle of the picture is the near side of

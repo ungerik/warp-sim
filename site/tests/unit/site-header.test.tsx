@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { readdirSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SitePage } from '../../src/components/SitePage';
 import { READING_ORDER, type SitePageId, TOPICS, topicOf } from '../../src/siteMap';
@@ -61,6 +61,48 @@ describe('SiteHeader', () => {
     expect(holes.open).toBe(false);
   });
 
+  // Value: protects=the scene in the editor and the drawn rays on a demo page survive a press on the bar's link to the page itself; fails_when=the link loads the page again, or a part's link drops ?debug=rays; why_new=review found "Editor" in the editor threw the scene away; seam=jsdom's location and a replaced scrollTo; no_claim=links opened in a new tab
+  it('never loads the page again that the reader is on', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const pressed = (link: HTMLElement) => !fireEvent.click(link);
+    history.replaceState(null, '', '/editor.html?preset=kerr');
+    render(
+      <SitePage page="editor">
+        <h1>Page</h1>
+      </SitePage>,
+    );
+    expect(pressed(screen.getByRole('link', { name: 'Editor' }))).toBe(true);
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(location.search).toBe('?preset=kerr');
+    cleanup();
+
+    history.replaceState(null, '', '/black-hole.html?debug=rays');
+    render(
+      <SitePage page="black-hole">
+        <h1>Page</h1>
+      </SitePage>,
+    );
+    expect(pressed(within(menus()[1]).getByRole('link', { name: /Interstellar/, hidden: true }))).toBe(true);
+    expect(location.search + location.hash).toBe('?debug=rays#interstellar');
+    scrollTo.mockRestore();
+    history.replaceState(null, '', '/');
+  });
+
+  it('closes its menu when the focus leaves the bar', () => {
+    render(
+      <SitePage page="voyage">
+        <button type="button">Outside</button>
+      </SitePage>,
+    );
+    const [bubbles, holes] = menus();
+    bubbles.open = true;
+    bubbles.querySelector('summary')!.focus();
+    holes.querySelector('summary')!.focus();
+    expect(bubbles.open).toBe(true);
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    expect(bubbles.open).toBe(false);
+  });
+
   it('unfolds and folds the topics on a narrow screen', () => {
     render(
       <SitePage page="home">
@@ -71,9 +113,12 @@ describe('SiteHeader', () => {
     expect(button.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(button);
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    button.focus();
-    fireEvent.keyDown(button, { key: 'Escape' });
+    // Escape on a topic folds them all: the focus must not go with them.
+    const topic = document.querySelector('.site-header summary') as HTMLElement;
+    topic.focus();
+    fireEvent.keyDown(topic, { key: 'Escape' });
     expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
   });
 });
 

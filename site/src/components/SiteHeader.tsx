@@ -2,7 +2,8 @@
 // opening a menu of its pages with their stills. The menus are <details>
 // elements of one name, so they open one at a time and work before the
 // script has loaded, and their links are in the prerendered HTML. On a narrow
-// screen the topics fold behind a Menu button.
+// screen the topics fold behind a Menu button, which needs the script; with
+// scripts switched off they stand unfolded (page.css).
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -28,8 +29,8 @@ export function SiteHeader({ current }: { current: SitePageId }) {
   const [unfolded, setUnfolded] = useState(false);
   const topic = topicOf(current);
 
-  // A menu closes on Escape, on a press outside it, and once a link in it
-  // was followed (one to a part of this page leaves the page standing).
+  // A menu closes on Escape, on a press outside it, once the focus has left
+  // the bar, and once a link in it was followed.
   useEffect(() => {
     const element = nav.current!;
     const close = () => {
@@ -39,8 +40,24 @@ export function SiteHeader({ current }: { current: SitePageId }) {
     const onPointerDown = (e: PointerEvent) => {
       if (!element.contains(e.target as Node)) close();
     };
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget && !element.contains(e.relatedTarget as Node)) close();
+    };
     const onClick = (e: MouseEvent) => {
-      if ((e.target as Element).closest('a')) close();
+      const link = (e.target as Element).closest('a');
+      if (!link) return;
+      close();
+      // A link to the page the reader is on goes to its top or to the part it
+      // names, and never loads the page again: that would lose the scene in
+      // the editor, the camera and the drawn rays (`?debug=rays`).
+      const here = link.origin === location.origin && link.pathname === location.pathname;
+      if (!here || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (link.hash) {
+        location.hash = link.hash;
+        // Also when the address names that part already.
+        document.getElementById(link.hash.slice(1))?.scrollIntoView();
+      } else window.scrollTo(0, 0);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || !element.contains(document.activeElement)) return;
@@ -48,14 +65,21 @@ export function SiteHeader({ current }: { current: SitePageId }) {
       // From inside a menu the focus goes back to what opened it.
       menu?.querySelector('summary')?.focus();
       if (menu) menu.removeAttribute('open');
-      else close();
+      else {
+        // Folding the topics hides what has the focus: it goes to the button.
+        const button = element.querySelector<HTMLElement>('.site-unfold[aria-expanded="true"]');
+        button?.focus();
+        close();
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    element.addEventListener('focusout', onFocusOut);
     element.addEventListener('click', onClick);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      element.removeEventListener('focusout', onFocusOut);
       element.removeEventListener('click', onClick);
     };
   }, []);

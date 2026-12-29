@@ -385,9 +385,9 @@ function Page() {
           formulas give the edge of its shadow (Gralla &amp; Lupsasca 2020,{' '}
           <a href="https://arxiv.org/abs/1910.12873">arXiv:1910.12873</a>) and the paths of its light
           (Dexter &amp; Agol 2009, <a href="https://arxiv.org/abs/0903.0620">arXiv:0903.0620</a>). The
-          traced rays agree with the shadow to within 0.002&nbsp;M and with the paths to within a
-          millionth. In the{' '}
-          <a href="editor.html?preset=kerr">editor</a> you can spin that hole and watch its rays.
+          traced shadow&rsquo;s size agrees to within 0.15&nbsp;% and the paths to within a millionth. In
+          the <a href="editor.html?preset=kerr">editor</a>, spin that hole and open the{' '}
+          <em>Geodesics</em> tab to watch its rays: the spin moves the shadow to one side.
         </li>
         <li>
           <strong>The slow program checks the fast one,</strong> pixel by pixel, on a sky with a
@@ -435,8 +435,8 @@ function Page() {
         nothing wrong, so the engine asks many: at each place it tries 70 directions and six speeds up to
         99.5&nbsp;% of light&rsquo;s, much as the Warp Factory toolkit does (Helmerich et al. 2024,{' '}
         <a href="https://arxiv.org/abs/2404.03095">arXiv:2404.03095</a>). Build a bubble in the{' '}
-        <a href="editor.html?preset=composed-lobes">editor</a> and it shows where that energy would have
-        to sit.
+        <a href="editor.html?preset=composed-lobes">editor</a> and open the <em>Curvature</em> tab: it
+        shows where that energy would have to sit.
       </p>
       <p>
         How the compiler, the curvature checks and the experimental sampled spacetimes are built is in the{' '}
@@ -482,8 +482,8 @@ function Page() {
           <a href="https://arxiv.org/abs/1910.12873">arXiv:1910.12873</a>
         </li>
         <li>
-          Müller, T. &amp; Weiskopf, D. (2010). <em>Distortion of the visual field in an Alcubierre warp drive spacetime</em>. Am. J. Phys. 78, 204.{' '}
-          <a href="https://doi.org/10.1119/1.3258282">doi:10.1119/1.3258282</a>
+          Müller, T. &amp; Weiskopf, D. (2012). <em>Detailed study of null and timelike geodesics in the Alcubierre warp spacetime</em>. Gen. Relativ. Gravit. 44, 509.{' '}
+          <a href="https://arxiv.org/abs/1107.5650">arXiv:1107.5650</a>
         </li>
         <li>
           Hawking, S. W. (1975). <em>Particle Creation by Black Holes</em>. Commun. Math. Phys. 43, 199.{' '}

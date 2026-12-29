@@ -678,6 +678,25 @@ test('on a narrow screen the topics unfold from the Menu button', async ({ page 
   await expect(page).toHaveURL(/\/hole-to-wormhole\.html$/);
 });
 
+// Value: protects=the open menu lies over the page in a window too low for a bar that stays (a phone held sideways), and the topics can be reached on a phone with scripts switched off; fails_when=the bar loses its place above the page's pictures there, or only the script can show the topics; why_new=review found both; seam=a context without JavaScript; no_claim=a script that fails to load (the page's cards and the "next" card still lead on)
+test('the menu can be used in a low window, and without scripts', async ({ page, browser, baseURL }) => {
+  await page.setViewportSize({ width: 800, height: 400 });
+  await page.goto('/');
+  await page.locator('.site-header summary', { hasText: 'Black holes' }).click();
+  const entry = page.locator('details[open] .site-menu a').nth(2);
+  // A press lands on the entry, not on a picture over it.
+  await entry.click({ trial: true });
+
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 }, baseURL });
+  const plain = await context.newPage();
+  await plain.goto('/voyage.html');
+  await expect(plain.getByRole('button', { name: 'Menu' })).toBeHidden();
+  await plain.locator('.site-header summary', { hasText: 'Wormholes' }).click();
+  await plain.getByRole('link', { name: /Through a wormhole/ }).click();
+  await expect(plain).toHaveURL(/\/wormhole\.html$/);
+  await context.close();
+});
+
 // Value: protects=the night sky shows, and is loaded, only where the window has room beside the page, and stays where it is while the page scrolls; fails_when=a phone downloads the picture, or it scrolls with the page; why_new=the background is new; seam=none; no_claim=how it looks
 test('only a wide window loads the night sky behind the page', async ({ page }) => {
   const loaded: string[] = [];
