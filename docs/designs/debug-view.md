@@ -7,9 +7,9 @@ pixel) are built, stage 3 (structure in the scene) is not.** Written
 renderer's rays on three small scenes of their own. This document says which
 of those figures can be switched on over the real demos (black hole and
 Interstellar view, two black holes, warp voyage, flowing space, gravitational
-waves, wormhole, and S4), how, and what the rest
-would cost. The spacetime editor's page has a canvas of its own and none of
-this.
+waves, wormhole, from black hole to wormhole, and S4), how, and what the rest
+would cost. The spacetime editor's page and the telescope comparison figure have
+canvases of their own and none of this.
 
 ## What it is for
 

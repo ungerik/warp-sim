@@ -146,7 +146,8 @@ const WORMHOLE_HOLE_DISK_OUTER = 20;
 
 interface WormholeEntity {
   throat_radius: number;
-  shape?: 'ellis' | 'interstellar';
+  shape?: 'ellis' | 'interstellar' | 'black_bounce';
+  mass?: number;
   tunnel_length?: number;
   lensing_width?: number;
   camera_side?: string;
@@ -296,8 +297,13 @@ export function outlinesOf(scene: SceneFile): Vec3[][] {
       .map(({ centre, radius }) => ({ centre, radii: [radius, radius, radius] as Vec3 })),
     ...entitiesOf<WormholeEntity>(scene, 'wormhole').flatMap((w) => {
       const rho = w.throat_radius;
+      const m = w.mass ?? 1;
+      // A black bounce with a ≤ 2m stops rays at its horizon R_h = a + √(4m² − a²);
+      // above 2m there is no horizon and the mouth lies at R = a.
+      const bound =
+        w.shape === 'black_bounce' && rho < 2 * m ? rho + Math.sqrt(4 * m * m - rho * rho) : rho;
       const list: { centre: Vec3; radii: Vec3; map?: (p: Vec3) => Vec3 }[] = [
-        { centre: ORIGIN, radii: [rho, rho, rho] },
+        { centre: ORIGIN, radii: [bound, bound, bound] },
       ];
       if (w.camera_side === 'far' && scene.sky?.pattern === 'stars') {
         const giant = w.destination === 'gas_giant' ? bodyOf({ destination: 'gas_giant' }) : undefined;
@@ -341,7 +347,7 @@ export type SceneChange = 'none' | 'look' | 'camera' | 'scene';
 
 /** The scene's keys that only colour it: no ray runs or ends elsewhere for them. */
 const LOOKS = new Set([
-  ...['pattern', 'sun', 'film_look', 'corona'],
+  ...['pattern', 'sun', 'film_look', 'corona', 'beacon', 'telescope'],
   // The lattice's: its dots end no ray.
   ...['flow_mode', 'speed_color', 'dots_per_edge', 'reference'],
   // The voyage's.

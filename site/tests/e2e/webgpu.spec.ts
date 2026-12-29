@@ -919,8 +919,8 @@ async function endingShares(page: Page, figure: Locator): Promise<{ any: number;
   await cuePlayed(figure);
   const shot = (
     await figure
-      .locator('canvas')
-      .screenshot({ style: '.warp-hud, .warp-debug-legend { visibility: hidden }' })
+      .locator('canvas.warp-canvas')
+      .screenshot({ style: '.warp-hud, .warp-debug-legend, .warp-bounce-over { visibility: hidden }' })
   ).toString('base64');
   return page.evaluate(
     async ([shot, endings]) => {
@@ -952,6 +952,7 @@ for (const [name, path, index] of [
   ['the lattice', 'lattice', 0],
   ['the gravitational wave', 'gravitational-wave', 0],
   ['the wormhole', 'wormhole', 0],
+  ['from black hole to wormhole', 'hole-to-wormhole', 0],
   ['the desert', 's4', 0],
 ] as const) {
   test(`Debug layers: ${name} shows how every pixel's light ray ended, asked for in the address`, async ({ page }) => {

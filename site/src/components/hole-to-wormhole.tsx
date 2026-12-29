@@ -360,4 +360,6 @@ export const holeToWormhole: CameraModel<BounceView> = {
       Numbered grid skies (as in the validation figures)
     </Switch>
   ),
+  debugNote:
+    'The beacon ends no ray: its light is collected as the ray passes it. Rays through the throat into the other universe stop at the mouth when drawn from the side.',
 };

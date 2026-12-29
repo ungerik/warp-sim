@@ -279,5 +279,33 @@ describe('the lines in the picture', () => {
     const waveA = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: true } }] });
     const waveB = JSON.stringify({ ...scene, entities: [{ kind: 'lattice', wave: { reference: false } }] });
     expect(changeOf(waveA, waveB)).toBe('look');
+
+    // Black bounce: horizon R_h = a + √(4m² − a²) when a < 2m, throat a when a ≥ 2m.
+    const bounceHorizon = {
+      ...scene,
+      entities: [{ kind: 'wormhole', shape: 'black_bounce', throat_radius: 1.2, mass: 1 }],
+    } as unknown as SceneFile;
+    const bounceThroat = {
+      ...scene,
+      entities: [{ kind: 'wormhole', shape: 'black_bounce', throat_radius: 2.5, mass: 1 }],
+    } as unknown as SceneFile;
+    for (const p of outlinesOf(bounceHorizon).flat()) expect(Math.hypot(...p)).toBeCloseTo(1.2 + 1.6, 9);
+    for (const p of outlinesOf(bounceThroat).flat()) expect(Math.hypot(...p)).toBeCloseTo(2.5, 9);
+
+    // Beacon and telescope changes only colour the picture and keep drawn rays.
+    const withBeacon = JSON.stringify({
+      ...bounceThroat,
+      entities: [{ kind: 'wormhole', shape: 'black_bounce', throat_radius: 2.5, mass: 1, beacon: { from: [9, 0, 0], time: 5 } }],
+    });
+    expect(changeOf(JSON.stringify(bounceThroat), withBeacon)).toBe('look');
+    const withTelescope = JSON.stringify({
+      ...scene,
+      entities: [{ kind: 'black_hole', disk: { outer_radius: 20, telescope: { beam_uas: 20 } } }],
+    });
+    const plainDisk = JSON.stringify({
+      ...scene,
+      entities: [{ kind: 'black_hole', disk: { outer_radius: 20 } }],
+    });
+    expect(changeOf(plainDisk, withTelescope)).toBe('look');
   });
 });

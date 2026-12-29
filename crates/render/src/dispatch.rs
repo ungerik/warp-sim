@@ -1073,11 +1073,13 @@ impl Session {
             }
         }
         if job.telescope().is_some() && self.telescope_post.is_none() {
+            // One texel where the session traces one pixel, matching
+            // `sky_image` and `voyage_post`.
             self.telescope_post = Some(TelescopeTarget::new(
                 &self.renderer.device,
                 self.renderer.telescope_pipelines(),
-                self.width,
-                self.height,
+                self.image.width(),
+                self.image.height(),
                 &self.image_view,
             ));
         }
