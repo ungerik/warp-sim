@@ -62,7 +62,7 @@
 // by them.
 
 // No wormhole in this environment's scenes.
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, pixel: f32) -> vec3f {
     return vec3f(0.0);
 }
 fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
@@ -1830,7 +1830,7 @@ fn nightfall() -> f32 {
 // and added in linear light, so twilight outshines it. The stars are shown
 // at their own exposure, as Demo 1's, not the scene's: a camera exposed for
 // a night desert shows them so.
-fn env_sky(d: vec3f, g: f32) -> vec3f {
+fn env_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     let _unused_g = g;
     let sky = tone_map(sky_radiance(d));
     let night = nightfall();
@@ -1838,12 +1838,12 @@ fn env_sky(d: vec3f, g: f32) -> vec3f {
         return sky;
     }
     let air = atmo_transmittance_at(length(planet_km(render.origin.yzw)), d.z);
-    let stars = srgb_decode(star_sky(d)) * air * night * smoothstep(0.0, 0.03, d.z);
+    let stars = srgb_decode(star_sky(d, pixel)) * air * night * smoothstep(0.0, 0.03, d.z);
     return srgb_encode(min(srgb_decode(sky) + stars, vec3f(1.0)));
 }
 
 fn env_sky_deferred() -> bool { return false; }
-fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }
+fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f { return env_sky(d, g, pixel); }
 fn env_use_hamiltonian_bubbles() -> bool { return false; }
 
 fn linear(srgb: vec3f) -> vec3f {

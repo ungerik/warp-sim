@@ -707,9 +707,12 @@ accretion-disk ray class). Since v0.8.0, `crates/render` changed in precomputed
 terrain packing (`arizona::build_packed`/`from_packed`,
 `Terrain::with_precomputed`), writing `Session::pin` uniform buffers and
 `probe_list` at creation, passing `max_drift` through a local scalar copy in
-`integrator.wgsl` to avoid an Apple Metal miscompilation, and adding the
+`integrator.wgsl` to avoid an Apple Metal miscompilation, adding the
 accretion-disk ray class (which leaves non-disk scenes on the same equations
-and revision IDs). They wait for a quiet machine to be measured again.
+and revision IDs), and per-pixel star discs (which alter only star skies,
+leave the numbered-grid stills above identical, and showed no measurable
+slowdown in an interleaved A/B check in [`performance.md`](performance.md)).
+They wait for a quiet machine to be measured again.
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step

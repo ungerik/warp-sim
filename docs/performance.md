@@ -719,6 +719,34 @@ between two runs of one build (71.1–73.8 ms without it). All six previews are
 bit-identical. Full images were not timed. What a shown layer or a recorded
 ray costs was not measured either.
 
+### Per-pixel star discs (2026-12-31)
+
+Sizing each star's disc from its own pixel's solid-angle width
+(`pixel_angle(p) = √(dx·dy) cos^(3/2)θ` in
+[`integrator.wgsl`](../crates/render/shaders/integrator.wgsl), passed into
+`stars_over` in [`sky_stars.wgsl`](../crates/render/shaders/sky_stars.wgsl) and
+`voyage_sky` in [`env_voyage.wgsl`](../crates/render/shaders/env_voyage.wgsl))
+while keeping both the faint-class cutoff and `star_cells`' search span on the
+centre pixel's reach adds no measurable GPU cost: off-axis rays run the same
+number of star classes with no warp divergence and reject slightly more
+neighbouring cells early on the smaller `reach`.
+
+Measured with `s4_profile --full --runs 5 --scene` on Apple M5 Pro, three
+interleaved A/B rounds (taking each view's fastest render; the machine was
+shared with other builds and GPU tests during this run, so absolute times are
+higher than an idle Mac's and only the before/after comparison holds):
+
+| Scene | Preview 421×237 before | after | Full 1280×720 before | after |
+|---|---:|---:|---:|---:|
+| Demo 1 (`black-hole.json`, 75° stars) | 4.67 ms | 4.15 ms | 34.63 ms | 34.07 ms |
+| Photon sphere (100° stars) | 3.51 ms | 4.07 ms | 27.05 ms | 26.84 ms |
+| Voyage (`voyage.json`, 75° stars) | 4.75 ms | 4.59 ms | 23.36 ms | 23.53 ms |
+| S4 desert (all six daytime views) | 82.68 ms | 80.50 ms | 358.88 ms | 355.44 ms |
+
+At 1280×720 every star-sky view is within 1% of before (slightly faster on
+`black-hole` and the 100° view), and pictures without stars (numbered-grid
+black hole and daytime S4 desert) are bit-for-bit identical.
+
 ## What would help next
 
 (Two items from the second round's list — a GPU-baked plant grid with a coarse

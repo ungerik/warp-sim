@@ -175,7 +175,7 @@ fn far_line(ray: ptr<function, Ray>, d: vec3f, far: bool) -> FarLine {
 // The far side has the near one's star field without its Milky Way's glow.
 const FAR_CROWDING: f32 = 1.5;
 
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3f {
     let d = metric_exit_direction((*ray).k);
     if (render.sky != SKY_STARS) {
         if (far) {
@@ -201,10 +201,10 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
     // before single ones would sparkle.
     let dimmed = min(2.0 * pixel / footprint, 1.0) * (1.0 - smoothstep(8.0, 24.0, footprint / pixel));
     // Each side has its own part of the star field.
-    var stars = stars_over(vec3f(0.0), select(NEAR_SKY * d, vec3f(d.z, -d.x, -d.y), far), select(1e9, FAR_CROWDING, far));
+    var stars = stars_over(vec3f(0.0), select(NEAR_SKY * d, vec3f(d.z, -d.x, -d.y), far), select(1e9, FAR_CROWDING, far), star_pixel);
     if (far) {
         // As many again, laid over the first at an angle.
-        stars += stars_over(vec3f(0.0), NEAR_SKY * d.yzx, FAR_CROWDING);
+        stars += stars_over(vec3f(0.0), NEAR_SKY * d.yzx, FAR_CROWDING, star_pixel);
     }
     stars *= dimmed;
     // The bending stretches a pixel along the plane the ray moves in, not
@@ -279,7 +279,7 @@ const NEAR_SKY: mat3x3f = mat3x3f(
 );
 
 // Wormhole scenes ask env_wormhole_sky.
-fn env_sky(d: vec3f, g: f32) -> vec3f {
+fn env_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     return vec3f(0.0);
 }
 
@@ -1030,5 +1030,5 @@ fn env_pixel(px: u32, py: u32) -> vec2f { return vec2f(0.5); }
 fn env_pixel_alpha(code: u32) -> f32 { return 1.0; }
 fn env_resolve(p: u32, code: u32, colour: vec3f) -> vec3f { return colour; }
 fn env_sky_deferred() -> bool { return false; }
-fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }
+fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f { return env_sky(d, g, pixel); }
 fn env_use_hamiltonian_bubbles() -> bool { return false; }

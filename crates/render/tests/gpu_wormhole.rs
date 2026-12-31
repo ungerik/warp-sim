@@ -765,13 +765,45 @@ fn a_hair_of_the_flight_moves_no_edge() {
     };
     for radius in [2.4, 2.6, 2.8, 3.0] {
         let (before, after) = (picture(radius), picture(radius + 5e-4));
+        // The planet and its rings are at the lower left: keep only bright
+        // connected regions of at least 200 pixels so sharp pixel-sized stars
+        // (and thin lensed star arcs) in the dark sky beside the planet are
+        // not mistaken for the planet's edge.
+        let (bx, by) = (230usize, (height - 286) as usize);
+        let mut seen = vec![false; bx * by];
         let (mut lit, mut worst) = (0, 0);
-        // The planet is at the lower left; stars are dimmer or elsewhere.
-        for y in 286..height {
-            for x in 0..230 {
-                let i = 4 * (y * width + x) as usize;
-                if before[i] > 60 {
-                    lit += 1;
+        for sy in 0..by {
+            for sx in 0..bx {
+                if seen[sy * bx + sx] {
+                    continue;
+                }
+                let idx = |lx: usize, ly: usize| 4 * ((ly + 286) * width as usize + lx);
+                if before[idx(sx, sy)] <= 60 {
+                    continue;
+                }
+                let mut stack = vec![(sx, sy)];
+                let mut region = Vec::new();
+                seen[sy * bx + sx] = true;
+                while let Some((lx, ly)) = stack.pop() {
+                    region.push((lx, ly));
+                    for (nx, ny) in [
+                        (lx.wrapping_sub(1), ly),
+                        (lx + 1, ly),
+                        (lx, ly.wrapping_sub(1)),
+                        (lx, ly + 1),
+                    ] {
+                        if nx < bx && ny < by && !seen[ny * bx + nx] && before[idx(nx, ny)] > 60 {
+                            seen[ny * bx + nx] = true;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+                if region.len() < 200 {
+                    continue;
+                }
+                lit += region.len();
+                for (lx, ly) in region {
+                    let i = idx(lx, ly);
                     for c in i..i + 3 {
                         worst = worst.max(before[c].abs_diff(after[c]));
                     }

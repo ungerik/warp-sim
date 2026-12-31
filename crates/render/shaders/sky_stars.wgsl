@@ -67,15 +67,21 @@ fn sky_color(d: vec3f) -> vec3f {
 // once per renderer from the same function as the glow (fill_density_map),
 // costs a star four texel reads instead of the Milky Way's noise.
 //
-// Stars are discs of the camera's pixel size. A ray samples one direction
-// per pixel, so a star smaller than a pixel would be hit by chance; each star
-// is a Gaussian of STAR_SIGMA camera pixels with its flux spread over it.
-// The sky is exposed for its radiance, as a camera of fixed f-number is: a
-// star's light per pixel grows as the pixels shrink, so a narrow field of
-// view shows fainter stars, and a live view's preview, stretched over the
-// full image, is the full image blurred and no brighter. Lensing stretches
-// the discs into arcs and keeps their surface brightness, as it does for
-// any extended source; where it shrinks them below a pixel they are hit by
+// Stars are discs of each pixel's own angular size. A ray samples one
+// direction per pixel, so a star smaller than a pixel would be hit by chance;
+// each star is a Gaussian of STAR_SIGMA pixels with its flux spread over it.
+// On a pinhole camera, a pixel at angle θ off the axis spans δ cos²θ radially
+// and δ cos θ across (solid angle δ² cos³θ), where δ is the centre pixel's
+// angle. Sizing each pixel's disc by the geometric mean δ cos^(3/2)θ = √(dΩ)
+// matches the pixel's solid angle so discs keep constant pixel area and flux
+// everywhere on wide views without undersampling tangentially (as δ cos²θ
+// would) or bloating radially (as δ or δ cos θ do). The sky is exposed for
+// its radiance, as a camera of fixed f-number is: a star's light per pixel
+// grows as the pixels shrink (exposure ∝ 1/dΩ), so a narrow field of view
+// shows fainter stars, and a live view's preview, stretched over the full
+// image, is the full image blurred and no brighter. Lensing stretches the
+// discs into arcs and keeps their surface brightness, as it does for any
+// extended source; where it shrinks them below a pixel they are hit by
 // chance, which only averaging several rays per pixel removes. A disc ends
 // at STAR_REACH standard deviations, faded to zero there, so the brightest
 // stars, saturated far out, have no hard rim.
@@ -256,8 +262,13 @@ fn galaxy(d: vec3f) -> Galaxy {
 }
 
 // The colour of a blackbody of temperature t (kelvin, 1667 to 25000) in
-// linear sRGB, its largest channel 1: the Planckian locus of Kim et al.
-// (2002) in CIE 1931 xy, to XYZ, to sRGB (D65).
+// linear sRGB, its largest channel 1: the cubic-spline Planckian locus of
+// Kang, Moon, Hong, Lee, Cho & Kim (2002), "Design of Advanced
+// Color-Temperature Control System for HDTV Applications", J. Korean Phys.
+// Soc. 41(6), 865–871 (CrossRef lists no DOI for vol. 41; also US Patent
+// 7,024,034, https://patents.google.com/patent/US7024034B2/en, where Kim is
+// first inventor, which is why the fit is often cited as "Kim et al. 2002"),
+// in CIE 1931 xy, to XYZ, to sRGB (D65).
 fn blackbody(t: f32) -> vec3f {
     let k = 1000.0 / t;
     var x: f32;
@@ -378,17 +389,24 @@ fn star_cells(face: u32, own: vec2f, n: f32, span: i32) -> StarCells {
 }
 
 // The light of the stars in direction d (a unit vector) over a background
-// `glow`, linear RGB before tone mapping. Nowhere are the faint ones more
-// than `most` times as dense as on average: where nearly every cell has its
-// star, their grid shows unless the Milky Way's own glow is over it.
-fn stars_over(glow: vec3f, d: vec3f, most: f32) -> vec3f {
-    // The angle one camera pixel spans at the image centre, and the stars'
-    // standard deviation on the sky.
-    let pixel = 2.0 * render.tan_half_fov / f32(render.height);
+// `glow`, linear RGB before tone mapping, for a pixel spanning `pixel`
+// radians (its equal-solid-angle angular width √dΩ). Nowhere are the faint
+// ones more than `most` times as dense as on average: where nearly every
+// cell has its star, their grid shows unless the Milky Way's own glow is
+// over it.
+fn stars_over(glow: vec3f, d: vec3f, most: f32, pixel: f32) -> vec3f {
+    // This pixel's star standard deviation on the sky.
     let sigma = STAR_SIGMA * pixel;
     let reach = STAR_REACH * sigma;
+    // Keep both the faint-class cutoff and star_cells' search span on the
+    // largest star size (the centre pixel's), so every pixel draws the same
+    // magnitude classes (no pop-in ring across wide views, no extra corner
+    // iterations or warp divergence) and no star disc is cut off.
+    let centre_reach = STAR_REACH * STAR_SIGMA * (2.0 * render.tan_half_fov / f32(render.height));
+    let span_reach = max(reach, centre_reach);
     // A star of STAR_FULL_PIXEL centred on a pixel of STAR_REFERENCE_PIXEL
-    // fills it to 1; on larger pixels its flux spreads over more sky.
+    // fills it to 1; on smaller pixels its flux concentrates into less sky
+    // (exposure ∝ 1/pixel² = 1/dΩ), keeping integrated flux invariant.
     let exposure = pow(10.0, 0.4 * STAR_FULL_PIXEL) * (STAR_REFERENCE_PIXEL / pixel) * (STAR_REFERENCE_PIXEL / pixel);
     let point = cube_point(d);
     var stars = vec3f(0.0);
@@ -402,13 +420,13 @@ fn stars_over(glow: vec3f, d: vec3f, most: f32) -> vec3f {
         // The cell's smallest angular size on the equi-angular map is
         // about 1.11 / n. Classes get finer cells as they get fainter.
         let cell_size = 1.11 / n;
-        if (reach > (1.0 + STAR_MARGIN) * cell_size) {
+        if (span_reach > (1.0 + STAR_MARGIN) * cell_size) {
             break;
         }
         let own = min(floor(point.uv * n), vec2f(n - 1.0));
         // A disc reaches past the margin into the neighbouring cells.
         var span = 0;
-        if (reach > STAR_MARGIN * cell_size) {
+        if (span_reach > STAR_MARGIN * cell_size) {
             span = 1;
         }
         let near = star_cells(point.face, own, n, span);
@@ -420,9 +438,10 @@ fn stars_over(glow: vec3f, d: vec3f, most: f32) -> vec3f {
     return glow + exposure * stars;
 }
 
-// The star sky in direction d (a unit vector), as sRGB values in [0, 1].
-fn star_sky(d: vec3f) -> vec3f {
-    return srgb_encode(1.0 - exp(-stars_over(galaxy(d).glow, d, 1e9)));
+// The star sky in direction d (a unit vector) for a pixel spanning `pixel`
+// radians, as sRGB values in [0, 1].
+fn star_sky(d: vec3f, pixel: f32) -> vec3f {
+    return srgb_encode(1.0 - exp(-stars_over(galaxy(d).glow, d, 1e9, pixel)));
 }
 
 // Texels a side of each face of the density map, corner-aligned: texel

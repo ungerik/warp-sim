@@ -1855,6 +1855,169 @@ fn the_star_sky_is_as_bright_in_a_preview_as_in_full() {
     }
 }
 
+// Value: protects=stars at the corners of a wide view (100° FOV, as in the Photon sphere preset) stay pixel-sized rather than bloating by ~1/cos²θ radially (~7× at 100° corners) when sized from the centre pixel; fails_when=stars_over reverts to the centre pixel's angle (corner stars bloat to >3× the centre RMS radius and >10× the lit pixel area), or star_cells drops corner stars so the corner goes dark; why_new=TODOS.md "Star discs of each pixel's own size"; seam=Renderer::render with Sky::Stars in flat space; no_claim=lensing stretch near a black hole
+#[test]
+fn corner_stars_stay_pixel_sized_on_a_wide_view() {
+    let Some(r) = renderer() else { return };
+    let (w, h) = (1280u32, 720u32);
+    let fov = 100.0_f64;
+    let render_view = |forward: [f64; 3]| {
+        let job = Job::new(
+            Analytic::Minkowski,
+            Camera {
+                position: [0.0, 0.0, 0.0, 0.0],
+                forward,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: fov,
+                width: w,
+                height: h,
+            },
+            Settings::default(),
+            [7; 32],
+        )
+        .expect("valid job");
+        let gj = GpuJob {
+            sky: render::Sky::Stars,
+            ..gpu_job(&job)
+        };
+        let frame = r
+            .render(
+                &gj,
+                SessionOptions {
+                    read_diagnostics: false,
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .expect("render");
+        (job, frame.rgba)
+    };
+    let lum_grid = |rgba: &[u8]| -> Vec<f64> { luminance_blocks(rgba, w as usize, 1) };
+    // Measure an isolated star around peak (cx, cy) within half-window `rad`:
+    // subtract the window's border median as background, then flood-fill the
+    // star's own connected disc above 10% of peak (ignoring unrelated nearby
+    // stars in the window) and return (rms_radius_px, lit_pixels, peak_above_bg).
+    let measure_star = |lum: &[f64], cx: i32, cy: i32, rad: i32| -> (f64, usize, f64) {
+        let mut border = Vec::new();
+        for dy in -rad..=rad {
+            for dx in -rad..=rad {
+                if dx.abs() == rad || dy.abs() == rad {
+                    let i = (cy + dy) as usize * w as usize + (cx + dx) as usize;
+                    border.push(lum[i]);
+                }
+            }
+        }
+        border.sort_by(f64::total_cmp);
+        let bg = border[border.len() / 2];
+        let val = |x: i32, y: i32| (lum[y as usize * w as usize + x as usize] - bg).max(0.0);
+        let peak = val(cx, cy);
+        let threshold = 0.1 * peak;
+        let side = (2 * rad + 1) as usize;
+        let mut seen = vec![false; side * side];
+        let mut stack = vec![(0i32, 0i32)];
+        seen[rad as usize * side + rad as usize] = true;
+        let mut pixels = Vec::new();
+        while let Some((dx, dy)) = stack.pop() {
+            let v = val(cx + dx, cy + dy);
+            if v < threshold {
+                continue;
+            }
+            pixels.push((f64::from(dx), f64::from(dy), v));
+            for (nx, ny) in [(dx - 1, dy), (dx + 1, dy), (dx, dy - 1), (dx, dy + 1)] {
+                if nx.abs() <= rad && ny.abs() <= rad {
+                    let idx = (ny + rad) as usize * side + (nx + rad) as usize;
+                    if !seen[idx] {
+                        seen[idx] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+        }
+        let wsum: f64 = pixels.iter().map(|p| p.2).sum();
+        let ox = pixels.iter().map(|p| p.0 * p.2).sum::<f64>() / wsum;
+        let oy = pixels.iter().map(|p| p.1 * p.2).sum::<f64>() / wsum;
+        let r2sum: f64 = pixels
+            .iter()
+            .map(|p| p.2 * ((p.0 - ox).powi(2) + (p.1 - oy).powi(2)))
+            .sum();
+        ((r2sum / wsum).sqrt(), pixels.len(), peak)
+    };
+
+    // Look along +x (same direction as the 100° Photon sphere preset, without
+    // the hole's lensing) and find the brightest unsaturated star across the
+    // four outer corners (keeping 20 px from the border for a clean window).
+    let (wide_job, wide_rgba) = render_view([1.0, 0.0, 0.0]);
+    let wide_lum = lum_grid(&wide_rgba);
+    let rad = 16i32;
+    let corners = [
+        (20..220i32, 20..140i32),
+        ((w as i32 - 220)..(w as i32 - 20), 20..140i32),
+        (20..220i32, (h as i32 - 140)..(h as i32 - 20)),
+        (
+            (w as i32 - 220)..(w as i32 - 20),
+            (h as i32 - 140)..(h as i32 - 20),
+        ),
+    ];
+    let mut best = (0.0_f64, 0i32, 0i32);
+    for (xs, ys) in corners {
+        for y in ys {
+            for x in xs.clone() {
+                let v = wide_lum[y as usize * w as usize + x as usize];
+                if v > best.0 && v < 0.95 {
+                    best = (v, x, y);
+                }
+            }
+        }
+    }
+    let (peak_val, cx, cy) = best;
+    assert!(
+        peak_val > 0.2,
+        "expected a bright unsaturated star in the corners, got peak luminance {peak_val}"
+    );
+    let (corner_rms, corner_lit, corner_peak) = measure_star(&wide_lum, cx, cy, rad);
+
+    // Point a second 100° camera straight at that corner pixel's sky direction
+    // so the very same star sits at the image centre.
+    let ndc_x = 2.0 * ((f64::from(cx) + 0.5) / f64::from(w)) - 1.0;
+    let ndc_y = 1.0 - 2.0 * ((f64::from(cy) + 0.5) / f64::from(h));
+    let ray = wide_job.ray_at(ndc_x, ndc_y);
+    let dir = [ray.k[1], ray.k[2], ray.k[3]];
+    let (_, centred_rgba) = render_view(dir);
+    let centred_lum = lum_grid(&centred_rgba);
+    // Locate the star's exact peak within a few pixels of the centre.
+    let (mut c_best, mut ccx, mut ccy) = (0.0_f64, w as i32 / 2, h as i32 / 2);
+    for y in (h as i32 / 2 - 4)..=(h as i32 / 2 + 4) {
+        for x in (w as i32 / 2 - 4)..=(w as i32 / 2 + 4) {
+            let v = centred_lum[y as usize * w as usize + x as usize];
+            if v > c_best {
+                c_best = v;
+                ccx = x;
+                ccy = y;
+            }
+        }
+    }
+    let (centre_rms, centre_lit, centre_peak) = measure_star(&centred_lum, ccx, ccy, rad);
+    eprintln!(
+        "100° corner star at ({cx}, {cy}): rms={corner_rms:.2} px, lit={corner_lit} px, peak={corner_peak:.3}; \
+         same star at centre ({ccx}, {ccy}): rms={centre_rms:.2} px, lit={centre_lit} px, peak={centre_peak:.3}"
+    );
+    // Before per-pixel sizing, this corner star bloated to >3× the centre RMS
+    // radius and >8× the lit pixel count; with √dΩ sizing its pixel area stays
+    // close to the centre's and its RMS radius stays well below 2× the centre's.
+    assert!(
+        corner_rms < 2.0 * centre_rms,
+        "corner star bloated: rms {corner_rms:.2} px vs centre {centre_rms:.2} px"
+    );
+    assert!(
+        corner_lit <= 3 * centre_lit.max(1),
+        "corner star covers too many pixels: {corner_lit} vs centre {centre_lit}"
+    );
+    assert!(
+        corner_peak >= 0.8 * centre_peak,
+        "corner star dimmed unexpectedly: peak {corner_peak:.3} vs centre {centre_peak:.3}"
+    );
+}
+
 /// The camera range the live canvas allows: at its ends and between them,
 /// looking at the hole, away from it, along the horizon and obliquely, with
 /// narrow and wide fields of view and both ends of the tolerance range, no

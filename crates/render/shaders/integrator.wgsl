@@ -948,6 +948,28 @@ fn sky_class(status: u32) -> u32 {
     return CLASS_SKY;
 }
 
+// The equivalent angular side of pixel p on the pinhole camera, in radians:
+// at angle θ off the optical axis (cos θ = 1 / √(1 + a² + b²)), a pixel spans
+// δ cos²θ radially and δ cos θ across (solid angle δ² cos³θ), where δ is the
+// centre pixel's angle. Taking the geometric mean δ cos^(3/2)θ = √(dΩ) matches
+// each pixel's solid angle so star discs keep the same pixel area and
+// radiometric flux everywhere on the frame without undersampling tangentially
+// on wide views (δ cos²θ shrinks below 0.3 px across at 100°–150° corners,
+// making stars drop out between pixel centres; δ cos θ still widens stars
+// radially by 1/cos θ).
+fn pixel_angle(p: u32) -> f32 {
+    let px = p % render.width;
+    let py = p / render.width;
+    let ndc_x = 2.0 * ((f32(px) + 0.5) / f32(render.width)) - 1.0;
+    let ndc_y = 1.0 - 2.0 * ((f32(py) + 0.5) / f32(render.height));
+    let a = ndc_x * render.tan_half_fov * render.aspect;
+    let b = ndc_y * render.tan_half_fov;
+    let cos_theta = inverseSqrt(1.0 + a * a + b * b);
+    let dx = 2.0 * render.tan_half_fov * render.aspect / f32(render.width);
+    let dy = 2.0 * render.tan_half_fov / f32(render.height);
+    return sqrt(dx * dy) * cos_theta * sqrt(cos_theta);
+}
+
 // Terminates ray i of the batch with `class`: the image texel (sRGB values;
 // the grid's and the flag colours are 8-bit values / 255, so a readback
 // recovers the bytes exactly), the diagnostics
@@ -955,14 +977,15 @@ fn sky_class(status: u32) -> u32 {
 // finished counter.
 fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
     var colour = class_color(code) / 255.0;
+    let pixel = pixel_angle(batch.offset + i);
     if (WORMHOLE) {
         if (code == CLASS_SKY || code == CLASS_FAR_SKY) {
-            colour = env_wormhole_sky(ray, code == CLASS_FAR_SKY);
+            colour = env_wormhole_sky(ray, code == CLASS_FAR_SKY, pixel);
         }
     } else if (code == CLASS_SKY) {
         let d = metric_exit_direction((*ray).k);
         let g = metric_frequency_shift((*ray).k);
-        colour = env_sky(d, g);
+        colour = env_sky(d, g, pixel);
     } else if (code == CLASS_CAPTURED && render.sky == SKY_CAPTOR) {
         colour = captor_color(metric_captor((*ray).x));
     }
@@ -1741,7 +1764,7 @@ fn advance_shade(
                     let k = rays[i].k;
                     let d = metric_exit_direction(k);
                     let g = metric_frequency_shift(k);
-                    colour = env_sky_shade(d, g);
+                    colour = env_sky_shade(d, g, pixel_angle(p));
                 }
                 rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING)) | code;
                 textureStore(image, texel, vec4f(colour, env_pixel_alpha(code)));

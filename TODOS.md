@@ -335,18 +335,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Priority:** P3
 **Depends on:** A slow GPU to measure on.
 
-### Star discs of each pixel's own size
-
-**What:** Size each star's disc (its sigma and exposure) from the angle its own pixel spans, not the pixel at the image centre, and regenerate the demo posters and the evidence page.
-
-**Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
-
-**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None.
-
 ### State the preview job's aspect in the render crate
 
 **What:** Document `CameraRays.aspect` as the view's horizontal extent over its vertical one (the full image's for a preview whose rounded sides differ), and have `LiveRender::new` and `edit` take the full job's aspect for the preview, so no caller can bring the shift at the edges back.
@@ -740,6 +728,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Star discs of each pixel's own size
+
+**Completed:** branch `fix/star-size-camera-range` (2026-12-31). `pixel_angle(p)` in `crates/render/shaders/integrator.wgsl` computes each pixel's equal-solid-angle angular width `√(dx·dy) cos^(3/2)θ` (the geometric mean of its radial `δ cos²θ` and tangential `δ cos θ` spans) and passes it through `env_sky`, `env_sky_shade`, and `env_wormhole_sky` into `stars_over`/`star_sky` (`crates/render/shaders/sky_stars.wgsl`) and `voyage_sky` (`crates/render/shaders/env_voyage.wgsl`), keeping both the faint-class cutoff and `star_cells`' search span on the centre pixel's reach so discs stay pixel-sized and flux-invariant across wide views with no measurable GPU slowdown (`docs/performance.md`). On a 100° wide view, a corner star's RMS radius drops from 3.19 px (72 lit px) to 1.24 px (10 lit px) against 0.78 px (6 lit px) at the centre (`corner_stars_stay_pixel_sized_on_a_wide_view` in `crates/render/tests/gpu.rs`). Corrected and linked the blackbody Planckian-locus citation in `sky_stars.wgsl` to Kang, Moon, Hong, Lee, Cho & Kim (2002), J. Korean Phys. Soc. 41(6), 865–871 (no CrossRef DOI) and US Patent 7,024,034. Regenerated the star-sky demo posters, the validation page, and the site art and thumbnails.
 
 ### The validation-ladder figure on the first explainer page (rest of T10)
 
