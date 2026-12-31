@@ -76,6 +76,8 @@ pub enum WarmupTarget {
     Stars,
     Desert,
     Voyage,
+    /// A voyage's `outside` camera, with the passing ship and track lights.
+    VoyageOutside,
     Lattice,
     Wormhole,
     /// A wormhole with a black hole on the far side.
@@ -90,12 +92,13 @@ impl WarmupTarget {
             "stars" | "grid" | "black_hole" => Ok(Self::Stars),
             "desert" | "s4" | "papoose" | "arizona" => Ok(Self::Desert),
             "voyage" => Ok(Self::Voyage),
+            "voyage_outside" => Ok(Self::VoyageOutside),
             "lattice" => Ok(Self::Lattice),
             "wormhole" => Ok(Self::Wormhole),
             "wormhole_to_hole" => Ok(Self::WormholeToHole),
             "black_bounce" => Ok(Self::BlackBounce),
             other => Err(EngineError::Usage(format!(
-                "unknown warmup target {other:?}; expected stars, desert, voyage, lattice, wormhole, wormhole_to_hole, or black_bounce"
+                "unknown warmup target {other:?}; expected stars, desert, voyage, voyage_outside, lattice, wormhole, wormhole_to_hole, or black_bounce"
             ))),
         }
     }
@@ -1314,8 +1317,14 @@ pub fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
 fn pipeline_target_for_job(job: &GpuJob) -> WarmupTarget {
     if job.desert.is_some() {
         WarmupTarget::Desert
-    } else if job.voyage.is_some() {
-        WarmupTarget::Voyage
+    } else if let Some(voyage) = &job.voyage {
+        // The outside camera compiles its own integrator
+        // (env_voyage_outside.wgsl).
+        if voyage.outside {
+            WarmupTarget::VoyageOutside
+        } else {
+            WarmupTarget::Voyage
+        }
     } else if job.lattice.is_some() {
         // Lattice jobs compile their own integrator (env_lattice.wgsl).
         WarmupTarget::Lattice
@@ -1499,6 +1508,30 @@ fn warmup_scene_json(target: WarmupTarget) -> Value {
             "camera": {
                 "model": "pinhole", "time": 0.0,
                 "position": [0.0, 0.0, 0.0], "look_at": [1.0, 0.0, 0.0],
+                "up": [0.0, 0.0, 1.0], "vertical_fov_deg": 60.0,
+                "width": 8, "height": 8
+            },
+            "sky": { "r_sky": 10000.0, "pattern": "stars" }
+        }),
+        WarmupTarget::VoyageOutside => json!({
+            "schema_version": 1,
+            "name": "warmup-voyage-outside",
+            "entities": [
+                {
+                    "kind": "voyage", "id": "flight",
+                    "velocity": [0.5, 0.0, 0.0], "distance": 0.0,
+                    "doppler": true, "galaxy": true, "starfield": false,
+                    "outside": true, "ship": true
+                },
+                {
+                    "kind": "warp_bubble", "id": "bubble",
+                    "centre": [0.0, 0.0, 0.0], "radius": 4.0, "wall": 1.0,
+                    "speed": 0.5, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0
+                }
+            ],
+            "camera": {
+                "model": "pinhole", "time": 0.0,
+                "position": [0.0, -30.0, 0.0], "look_at": [0.0, 0.0, 0.0],
                 "up": [0.0, 0.0, 1.0], "vertical_fov_deg": 60.0,
                 "width": 8, "height": 8
             },
@@ -1949,6 +1982,7 @@ mod tests {
             WarmupTarget::Stars,
             WarmupTarget::Desert,
             WarmupTarget::Voyage,
+            WarmupTarget::VoyageOutside,
             WarmupTarget::Lattice,
             WarmupTarget::Wormhole,
             WarmupTarget::WormholeToHole,

@@ -58,14 +58,6 @@ pub struct CameraTetrad {
 }
 
 impl CameraFrame {
-    #[allow(dead_code)]
-    pub(crate) fn new<M: MetricProvider + ?Sized>(
-        metric: &M,
-        camera: &Camera,
-    ) -> Result<Self, JobError> {
-        Self::new_with_observer(metric, camera, None)
-    }
-
     /// Builds an orthonormal camera tetrad for either the metric's static
     /// observer (`observer_velocity == None`) or an observer moving at
     /// coordinate 3-velocity `v = dx⃗/dt` (`xi = (1, v)`). For a constant-

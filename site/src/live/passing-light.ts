@@ -24,7 +24,7 @@ const RAD = 180 / Math.PI;
 
 /** The largest age a light ray is followed to inside the bubble (c = 1). */
 const MAX_AGE = 400;
-const MAX_STEPS = 1600;
+const MAX_STEPS = 6000;
 /** Emission angles, evenly from straight ahead to straight back. */
 const ANGLES = 181;
 /** Extra angles between the last ray held by the bubble and the first that leaves. */
@@ -98,9 +98,10 @@ function traceRay(speed: number, radius: number, wall: number, support: number, 
     const moving = Math.hypot(k1[0], k1[1]);
     // A tenth of the wall a step; the still inside of the bubble in a few.
     const reach = Math.max(0.1 * wall, 0.4 * (radius - 5 * wall - r));
-    // The momentum's e-folding in the wall bounds the step where the light
-    // hardly moves: at the edge the bubble holds.
-    const h = Math.min(reach / Math.max(moving, 1e-6), (0.4 * wall) / Math.max(speed, 0.2));
+    // The momentum's e-folding in the wall, 1 / (v |∇f|), bounds the step
+    // where the light hardly moves: at the edge the bubble holds.
+    const turning = speed * Math.abs(profile(r)[1]) * r;
+    const h = Math.min(reach / Math.max(moving, 1e-6), 0.2 / Math.max(turning, 1e-9));
     const at = (k: readonly number[], w: number) => y.map((v, j) => v + w * h * k[j]);
     const k2 = rates(at(k1, 0.5));
     const k3 = rates(at(k2, 0.5));

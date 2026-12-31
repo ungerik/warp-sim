@@ -768,6 +768,7 @@ fn parse_warmup_targets(spec: &str) -> Result<Vec<WarmupTarget>, CliError> {
                 WarmupTarget::Stars,
                 WarmupTarget::Desert,
                 WarmupTarget::Voyage,
+                WarmupTarget::VoyageOutside,
                 WarmupTarget::Lattice,
                 WarmupTarget::Wormhole,
                 WarmupTarget::WormholeToHole,

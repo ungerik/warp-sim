@@ -114,17 +114,14 @@ function waves(light: ShipLight, distance: number, time: number): { name: string
   for (let sent = Math.floor(time / step) * step; time - sent < oldest; sent -= step) {
     const age = time - sent;
     let last: [number, number] | undefined;
-    let lastBand = -1;
     light.rays.forEach((ray, i) => {
       if (i % 3 !== 0 && i !== light.rays.length - 1) return;
       const [px, rho] = rayPoint(light, ray, age);
       const x = px + speed * time;
       if (last && (Math.abs(x) < w || Math.abs(last[0]) < w) && Math.min(rho, last[1]) < down) {
         const band = bands[i];
-        const joined = band === lastBand;
         paths[band] += `M${point(last[0], last[1])}L${point(x, rho)}`;
         if (Math.min(rho, last[1]) < up) paths[band] += `M${point(last[0], -last[1])}L${point(x, -rho)}`;
-        if (!joined) lastBand = band;
       }
       last = [x, rho];
     });

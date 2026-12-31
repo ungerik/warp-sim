@@ -959,14 +959,14 @@ fn outside_observer_comoving_coordinates_match_time_dependent_external_metric() 
 
     // Compare external time-dependent integration vs comoving static FlatSlice
     // across subluminal, luminal and superluminal speeds and scene times.
-    // Note: for v = 2.0 c, D = 45, and support ≈ 25, the support sphere's Mach
-    // cone first reaches the camera at t_boom_support = (D - support) * sqrt(3)/2 ≈ 17.3,
-    // the wall at (D - R) * sqrt(3)/2 ≈ 30.3, and the centre at D * sqrt(3)/2 ≈ 39.0.
+    // Note: for v = 2.0 c, D = 45 and support ≈ 25, the centre's Mach cone reaches
+    // the camera at D * sqrt(3)/2 ≈ 39.0, that of a sphere of radius r at 39.0 - r:
+    // the support sphere's at ≈ 14.0, the wall's middle (R = 10) at ≈ 29.0.
     let cases: &[(f64, f64, bool)] = &[
         (0.5, 45.0, true),  // subluminal, bubble centred straight ahead at retarded time 0
         (0.5, 20.0, true),  // subluminal, bubble approaching from the left
         (1.0, 45.0, true),  // luminal, bubble centred straight ahead
-        (2.0, 15.0, false), // superluminal BEFORE support Mach cone (~17.3): calm sky, zero interaction
+        (2.0, 15.0, false), // superluminal, only the support's edge has arrived (~14.0), where f is about 2^-24: calm sky
         (2.0, 42.0, true), // superluminal AFTER centre boom (~39.0): BOTH forward (k'_t > 0) and receding (k'_t < 0) images!
         (2.0, 45.0, true), // superluminal, forward image dead centre, receding image at -53°
         (5.0, 45.0, true), // high superluminal, forward image dead centre
@@ -1062,6 +1062,7 @@ fn outside_observer_comoving_coordinates_match_time_dependent_external_metric() 
                 null_tolerance: 1e-6,
                 t_end: None,
                 length_unit: radius,
+                disk: None,
             };
             let td_trace = integrate(&td, start_ext, Kind::Null, &limits, |_| {});
 

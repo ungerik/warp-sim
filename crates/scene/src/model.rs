@@ -585,7 +585,11 @@ pub struct Voyage {
     /// existing cockpit scenes keep their revision ids) places the camera at
     /// rest inside the comoving bubble; `true` places the camera at rest in
     /// the external universe (`u' = (1, -v)` in comoving coordinates) watching
-    /// the bubble pass across the view.
+    /// the bubble pass across the view. `camera.position` stays in the
+    /// bubble's coordinates x' = x − v t: a camera waiting at x₀ stands at
+    /// x₀ − v t at time t, so a pass is a sweep of `camera.time` and
+    /// `camera.position` together. On its own `camera.time` moves only the
+    /// track lights.
     #[serde(default, skip_serializing_if = "is_false")]
     pub outside: bool,
     /// Only with `outside`: a ship at rest at the bubble's centre, lit by its

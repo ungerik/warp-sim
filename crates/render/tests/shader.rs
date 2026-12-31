@@ -400,7 +400,8 @@ fn post_voyage_layouts_match_rust() {
         ("VOYAGE_BLOOM", VOYAGE_BLOOM),
         ("VOYAGE_AUTO_EXPOSURE", VOYAGE_AUTO_EXPOSURE),
         ("VOYAGE_VIGNETTE", VOYAGE_VIGNETTE),
-        ("VOYAGE_OUTSIDE", VOYAGE_OUTSIDE),
+        // Declared and read by the integrator itself.
+        ("VOYAGE_OUTSIDE_BIT", VOYAGE_OUTSIDE),
     ] {
         assert_eq!(u32_constant(&env, name), flag, "env_voyage {name}");
     }
@@ -513,6 +514,35 @@ fn bindings_match_the_bind_group_layouts() {
     assert_eq!(
         bindings(&probe()),
         named(&[("probe_in", 0, 0), ("probe_out", 0, 1), ("scene", 1, 0)])
+    );
+}
+
+// Value: protects=each flag a ray keeps in its status has a bit of its own, and the lights' pattern the CPU folds the bubble's flight into is the shader's; fails_when=two branches both take the next free status bit (a hull's end then reads as a disk crossing), or TRACK_MARK changes on one side and the marker lights jump as the bubble flies; why_new=the accretion disk and the passing ship took the same two bits; seam=none; no_claim=what each bit means
+#[test]
+fn status_bits_are_distinct_and_the_track_pattern_matches() {
+    let module = validated(&shader::integrator_source(
+        METRIC_WGSL,
+        &shader::passing_bubble_environment(),
+    ));
+    let mut taken = u32_constant(&module, "STATUS_CLASS_MASK");
+    let mut flags = 0;
+    for (_, constant) in module.constants.iter() {
+        let Some(name) = constant.name.as_deref() else {
+            continue;
+        };
+        if !name.starts_with("STATUS_") || name == "STATUS_CLASS_MASK" {
+            continue;
+        }
+        let bit = u32_constant(&module, name);
+        assert_eq!(bit.count_ones(), 1, "{name} is one bit");
+        assert_eq!(taken & bit, 0, "{name} shares its bit");
+        taken |= bit;
+        flags += 1;
+    }
+    assert!(flags >= 13, "{flags} status flags found");
+    assert_eq!(
+        f64::from(f32_constant(&module, "TRACK_MARK")),
+        render::TRACK_MARK
     );
 }
 

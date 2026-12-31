@@ -255,7 +255,7 @@ pub fn scene_schema_json() -> Value {
                 }
             },
             "voyage": {
-                "description": "Interstellar cockpit surroundings: background shift -velocity, 3D starfield, approaching spiral galaxy, Doppler shift (GPU column only).",
+                "description": "Interstellar surroundings of a flight: background shift -velocity, 3D starfield, spiral galaxy, Doppler shift (GPU column only). The camera sits in the cockpit, or with `outside` at rest beside the track of the passing bubble.",
                 "fields": {
                     "kind": "voyage",
                     "id": "optional unique string",
@@ -270,7 +270,9 @@ pub fn scene_schema_json() -> Value {
                     "bloom": "bool (default false; labelled non-GR camera-optics layer)",
                     "auto_exposure": "bool (default false; labelled non-GR camera-optics layer)",
                     "vignette": "bool (default false; labelled non-GR camera-optics layer)",
-                    "outside": "bool (default false; true puts the camera at rest outside in external coordinates watching the bubble cross the view)"
+                    "outside": "bool (default false; true puts the camera at rest in the outside universe, watching the bubble pass; needs a warp_bubble with the same speed and direction as `velocity`. camera.position stays in the bubble's coordinates: a camera waiting at x0 stands at x0 - velocity * camera.time, so step both to let the bubble pass)",
+                    "ship": "bool (default false; only with `outside` and exactly one spherical bubble: a ship at rest at the bubble's centre; GPU column only)",
+                    "track_lights": "optional { radius: f64 (distance of the rows from the track, beyond the bubble's support and at most 1e4), spacing: f64 in [1, 1e4] } (only with `outside` and exactly one spherical bubble: eight rows of lights at rest along the track, counted from where the bubble is at camera.time 0; GPU column only)"
                 }
             },
             "black_hole": {
@@ -456,5 +458,38 @@ mod tests {
             assert_eq!(entry["fields"]["kind"], *kind);
         }
         assert_eq!(entities.len(), scene::Entity::KINDS.len());
+    }
+
+    // Value: protects=agents can write every field of a voyage from the schema alone; fails_when=a field of the outside view is added to the scene format without a schema entry (as ship and track_lights were), or the schema names one the format refuses; why_new=review finding; seam=none; no_claim=the wording
+    #[test]
+    fn the_schema_describes_every_field_of_a_voyage() {
+        let voyage = scene::Voyage {
+            id: Some("flight".into()),
+            velocity: [0.0, 2.0, 0.0],
+            distance: 1.0,
+            doppler: true,
+            galaxy: true,
+            starfield: true,
+            galaxy_distance: 72.0,
+            galaxy_radius: 12.5,
+            hdr: true,
+            bloom: true,
+            auto_exposure: true,
+            vignette: true,
+            outside: true,
+            ship: true,
+            track_lights: Some(scene::TrackLights {
+                radius: 40.0,
+                spacing: 10.0,
+            }),
+        };
+        let written = serde_json::to_value(scene::Entity::Voyage(voyage)).unwrap();
+        let schema = scene_schema_json();
+        let described = schema["entities"]["voyage"]["fields"].as_object().unwrap();
+        let mut described: Vec<_> = described.keys().collect();
+        let mut written: Vec<_> = written.as_object().unwrap().keys().collect();
+        described.sort();
+        written.sort();
+        assert_eq!(written, described);
     }
 }

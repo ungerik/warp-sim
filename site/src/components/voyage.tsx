@@ -438,8 +438,41 @@ const RestartIcon = () => (
  * by hand, the speed), then what the ship's instruments read. It also runs
  * the flight while it plays.
  */
+/** Where the reader stands: in the ship, or beside its track. */
+function ViewpointChoice({ view, steer }: Pick<ControlProps<VoyageView>, 'view' | 'steer'>) {
+  const id = useId();
+  return (
+    <div className="ui-row">
+      <span className="ui-title" id={id}>
+        Viewpoint
+      </span>
+      <div className="ui-seg" role="group" aria-labelledby={id}>
+        {(
+          [
+            ['cockpit', 'Inside (cockpit)'],
+            ['outside', 'Outside (passing bubble)'],
+          ] as const
+        ).map(([viewpoint, label]) => (
+          <button
+            key={viewpoint}
+            type="button"
+            aria-pressed={view.viewpoint === viewpoint}
+            onClick={() => steer((v) => setViewpoint(v, viewpoint))}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The longest of some times as the controls write them, to keep its room (`data-keep`). */
+function widest(times: readonly number[]): string {
+  return times.map((t) => t.toFixed(1)).reduce((a, b) => (b.length > a.length ? b : a));
+}
+
 function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>) {
-  const viewpointId = useId();
   const timeId = useId();
   const speedGroupId = useId();
   const cameraId = useId();
@@ -484,19 +517,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
 
     return (
       <>
-        <div className="ui-row">
-          <span className="ui-title" id={viewpointId}>
-            Viewpoint
-          </span>
-          <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
-            <button type="button" aria-pressed={false} onClick={() => steer((v) => setViewpoint(v, 'cockpit'))}>
-              Inside (cockpit)
-            </button>
-            <button type="button" aria-pressed={true} onClick={() => steer((v) => setViewpoint(v, 'outside'))}>
-              Outside (passing bubble)
-            </button>
-          </div>
-        </div>
+        <ViewpointChoice view={view} steer={steer} />
 
         <div className="warp-voyage-playback">
           <button
@@ -538,7 +559,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             style={fillStyle(tVal, tMin, tMax)}
             onChange={(e) => steer((v) => clampView({ ...v, outsideTime: Number(e.target.value) }))}
           />
-          <span className="ui-keep warp-readout warp-voyage-time" data-keep="t = 300.0" aria-hidden="true">
+          <span className="ui-keep warp-readout warp-voyage-time" data-keep={`t = ${widest([tMin, tMax])}`} aria-hidden="true">
             <span>t = {view.outsideTime.toFixed(1)}</span>
           </span>
         </div>
@@ -638,19 +659,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
 
   return (
     <>
-      <div className="ui-row">
-        <span className="ui-title" id={viewpointId}>
-          Viewpoint
-        </span>
-        <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
-          <button type="button" aria-pressed={true} onClick={() => steer((v) => setViewpoint(v, 'cockpit'))}>
-            Inside (cockpit)
-          </button>
-          <button type="button" aria-pressed={false} onClick={() => steer((v) => setViewpoint(v, 'outside'))}>
-            Outside (passing bubble)
-          </button>
-        </div>
-      </div>
+      <ViewpointChoice view={view} steer={steer} />
 
       <div className="warp-voyage-playback">
         <button
@@ -1007,9 +1016,9 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
 }
 
 export const voyage: CameraModel<VoyageView> = {
-  roleDescription: 'spaceship cockpit warp bubble view',
+  roleDescription: 'warp bubble view',
   legend: VOYAGE_LEGEND,
-  hint: 'Drag to look 360° around the ship · Space to play/pause',
+  hint: 'Drag to look around · Space to play/pause',
   debugNote:
     'Every pixel here averages several light rays; the layer shows its first one. Glow and exposure are added after the rays are traced, so no layer shows them.',
   unsupportedNote:
@@ -1066,7 +1075,10 @@ export const voyage: CameraModel<VoyageView> = {
             ? `${yaw}° right`
             : `${-yaw}° left`;
       return (
-        <span className="ui-keep warp-readout" data-keep="180° starboard · v = 100.00 c">
+        <span
+          className="ui-keep warp-readout"
+          data-keep={`broadside · v = 20.00 c · t = ${widest(outsideTimeRange(t.speed, t.distance, view.radius, view.wall))}`}
+        >
           <span>
             {aim} · v = {t.speed.toFixed(2)} c · t = {t.time.toFixed(1)}
           </span>

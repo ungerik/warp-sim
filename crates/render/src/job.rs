@@ -180,13 +180,16 @@ pub struct Passing {
     pub track_offset: f64,
 }
 
+/// Every so many lights of a row one is a marker (`TRACK_MARK` in
+/// `shaders/env_voyage_outside.wgsl`).
+pub const TRACK_MARK: f64 = 5.0;
+
 impl Passing {
-    /// `track_offset` within one period of the lights' pattern (every fifth
-    /// light of a row is a marker), so that f32 keeps its last digits however
+    /// `track_offset` within one period of the lights' pattern, so that f32 keeps its last digits however
     /// far the bubble has flown.
     fn phase(&self) -> f64 {
         self.lights.map_or(0.0, |[_, spacing]| {
-            self.track_offset.rem_euclid(5.0 * spacing)
+            self.track_offset.rem_euclid(TRACK_MARK * spacing)
         })
     }
 }

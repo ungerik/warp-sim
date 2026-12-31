@@ -118,6 +118,28 @@ describe('voyage flight model', () => {
     expect(sr.horizonOpen).toBe(false);
   });
 
+  // Value: protects=a pass opens with the ship outside the picture and names what is in it, at every speed and bubble the dials reach; fails_when=the start of a pass takes light for straight (near c the ship then opens in the picture), or the phase follows the unbent Mach cone instead of the ship's first light; why_new=review findings; seam=none; no_claim=what the renderer draws
+  it('opens a pass before the ship is in the picture, and says when it lights up', () => {
+    for (const outsideSpeed of [0.1, 0.5, 0.9, 1, 1.05, 2, 20])
+      for (const [radius, wall] of [[10, 1.8], [24, 0.6], [4, 5]]) {
+        const view = clampView({
+          ...viewOfScene(voyageFile),
+          viewpoint: 'outside',
+          outsideSpeed,
+          radius,
+          wall,
+          outsideTime: -1e6,
+        });
+        const { sight } = outsideTelemetryOf(view);
+        if (outsideSpeed > 1) expect(sight).toBeUndefined();
+        else expect(sight?.angleDeg ?? -90, `${outsideSpeed} c, ${radius}`).toBeLessThan(-46);
+      }
+    const at = (outsideTime: number) =>
+      outsideTelemetryOf({ ...viewOfScene(voyageFile), viewpoint: 'outside', outsideTime }).phase;
+    expect(at(22.9)).toMatch(/outer wall tail/i);
+    expect(at(23.2)).toMatch(/lights up/i);
+  });
+
   it('produces deterministic scene JSON for warp and rocket modes', () => {
     const base = viewOfScene(voyageFile);
     const warpJson1 = sceneFor(voyageFile, { ...base, mode: 'warp-voyage', timeSec: 12.5 }, 640, 360);
@@ -630,8 +652,8 @@ describe('outside camera passing warp bubble', () => {
     expect(flown.outsideElevationDeg).toBe(25);
     expect(flown.outsideTime).toBeGreaterThan(view.outsideTime);
     // Off the middle, turning the camera shears the place a little.
-    expect(shipInPicture(flown)!.x).toBeCloseTo(at.x, 0);
-    expect(shipInPicture(flown)!.y).toBeCloseTo(at.y, 0);
+    expect(Math.abs(shipInPicture(flown)!.x - at.x)).toBeLessThan(0.1);
+    expect(Math.abs(shipInPicture(flown)!.y - at.y)).toBeLessThan(0.1);
 
     const following = setFollow(flown, true);
     for (const outsideTime of [24, 30, 45, 80]) {

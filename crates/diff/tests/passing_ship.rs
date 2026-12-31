@@ -4,9 +4,10 @@
 //! renderer shows it in. site/tests/unit/passing-light.test.ts pins the same
 //! numbers.
 
+use diff::acceptance::{Column, compare_in};
 use diff::columns;
 use geodesic::TerminationClass;
-use render::{Renderer, SessionOptions};
+use render::{GpuRay, Renderer, SessionOptions};
 
 /// (speed in c, scene time, the ship's angle past broadside in degrees) for a
 /// camera 40 from the track of a bubble of radius 10 with a wall of 1.8.
@@ -118,5 +119,121 @@ fn the_ship_is_seen_where_its_light_comes_from() {
             "{at}: no ship asked for"
         );
         assert_eq!(with.rgba, render(true, 37).rgba, "{at}: split differently");
+    }
+}
+
+/// (speed in c, scene time) for the sky around the bubble, seen from 60 beside
+/// the track: at each speed the moment with the largest error of a scan over
+/// the pass (34 moments in all).
+const SKIES: [(f64, f64); 6] = [
+    (0.5, 90.0),
+    (1.0, 75.0),
+    (2.0, 62.0),
+    (5.0, 58.5),
+    (10.0, 56.0),
+    (20.0, 55.0),
+];
+
+// Value: protects=the accuracy voyage.html states for the outside view: how far the renderer's light rays end from the f64 oracle's, below, at and above light speed; fails_when=the outside camera's integrator loses precision or a ray fails; why_new=review finding: the page's numbers had no source, and its largest error above 2 c was too small; seam=diff::acceptance::compare_in over the voyage's own GPU job; no_claim=the ship and the lights, which the oracle does not draw, and speeds and times between those listed
+#[test]
+fn the_sky_around_the_bubble_is_as_exact_as_the_page_says() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let renderer =
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"));
+    for (speed, time) in SKIES {
+        let at = format!("v={speed} t={time}");
+        let x = -speed * time;
+        let text = serde_json::json!({
+            "schema_version": 1, "name": "sky",
+            "entities": [
+                {"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0], "radius": 10.0, "wall": 1.8,
+                 "speed": speed, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0},
+                {"kind": "voyage", "id": "flight", "velocity": [speed, 0.0, 0.0], "starfield": false, "outside": true}
+            ],
+            "camera": {"model": "pinhole", "time": time, "position": [x, -60.0, 0.0],
+                       "look_at": [x, -59.0, 0.0], "up": [0.0, 0.0, 1.0],
+                       "vertical_fov_deg": 60.0, "width": 640, "height": 360},
+            "sky": {"r_sky": 10000.0, "pattern": "numbered_grid"}
+        })
+        .to_string();
+        let (scene, revision) = scene::parse_with_revision(&text).expect("sky scene");
+        let inputs = columns::inputs(&scene);
+        let job = columns::chosen_gpu_job(&inputs, revision)
+            .expect("GPU job")
+            .0;
+        assert!(job.voyage.as_ref().is_some_and(|v| v.outside));
+        let mut rays = vec![GpuRay::default(); 640 * 360];
+        let frame = renderer
+            .render(
+                &job,
+                SessionOptions {
+                    read_back_rays: true,
+                    ..Default::default()
+                },
+                |batch| {
+                    let start = batch.offset as usize;
+                    rays[start..start + batch.rays.len()].copy_from_slice(&batch.rays);
+                },
+            )
+            .expect("render");
+        let gpu: Vec<_> = rays
+            .iter()
+            .map(|ray| columns::gpu_record(ray, &inputs).expect("a class"))
+            .collect();
+        let job = columns::oracle_job(&inputs, revision).expect("oracle job");
+        let trace =
+            |y: u32| -> Vec<_> { (0..640).map(|x| oracle::trace_pixel(&job, x, y)).collect() };
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rows: Vec<u32> = (0..360).collect();
+        let oracle: Vec<_> = std::thread::scope(|scope| {
+            let parts: Vec<_> = rows
+                .chunks(360_usize.div_ceil(threads))
+                .map(|part| {
+                    scope.spawn(move || part.iter().flat_map(|y| trace(*y)).collect::<Vec<_>>())
+                })
+                .collect();
+            parts
+                .into_iter()
+                .flat_map(|p| p.join().expect("oracle thread"))
+                .collect()
+        });
+        let rgba: Vec<u8> = oracle.iter().flat_map(oracle::pixel_color).collect();
+        let (all, _) = compare_in(
+            &inputs.metric,
+            &columns::geometry(&inputs),
+            Column {
+                records: &oracle,
+                rgba: &rgba,
+            },
+            Column {
+                records: &gpu,
+                rgba: &frame.rgba,
+            },
+        );
+        let (p99, max) = (
+            all.judged.displacement_p99_px,
+            all.judged.displacement_max_px,
+        );
+        eprintln!(
+            "{at}: {} sky pixels, 99 % within {p99:.4} px, largest {max:.3} px",
+            all.judged.sky
+        );
+        assert_eq!(all.failed, 0, "{at}: failed rays");
+        assert!(
+            all.judged.sky > 200_000,
+            "{at}: {} compared",
+            all.judged.sky
+        );
+        // voyage.html, "Like the cockpit view this is a preview".
+        let max_limit = match speed {
+            v if v <= 2.0 => 0.2,
+            v if v <= 10.0 => 0.5,
+            _ => 1.5,
+        };
+        assert!(p99 <= 0.006, "{at}: 99 % within {p99} px");
+        assert!(max <= max_limit, "{at}: largest {max} px");
     }
 }

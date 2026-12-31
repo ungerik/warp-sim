@@ -180,7 +180,7 @@ function Page() {
       </p>
       <Still
         name="voyage-outside-subluminal"
-        alt="A white spaceship with two rings floats inside a round bubble at the middle of the picture. The bubble squeezes a spiral galaxy and the Milky Way behind it into bright curved arcs, while the orange and blue lights along the track and the stars around it stay in place."
+        alt="A white spaceship with two rings floats inside a round bubble at the middle of the picture. The bubble squeezes a spiral galaxy and the Milky Way behind it into bright curved arcs, while the stars and the orange and blue lights along the track farther out stay in place."
       >
         0.5&thinsp;c at <code>t = 40</code>, seen from 40 beside the track (bubble radius 10, wall
         1.8). The ship is seen 7&deg; past the closest point, its light shifted to 0.94 of its
@@ -280,9 +280,15 @@ function Page() {
         Like the cockpit view this is a <i>preview</i>. The bubble&rsquo;s bending of light is
         checked in double precision against an independent integrator that moves the bubble through
         time, below, at and above light speed. On 640&times;360 frames of the sky without a ship (60
-        beside the track), 99&thinsp;% of the renderer&rsquo;s pixels lie within 0.004&thinsp;px of
-        the double-precision reference; the largest error is 0.17&thinsp;px up to 2&thinsp;c and
-        0.89&thinsp;px at 5&thinsp;c, at the sharpest pinch. The ship appears where a second trace,
+        beside the track, 34 moments from 0.5 to 20&thinsp;c), 99&thinsp;% of the
+        renderer&rsquo;s pixels lie within 0.006&thinsp;px of the double-precision reference. The
+        largest error of a single pixel, where the bubble pinches the sky most, stays under
+        0.2&thinsp;px up to 2&thinsp;c, 0.5&thinsp;px at 5 and 10&thinsp;c and 1.5&thinsp;px at
+        20&thinsp;c (
+        <a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/passing_ship.rs">
+          the test
+        </a>
+        ). The ship appears where a second trace,
         made for the marks and the map, expects it, to 0.05&deg;. The ship itself and the lights are
         drawn by the GPU only. The ship is lit by its own lamps: no starlight falls on it, and it
         casts no shadow.

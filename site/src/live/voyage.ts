@@ -177,8 +177,6 @@ export interface OutsideTelemetry {
   wallBoomTime: number | null;
   /** Arrival time of the outer wall shell (R + 4 wall) where visible tail lensing begins, else null. */
   outerWallBoomTime: number | null;
-  /** Arrival time of the support sphere (beyond which f = 0 identically), else null. */
-  supportBoomTime: number | null;
   /** Mach-cone viewing angle from broadside (+y), in degrees (negative = left), for v > 1. */
   boomAngleDeg: number | null;
   /** The ship as the camera sees it now, or undefined before its first light arrives. */
@@ -195,6 +193,9 @@ export interface OutsideTelemetry {
 export function effectiveOutsideDistance(distance: number, radius: number, wall: number): number {
   return Math.max(distance, Math.ceil(bubbleSupportRadius(radius, wall) + 4));
 }
+
+/** Where a pass below light speed opens: the ship's angle past broadside, outside a 90° wide picture. */
+const ENTRY_DEG = -60;
 
 /**
  * Scene-time range [tMin, tMax] for one outside pass of a bubble at speed `v`
@@ -219,7 +220,11 @@ export function outsideTimeRange(
     const rSup = bubbleSupportRadius(radius, wall);
     tStart = Math.min(boom - radius - 14, boom - rSup - 2);
   } else {
-    tStart = -spanX / v + Math.hypot(spanX, d);
+    // Light gains on the ship inside the bubble, so near c it is seen far
+    // sooner than along a straight line.
+    const light = shipLight(v, radius, Math.max(wall, minWallFor(radius, v)));
+    const straight = -spanX / v + Math.hypot(spanX, d);
+    tStart = Math.min(straight, timeOfSight(light, d, ENTRY_DEG) ?? straight);
   }
   return [Math.floor(tStart), Math.ceil(tExit)];
 }
@@ -243,8 +248,7 @@ export function outsideDefaultTime(speed: number, distance: number, radius = 10,
  */
 export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
   const v = clamp(view.outsideSpeed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
-  const wall = Math.max(view.wall, minWallFor(view.radius, v));
-  const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
+  const { wall, distance: d, light } = passingBubble(view);
   const t = view.outsideTime;
   const bubbleX = v * t;
   const superluminal = v > 1;
@@ -254,20 +258,19 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
   // earlier than the centre's boom: t(r) = D √(1 − 1/v²) − r.
   const wallBoomTime = boomTime !== null ? boomTime - view.radius : null;
   const outerWallBoomTime = boomTime !== null ? boomTime - (view.radius + 4 * wall) : null;
-  const supportBoomTime = boomTime !== null ? boomTime - bubbleSupportRadius(view.radius, wall) : null;
   const boomAngleDeg = superluminal ? -Math.asin(1 / v) * RAD : null;
 
-  const light = shipLight(v, view.radius, wall);
   const sight = shipSight(light, d, t);
   const sightX = sight && v * (t - sight.delay);
   const first = firstLight(light, d)?.time ?? null;
 
   let phase: string;
   if (superluminal) {
-    if (outerWallBoomTime !== null && t < outerWallBoomTime) {
-      phase = 'Before Mach cone — sky still calm';
-    } else if (wallBoomTime !== null && t < wallBoomTime) {
-      phase = 'Outer wall tail arriving — blueshifted streaks near Mach angle';
+    if (!sight) {
+      phase =
+        outerWallBoomTime !== null && t < outerWallBoomTime
+          ? 'Before Mach cone — sky still calm'
+          : 'Outer wall tail arriving — blueshifted streaks near Mach angle';
     } else if (boomTime !== null && t < boomTime) {
       phase = 'Wall crossing the Mach cone — the ship lights up, dark wake opening';
     } else {
@@ -294,7 +297,6 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
     boomTime,
     wallBoomTime,
     outerWallBoomTime,
-    supportBoomTime,
     boomAngleDeg,
     sight,
     sightX,
@@ -627,9 +629,8 @@ export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   const dt = Math.min(dtSec, 0.1);
   if (view.viewpoint === 'outside') {
     if (view.outsideHeld) return view;
-    const wall = Math.max(view.wall, minWallFor(view.radius, view.outsideSpeed));
-    const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
-    const [tMin, tMax] = outsideTimeRange(view.outsideSpeed, d, view.radius, wall);
+    const { speed, distance, wall } = passingBubble(view);
+    const [tMin, tMax] = outsideTimeRange(speed, distance, view.radius, wall);
     const span = Math.max(tMax - tMin, 1);
     const dtScene = (span / OUTSIDE_CYCLE_SEC) * dt;
     const raw = view.outsideTime + dtScene;
@@ -672,6 +673,9 @@ export function clampView(view: VoyageView): VoyageView {
   const effWall = Math.max(wall, minWallFor(radius, outsideSpeed));
   const effDist = effectiveOutsideDistance(outsideDistance, radius, effWall);
   const [tMin, tMax] = outsideTimeRange(outsideSpeed, effDist, radius, effWall);
+  const outsideTime = Number.isFinite(view.outsideTime)
+    ? view.outsideTime
+    : outsideDefaultTime(outsideSpeed, effDist, radius, effWall);
   return {
     ...view,
     viewpoint: view.viewpoint === 'outside' ? 'outside' : 'cockpit',
@@ -696,7 +700,7 @@ export function clampView(view: VoyageView): VoyageView {
     otherFovDeg: clamp(finiteOr(view.otherFovDeg, DEFAULT_OUTSIDE_FOV), FOV_RANGE[0], FOV_RANGE[1]),
     outsideSpeed,
     outsideDistance,
-    outsideTime: clamp(finiteOr(view.outsideTime, outsideDefaultTime(outsideSpeed, effDist)), tMin, tMax),
+    outsideTime: clamp(outsideTime, tMin, tMax),
     radius,
     wall,
   };

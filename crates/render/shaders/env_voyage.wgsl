@@ -14,7 +14,6 @@ const VOYAGE_HDR: u32 = 16u;
 const VOYAGE_BLOOM: u32 = 32u;
 const VOYAGE_AUTO_EXPOSURE: u32 = 64u;
 const VOYAGE_VIGNETTE: u32 = 128u;
-const VOYAGE_OUTSIDE: u32 = 256u;
 // Cosmic Microwave Background rest-frame temperature (Fixsen 2009,
 // doi:10.1088/0004-637X/707/2/916): T_obs = T_CMB_REST * g.
 const T_CMB_REST: f32 = 2.7255;
