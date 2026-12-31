@@ -9,6 +9,36 @@
   height: auto;
 }
 
+/* Several square stills side by side, each with a line below it; two in a row on a phone. */
+.warp-stills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+
+.warp-stills > a {
+  color: inherit;
+  font: 0.8rem / 1.35 system-ui, sans-serif;
+  text-decoration: none;
+}
+
+.warp-stills > a:hover > span {
+  text-decoration: underline;
+}
+
+.warp-stills img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 0.3rem;
+}
+
+@media (max-width: 40rem) {
+  .warp-stills {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 /* Retry moves focus to the figure; a keyboard reader sees where it went. */
 .warp-figure:focus-visible {
   outline: 2px solid currentColor;

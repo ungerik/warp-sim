@@ -23,6 +23,30 @@ function Still({ name, alt, children }: { name: string; alt: string; children: R
   );
 }
 
+/** The ship at 2 c by the shift of its light, zoomed to about one size. */
+const CLOSE_UPS = [
+  {
+    name: 'arriving',
+    label: 't = 25: 2.4×, just arrived',
+    alt: 'The ship glows an intense, almost uniform blue with a blue halo around it.',
+  },
+  {
+    name: 'passing',
+    label: 't = 30: 1×, seen abreast',
+    alt: 'The same ship from the side in its own colours: a white hull, white rings with a blue line, and warm yellow windows.',
+  },
+  {
+    name: 'leaving',
+    label: 't = 37: 0.67×, moving away',
+    alt: 'The ship from slightly behind, its white hull now a dull amber brown.',
+  },
+  {
+    name: 'receding',
+    label: 't = 81: 0.39×, far away',
+    alt: 'The ship from behind, its hull a very dark brown that hardly stands out from the black sky; only its engines and the inner faces of its rings still glow pale blue.',
+  },
+] as const;
+
 function Page() {
   return (
     <SitePage page="voyage">
@@ -224,18 +248,34 @@ function Page() {
         <a href="demo/voyage-outside-after-boom-grid.json">scene file</a>)
       </Still>
       <p>
-        <strong>The way out.</strong> As the ship recedes its light keeps coming, redder and
-        dimmer: above light speed it is never seen to arrive with less than{' '}
-        <code>1/(1 + v)</code> of its frequency, a third at 2&thinsp;c and a sixth at 5&thinsp;c.
+        <strong>From blue to red.</strong> The ship&rsquo;s own light is always the same white. What
+        you see runs from a blue glare through its true colours, at the moment it seems to be right
+        beside you, to amber and dark brown as it recedes. The reddening has an end: its light never
+        arrives with less than <code>1/(1 + v)</code> of its frequency, a third at 2&thinsp;c and a
+        sixth at 5&thinsp;c.
       </p>
-      <Still
-        name="voyage-outside-receding"
-        alt="The ship from behind inside a dark round bubble with a thin bright rim. Its hull glows only dim brown, its two engines pale blue. The rows of lights along the track run past it and meet far away on the right."
-      >
-        2&thinsp;c at <code>t = 78</code>, the camera swung a little above the track and turned after
-        the ship: 0.39 of its frequency. The lights along the track are at rest and keep their
-        colour. (<a href="demo/voyage-outside-receding.json">scene file</a>)
-      </Still>
+      <figure className="warp-figure">
+        <div className="warp-stills">
+          {CLOSE_UPS.map(({ name, label, alt }) => (
+            <a key={name} href={`demo/voyage-outside-ship-${name}.json`}>
+              <img
+                src={`demo/voyage-outside-ship-${name}.png`}
+                width={640}
+                height={640}
+                loading="lazy"
+                alt={alt}
+              />
+              <span>{label}</span>
+            </a>
+          ))}
+        </div>
+        <figcaption className="warp-caption">
+          One ship at 2&thinsp;c, four moments, all at the same exposure and zoomed until it is about
+          the same size. Only the shift of its light changes its colour and brightness; the number
+          is its frequency on arrival compared with the ship&rsquo;s own. Each picture links to its
+          scene file.
+        </figcaption>
+      </figure>
       <p>
         Like the cockpit view this is a <i>preview</i>. The bubble&rsquo;s bending of light is
         checked in double precision against an independent integrator that moves the bubble through

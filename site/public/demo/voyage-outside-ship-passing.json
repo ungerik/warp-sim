@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "name": "voyage-outside-ship-passing",
+  "entities": [
+    {
+      "kind": "warp_bubble",
+      "id": "bubble",
+      "centre": [
+        0,
+        0,
+        0
+      ],
+      "radius": 10,
+      "wall": 1.8,
+      "speed": 2,
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "clock_rate": 1
+    },
+    {
+      "kind": "voyage",
+      "id": "flight",
+      "velocity": [
+        2,
+        0,
+        0
+      ],
+      "distance": 0,
+      "doppler": true,
+      "hdr": false,
+      "bloom": true,
+      "auto_exposure": false,
+      "vignette": false,
+      "galaxy": true,
+      "starfield": false,
+      "outside": true,
+      "ship": true,
+      "galaxy_distance": 72,
+      "galaxy_radius": 12.5
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 30.18,
+    "position": [
+      -60.36,
+      -40,
+      0
+    ],
+    "look_at": [
+      -60.360070929398155,
+      -39.00000000251549,
+      0
+    ],
+    "up": [
+      0,
+      0,
+      1
+    ],
+    "vertical_fov_deg": 17.5,
+    "width": 640,
+    "height": 640
+  },
+  "sky": {
+    "r_sky": 10000,
+    "pattern": "stars"
+  }
+}

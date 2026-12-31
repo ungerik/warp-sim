@@ -859,8 +859,8 @@ code next to it then compiles differently; which step of the compiler goes wrong
 was not found. So call a large function from one place, in a loop, and test a new
 end of a ray by drawing the same scene time twice in Chrome, as the outside
 view's test in [`webgpu.spec.ts`](../site/tests/e2e/webgpu.spec.ts) does: the
-native tests cannot see this. The six stills of the outside view are the same to
-the last bit with either version.
+native tests cannot see this. The outside view's stills are the same to the last
+bit with either version.
 
 ## Persistent warm engine (`warp-sim batch` and `warp-sim mcp`)
 
