@@ -293,6 +293,56 @@ impl Terrain {
         }
     }
 
+    /// [`Terrain::new`] with every layer's maximum pyramid and steepest slope
+    /// already computed (for instance, in a Web Worker): validates every
+    /// level's dimensions and populates the caches so the first upload does
+    /// no CPU work on the caller's thread.
+    pub fn with_precomputed(
+        layers: Vec<Layer>,
+        base: f64,
+        pyramids: Vec<Vec<Level>>,
+        steepness: Vec<f64>,
+    ) -> Self {
+        let terrain = Self::new(layers, base);
+        assert_eq!(
+            pyramids.len(),
+            terrain.layers.len(),
+            "one pyramid per layer"
+        );
+        assert_eq!(
+            steepness.len(),
+            terrain.layers.len(),
+            "one steepness per layer"
+        );
+        for (layer, pyramid) in terrain.layers.iter().zip(&pyramids) {
+            assert_eq!(
+                pyramid.len() as u32,
+                levels(layer),
+                "pyramid level count must match layer"
+            );
+            let (mut w, mut h) = (layer.columns - 1, layer.rows - 1);
+            for level in pyramid {
+                assert_eq!((level.width, level.height), (w, h), "pyramid level shape");
+                assert_eq!(
+                    level.texels.len(),
+                    (w * h) as usize,
+                    "pyramid level texel count"
+                );
+                w = w.div_ceil(2);
+                h = h.div_ceil(2);
+            }
+        }
+        for &slope in &steepness {
+            assert!(
+                slope.is_finite() && slope >= 0.0,
+                "finite non-negative slope"
+            );
+        }
+        let _ = terrain.pyramids.set(pyramids);
+        let _ = terrain.steepness.set(steepness);
+        terrain
+    }
+
     /// The terrain with `layer` as its new finest layer, inside the old
     /// finest with room for its band.
     pub fn with_finest(mut self, layer: Layer) -> Self {

@@ -4,6 +4,7 @@
 // over a scene's curvature.
 
 import init, {
+  build_arizona_terrain,
   oracle_render_diff_tile,
   oracle_render_tile,
   scene_bounds_slice_json,
@@ -80,6 +81,11 @@ export type WorkerRequest =
       id: number;
       kind: 'space_tree';
       sceneJson: string;
+    }
+  | {
+      id: number;
+      kind: 'arizona_terrain';
+      seed: number;
     };
 
 export type WorkerResponse =
@@ -98,6 +104,13 @@ export type WorkerResponse =
       kind: 'diff_tile';
       diagnosticsJson: string;
       heatmapRgba: Uint8Array;
+    }
+  | {
+      id: number;
+      ok: true;
+      kind: 'arizona_terrain';
+      data: Float32Array;
+      steepness: Float64Array;
     }
   | {
       id: number;
@@ -224,6 +237,17 @@ workerSelf.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'space_tree': {
         const json = scene_space_tree_json(req.sceneJson);
         workerSelf.postMessage({ id: req.id, ok: true, kind: 'json', json });
+        return;
+      }
+      case 'arizona_terrain': {
+        const res = build_arizona_terrain(req.seed);
+        const data = res.data();
+        const steepness = res.steepness();
+        res.free();
+        workerSelf.postMessage(
+          { id: req.id, ok: true, kind: 'arizona_terrain', data, steepness },
+          [data.buffer, steepness.buffer],
+        );
         return;
       }
     }

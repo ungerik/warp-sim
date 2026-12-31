@@ -309,6 +309,21 @@ fn hand_back(built: Vec<DesertInputs>) {
     BUILT.with_borrow_mut(|kept| *kept = keep_built(std::mem::take(kept), built));
 }
 
+/// Installs a procedural Arizona terrain built in a Web Worker into the page's
+/// cache so the next [`LiveView::update`] or [`LiveView::start_interactive`]
+/// reuses it directly without rebuilding 1.8 M heights or their pyramids on
+/// the browser's main thread.
+#[wasm_bindgen]
+pub fn install_arizona_terrain(seed: u32, data: &[f32], steepness: &[f64]) -> Result<(), JsError> {
+    let terrain = render::environment::arizona::from_packed(data, steepness)
+        .ok_or_else(|| JsError::new("invalid packed Arizona terrain payload"))?;
+    hand_back(vec![Grounds::arizona_entry(
+        seed,
+        std::sync::Arc::new(terrain),
+    )]);
+    Ok(())
+}
+
 fn js(err: impl std::fmt::Display) -> JsError {
     JsError::new(&err.to_string())
 }
@@ -512,6 +527,8 @@ impl LiveView {
     /// [`LiveView::start`] does), or one of another image size, and the
     /// revision shown stays.
     pub fn update(&mut self, scene_json: String) -> Result<String, JsValue> {
+        // Pick up any terrain built off the main thread since this view opened.
+        self.grounds.merge_built(BUILT.take());
         let jobs = live_jobs(&scene_json, self.preview_pixels, &self.grounds)
             .map_err(|err| scene_error(&err))?;
         let LiveJobs {

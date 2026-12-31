@@ -454,6 +454,66 @@ test('Demo 6: the desert renders live; a dial is a new revision, and the same vi
   expect(seen.has(await desertSettled(page))).toBe(false);
 });
 
+// Value: protects=switching Demo 6's Desert menu to Arizona for the first time builds the 1.8 M procedural heights and pyramids in a Web Worker without stalling the main thread (no frame longer than 50 ms, vs ~183–200 ms synchronously on an M5 Pro), and a failed worker script fetch rolls back to Papoose with a notice so a retry succeeds; fails_when=arizona::terrain runs synchronously inside LiveView.update on the main thread, the busy state lets settledRevision return Papoose early, or a failed worker download wedges the Desert menu; why_new=off-main-thread Arizona terrain build is new; seam=page.route aborts the worker script fetch for the failure-recovery check; no_claim=the Arizona terrain's pixels against the CLI (packed_arizona_terrain_is_bit_identical_and_validates_shape covers bit-identity)
+test('Demo 6: switching to Arizona builds its terrain off the main thread without freezing the page', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const frames: number[] = [];
+    (window as unknown as { frames: number[] }).frames = frames;
+    const tick = (now: number) => {
+      frames.push(now);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
+  // First, verify that a failed worker download rolls back cleanly with a notice.
+  const blockWorker = (route: { abort: () => Promise<void> }) => route.abort();
+  await page.route('**/oracle.worker-*.js', blockWorker);
+  await page.goto('/s4.html');
+  const figure = desert(page);
+  const start = await desertSettled(page);
+  await figure.getByLabel('Desert').selectOption('arizona');
+  await expect(figure.locator('.warp-controls > .warp-label')).toContainText('cannot be rendered live', {
+    timeout: 15_000,
+  });
+  await expect(figure.getByLabel('Desert')).toHaveValue('papoose');
+  await page.unroute('**/oracle.worker-*.js', blockWorker);
+
+  // Now let the worker run: measure the longest frame across the first real Arizona build.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const begin = await page.evaluate(() => performance.now());
+  await figure.getByLabel('Desert').selectOption('arizona');
+  const arizona = await desertSettled(page);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+  const end = await page.evaluate(() => performance.now());
+
+  expect(arizona).toMatch(/^[0-9a-f]{64}$/);
+  expect(arizona).not.toBe(start);
+  await expect(figure.getByLabel('Desert')).toHaveValue('arizona');
+  await expect(figure.locator('.warp-controls > .warp-label')).toHaveCount(0);
+
+  const frames: number[] = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  const firstIdx = frames.findIndex((t) => t >= begin);
+  const span = frames.slice(Math.max(0, firstIdx - 1)).filter((t) => t <= end + 20);
+  const gaps = span.slice(1).map((t, i) => t - span[i]);
+  const longest = Math.max(...gaps);
+  console.log(
+    `Demo 6, first switch to Arizona: ${(end - begin).toFixed(0)} ms, ${gaps.length} frames, longest ${longest.toFixed(1)} ms`,
+  );
+  // gstack-timing-ok: the interactive-rate criterion for off-main-thread terrain building on the local GPU (decision D7 B), not a flake bound
+  expect(gaps.length, 'frames painted while building and rendering Arizona').toBeGreaterThan(10);
+  // gstack-timing-ok: as above
+  expect(longest).toBeLessThan(50);
+
+  // Switching back to Papoose and back to Arizona reuses the cached terrain.
+  await figure.getByLabel('Desert').selectOption('papoose');
+  expect(await desertSettled(page)).toBe(start);
+  await figure.getByLabel('Desert').selectOption('arizona');
+  expect(await desertSettled(page)).toBe(arizona);
+});
+
 // The interactive-rate criterion on Demo 6 (decision R13: the environment's
 // marches are bounded per dispatch; the longest frame measured on grazing
 // views): standing in the yard of the hangars, looking along the ground,

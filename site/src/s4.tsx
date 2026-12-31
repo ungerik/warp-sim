@@ -11,6 +11,7 @@ import { ground } from './components/ground';
 import { OrbitView } from './components/OrbitView';
 import { SitePage } from './components/SitePage';
 import { fetchAssets } from './live/assets';
+import { prepareArizonaEdit } from './live/terrain';
 import { mount } from './mount';
 import './page.css';
 
@@ -40,6 +41,7 @@ function Page() {
         model={ground}
         prepareStart={prepareStart}
         preparingNote="loading the terrain, 2.7 MB"
+        prepareEdit={prepareArizonaEdit}
         // The desert's previews trace the ground, plants and hull: 30 a
         // second keeps them larger on most GPUs.
         previewTarget={30}

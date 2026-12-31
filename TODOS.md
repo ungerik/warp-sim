@@ -503,18 +503,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Priority:** P3
 **Depends on:** None.
 
-### Build the procedural Arizona terrain off the browser's main thread
-
-**What:** Build the S4 page's Arizona terrain (1.8 million procedural heights and their pyramids) in a Web Worker or on the GPU, or ship it as hash-named assets like Papoose's, so switching the Desert menu does not stall the page.
-
-**Why:** The terrain is built synchronously inside the edit, on the main thread: about 0.4 s for the heights alone in WASM, a visible freeze on the first switch to Arizona (T20 review, item 12).
-
-**Context:** `render::environment::arizona::terrain`, reached from `web::Grounds` through `diff::columns::load_terrain`. A worker needs its own WASM instance and a transfer of the heights; prebuilding in `requestIdleCallback` once the figure is live is the cheap first step (the `Grounds` cache then holds it).
-
-**Effort:** M
-**Priority:** P2
-**Depends on:** T20 (S4 demo, part 1).
-
 ## Site
 
 ### A design pass over the S4 page
@@ -764,6 +752,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Build the procedural Arizona terrain off the browser's main thread
+
+**Completed:** branch `fix/s4-frames-arizona-freeze` (2026-12-31). The first switch of `s4.html`'s Desert menu to Arizona now builds the 1.8 M heights, maximum pyramids and per-layer steepness in a one-shot Web Worker (`site/src/live/terrain.ts`, `site/src/workers/oracle.worker.ts`) running `render::environment::arizona::build_packed`, transfers the 16.7 MB packed `Float32Array`/`Float64Array` back zero-copy, installs the bit-identical `Terrain` into main-thread WASM `Grounds` (`install_arizona_terrain`), and terminates the worker immediately so no worker heap remains resident. `OrbitView`'s `prepareEdit` keeps the live canvas responsive behind the loading card and source note while building, cancels and terminates the worker on a switch back to Papoose, shares the in-flight worker across edits during the build (including off-screen switches joined by `loadScene`), rolls back with a status notice on worker or download failure, and reuses the cached terrain on later switches. In Chrome on an idle Apple M5 Pro the longest frame across the first switch dropped from 183–200 ms to 16.8 ms (covered by `webgpu.spec.ts` and `terrain.test.tsx`).
 
 ### Active-ray compaction between dispatches
 
