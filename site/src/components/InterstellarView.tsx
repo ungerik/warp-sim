@@ -164,11 +164,13 @@ export function InterstellarSection() {
             At first, the film&rsquo;s Kerr black hole of spin a/M = 0.6 with a thin disk from its innermost stable
             orbit (3.83 M at this spin; the spin slider moves it) out to 20 M, glowing as a 4500 K blackbody like the
             film&rsquo;s. The film look leaves out the shifts of colour and brightness, as the film did; switch to
-            physics to see them. Both looks are colour-graded like the film&rsquo;s frames. The ray geometry and
-            equatorial disk crossings are checked against the f64 oracle on the{' '}
-            <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation page</a>; the
-            procedural streaks, observed-temperature colour grade and unshifted film look are GPU-only visual layers.
-            The still shown until your GPU takes over is the same view rendered by <code>warp-sim render</code>.
+            physics to see them. Both looks are colour-graded like the film&rsquo;s frames. The disk is a{' '}
+            <strong>preview</strong>: the same ray-tracing and equatorial-crossing code was checked against the f64
+            oracle on this opening configuration (spin a/M = 0.6 from the film&rsquo;s camera,{' '}
+            <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation page</a>), while
+            other spins and cameras and the disk&rsquo;s colours, brightness, procedural streaks and unshifted film look
+            are unchecked GPU-only layers. The still shown until your GPU takes over is the same view rendered by{' '}
+            <code>warp-sim render</code>.
           </>
         }
       />

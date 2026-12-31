@@ -71,6 +71,13 @@ pub const EPSILON_CRIT: f64 = 0.1;
 /// The provisional acceptance line in pixels (milestone 1).
 pub const ACCEPTANCE_LINE_PX: f64 = 0.5;
 
+/// Provisional relative acceptance line for the first accretion-disk crossing
+/// radius (|r_gpu − r_oracle| / r_oracle): 10⁻³ (0.1%). Derived from keeping
+/// the steepest thin-disk radial emission law (ε ∝ r⁻⁴) below one 8-bit
+/// colour step (4 · Δr/r < 1/255 ⇒ Δr/r < 10⁻³); geometrically this also keeps
+/// the radial shift well under half a pixel on the gallery camera.
+pub const DISK_CROSSING_LINE_REL: f64 = 1e-3;
+
 /// What one pixel's comparison found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelOutcome {
@@ -182,13 +189,27 @@ pub struct Column<'a> {
     pub rgba: &'a [u8],
 }
 
+/// First equatorial accretion-disk crossing comparison over one region
+/// (outside or inside the critical mask).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskStats {
+    /// Pixels both columns classify as `DISK` (with the same sky/captured fate).
+    pub pixels: usize,
+    /// Relative difference |r_gpu − r_oracle| / r_oracle of the first
+    /// equatorial crossing radius.
+    pub crossing_max_rel: f64,
+    pub crossing_p99_rel: f64,
+    pub crossing_median_rel: f64,
+}
+
 /// Statistics over one region of pixels (outside the critical mask, or
 /// inside it).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stats {
     pub pixels: usize,
     pub class_flips: usize,
-    /// Pixels where both columns reached the sky.
+    /// Pixels where both columns reached the sky (including `DISK` rays that
+    /// continued through the disk to `r_sky`).
     pub sky: usize,
     pub displacement_max_px: f64,
     pub displacement_p99_px: f64,
@@ -197,11 +218,16 @@ pub struct Stats {
     /// error itself, before it is divided by a pixel's angle.
     pub angle_max_rad: f64,
     /// Largest |GPU − oracle| / oracle of the travel time and the frequency
-    /// ratio over the sky pixels.
+    /// ratio over the pixels that reached the sky.
     pub travel_time_max_rel: f64,
     pub frequency_ratio_max_rel: f64,
     /// Pixels whose colours differ.
     pub colour_differences: usize,
+    /// First equatorial disk crossing statistics (omitted from JSON when
+    /// there are no agreed `DISK` pixels, so non-disk scenes keep their exact
+    /// format).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskStats>,
 }
 
 /// Class flips against the oracle's class edges.
@@ -254,11 +280,19 @@ pub struct Comparison {
 impl Comparison {
     /// Whether the comparison meets the milestone-1 acceptance definition:
     /// no class flip but moved class edges, no ray failed in both columns,
-    /// every displacement outside the mask below the line.
+    /// every sky displacement outside the mask below the line, and every
+    /// first disk-crossing radius outside the mask below
+    /// [`DISK_CROSSING_LINE_REL`].
     pub fn accepted(&self) -> bool {
+        let disk_ok = self
+            .judged
+            .disk
+            .as_ref()
+            .is_none_or(|d| d.crossing_max_rel < DISK_CROSSING_LINE_REL);
         self.flips.judged == 0
             && self.failed == 0
             && self.judged.displacement_max_px < ACCEPTANCE_LINE_PX
+            && disk_ok
     }
 
     /// The critical fraction of the image.
@@ -272,6 +306,7 @@ impl Comparison {
 struct Tally {
     stats: Stats,
     displacements: Vec<f64>,
+    disk_crossings: Vec<f64>,
 }
 
 impl Tally {
@@ -281,6 +316,16 @@ impl Tally {
         self.stats.displacement_max_px = d.last().copied().unwrap_or(0.0);
         self.stats.displacement_p99_px = quantile(d, 0.99);
         self.stats.displacement_median_px = quantile(d, 0.5);
+        if !self.disk_crossings.is_empty() {
+            self.disk_crossings.sort_by(f64::total_cmp);
+            let dc = &self.disk_crossings;
+            self.stats.disk = Some(DiskStats {
+                pixels: dc.len(),
+                crossing_max_rel: dc.last().copied().unwrap_or(0.0),
+                crossing_p99_rel: quantile(dc, 0.99),
+                crossing_median_rel: quantile(dc, 0.5),
+            });
+        }
         self.stats
     }
 }
@@ -340,13 +385,20 @@ pub fn compare(
     oracle: Column<'_>,
     gpu: Column<'_>,
 ) -> (Comparison, Vec<PixelOutcome>) {
-    compare_fates(geometry, oracle, gpu, |record| (record.class, 0))
+    compare_fates(geometry, oracle, gpu, |record| {
+        let sub = match record.class {
+            TerminationClass::Disk => usize::from(record.has_sky_exit()),
+            _ => 0,
+        };
+        (record.class, sub)
+    })
 }
 
 /// [`compare`] for columns traced in `metric`: a ray's end is its class and,
 /// if a hole swallowed it, which one ([`Analytic::captor`]), so a pixel whose
 /// two rays fell into different holes is a flip like one that is a shadow in
-/// one column and sky in the other.
+/// one column and sky in the other; for `DISK` rays, escaping to the sky and
+/// falling into the horizon after the crossing are likewise distinct ends.
 pub fn compare_in(
     metric: &Analytic,
     geometry: &Geometry,
@@ -354,11 +406,12 @@ pub fn compare_in(
     gpu: Column<'_>,
 ) -> (Comparison, Vec<PixelOutcome>) {
     compare_fates(geometry, oracle, gpu, |record| {
-        let captor = match record.class {
+        let sub = match record.class {
             TerminationClass::Captured => metric.captor(&record.final_position),
+            TerminationClass::Disk => usize::from(record.has_sky_exit()),
             _ => 0,
         };
-        (record.class, captor)
+        (record.class, sub)
     })
 }
 
@@ -416,6 +469,34 @@ fn compare_fates(
                 c.flips.judged += 1;
             }
             Outcome::ClassFlip
+        } else if o.class == TerminationClass::Disk {
+            c.disk_pixels += 1;
+            let crossing_rel = match (o.disk_crossing_radius, g.disk_crossing_radius) {
+                (Some(ro), Some(rg)) if ro > 0.0 => relative(rg, ro),
+                _ => f64::INFINITY,
+            };
+            t.disk_crossings.push(crossing_rel);
+            if o.has_sky_exit() {
+                let w = geometry.width as usize;
+                let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
+                let angle = angle_between(&o.exit_direction, &g.exit_direction);
+                let angle = if angle.is_nan() { f64::INFINITY } else { angle };
+                t.stats.angle_max_rad = t.stats.angle_max_rad.max(angle);
+                let px = angle / pixel_angle;
+                t.displacements.push(px);
+                t.stats.sky += 1;
+                t.stats.travel_time_max_rel = t
+                    .stats
+                    .travel_time_max_rel
+                    .max(relative(g.travel_time, o.travel_time));
+                t.stats.frequency_ratio_max_rel = t
+                    .stats
+                    .frequency_ratio_max_rel
+                    .max(relative(g.frequency_ratio, o.frequency_ratio));
+                Outcome::Sky(px)
+            } else {
+                Outcome::Agree
+            }
         } else if o.class.is_sky() {
             let w = geometry.width as usize;
             let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
@@ -437,9 +518,6 @@ fn compare_fates(
                 .max(relative(g.frequency_ratio, o.frequency_ratio));
             Outcome::Sky(px)
         } else if settled(o.class) {
-            if o.class == TerminationClass::Disk {
-                c.disk_pixels += 1;
-            }
             Outcome::Agree
         } else {
             c.failed += 1;
@@ -463,9 +541,9 @@ fn compare_fates(
 }
 
 /// The relative difference |GPU − oracle| / |oracle| of `field` for every
-/// pixel both columns end on the sky, NaN for every other pixel (a
-/// non-finite difference is infinite): the values of a relative-difference
-/// heatmap.
+/// pixel both columns end on the sky (including `DISK` rays that continued to
+/// `r_sky`), NaN for every other pixel (a non-finite difference is infinite):
+/// the values of a relative-difference heatmap.
 pub fn sky_relative(
     oracle: &[PixelRecord],
     gpu: &[PixelRecord],
@@ -476,7 +554,7 @@ pub fn sky_relative(
         .iter()
         .zip(gpu)
         .map(|(o, g)| {
-            if o.class.is_sky() && g.class == o.class {
+            if o.has_sky_exit() && g.has_sky_exit() && g.class == o.class {
                 relative(field(g), field(o))
             } else {
                 f64::NAN
@@ -585,6 +663,7 @@ mod tests {
             min_radius,
             final_position: [0.0; 4],
             final_momentum: [0.0; 4],
+            disk_crossing_radius: None,
         }
     }
 
@@ -1156,11 +1235,14 @@ mod tests {
                 Sky | FarSky | Captured | Hull | Ground | Trapped | Disk
             );
             assert_eq!(settled(class), ends, "{class:?}");
-            let r = record(class, [1.0, 0.0, 0.0], 5.0);
+            let mut r = record(class, [1.0, 0.0, 0.0], 5.0);
+            if class == Disk {
+                r.disk_crossing_radius = Some(8.0);
+            }
             let (c, outcomes) =
                 compare_records(&g, std::slice::from_ref(&r), std::slice::from_ref(&r));
             let expected = match class {
-                Sky | FarSky => Outcome::Sky(0.0),
+                Sky | FarSky | Disk => Outcome::Sky(0.0),
                 _ if ends => Outcome::Agree,
                 _ => Outcome::Failed,
             };
@@ -1346,5 +1428,69 @@ mod tests {
         assert!((v[0] - 5e-3).abs() < 1e-15);
         assert!(v[1].is_nan() && v[2].is_nan());
         assert_eq!(v[3], f64::INFINITY);
+    }
+
+    #[test]
+    fn disk_crossing_radius_and_sky_exit_are_compared_and_gated() {
+        let g = Geometry {
+            width: 3,
+            height: 1,
+            vertical_fov_deg: 20.0,
+            mass: 1.0,
+        };
+        let disk_ray = |r_disk: Option<f64>, dir: [f64; 3], min_r: f64| PixelRecord {
+            disk_crossing_radius: r_disk,
+            ..record(TerminationClass::Disk, dir, min_r)
+        };
+        // Pixel 0: judged DISK+sky, tiny crossing difference (1e-4 < 1e-3).
+        // Pixel 1: judged DISK+captured, tiny crossing difference (2e-4 < 1e-3).
+        // Pixel 2: critical DISK+sky, large crossing difference (0.5, not judged).
+        let oracle = [
+            disk_ray(Some(10.0), [1.0, 0.0, 0.0], 6.0),
+            disk_ray(Some(5.0), [0.0; 3], 4.0),
+            disk_ray(Some(4.0), [1.0, 0.0, 0.0], 3.1),
+        ];
+        let gpu_good = [
+            disk_ray(Some(10.001), [1.0, 0.0, 0.0], 6.0),
+            disk_ray(Some(5.001), [0.0; 3], 4.0),
+            disk_ray(Some(6.0), [1.0, 0.0, 0.0], 3.1),
+        ];
+        let (c, outcomes) = compare_records(&g, &oracle, &gpu_good);
+        assert!(c.accepted(), "{c:?}");
+        assert_eq!(c.disk_pixels, 3);
+        assert_eq!(c.judged.sky, 1);
+        assert_eq!(c.critical.sky, 1);
+        assert_eq!(outcomes[0].kind, Outcome::Sky(0.0));
+        assert_eq!(outcomes[1].kind, Outcome::Agree);
+        let jd = c.judged.disk.as_ref().expect("judged disk stats");
+        assert_eq!(jd.pixels, 2);
+        assert!((jd.crossing_max_rel - 2e-4).abs() < 1e-12);
+        let cd = c.critical.disk.as_ref().expect("critical disk stats");
+        assert_eq!(cd.pixels, 1);
+        assert!((cd.crossing_max_rel - 0.5).abs() < 1e-12);
+
+        // A wrong crossing radius outside the critical mask (8 M vs 12 M) fails acceptance.
+        let mut gpu_bad = gpu_good.clone();
+        gpu_bad[0].disk_crossing_radius = Some(8.0);
+        let mut oracle_12 = oracle.clone();
+        oracle_12[0].disk_crossing_radius = Some(12.0);
+        let (c_bad, _) = compare_records(&g, &oracle_12, &gpu_bad);
+        assert!(!c_bad.accepted());
+        assert!((c_bad.judged.disk.unwrap().crossing_max_rel - 1.0 / 3.0).abs() < 1e-12);
+
+        // Missing crossing radius on a DISK pixel counts as infinite and fails acceptance.
+        let mut gpu_missing = gpu_good.clone();
+        gpu_missing[1].disk_crossing_radius = None;
+        let (c_miss, _) = compare_records(&g, &oracle, &gpu_missing);
+        assert!(!c_miss.accepted());
+        assert!(c_miss.judged.disk.unwrap().crossing_max_rel.is_infinite());
+
+        // DISK+sky vs DISK+captured away from the edge is a judged class flip.
+        let mut gpu_flip = gpu_good;
+        gpu_flip[0].exit_direction = [0.0; 3];
+        let (c_flip, outcomes_flip) = compare_records(&g, &oracle, &gpu_flip);
+        assert_eq!(outcomes_flip[0].kind, Outcome::ClassFlip);
+        assert_eq!(c_flip.flips.judged, 0, "neighbour pixel 1 is DISK+captured");
+        assert_eq!(c_flip.flips.edge_moved, 1);
     }
 }

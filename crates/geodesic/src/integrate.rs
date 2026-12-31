@@ -166,6 +166,9 @@ pub struct Trace {
     pub disk_crossing: Option<DiskCrossing>,
     /// Total number of equatorial disk crossings along the ray.
     pub disk_crossings: u32,
+    /// Whether the ray reached the sky sphere (`SKY`, `FAR_SKY`, or a `DISK`
+    /// ray that continued through the disk to `r_sky`).
+    pub reached_sky: bool,
 }
 
 /// dY/dt for Y = (x^μ, k^μ): dx^μ/dt = k^μ/k^t and dk^μ/dt = a^μ/k^t, the
@@ -410,6 +413,7 @@ where
         max_face_null_drift: 0.0,
         disk_crossing: None,
         disk_crossings: 0,
+        reached_sky: false,
     };
 
     // The side of a wormhole's throat the ray is on, and so whose stars it
@@ -433,6 +437,7 @@ where
         && start.x[1] * start.k[1] + start.x[2] * start.k[2] + start.x[3] * start.k[3] > 0.0
     {
         // Already on or beyond the sky sphere and moving outward.
+        trace.reached_sky = true;
         trace.class = sky_class(far);
         return trace;
     }
@@ -658,6 +663,7 @@ where
             break;
         }
         if sky {
+            trace.reached_sky = true;
             trace.class = if trace.disk_crossings > 0 {
                 TerminationClass::Disk
             } else {

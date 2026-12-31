@@ -212,16 +212,33 @@ innermost stable circular orbit (r_in ≈ 3.83 M) out to 20 M, against the
 numbered sky grid. Both integrators follow each ray past the disk to the sky
 or the horizon—so later crossings and the background sky are still collected
 and integration failures are never masked—and classify any settled ray that
-crossed z = 0 inside [r_in, r_out] as `DISK`.
+crossed z = 0 inside [r_in, r_out] as `DISK`. On the GPU, each crossing is
+found by bisecting the step's cubic Hermite curve (not the straight chord
+between step endpoints); on the oracle, by safeguarded Newton iteration with
+DOPRI5 substeps.
+
+Across the whole 320×180 picture, every agreed `DISK` pixel compares the
+Boyer-Lindquist radius of its first equatorial crossing between the two
+renderers (split by the critical mask just like the sky displacement), and
+every `DISK` ray that continues through the disk to the sky also compares its
+exit direction, travel time and frequency ratio (near-side disk rays that
+fall into the horizon behind the disk have no sky exit; disagreeing on sky vs
+captured behind the disk counts as a class flip). The acceptance line on the
+first crossing radius outside the critical mask is a relative difference of
+10⁻³ (0.1 %): the steepest thin-disk radial emission law (ε ∝ r⁻⁴) maps a
+relative radius error Δr/r into 4 · Δr/r of intensity error, so Δr/r < 10⁻³
+keeps that error below one 8-bit step (1/255) and well below half a pixel's
+projected footprint on the disk.
 
 The oracle still paints `DISK` pixels in warm amber; the GPU still paints its
 glowing physical blackbody disk (procedural spiral streaks, optical depth,
 Doppler and gravitational frequency shifts and ACES colour grade) over the
 numbered sky grid. That is why every disk pixel appears in "Pixels whose
-colour differs": what this comparison validates is the **ray geometry**—which
-pixels cross the disk's near side, its lensed upper and lower arches and its
-thin photon-ring sub-image, plus the shadow and the sky displacement outside
-the disk—not the GPU-only emission texture or colour grade.
+colour differs": this comparison validates one configuration (spin a/M = 0.6
+from the film's camera) and its **ray geometry**—which pixels cross the disk,
+where their first crossing lands, and where escaping rays reach the sky—not
+other spins or cameras and not the GPU-only emission texture, brightness or
+colour grade.
 
 ## Two renderers
 

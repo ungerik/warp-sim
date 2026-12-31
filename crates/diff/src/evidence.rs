@@ -376,6 +376,21 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
         "| Sky displacement: max / 99th percentile / median | {} |\n",
         cell(disp(j), disp(k))
     );
+    if j.disk.is_some() || k.disk.is_some() {
+        let disk_rel = |t: &acceptance::Stats| match &t.disk {
+            None => "no disk pixels".to_owned(),
+            Some(d) => format!(
+                "{} / {} / {}",
+                sci(d.crossing_max_rel),
+                sci(d.crossing_p99_rel),
+                sci(d.crossing_median_rel)
+            ),
+        };
+        b += &format!(
+            "| First disk crossing radius: max / 99th percentile / median (relative) | {} |\n",
+            cell(disk_rel(j), disk_rel(k))
+        );
+    }
     // An empty region has no differences to report, not zero ones.
     let rels = |t: &acceptance::Stats| {
         if t.sky == 0 {

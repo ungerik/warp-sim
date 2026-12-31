@@ -958,6 +958,7 @@ mod tests {
             min_radius,
             final_position: [0.0; 4],
             final_momentum: [0.0; 4],
+            disk_crossing_radius: None,
         }
     }
 

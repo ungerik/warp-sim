@@ -184,11 +184,28 @@ fn failed_claims_catch_each_broken_measurement() {
     }
     type Break = fn(&mut Evidence);
     // (what breaks, a fragment of the failure that names it, the break)
-    let breaks: [(&str, &str, Break); 53] = [
+    let breaks: [(&str, &str, Break); 54] = [
         (
             "gallery displacement",
             "black-hole: the GPU column misses the acceptance line",
             |e| e.scenes[1].comparison.judged.displacement_max_px = 0.6,
+        ),
+        (
+            "gallery disk crossing radius",
+            "accretion-disk: the GPU column misses the acceptance line",
+            |e| {
+                let disk = e
+                    .scenes
+                    .iter_mut()
+                    .find(|s| s.name == "accretion-disk")
+                    .expect("accretion-disk scene")
+                    .comparison
+                    .judged
+                    .disk
+                    .as_mut()
+                    .expect("judged disk stats");
+                disk.crossing_max_rel = diff::acceptance::DISK_CROSSING_LINE_REL;
+            },
         ),
         ("Darwin gate", "Darwin: ", |e| {
             e.referees.darwin[0].rel = 1e-5

@@ -167,6 +167,9 @@ const STATUS_AT_HOLE: u32 = 0x10000u;
 // The ray crossed the black hole's thin equatorial accretion disk
 // (z = 0, r_in <= r <= r_out).
 const STATUS_HIT_DISK: u32 = 0x20000u;
+// A CLASS_DISK ray that continued through the disk and reached the sky sphere
+// (rather than falling into the horizon); its final state lies on r_sky.
+const STATUS_DISK_SKY: u32 = 0x40000u;
 
 // Whether the ray this invocation traces is on a wormhole's far side
 // (STATUS_FAR_SIDE), for the lamp in a black bounce, which can be on either
@@ -208,6 +211,8 @@ struct Ray {
     // Coordinate time of the accepted steps that start and end in the
     // metric's trap region (the TRAPPED rule, part one). On the way to the
     // black hole beyond a wormhole: env_wormhole_footprint at the mouth.
+    // On a black-hole accretion-disk scene (!FAR_HOLE, trap_budget == 0):
+    // Boyer-Lindquist equatorial radius of the first disk crossing.
     trapped: f32,
     // The Killing energy k_t = g_tμ k^μ at the camera, which the ray
     // conserves in a static metric (the TRAPPED rule, part two).
@@ -963,6 +968,9 @@ fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
     }
     var final_code = code;
     if (!class_failed(code) && code != CLASS_CANCELLED && ((*ray).status & STATUS_HIT_DISK) != 0u) {
+        if (code == CLASS_SKY || code == CLASS_FAR_SKY) {
+            (*ray).status |= STATUS_DISK_SKY;
+        }
         final_code = CLASS_DISK;
     }
     finish_with(i, ray, final_code, colour);
@@ -1519,6 +1527,9 @@ fn advance(
                             disk_cross_k = yd.k;
                             disk_cross_r = dr;
                             if (!FAR_HOLE) {
+                                if ((ray.status & STATUS_HIT_DISK) == 0u) {
+                                    ray.trapped = dr;
+                                }
                                 ray.status |= STATUS_HIT_DISK;
                             }
                         }
