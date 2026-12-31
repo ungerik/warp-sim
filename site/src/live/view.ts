@@ -20,7 +20,7 @@
 import { add, clamp, cross, deg, dot, rad, type Vec3 } from './math';
 
 /** The camera distances the live canvas renders, in M: `render::CAMERA_DISTANCE_RANGE`, checked against the WASM build by tests/unit/revision-id.test.ts. */
-export const CAMERA_DISTANCE_RANGE = [2.001, 30000] as const;
+export const CAMERA_DISTANCE_RANGE = [2.001, 100000] as const;
 
 /** The horizon radius, in M. */
 const HORIZON = 2;
@@ -79,8 +79,7 @@ const RANGE_MARGIN = 1e-9;
 /**
  * The limits for a scene whose sky sphere has radius `rSky`, in M: the live
  * canvas's camera range, and no farther out than half the sky sphere (5000 M
- * for the default sky and mass, the farthest camera the validation page
- * checks).
+ * for the default 10⁴ M sky and unit mass).
  */
 export function limitsFor(rSky: number): Limits {
   const [near, far] = CAMERA_DISTANCE_RANGE;

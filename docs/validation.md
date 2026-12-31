@@ -612,14 +612,17 @@ oracle still remains the reference.
 ### Long weak-deflection paths
 
 Far from the hole the deflection is small but the paths are long: from a
-camera 5000 M away a ray crosses the whole scene to the sky sphere at
-10⁴ M, and its many steps could accumulate f32 rounding. A narrow field of
+camera 10⁵ M away a ray crosses the whole scene to the sky sphere at
+2 × 10⁵ M (10⁴ M for the nearer views), and its many steps could accumulate
+f32 rounding. A narrow field of
 view keeps the shadow the same size in the frame and makes each pixel
 small, so a weak-field error would show. Rays that stay beyond 10 M from
 the hole, bent by less than about half a radian (the Einstein ring and the
-sky around it), stay far below the line. The frames' worst pixels are
+sky around it), stay below the line out to 10⁵ M (0.25 px, half the line;
+they cross 0.5 px near 2 × 10⁵ M because f32 exit-direction rounding leaves
+an angular floor of about 7 × 10⁻⁷ rad). The frames' worst pixels are
 again next to the photon ring: the whole-image column. A pixel of the 0.6°
-view from 5000 M subtends about as much as the f32 floor at the mask's
+view from 5000 M already subtends about as much as the f32 floor at the mask's
 edge, so there the floor is reached.
 
 <!-- generated:begin atlas-weak-field -->

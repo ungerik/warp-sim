@@ -1872,7 +1872,7 @@ fn the_camera_range_ends_no_ray_in_a_failure_class() {
     ];
     let shadow_fov = 4.0 * 3.0 * 3f64.sqrt() / far * 180.0 / std::f64::consts::PI;
     let mut cases = Vec::new();
-    for distance in [near, 2.01, 2.1, 3.0, 6.0, 30.0, 1000.0, far] {
+    for distance in [near, 2.01, 2.1, 3.0, 6.0, 30.0, 1000.0, 30_000.0, far] {
         for (view, forward) in views {
             for fov in [1.0, 60.0, 150.0] {
                 cases.push((distance, view, forward, fov));

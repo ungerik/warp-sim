@@ -66,13 +66,13 @@ impl Default for GpuSettings {
 /// both sides (`tests/gpu.rs`, `the_camera_range_ends_no_ray_in_a_failure_class`).
 /// Closer to the horizon, f32 cannot hold the light cone: a camera at
 /// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
-/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. The far end was where the
-/// step floor, which grew with the time since the camera event, ended
-/// shadow rays STEP_UNDERFLOW (from about 7 × 10⁴ M); since T21 the floor
-/// is a multiple of the length unit, and cameras out to 10⁶ M end no ray in
-/// a failure class, but the range keeps its far end until the error atlas
-/// has measured beyond it (TODO "A GPU step floor for distant cameras").
-pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
+/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. At the far end, since T21's
+/// length-unit step floor, cameras out to and past 10⁶ M end no ray in a
+/// failure class; the error atlas's long-path row keeps weak-field rays
+/// (r_min ≥ 10 M) below the 0.5 px line with a 2× margin at 10⁵ M (0.25 px
+/// at 0.03° FOV, crossing 0.5 px near 2 × 10⁵ M from f32's ~7 × 10⁻⁷ rad
+/// angular floor).
+pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 1e5);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
 /// control cannot be satisfied and every ray ends STEP_UNDERFLOW.

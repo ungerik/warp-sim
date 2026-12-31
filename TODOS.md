@@ -397,11 +397,11 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### A GPU step floor for distant cameras
 
-**What:** Widen the live canvas's camera range (`render::CAMERA_DISTANCE_RANGE`, now 2.001 M to 3 × 10⁴ M) once the error atlas has measured cameras beyond 3 × 10⁴ M, and carry τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
+**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
 
-**Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). Black-hole cameras out to 10⁶ M now end no ray in a failure class (`the_camera_range_ends_no_ray_in_a_failure_class` with its far end moved there), but the live range keeps its far end until the error atlas has measured beyond it. A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops.
+**Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops. (The camera-range part of this entry shipped on `fix/star-size-camera-range` on 2026-12-31: after measuring distant cameras with the error atlas, `render::CAMERA_DISTANCE_RANGE` widened from 3 × 10⁴ M to 10⁵ M, where shadow-framed weak-field rays stay at 0.25 px — half the 0.5 px line — before crossing 0.5 px near 2 × 10⁵ M.)
 
-**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance` and its comment), `crates/render/src/job.rs` (`CAMERA_DISTANCE_RANGE`), `crates/diff/src/atlas.rs` (the long-path row, cameras at 10³ and 5 × 10³ M). The oracle's f64 floor still grows with |τ|, about 10⁻¹¹ at τ = 4,000: no effect yet.
+**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance` and its comment). The oracle's f64 floor still grows with |τ|, about 10⁻¹¹ at τ = 4,000: no effect yet.
 
 **Effort:** S
 **Priority:** P2

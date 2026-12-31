@@ -73,6 +73,7 @@ struct Spec {
     position: [f64; 3],
     look_at: [f64; 3],
     vertical_fov_deg: f64,
+    r_sky: f64,
     width: u32,
     height: u32,
 }
@@ -87,9 +88,15 @@ impl Spec {
             position,
             look_at,
             vertical_fov_deg: fov,
+            r_sky: 10_000.0,
             width: 320,
             height: 180,
         }
+    }
+
+    fn with_sky(mut self, r_sky: f64) -> Self {
+        self.r_sky = r_sky;
+        self
     }
 
     fn sized(&self, name: &str, width: u32, height: u32) -> Self {
@@ -153,7 +160,7 @@ impl Spec {
                 "width": self.width,
                 "height": self.height,
             },
-            "sky": { "r_sky": 10000.0, "pattern": "numbered_grid" },
+            "sky": { "r_sky": self.r_sky, "pattern": "numbered_grid" },
             "oracle": {
                 "rtol": oracle_settings.rtol,
                 "atol": oracle_settings.atol,
@@ -217,8 +224,13 @@ fn zoom_spec() -> Spec {
 
 /// Distant cameras looking at the hole; the field of view keeps the shadow
 /// at the same size in the frame.
-fn far_specs() -> [(f64, Spec); 2] {
-    [(1000.0, 3.0), (5000.0, 0.6)].map(|(distance, fov)| {
+fn far_specs() -> [(f64, Spec); 3] {
+    [
+        (1000.0, 3.0, 10_000.0),
+        (5000.0, 0.6, 10_000.0),
+        (100_000.0, 0.03, 200_000.0),
+    ]
+    .map(|(distance, fov, r_sky)| {
         (
             distance,
             Spec::new(
@@ -227,7 +239,8 @@ fn far_specs() -> [(f64, Spec); 2] {
                 [0.0, -distance, 0.0],
                 [0.0; 3],
                 fov,
-            ),
+            )
+            .with_sky(r_sky),
         )
     })
 }
