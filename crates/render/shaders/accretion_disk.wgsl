@@ -178,31 +178,16 @@ fn disk_emission(p: vec3f, r: f32, m: f32, blur: f32) -> f32 {
 }
 
 fn disk_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
-    if (render.disk_look == DISK_NONE) {
+    if (render.disk_look == DISK_NONE || !disk_cross_valid) {
         return sums;
     }
-    // Half-open sides, so a step ending exactly on the plane counts once.
-    if ((x0.w >= 0.0) == (x1.w >= 0.0)) {
-        return sums;
-    }
-    // A camera exactly in the plane (the "Edge on" preset puts it at z = 0)
-    // is not seen crossing it: without this, every ray leaving it downward
-    // would count the disk at the camera's own place, and the lower half of
-    // the picture would glow evenly. A ray's first step starts at the camera.
-    if (x0.w == 0.0 && all(x0.yzw == render.origin.yzw)) {
-        return sums;
-    }
-    let s = x0.w / (x0.w - x1.w);
-    let x = mix(x0, x1, s);
+    let x = disk_cross_x;
+    let k = disk_cross_k;
     let p = x.yzw;
     let hole = disk_hole();
-    // On the plane z = 0 a Kerr-Schild point lies at x² + y² = r² + a².
-    let r = sqrt(max(dot(p.xy, p.xy) - hole.y * hole.y, 0.0));
-    if (r < render.disk.x || r > render.disk.y) {
-        return sums;
-    }
+    let r = disk_cross_r;
     if (render.disk_look == DISK_RADIO) {
-        let g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
+        let g = disk_shift(x, k, r, hole.x, hole.y);
         if (!(g > 0.0)) {
             return sums;
         }
@@ -223,7 +208,7 @@ fn disk_glow(x0: vec4f, k0: vec4f, x1: vec4f, k1: vec4f, sums: vec2f) -> vec2f {
     // gas still hides what lies behind it.
     var brightness = 1.0;
     if (render.disk_look == DISK_SHIFTED) {
-        let g = disk_shift(x, mix(k0, k1, s), r, hole.x, hole.y);
+        let g = disk_shift(x, k, r, hole.x, hole.y);
         brightness = select(0.0, disk_brightness(g), g > 0.0);
     }
     let before = disk_sums_unpack(sums.y);

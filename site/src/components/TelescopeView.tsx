@@ -340,8 +340,9 @@ export function TelescopeSection() {
             and sky orientation inferred from its jet. <strong>Chosen or simplified:</strong> the spin (
             <code>a/M = 0.80</code>, which these images do not tightly constrain); a thin, optically thin toy gas sheet;
             a similar but not identical false-colour scale (<code>afmhot</code>); and, for Sagittarius A*, the 10°
-            viewing angle and sky orientation. The radio gas is a <strong>preview</strong>: only the GPU paints it, and
-            the f64 oracle has not checked it yet. Stills shown before your GPU takes over are rendered by{' '}
+            viewing angle and sky orientation. The radio gas is a <strong>preview</strong>: while ray paths and disk
+            crossings are checked against the f64 oracle, the optically thin radio brightness, Gaussian beam blur and
+            false-colour scale are GPU-only. Stills shown before your GPU takes over are rendered by{' '}
             <code>warp-sim render</code>.
           </>
         }

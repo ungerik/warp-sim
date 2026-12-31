@@ -200,6 +200,29 @@ f32 renderer: close to the horizon the components of each ray's momentum
 change by large factors along the ray, which is where the GPU's null
 re-projection ([Two renderers](#two-renderers)) earns its place.
 
+### A spinning black hole with an accretion disk
+
+<!-- generated:begin scene-accretion-disk -->
+<!-- generated:end scene-accretion-disk -->
+
+The Interstellar camera (74.1 M away, 3.44° above the equatorial plane, 16°
+field of view; [James et al. 2015](#sources)) looking at a Kerr black hole of
+spin a/M = 0.6 with a thin equatorial accretion disk from its prograde
+innermost stable circular orbit (r_in ≈ 3.83 M) out to 20 M, against the
+numbered sky grid. Both integrators follow each ray past the disk to the sky
+or the horizon—so later crossings and the background sky are still collected
+and integration failures are never masked—and classify any settled ray that
+crossed z = 0 inside [r_in, r_out] as `DISK`.
+
+The oracle still paints `DISK` pixels in warm amber; the GPU still paints its
+glowing physical blackbody disk (procedural spiral streaks, optical depth,
+Doppler and gravitational frequency shifts and ACES colour grade) over the
+numbered sky grid. That is why every disk pixel appears in "Pixels whose
+colour differs": what this comparison validates is the **ray geometry**—which
+pixels cross the disk's near side, its lensed upper and lower arches and its
+thin photon-ring sub-image, plus the shadow and the sky displacement outside
+the disk—not the GPU-only emission texture or colour grade.
+
 ## Two renderers
 
 | | Oracle | GPU column |
@@ -342,6 +365,14 @@ part of the oracle, so a failure points at its cause.
   carry their generator's own first-order error (up to 2.5 × 10⁻⁵ rad), so
   the oracle is also compared with an independent high-precision evaluation
   of each table node ([`fixtures/bruneton`](../fixtures/bruneton/README.md)).
+- **Thin-disk crossing radius** ([Darwin 1959](#sources);
+  [Luminet 1979](#sources)). For Schwarzschild meridian probe rays launched
+  from 50 M at varied inclinations and impact parameters—crossing the
+  equatorial plane z = 0 on the near side, on plunging trajectories (b < b_c),
+  on the lensed far-side arches (Δφ = π ± ι), and on the secondary (n = 1)
+  photon-ring crossing—the oracle's `DISK` crossing radius is checked against
+  the exact elliptic-integral orbit equation. Full thin-disk isoradials of
+  Luminet (1979) are a planned follow-up.
 - **Dop853**, the 8th-order Dormand-Prince integrator of
   [Hairer, Nørsett & Wanner 1993](#sources) (through the
   [`ode_solvers`](https://crates.io/crates/ode_solvers) crate), integrates
@@ -615,13 +646,16 @@ residual does not depend on where the sky is:
 The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
-All render times on this page were measured for v0.8.0 and kept because the
-machine was busy during later regenerations; since v0.8.0 `crates/render`
-changed in precomputed terrain packing (`arizona::build_packed`/`from_packed`,
+The black-hole render times in the speed table and for the non-disk gallery
+scenes were measured for v0.8.0 and kept when the page was regenerated on a
+busy machine (for v0.9.0, v1.0.0, v1.0.1, v1.0.2, and after adding the
+accretion-disk ray class). Since v0.8.0, `crates/render` changed in precomputed
+terrain packing (`arizona::build_packed`/`from_packed`,
 `Terrain::with_precomputed`), writing `Session::pin` uniform buffers and
-`probe_list` at creation, and passing `max_drift` through a local scalar copy
-in `integrator.wgsl` to avoid an Apple Metal miscompilation (not the
-integrator's physics or step work).
+`probe_list` at creation, passing `max_drift` through a local scalar copy in
+`integrator.wgsl` to avoid an Apple Metal miscompilation, and adding the
+accretion-disk ray class (which leaves non-disk scenes on the same equations
+and revision IDs). They wait for a quiet machine to be measured again.
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -764,10 +798,18 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 - Hartle, J. B., & Hawking, S. W. (1972). Solutions of the Einstein-Maxwell
   equations with many black holes. *Communications in Mathematical Physics*
   26, 87–101. [doi:10.1007/BF01645696](https://doi.org/10.1007/BF01645696)
+- James, O., von Tunzelmann, E., Franklin, P., & Thorne, K. S. (2015).
+  Gravitational lensing by spinning black holes in astrophysics, and in the
+  movie *Interstellar*. *Classical and Quantum Gravity* 32, 065001.
+  [doi:10.1088/0264-9381/32/6/065001](https://doi.org/10.1088/0264-9381/32/6/065001),
+  [arXiv:1502.03808](https://arxiv.org/abs/1502.03808)
 - Johnson, M. D., Lupsasca, A., Strominger, A., et al. (2020). Universal
   interferometric signatures of a black hole's photon ring. *Science
   Advances* 6, eaaz1310.
   [doi:10.1126/sciadv.aaz1310](https://doi.org/10.1126/sciadv.aaz1310)
+- Luminet, J.-P. (1979). Image of a spherical black hole with thin accretion
+  disk. *Astronomy & Astrophysics* 75, 228–235.
+  [INSPIRE 1730378](https://inspirehep.net/literature/1730378)
 - Majumdar, S. D. (1947). A class of exact solutions of Einstein's field
   equations. *Physical Review* 72, 390–398.
   [doi:10.1103/PhysRev.72.390](https://doi.org/10.1103/PhysRev.72.390)

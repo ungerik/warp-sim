@@ -691,6 +691,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
         (TerminationClass::FarSky, "CLASS_FAR_SKY"),
+        (TerminationClass::Disk, "CLASS_DISK"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
     for (class, name) in names {
@@ -784,6 +785,7 @@ fn shader_flag_colours_match_the_oracle_palette() {
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
         (TerminationClass::Ground, "CLASS_GROUND"),
+        (TerminationClass::Disk, "CLASS_DISK"),
     ];
     for (class, name) in classes {
         let case = format!("case {name}: {{ return vec3f(");

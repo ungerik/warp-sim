@@ -122,6 +122,7 @@ pub fn settled(class: TerminationClass) -> bool {
             | TerminationClass::Hull
             | TerminationClass::Ground
             | TerminationClass::Trapped
+            | TerminationClass::Disk
     )
 }
 
@@ -217,6 +218,10 @@ pub struct Flips {
     pub judged: usize,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// The summary of a comparison: the acceptance numbers and the context the
 /// error atlas reports beside them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -232,6 +237,10 @@ pub struct Comparison {
     /// Pixels both columns end in the same failure class: judged, never an
     /// agreement.
     pub failed: usize,
+    /// Pixels both columns classify as `DISK` (omitted from JSON when zero so
+    /// non-disk scenes keep their exact format).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub disk_pixels: usize,
     /// The oracle's drift accumulated along a ray, the GPU's per step (it
     /// re-projects after every step): the largest over all pixels.
     pub oracle_max_null_drift: f64,
@@ -428,6 +437,9 @@ fn compare_fates(
                 .max(relative(g.frequency_ratio, o.frequency_ratio));
             Outcome::Sky(px)
         } else if settled(o.class) {
+            if o.class == TerminationClass::Disk {
+                c.disk_pixels += 1;
+            }
             Outcome::Agree
         } else {
             c.failed += 1;
@@ -1139,7 +1151,10 @@ mod tests {
             mass: 0.0,
         };
         for class in TerminationClass::ALL {
-            let ends = matches!(class, Sky | FarSky | Captured | Hull | Ground | Trapped);
+            let ends = matches!(
+                class,
+                Sky | FarSky | Captured | Hull | Ground | Trapped | Disk
+            );
             assert_eq!(settled(class), ends, "{class:?}");
             let r = record(class, [1.0, 0.0, 0.0], 5.0);
             let (c, outcomes) =

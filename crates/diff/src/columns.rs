@@ -37,8 +37,9 @@ pub struct JobInputs {
     /// Interstellar voyage surroundings (3D foreground stars, approaching
     /// spiral galaxy, Doppler shift), painted by the GPU column.
     pub voyage: Option<Voyage>,
-    /// The black hole's accretion disk (Showcase Demo 2), painted by the
-    /// GPU column only: the oracle traces the same rays without it.
+    /// The black hole's accretion disk (Showcase Demo 2): both columns detect
+    /// equatorial crossings as `TerminationClass::Disk`; the GPU column also
+    /// paints the glowing sheet's emission and colour grade.
     pub disk: Option<Disk>,
     /// 3D cubic space-lattice overlay, painted by the GPU column only.
     pub lattice: Option<Lattice>,
@@ -307,13 +308,19 @@ pub fn load_sky_image(
 /// through something the oracle rejects; it is reported like a scene error,
 /// under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
 pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene::Issue>> {
-    Job::new(
+    let job = Job::new(
         inputs.metric,
         inputs.camera.clone(),
         inputs.settings.clone(),
         *revision.as_bytes(),
     )
-    .map_err(|err| vec![job_error_issue(&err)])
+    .map_err(|err| vec![job_error_issue(&err)])?;
+    match inputs.disk {
+        Some(disk) => job
+            .with_disk(disk.inner_radius, disk.outer_radius)
+            .map_err(|err| vec![job_error_issue(&err)]),
+        None => Ok(job),
+    }
 }
 
 /// [`gpu_job`] at the step tolerance the pixel size calls for
@@ -579,6 +586,14 @@ mod tests {
         gpu.validate().unwrap();
         assert_eq!(gpu.disk, Some(disk));
         let job = oracle_job(&job_inputs, revision).unwrap();
+        assert_eq!(
+            job.disk(),
+            Some(geodesic::Disk {
+                inner_radius: disk.inner_radius,
+                outer_radius: disk.outer_radius,
+                spin: 1.2,
+            })
+        );
         assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
 
         assert_eq!(disk.telescope, None);

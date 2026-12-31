@@ -6,13 +6,13 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### Finish the accretion disk (rest of T15)
 
-**What:** A DISK class for rays that cross the disk, in both integrators; an oracle still of the disk scene; anti-aliasing that refines while the camera rests.
+**What:** Anti-aliasing that refines while the camera rests on the accretion-disk view.
 
-**Why:** The disk is a glowing sheet painted by the GPU column only, so the oracle cannot check it and its scenes stay previews.
+**Why:** One ray per pixel aliases the thin lensed images of the disk (especially the photon-ring sub-image and grazing outer edges) where a pixel is wider than the streak.
 
-**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17, the Interstellar figure opens in the film look). Check the crossing radius against the analytic one on probe rays; the thin-disk isoradials of [Luminet 1979](https://inspirehep.net/literature/1730378) (Astronomy & Astrophysics 75, 228; INSPIRE lists no DOI) are a follow-up row, not a gate.
+**Context:** Shipped 2026-12-16: the disk entity (`black_hole.disk`), the blackbody at the observed temperature g·T and the film look (decision R17, the Interstellar figure opens in the film look). Shipped 2026-12-31 (`feat/oracle-disk-validation`): `TerminationClass::Disk` (code 13) in both integrators (`crates/geodesic`, `crates/oracle`, `crates/render/shaders/integrator.wgsl`), the analytic Schwarzschild disk crossing-radius referee on probe rays, and the `accretion-disk` gallery scene on `docs/validation.md`. Remaining: resting-camera anti-aliasing refinement; the thin-disk isoradials of [Luminet 1979](https://inspirehep.net/literature/1730378) (Astronomy & Astrophysics 75, 228; INSPIRE lists no DOI) remain a follow-up row, not a gate.
 
-**Effort:** M
+**Effort:** S
 **Priority:** P2
 **Depends on:** None.
 

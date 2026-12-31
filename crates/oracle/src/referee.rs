@@ -168,6 +168,98 @@ pub fn azimuth_leg_quadrature(b: f64, r: f64, m: f64, nodes: usize) -> Option<f6
     Some(sum)
 }
 
+/// Exact Schwarzschild equatorial crossing radius `r` of an incoming null ray
+/// with impact parameter `b` starting at radius `r_start > 2m` after sweeping
+/// orbital angle `target_dphi > 0` in its orbit plane.
+///
+/// For `b > b_c` (escaping rays with periapsis `r_0`), the azimuth from
+/// periapsis to radius `r = 1/u` is the closed-form incomplete elliptic
+/// integral `Φ(u) = 2√(r_0/Q) [K(k²) − F(θ(u) | k²)]` (Darwin 1959;
+/// Luminet 1979), inverted on the incoming leg (`target_dphi ≤ Φ(u_start)`)
+/// or outgoing leg (`target_dphi > Φ(u_start)`). For plunging rays
+/// (`0 < b < b_c`), the strictly positive integral `∫ du / √P(u)` from
+/// `u_start` to `u` is evaluated by Gauss-Legendre quadrature and inverted on
+/// `[u_start, 1/(2m)]`. Returns `None` if the ray escapes to infinity or
+/// crosses the horizon before reaching `target_dphi`, or if `r_start` lies
+/// inside the turning point.
+pub fn schwarzschild_disk_crossing_radius(
+    b: f64,
+    m: f64,
+    r_start: f64,
+    target_dphi: f64,
+) -> Option<f64> {
+    if !(b > 0.0 && m > 0.0 && r_start > 2.0 * m && target_dphi > 0.0) {
+        return None;
+    }
+    let u_start = 1.0 / r_start;
+    let bc = critical_impact_parameter(m);
+    if b > bc {
+        let r0 = periapsis(b, m)?;
+        let u0 = 1.0 / r0;
+        if u_start > u0 {
+            return None;
+        }
+        let q = ((r0 - 2.0 * m) * (r0 + 6.0 * m)).sqrt();
+        let q_minus_r0 = (4.0 * m * r0 - 12.0 * m * m) / (q + r0);
+        let k2 = (q_minus_r0 + 6.0 * m) / (2.0 * q);
+        let u1 = -(q_minus_r0 + 2.0 * m) / (4.0 * m * r0);
+        let scale = 2.0 * (r0 / q).sqrt();
+        let k_complete = elliptic_k(k2);
+        let phi_from_periapsis = |u: f64| {
+            let sin2 = ((u - u1) / (u0 - u1)).clamp(0.0, 1.0);
+            scale * (k_complete - elliptic_f(libm::asin(sin2.sqrt()), k2))
+        };
+        let phi_start = phi_from_periapsis(u_start);
+        let phi_inf = phi_from_periapsis(0.0);
+        if target_dphi >= phi_start + phi_inf {
+            return None;
+        }
+        // On the incoming leg (target_dphi <= phi_start), u increases toward u0;
+        // on the outgoing leg (target_dphi > phi_start), u decreases toward 0.
+        // In both cases we invert phi_from_periapsis(u) = |phi_start - target_dphi|.
+        let want = (phi_start - target_dphi).abs();
+        let (mut lo, mut hi) = (0.0_f64, u0);
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if phi_from_periapsis(mid) > want {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let u = 0.5 * (lo + hi);
+        (u > 0.0).then_some(1.0 / u)
+    } else if b < bc {
+        let u_h = 1.0 / (2.0 * m);
+        let nodes = gauss_legendre_unit(64);
+        let dphi_to = |u: f64| {
+            let span = u - u_start;
+            let mut sum = 0.0;
+            for &(t, w) in &nodes {
+                let up = u_start + span * t;
+                let p = 1.0 / (b * b) - up * up + 2.0 * m * up * up * up;
+                sum += w / p.sqrt();
+            }
+            span * sum
+        };
+        if target_dphi >= dphi_to(u_h) {
+            return None;
+        }
+        let (mut lo, mut hi) = (u_start, u_h);
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if dphi_to(mid) < target_dphi {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(1.0 / (0.5 * (lo + hi)))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +338,32 @@ mod tests {
                 to_inf - to_r
             );
         }
+    }
+
+    #[test]
+    fn disk_crossing_radius_matches_quadrature_on_both_legs() {
+        let (m, r_start) = (1.0, 50.0);
+        for (b, dphi) in [
+            (10.0, 0.25),           // incoming leg, direct near side
+            (8.0, PI - 0.15),       // outgoing leg, far-side upper arch
+            (6.0, PI + 0.15),       // outgoing leg, far-side lower arch
+            (5.21, 2.0 * PI - 0.1), // outgoing leg, n=1 photon ring
+        ] {
+            let r = schwarzschild_disk_crossing_radius(b, m, r_start, dphi).unwrap();
+            let phi_start = azimuth_leg_quadrature(b, r_start, m, 400).unwrap();
+            let phi_r = azimuth_leg_quadrature(b, r, m, 400).unwrap();
+            let check = if dphi <= phi_start {
+                phi_start - phi_r
+            } else {
+                phi_start + phi_r
+            };
+            assert!(
+                (check - dphi).abs() < 1e-12,
+                "b={b} dphi={dphi}: r={r}, check={check}"
+            );
+        }
+        // Plunging ray (b < b_c) crossing before the horizon.
+        let r_plunge = schwarzschild_disk_crossing_radius(4.0, m, r_start, 0.3).unwrap();
+        assert!(r_plunge > 2.0 * m && r_plunge < r_start, "{r_plunge}");
     }
 }

@@ -77,6 +77,7 @@ impl Settings {
             null_tolerance: self.null_tolerance,
             t_end: None,
             length_unit: 1.0,
+            disk: None,
         }
     }
 }
@@ -118,6 +119,7 @@ pub struct Job {
     camera: Camera,
     settings: Settings,
     revision: [u8; 32],
+    disk: Option<geodesic::Disk>,
     provider: AnalyticProvider,
     frame: CameraFrame,
 }
@@ -233,15 +235,59 @@ impl Job {
             camera,
             settings,
             revision,
+            disk: None,
             provider,
             frame,
         })
+    }
+
+    /// Attaches a thin equatorial accretion disk (`z = 0`, Boyer-Lindquist
+    /// radii `inner_radius` to `outer_radius`) to a black-hole job so rays
+    /// crossing it terminate with [`TerminationClass::Disk`].
+    pub fn with_disk(mut self, inner_radius: f64, outer_radius: f64) -> Result<Self, JobError> {
+        let (r_h, spin) = match self.metric {
+            Analytic::Schwarzschild { mass } => (2.0 * mass, 0.0),
+            Analytic::Kerr { mass, spin } => {
+                (mass + (mass * mass - spin * spin).max(0.0).sqrt(), spin)
+            }
+            _ => {
+                return Err(JobError::Metric(
+                    "an accretion disk needs a Schwarzschild or Kerr black hole".to_owned(),
+                ));
+            }
+        };
+        if !(inner_radius.is_finite() && inner_radius > r_h) {
+            return Err(JobError::Metric(format!(
+                "disk inner_radius must be finite and outside the horizon ({r_h}), got {inner_radius}"
+            )));
+        }
+        if !(outer_radius.is_finite()
+            && outer_radius > inner_radius
+            && outer_radius < self.settings.r_sky)
+        {
+            return Err(JobError::Metric(format!(
+                "disk outer_radius must be finite and in ({inner_radius}, {}), got {outer_radius}",
+                self.settings.r_sky
+            )));
+        }
+        self.disk = Some(geodesic::Disk {
+            inner_radius,
+            outer_radius,
+            spin,
+        });
+        Ok(self)
+    }
+
+    /// The thin equatorial accretion disk attached to this job, if any.
+    pub fn disk(&self) -> Option<geodesic::Disk> {
+        self.disk
     }
 
     /// The integration limits the job's settings imply.
     pub fn limits(&self) -> Limits {
         Limits {
             length_unit: self.length_unit(),
+            disk: self.disk,
             ..self.settings.limits()
         }
     }

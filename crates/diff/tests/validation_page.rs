@@ -37,8 +37,8 @@ use diff::atlas::{
 };
 use diff::columns::{self, JobInputs};
 use diff::evidence::{
-    Bisection, Bruneton, DarwinRow, Evidence, Gyoto, GyotoWorst, MetricProbe, Performance,
-    Provenance, Referees, SceneEvidence, SyngeRow, TIMING_RUNS, Timing, worst,
+    Bisection, Bruneton, DarwinRow, DiskCrossing, Evidence, Gyoto, GyotoWorst, MetricProbe,
+    Performance, Provenance, Referees, SceneEvidence, SyngeRow, TIMING_RUNS, Timing, worst,
 };
 use diff::{heatmap, html, page, stamp, tolerance};
 use geodesic::TerminationClass;
@@ -59,11 +59,16 @@ const OUT: &str = "docs/validation";
 const MASS: f64 = 1.0;
 
 /// One scene file: its name (path under `docs/validation/scenes`), its
-/// camera, and whether a black hole sits at the origin.
+/// camera, and whether a black hole (with optional spin and accretion disk)
+/// sits at the origin.
 #[derive(Clone, Debug)]
 struct Spec {
     name: String,
     black_hole: bool,
+    spin: f64,
+    /// Optional accretion disk: `(outer_radius, temperature)` with `film_look = false`
+    /// and inner radius at the prograde ISCO.
+    disk: Option<(f64, f64)>,
     position: [f64; 3],
     look_at: [f64; 3],
     vertical_fov_deg: f64,
@@ -76,6 +81,8 @@ impl Spec {
         Self {
             name: name.to_owned(),
             black_hole,
+            spin: 0.0,
+            disk: None,
             position,
             look_at,
             vertical_fov_deg: fov,
@@ -94,18 +101,39 @@ impl Spec {
     }
 
     fn geometry(&self) -> Geometry {
+        let mass = if !self.black_hole {
+            0.0
+        } else if self.spin == 0.0 {
+            MASS
+        } else {
+            metric::kerr_outer_photon_orbit_radius(MASS, self.spin * MASS) / 3.0
+        };
         Geometry {
             width: self.width,
             height: self.height,
             vertical_fov_deg: self.vertical_fov_deg,
-            mass: if self.black_hole { MASS } else { 0.0 },
+            mass,
         }
     }
 
     /// The scene file (pretty JSON, schema version 1).
     fn file(&self) -> String {
         let entities = if self.black_hole {
-            json!([{ "kind": "black_hole", "id": "bh", "mass": MASS, "spin": 0.0, "position": [0.0, 0.0, 0.0] }])
+            let mut bh = json!({
+                "kind": "black_hole",
+                "id": "bh",
+                "mass": MASS,
+                "spin": self.spin,
+                "position": [0.0, 0.0, 0.0],
+            });
+            if let Some((outer_radius, temperature)) = self.disk {
+                bh["disk"] = json!({
+                    "outer_radius": outer_radius,
+                    "temperature": temperature,
+                    "film_look": false,
+                });
+            }
+            json!([bh])
         } else {
             json!([])
         };
@@ -139,7 +167,7 @@ impl Spec {
     }
 }
 
-fn gallery() -> [Spec; 4] {
+fn gallery() -> [Spec; 5] {
     [
         Spec::new("flat", false, [0.0, -30.0, 0.0], [0.0; 3], 60.0),
         Spec::new("black-hole", true, [0.0, -30.0, 0.0], [0.0; 3], 60.0),
@@ -157,6 +185,17 @@ fn gallery() -> [Spec; 4] {
             [0.0, -10.0, 0.0],
             120.0,
         ),
+        Spec {
+            spin: 0.6,
+            disk: Some((20.0, 4500.0)),
+            ..Spec::new(
+                "accretion-disk",
+                true,
+                [0.0, -73.966_485_212_3, 4.446_241_709_43],
+                [0.0; 3],
+                16.0,
+            )
+        },
     ]
 }
 
@@ -291,7 +330,8 @@ fn render_gpu(
     job: &Job,
     tolerance: f64,
 ) -> (Vec<PixelRecord>, Vec<u8>) {
-    let gj = columns::gpu_job_for(job, settings(tolerance));
+    let mut gj = columns::gpu_job_for(job, settings(tolerance));
+    gj.disk = inputs.disk;
     let mut records: Vec<Option<PixelRecord>> = vec![None; gj.pixel_count() as usize];
     let frame = r
         .render(
@@ -717,6 +757,86 @@ fn bruneton() -> Bruneton {
     }
 }
 
+/// Thin-disk equatorial crossing radius on Schwarzschild probe rays against
+/// the closed-form elliptic integral (`oracle::tests::referees::disk_crossing_radius_matches_analytic_on_probe_rays`).
+fn disk_crossing_referee() -> DiskCrossing {
+    let metric = provider();
+    let r_start = 50.0;
+    let start_meridian = |b: f64, inc_rad: f64, downward: bool| {
+        let eq = probe::equatorial_start(&metric, MASS, b, r_start, Leg::Incoming)
+            .expect("probe reaches r_start");
+        let (s, c) = inc_rad.sin_cos();
+        let er = [0.0, -c, s];
+        let et = if downward { [0.0, -s, -c] } else { [0.0, s, c] };
+        let (kr, kt) = (eq.k[1], eq.k[2]);
+        geodesic::RayState {
+            x: [0.0, r_start * er[0], r_start * er[1], r_start * er[2]],
+            k: [
+                eq.k[0],
+                kr * er[0] + kt * et[0],
+                kr * er[1] + kt * et[1],
+                kr * er[2] + kt * et[2],
+            ],
+        }
+    };
+    let mut lim = limits(1e4);
+    lim.disk = Some(geodesic::Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        spin: 0.0,
+    });
+    let cases: &[(f64, f64, bool, f64)] = &[
+        (7.5, 25.0, true, 25.0_f64.to_radians()),
+        (10.0, 40.0, true, 40.0_f64.to_radians()),
+        (14.0, 55.0, true, 55.0_f64.to_radians()),
+        (4.2, 20.0, true, 20.0_f64.to_radians()),
+        (7.0, 10.0, false, PI - 10.0_f64.to_radians()),
+        (9.0, 15.0, false, PI - 15.0_f64.to_radians()),
+        (11.0, 20.0, false, PI - 20.0_f64.to_radians()),
+        (6.5, 6.0, true, PI + 6.0_f64.to_radians()),
+    ];
+    let mut worst_rel = 0.0_f64;
+    let mut rays = 0usize;
+    for &(b, inc_deg, downward, target_dphi) in cases {
+        let exact = referee::schwarzschild_disk_crossing_radius(b, MASS, r_start, target_dphi)
+            .expect("analytic crossing");
+        let trace = geodesic::integrate(
+            &metric,
+            start_meridian(b, inc_deg.to_radians(), downward),
+            geodesic::Kind::Null,
+            &lim,
+            |_| {},
+        );
+        assert_eq!(trace.class, TerminationClass::Disk, "b = {b}");
+        let r = trace.disk_crossing.expect("disk crossing").radius;
+        worst_rel = worst(worst_rel, acceptance::relative(r, exact));
+        rays += 1;
+    }
+    // Secondary (n = 1) crossing around the photon ring.
+    let (b_ring, inc_ring) = (5.21, 10.0_f64.to_radians());
+    let r_n1 =
+        referee::schwarzschild_disk_crossing_radius(b_ring, MASS, r_start, 2.0 * PI - inc_ring)
+            .expect("n=1 analytic crossing");
+    let mut ring_lim = limits(1e4);
+    ring_lim.disk = Some(geodesic::Disk {
+        inner_radius: r_n1 - 0.2,
+        outer_radius: r_n1 + 0.2,
+        spin: 0.0,
+    });
+    let ring_trace = geodesic::integrate(
+        &metric,
+        start_meridian(b_ring, inc_ring, false),
+        geodesic::Kind::Null,
+        &ring_lim,
+        |_| {},
+    );
+    assert_eq!(ring_trace.class, TerminationClass::Disk);
+    let r = ring_trace.disk_crossing.expect("n=1 crossing").radius;
+    worst_rel = worst(worst_rel, acceptance::relative(r, r_n1));
+    rays += 1;
+    DiskCrossing { rays, worst_rel }
+}
+
 /// The WGSL metric module against the f64 metric at points from just outside
 /// the horizon to the sky, both Kerr-Schild orientations: worst relative
 /// error of g, g⁻¹ and the geodesic acceleration.
@@ -853,6 +973,7 @@ fn validation_page() {
         synge: [10.0, 30.0, 100.0].map(synge).to_vec(),
         gyoto: gyoto(),
         bruneton: bruneton(),
+        disk_crossing: disk_crossing_referee(),
     };
     let probe = metric_probe(r);
 

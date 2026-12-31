@@ -90,13 +90,18 @@ pub fn render_oracle_tile_core(
 ) -> Result<OracleTilePayload, String> {
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let inputs = diff::columns::inputs(&scene);
-    let job = Job::new(
+    let mut job = Job::new(
         inputs.metric,
         inputs.camera,
         inputs.settings,
         *revision.as_bytes(),
     )
     .map_err(|e| e.to_string())?;
+    if let Some(disk) = inputs.disk {
+        job = job
+            .with_disk(disk.inner_radius, disk.outer_radius)
+            .map_err(|e| e.to_string())?;
+    }
 
     let tile = clamp_tile(&scene, x, y, width, height)?;
 
@@ -171,7 +176,7 @@ pub fn render_diff_tile_core(
         return Err("compare_rtol must be finite".to_owned());
     }
 
-    let ref_job = Job::new(
+    let mut ref_job = Job::new(
         inputs.metric,
         inputs.camera.clone(),
         inputs.settings.clone(),
@@ -184,13 +189,21 @@ pub fn render_diff_tile_core(
     coarse_settings.rtol = coarse_rtol;
     coarse_settings.atol = coarse_rtol;
     coarse_settings.null_tolerance = (coarse_rtol * 1e3).max(coarse_settings.null_tolerance);
-    let cmp_job = Job::new(
+    let mut cmp_job = Job::new(
         inputs.metric,
         inputs.camera.clone(),
         coarse_settings,
         *revision.as_bytes(),
     )
     .map_err(|e| e.to_string())?;
+    if let Some(disk) = inputs.disk {
+        ref_job = ref_job
+            .with_disk(disk.inner_radius, disk.outer_radius)
+            .map_err(|e| e.to_string())?;
+        cmp_job = cmp_job
+            .with_disk(disk.inner_radius, disk.outer_radius)
+            .map_err(|e| e.to_string())?;
+    }
 
     let ref_tile = render_tile(&ref_job, tile);
     let cmp_tile = render_tile(&cmp_job, tile);
@@ -404,6 +417,7 @@ pub fn geodesics_and_particles_core(
         null_tolerance: 1e-5,
         t_end: None,
         length_unit,
+        disk: None,
     };
 
     let explicit_sets: Vec<TestParticleSet> = scene.test_particle_sets().cloned().collect();

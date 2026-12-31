@@ -95,6 +95,8 @@ const CLASS_TRAPPED: u32 = 10u;
 const CLASS_GROUND: u32 = 11u;
 // SKY on a wormhole's far side.
 const CLASS_FAR_SKY: u32 = 12u;
+// Crossed the black hole's thin equatorial accretion disk.
+const CLASS_DISK: u32 = 13u;
 
 // What env_hit found on a chord.
 const ENV_MISS: u32 = 0u;
@@ -162,11 +164,20 @@ const STATUS_FAR_SIDE: u32 = 0x8000u;
 // There, the ray is in the region of the black hole the wormhole leads to
 // (the metric module's at_hole).
 const STATUS_AT_HOLE: u32 = 0x10000u;
+// The ray crossed the black hole's thin equatorial accretion disk
+// (z = 0, r_in <= r <= r_out).
+const STATUS_HIT_DISK: u32 = 0x20000u;
 
 // Whether the ray this invocation traces is on a wormhole's far side
 // (STATUS_FAR_SIDE), for the lamp in a black bounce, which can be on either
 // (env_wormhole.wgsl).
 var<private> on_far_side: bool = false;
+// Hermite-interpolated equatorial disk crossing of the current step, shared
+// with accretion_disk.wgsl's disk_glow so shading and CLASS_DISK agree.
+var<private> disk_cross_valid: bool = false;
+var<private> disk_cross_x: vec4f;
+var<private> disk_cross_k: vec4f;
+var<private> disk_cross_r: f32 = 0.0;
 
 // One ray in flight, mirrored by render::layout::GpuRay (112 bytes).
 struct Ray {
@@ -710,6 +721,26 @@ fn sky_fraction(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> f32 {
     return hi;
 }
 
+// The fraction s ∈ [0, 1] of the step at which the Hermite interpolant
+// crosses the equatorial plane z = 0, given (y0.x.w >= 0) != (y1.x.w >= 0).
+fn disk_fraction(y0: Y, f0: Y, y1: Y, f1: Y, h: f32) -> f32 {
+    if (y1.x.w == 0.0) {
+        return 1.0;
+    }
+    var lo = 0.0;
+    var hi = 1.0;
+    let neg0 = y0.x.w < 0.0;
+    for (var i = 0u; i < 24u; i++) {
+        let mid = 0.5 * (lo + hi);
+        if ((hermite_at(y0, f0, y1, f1, h, mid).x.w < 0.0) == neg0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5 * (lo + hi);
+}
+
 // Puts k back on the null cone of g by solving g(k,k) = 0 for k^t with the
 // spatial part kept, as geodesic::complete_time_component does, taking the
 // root on k's side of the cone (the sign of k^t) nearest the current k^t.
@@ -887,6 +918,7 @@ fn class_color(code: u32) -> vec3f {
         case CLASS_OUT_OF_DOMAIN: { return vec3f(0.0, 255.0, 255.0); }
         case CLASS_INVALID_METRIC: { return vec3f(255.0, 0.0, 0.0); }
         case CLASS_GROUND: { return vec3f(139.0, 90.0, 43.0); }
+        case CLASS_DISK: { return vec3f(235.0, 160.0, 45.0); }
         default: { return vec3f(0.0, 0.0, 96.0); }
     }
 }
@@ -929,7 +961,11 @@ fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
     } else if (code == CLASS_CAPTURED && render.sky == SKY_CAPTOR) {
         colour = captor_color(metric_captor((*ray).x));
     }
-    finish_with(i, ray, code, colour);
+    var final_code = code;
+    if (!class_failed(code) && code != CLASS_CANCELLED && ((*ray).status & STATUS_HIT_DISK) != 0u) {
+        final_code = CLASS_DISK;
+    }
+    finish_with(i, ray, final_code, colour);
 }
 
 // finish() with the texel's colour given (a shaded surface). The
@@ -1466,9 +1502,31 @@ fn advance(
                         h_taken = surface.s * h_taken;
                         sky = false;
                     }
+                    // Thin equatorial accretion disk crossing on the step's
+                    // cubic Hermite interpolant: shared with disk_glow so
+                    // shading and CLASS_DISK use the same crossing radius.
+                    disk_cross_valid = false;
+                    if (render.disk_look != 0u && (!FAR_HOLE || at_hole)
+                        && ((y.x.w >= 0.0) != (y1.x.w >= 0.0))
+                        && !(ray.steps == 0u && y.x.w == 0.0)) {
+                        let ds = disk_fraction(y, f, y1, f1, h_taken);
+                        let yd = hermite_at(y, f, y1, f1, h_taken, ds);
+                        let dp = yd.x.yzw;
+                        let dr = sqrt(max(dot(dp.xy, dp.xy) - render.disk_hole.y * render.disk_hole.y, 0.0));
+                        if (dr >= render.disk.x && dr <= render.disk.y) {
+                            disk_cross_valid = true;
+                            disk_cross_x = yd.x;
+                            disk_cross_k = yd.k;
+                            disk_cross_r = dr;
+                            if (!FAR_HOLE) {
+                                ray.status |= STATUS_HIT_DISK;
+                            }
+                        }
+                    }
                     // Light from glowing air (or a glowing sheet, the stars'
                     // accretion disk) along the step's chord.
                     let glow = env_glow(y.x, y.k, y1.x, y1.k, vec2f(ray.glow, ray.glow_shift));
+                    disk_cross_valid = false;
                     ray.glow = glow.x;
                     ray.glow_shift = glow.y;
                     if (trap_budget > 0.0 && metric_in_trap_region(y.x) && metric_in_trap_region(y1.x)) {

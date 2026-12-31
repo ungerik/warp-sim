@@ -100,6 +100,7 @@ pub fn ending_colour(class: TerminationClass) -> [u8; 3] {
         TerminationClass::OutOfDomain => [0, 255, 255],
         TerminationClass::InvalidMetric => [255, 0, 0],
         TerminationClass::Ground => [139, 90, 43],
+        TerminationClass::Disk => [235, 160, 45],
         TerminationClass::Active | TerminationClass::Cancelled => [0, 0, 96],
     }
 }

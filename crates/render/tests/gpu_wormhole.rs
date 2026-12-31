@@ -455,6 +455,7 @@ fn rays_go_on_from_the_wormhole_to_the_black_hole() {
             null_tolerance: 1e-6,
             t_end: None,
             length_unit: 1.0,
+            disk: None,
         };
         let pixel_angle = 2.0 * t.tan_half_fov / f64::from(height);
         // Each pixel's end: captured, or its direction; None on the near side

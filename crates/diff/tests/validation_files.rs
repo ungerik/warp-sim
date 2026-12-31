@@ -184,7 +184,7 @@ fn failed_claims_catch_each_broken_measurement() {
     }
     type Break = fn(&mut Evidence);
     // (what breaks, a fragment of the failure that names it, the break)
-    let breaks: [(&str, &str, Break); 51] = [
+    let breaks: [(&str, &str, Break); 53] = [
         (
             "gallery displacement",
             "black-hole: the GPU column misses the acceptance line",
@@ -208,6 +208,14 @@ fn failed_claims_catch_each_broken_measurement() {
         ("Bruneton stored gate", "Bruneton stored: ", |e| {
             e.referees.bruneton.worst_abs_stored_rad = 3e-5
         }),
+        ("disk crossing gate", "disk crossing radius: ", |e| {
+            e.referees.disk_crossing.worst_rel = 1e-6
+        }),
+        (
+            "no disk crossing rays",
+            "disk crossing rays: none measured",
+            |e| e.referees.disk_crossing.rays = 0,
+        ),
         ("metric probe g", "metric probe g: ", |e| {
             e.metric_probe.g = 1e-5
         }),

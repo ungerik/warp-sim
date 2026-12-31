@@ -54,6 +54,7 @@ fn in_house(metric: &AnalyticProvider, start: RayState, t_end: f64) -> RayState 
         null_tolerance: f64::INFINITY,
         t_end: Some(t_end),
         length_unit: 1.0,
+        disk: None,
     };
     let trace = integrate(metric, start, Kind::Null, &limits, |_| {});
     assert_eq!(
@@ -202,6 +203,7 @@ fn captured_probe_ray_matches_dop853_through_the_horizon() {
         null_tolerance: f64::INFINITY,
         t_end: None,
         length_unit: 1.0,
+        disk: None,
     };
     let trace = integrate(&metric, start, Kind::Null, &limits, |s| {
         if t_inside.is_none() && s.radius() < 1.3 {
