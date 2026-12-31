@@ -32,8 +32,10 @@
 //! surface reaches in it, and each level above the largest of its four
 //! children. The curvature term only lowers the ground, so the march
 //! subtracts its smallest value over a node from the node's maximum. The
-//! pyramids are built once per terrain, the first time it is uploaded, and
-//! kept with it: a page's figure uploads its terrain again on every start.
+//! pyramids are built once per terrain — either on first upload or up front
+//! via [`Terrain::with_precomputed`] (e.g. from an off-main-thread browser
+//! worker) — and kept with it: a page's figure uploads its terrain again on
+//! every start.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -291,6 +293,56 @@ impl Terrain {
             pyramids: OnceLock::new(),
             steepness: OnceLock::new(),
         }
+    }
+
+    /// [`Terrain::new`] with every layer's maximum pyramid and steepest slope
+    /// already computed (for instance, in a Web Worker): validates every
+    /// level's dimensions and populates the caches so the first upload does
+    /// no CPU work on the caller's thread.
+    pub fn with_precomputed(
+        layers: Vec<Layer>,
+        base: f64,
+        pyramids: Vec<Vec<Level>>,
+        steepness: Vec<f64>,
+    ) -> Self {
+        let terrain = Self::new(layers, base);
+        assert_eq!(
+            pyramids.len(),
+            terrain.layers.len(),
+            "one pyramid per layer"
+        );
+        assert_eq!(
+            steepness.len(),
+            terrain.layers.len(),
+            "one steepness per layer"
+        );
+        for (layer, pyramid) in terrain.layers.iter().zip(&pyramids) {
+            assert_eq!(
+                pyramid.len() as u32,
+                levels(layer),
+                "pyramid level count must match layer"
+            );
+            let (mut w, mut h) = (layer.columns - 1, layer.rows - 1);
+            for level in pyramid {
+                assert_eq!((level.width, level.height), (w, h), "pyramid level shape");
+                assert_eq!(
+                    level.texels.len(),
+                    (w * h) as usize,
+                    "pyramid level texel count"
+                );
+                w = w.div_ceil(2);
+                h = h.div_ceil(2);
+            }
+        }
+        for &slope in &steepness {
+            assert!(
+                slope.is_finite() && slope >= 0.0,
+                "finite non-negative slope"
+            );
+        }
+        let _ = terrain.pyramids.set(pyramids);
+        let _ = terrain.steepness.set(steepness);
+        terrain
     }
 
     /// The terrain with `layer` as its new finest layer, inside the old

@@ -16,11 +16,95 @@
 //! ```
 
 use super::smoothstep;
-use super::terrain::{GridSpec, Layer, Terrain};
+use super::terrain::{GridSpec, Layer, Level, Terrain};
 
 /// The grids the site fills: cell size and samples a side, finest first
 /// (the Papoose site's, decision R8).
 pub const GRIDS: [(f64, u32); 3] = [(10.0, 600), (30.0, 800), (90.0, 890)];
+
+/// Builds `terrain(seed)` together with its maximum pyramids and per-layer
+/// steepness, packed into flat buffers for zero-copy transfer out of a Web
+/// Worker: all three layers' heights and pyramid levels in `data`, and their
+/// steepest slopes in `steepness`. [`from_packed`] reconstructs the
+/// bit-identical [`Terrain`] without repeating any CPU work on the main thread.
+pub fn build_packed(seed: u32) -> (Vec<f32>, Vec<f64>) {
+    let terrain = terrain(seed);
+    let total_f32: usize = terrain
+        .layers()
+        .iter()
+        .enumerate()
+        .map(|(l, layer)| {
+            layer.heights.len()
+                + terrain
+                    .pyramid(l)
+                    .iter()
+                    .map(|level| level.texels.len())
+                    .sum::<usize>()
+        })
+        .sum();
+    let mut data = Vec::with_capacity(total_f32);
+    let mut steepness = Vec::with_capacity(terrain.layers().len());
+    for (l, layer) in terrain.layers().iter().enumerate() {
+        data.extend_from_slice(&layer.heights);
+        for level in terrain.pyramid(l) {
+            data.extend_from_slice(&level.texels);
+        }
+        steepness.push(terrain.steepest(l));
+    }
+    (data, steepness)
+}
+
+/// Reconstructs the Arizona [`Terrain`] from the flat buffers produced by
+/// [`build_packed`], returning `None` if their lengths do not match [`GRIDS`]
+/// or any slope is invalid.
+pub fn from_packed(data: &[f32], steepness: &[f64]) -> Option<Terrain> {
+    if steepness.len() != GRIDS.len() || steepness.iter().any(|s| !s.is_finite() || *s < 0.0) {
+        return None;
+    }
+    let mut cursor = 0usize;
+    let mut layers = Vec::with_capacity(GRIDS.len());
+    let mut pyramids = Vec::with_capacity(GRIDS.len());
+    for &(cell, samples) in &GRIDS {
+        let spec = GridSpec {
+            asset: String::new(),
+            cell,
+            samples,
+        };
+        let count = (samples as usize).checked_mul(samples as usize)?;
+        let heights = data.get(cursor..cursor.checked_add(count)?)?;
+        cursor += count;
+        let mut layer = Layer::centred(&spec, &[], 0.0);
+        layer.heights = heights.to_vec();
+        let (mut w, mut h) = (samples - 1, samples - 1);
+        let mut levels = Vec::new();
+        loop {
+            let texel_count = (w as usize).checked_mul(h as usize)?;
+            let texels = data.get(cursor..cursor.checked_add(texel_count)?)?;
+            cursor += texel_count;
+            levels.push(Level {
+                width: w,
+                height: h,
+                texels: texels.to_vec(),
+            });
+            if w == 1 && h == 1 {
+                break;
+            }
+            w = w.div_ceil(2);
+            h = h.div_ceil(2);
+        }
+        layers.push(layer);
+        pyramids.push(levels);
+    }
+    if cursor != data.len() {
+        return None;
+    }
+    Some(Terrain::with_precomputed(
+        layers,
+        0.0,
+        pyramids,
+        steepness.to_vec(),
+    ))
+}
 
 /// The site's ground: three nested grids of `height` from `seed`.
 pub fn terrain(seed: u32) -> Terrain {
@@ -167,5 +251,75 @@ mod tests {
             let mid = t.layers()[1].bilinear(x, y);
             assert!((near - height(1, x, y)).abs() < 0.5 && (mid - near).abs() < 2.0);
         }
+    }
+
+    // Value: protects=building Arizona in a Web Worker and transferring its packed buffers reconstructs the exact bit-identical Terrain (heights, maximum pyramids, steepness, shrub_rise, top, base) and rejects truncated, oversized or non-finite payloads; fails_when=the pack/unpack cursor drifts on odd pyramid levels, loses a bit of precision, or accepts malformed worker payloads; why_new=the off-main-thread Arizona terrain build introduces build_packed and from_packed; seam=none; no_claim=worker messaging or GPU upload
+    #[test]
+    fn packed_arizona_terrain_is_bit_identical_and_validates_shape() {
+        let direct = terrain(1);
+        let (data, steepness) = build_packed(1);
+        let unpacked = from_packed(&data, &steepness).expect("valid packed terrain");
+
+        assert_eq!(unpacked.base().to_bits(), direct.base().to_bits());
+        assert_eq!(unpacked.top().to_bits(), direct.top().to_bits());
+        assert_eq!(unpacked.layers().len(), direct.layers().len());
+        for (l, (a, b)) in unpacked.layers().iter().zip(direct.layers()).enumerate() {
+            assert_eq!(
+                (
+                    a.west.to_bits(),
+                    a.north.to_bits(),
+                    a.cell.to_bits(),
+                    a.columns,
+                    a.rows
+                ),
+                (
+                    b.west.to_bits(),
+                    b.north.to_bits(),
+                    b.cell.to_bits(),
+                    b.columns,
+                    b.rows
+                )
+            );
+            assert_eq!(a.heights.len(), b.heights.len());
+            assert!(
+                a.heights
+                    .iter()
+                    .zip(&b.heights)
+                    .all(|(x, y)| x.to_bits() == y.to_bits()),
+                "layer {l} heights differ"
+            );
+            assert_eq!(
+                unpacked.steepest(l).to_bits(),
+                direct.steepest(l).to_bits(),
+                "layer {l} steepest differs"
+            );
+            assert_eq!(
+                unpacked.shrub_rise(l).to_bits(),
+                direct.shrub_rise(l).to_bits(),
+                "layer {l} shrub_rise differs"
+            );
+            let pa = unpacked.pyramid(l);
+            let pb = direct.pyramid(l);
+            assert_eq!(pa.len(), pb.len());
+            for (k, (la, lb)) in pa.iter().zip(pb).enumerate() {
+                assert_eq!((la.width, la.height), (lb.width, lb.height));
+                assert!(
+                    la.texels
+                        .iter()
+                        .zip(&lb.texels)
+                        .all(|(x, y)| x.to_bits() == y.to_bits()),
+                    "layer {l} pyramid level {k} differs"
+                );
+            }
+        }
+
+        // Malformed payloads are rejected cleanly instead of panicking.
+        assert!(from_packed(&data[..data.len() - 1], &steepness).is_none());
+        let mut extra = data.clone();
+        extra.push(0.0);
+        assert!(from_packed(&extra, &steepness).is_none());
+        assert!(from_packed(&data, &steepness[..2]).is_none());
+        assert!(from_packed(&data, &[f64::NAN, 0.0, 0.0]).is_none());
+        assert!(from_packed(&data, &[-1.0, 0.0, 0.0]).is_none());
     }
 }

@@ -1,7 +1,8 @@
 //! WASM bindings for warp-sim: the live WebGPU canvas ([`LiveView`], in a
-//! browser only), the oracle in web workers (milestone 2), what the page
-//! "How it works" draws ([`ray_steps`], `space_tree`,
-//! `ground_cut`) and the scene revision id shared with the editor.
+//! browser only), the oracle and procedural Arizona terrain builder in web
+//! workers (milestone 2, Showcase Demo 6), what the page "How it works" draws
+//! ([`ray_steps`], `space_tree`, `ground_cut`) and the scene revision id
+//! shared with the editor.
 //!
 //! The embeddable component and the explainer pages live in `site/` (task
 //! T8); `site/scripts/wasm.mjs` builds this crate with wasm-bindgen for them.
@@ -22,7 +23,7 @@ pub use jobs::{
     live_jobs,
 };
 #[cfg(target_arch = "wasm32")]
-pub use live::{LiveView, STEPS_PER_FRAME};
+pub use live::{LiveView, STEPS_PER_FRAME, install_arizona_terrain};
 use wasm_bindgen::prelude::*;
 
 /// The revision id of a scene file, as 64 lowercase hex digits.
@@ -352,4 +353,32 @@ pub fn ground_march_json(x: f64, z: f64, slope: f64) -> Result<String, JsError> 
     }
     serde_json::to_string(&ground_cut::GroundCut::arizona().march(x, z, slope))
         .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Packed procedural Arizona terrain (heights, maximum pyramids and per-layer
+/// steepness) built inside a Web Worker for zero-copy transfer back to the
+/// main thread. Each getter hands its buffer over once, as [`OracleTileResult`]'s.
+#[wasm_bindgen]
+pub struct ArizonaTerrainResult {
+    data: Vec<f32>,
+    steepness: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl ArizonaTerrainResult {
+    pub fn data(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.data)
+    }
+
+    pub fn steepness(&mut self) -> Vec<f64> {
+        std::mem::take(&mut self.steepness)
+    }
+}
+
+/// Builds the procedural Arizona terrain for `seed` (1.8 M heights, maximum
+/// pyramids and steepest slopes) into flat buffers for transfer from a Web Worker.
+#[wasm_bindgen]
+pub fn build_arizona_terrain(seed: u32) -> ArizonaTerrainResult {
+    let (data, steepness) = render::environment::arizona::build_packed(seed);
+    ArizonaTerrainResult { data, steepness }
 }

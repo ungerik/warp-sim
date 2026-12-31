@@ -118,7 +118,7 @@ No library draws this picture: terrain engines rasterise, which shows straight l
 ### Terrain data
 
 - **Elevation, Papoose.** USGS 3DEP (public domain) as three nested grids: 10 m over 6 km, 30 m over 24 km, 90 m over 80 km (R8), blended at their edges (R15), 2.7 MB in all. The data goes back to a 1968 survey, so the surface is smooth. `scripts/fetch_papoose_terrain.py` fetches it and writes a provenance file. The 1989 USGS "Papoose Lake" map is meant to cross-check the shoreline and the hill; that is open (`TODOS.md`).
-- **Elevation, Arizona.** Procedural, from a seed; nothing is downloaded.
+- **Elevation, Arizona.** Procedural, from a seed; no height data is downloaded (on the first switch to Arizona in the browser, the page lazily fetches the ~14 kB gzipped worker script to build the 1.8 M heights and pyramids off the main thread).
 - **Colours.** Procedural from height, slope and distance to the playa, anchored to Sentinel-2 reflectance at two points of the Papoose site. No imagery is shipped: Google's is all rights reserved, and NAIP does not cover the range.
 - **Plants (D6 A).** Blackbrush, creosote, bursage and Joshua trees at Papoose; saguaros and shrubs in Arizona. A hash per grid cell decides whether a plant stands there, its kind, size and rotation, so the same seed gives the same desert on every machine. Shrubs are geometry within 300 m of the camera and trees within 2 km; beyond that plants only darken the ground.
 
@@ -169,6 +169,7 @@ An edit and an asset, from the page to the GPU:
 ```text
 reader's edit (camera, slider, preset)
   ─► can an observer rest at the camera? ── no ─► camera moves outwards, same edit (R14)
+  ─► first switch to Arizona? ── yes ─► one-shot Web Worker (build_arizona_terrain) ─► install_arizona_terrain
   ─► scene JSON ─► LiveView.update ─► revision id
   ─► smaller preview ─► full image at rest ─► samples 2–16
 page load: fetch assets/<hash>.png (HTTP status, content type) ─► bytes ─► Rust: decode, BLAKE3 check (R3)
@@ -181,6 +182,7 @@ page load: fetch assets/<hash>.png (HTTP status, content type) ─► bytes ─�
 |---|---|---|
 | A terrain file is missing, or the server answers with an HTML page | status and content type are checked | the poster with "terrain missing" |
 | A terrain file has the wrong content | its hash does not match: a scene error | the previous picture and an error |
+| The Arizona terrain worker fails to fetch or build | the edit rolls back to the previous site and terminates the worker | the previous picture with a status notice; retrying works |
 | A ray creeps along a horizon or in a slow core | TRAPPED (R1), step caps in the wall shell (R9) | black regions |
 | A march runs long on a grazing view | it counts against the budget and resumes (R13) | nothing |
 | A slider puts the camera where nobody can stand | the camera moves outwards in the same edit (R14) | the view moves, with a short note |

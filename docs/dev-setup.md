@@ -204,7 +204,9 @@ npx playwright test         # browser tests without a GPU
   panorama detection, built-in scene assets, webcam start/stop and grid rules,
   overtaken choices and save capture), the Interstellar view's spin and look
   dials and the disk's inner edge (the prograde ISCO), S4 page walking
-  camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch,
+  camera, bubble dials, Lazar's lobes, corona and night mode, terrain fetch and
+  off-main-thread Arizona worker lifecycle (cancellation, rollback and off-screen
+  joins),
   the telescope view's scenes, orientation on the sky, stills and image credit,
   the two-black-holes demo's sliders, camera limits, presets and their
   stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
@@ -507,7 +509,9 @@ What they verify:
   byte for byte.
 - **S4 hover test (`s4.html`):** the desert renders live on its terrain; every preset, site switch,
   and hangar-door toggle creates a new revision while identical views match byte
-  for byte; looking along the ground keeps frames under 50 ms at Min FPS 30
+  for byte; switching to Arizona builds its terrain off the main thread with no
+  frame longer than 50 ms (and recovers cleanly from a failed worker fetch);
+  looking along the ground keeps frames under 50 ms at Min FPS 30
   (at least 27 new pictures per second); a superluminal flow renders black
   without stalling the page and pushes cameras standing in it outside the flow;
   Lazar's Omicron, Delta, and Heart presets, night sky, and corona each render

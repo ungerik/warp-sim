@@ -72,23 +72,27 @@ function startNote(s: Snapshot): string {
 /**
  * The source label: which renderer the reader is looking at (no still is
  * claimed without a poster); `startingNote` says what a start waits for in
- * place of its phase's own note (startNote).
+ * place of its phase's own note (`startNote`), and `busyNote` replaces the
+ * live/done suffix while an edit prepares off the main thread.
  */
 export function sourceLabel(
   s: Snapshot,
   poster = true,
   source: PosterSource = 'oracle',
   startingNote?: string,
+  busyNote?: string,
 ): string {
   const still = stillName(poster, source);
   switch (s.state) {
     case 'starting':
       return `${still} · ${startingNote?.trim() || startNote(s)}`;
     case 'live':
+      if (busyNote?.trim()) return `f32 GPU, live · ${busyNote.trim()}`;
       return s.previewing || s.changing
         ? 'f32 GPU, live · preview while the view changes'
         : `f32 GPU, live · ${Math.floor(100 * s.progress)} % traced`;
     case 'done':
+      if (busyNote?.trim()) return `f32 GPU, live · ${busyNote.trim()}`;
       return 'f32 GPU, live';
     default:
       return still;
@@ -316,6 +320,7 @@ export function FigureFrame({
   height,
   alt,
   startingNote,
+  busyNote,
   className,
   children,
   ...rest
@@ -327,17 +332,24 @@ export function FigureFrame({
   alt: string;
   /** What the start waits for now, shown in the loading overlay while starting. */
   startingNote?: string;
+  /** What an edit waits for off the main thread while the figure is live. */
+  busyNote?: string;
   className?: string;
   children?: ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
-  const customNote = startingNote?.trim();
+  const starting = live.snapshot.state === 'starting';
+  const busy =
+    (live.snapshot.state === 'live' || live.snapshot.state === 'done') && Boolean(busyNote?.trim());
+  const customNote = (starting ? startingNote : busyNote)?.trim();
   const note = customNote || startNote(live.snapshot);
   const startingTitle = `${note.slice(0, 1).toUpperCase()}${note.slice(1)}…`;
-  const startingDetail = customNote
-    ? 'Preparing the live WebGPU renderer'
-    : live.snapshot.startPhase === 'gpu'
-      ? 'First load takes a few seconds — the page is not frozen'
-      : 'Fetching the scene file and the renderer';
+  const startingDetail = busy
+    ? 'Working off the main thread — the page is not frozen'
+    : customNote
+      ? 'Preparing the live WebGPU renderer'
+      : live.snapshot.startPhase === 'gpu'
+        ? 'First load takes a few seconds — the page is not frozen'
+        : 'Fetching the scene file and the renderer';
   return (
     <div
       ref={live.frame}
@@ -346,7 +358,7 @@ export function FigureFrame({
       {...rest}
     >
       {poster && <img className="warp-poster" src={poster} width={width} height={height} alt={alt} />}
-      {live.snapshot.state === 'starting' && (
+      {(starting || busy) && (
         <div className="warp-loading" role="status" aria-live="polite">
           <div className="warp-loading-card">
             <span className="warp-spinner" aria-hidden="true" />
@@ -370,6 +382,7 @@ export function FigureStatus({
   posterSource = 'oracle',
   unsupportedNote,
   startingNote,
+  busyNote,
 }: {
   live: LiveFigure;
   scene: string;
@@ -379,6 +392,8 @@ export function FigureStatus({
   unsupportedNote?: string;
   /** What the start waits for now, in place of its phase's own note (startNote). */
   startingNote?: string;
+  /** What an edit waits for off the main thread while the figure is live. */
+  busyNote?: string;
 }) {
   const { snapshot, controller, figure } = live;
   const { state, slow } = snapshot;
@@ -388,7 +403,7 @@ export function FigureStatus({
     <>
       {/* Below the image, not over it: every pixel is evidence. */}
       <p className="warp-source" title={snapshot.adapter}>
-        {sourceLabel(snapshot, hasPoster, posterSource, startingNote)}
+        {sourceLabel(snapshot, hasPoster, posterSource, startingNote, busyNote)}
       </p>
       {state === 'unsupported' && (
         <p className="warp-label" data-tone="error" role="status">

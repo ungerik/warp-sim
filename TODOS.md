@@ -473,7 +473,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **Why:** In T20 the anti-aliasing exposed a race: a batch's parameters and the finished counter were rewritten through the queue between batches, and Metal let the next pass read them before the write landed, so whole SIMD groups averaged a sample with the wrong weight. Batches now have immutable parameters and a counter that is never cleared, and five CLI renders came out byte-identical; afterwards the browser test failed once (the same revision, about 21 000 bytes of the screenshot different) and passed in nine runs since.
 
-**Context:** `crates/render/src/dispatch.rs` (`begin_batch`, `BatchParams.base`), the means of the samples (`env_resolve` in `crates/render/shaders/env_desert.wgsl`), `render::LiveRender` (the full session refines across frames, interleaved with the preview sessions on one queue). Start by repeating the test in a loop and diffing the frames' pixels. A lead from T20's review: each revision's scene, render and desert parameters are still written with `queue.write_buffer` in `pin()`, into a new buffer before its first use; writing them at creation, as `begin_batch` now does, would rule that path out.
+**Context:** `crates/render/src/dispatch.rs` (`begin_batch`, `BatchParams.base`, `pin`), `crates/render/shaders/integrator.wgsl` (`accept_state`), the means of the samples (`env_resolve` in `crates/render/shaders/env_desert.wgsl`), `render::LiveRender` (the full session refines across frames, interleaved with the preview sessions on one queue). Status on branch `fix/s4-frames-arizona-freeze` (2026-12-31): could not reproduce on S4 itself in 25 runs of the exact Demo 6 same-view test sequence plus 62 rapid-edit stress comparisons (50 at `dpr=1` and 12 multi-batch at `dpr=2`, interrupting across preview, `REST_MS`, mid-AA-sample, door-toggle and device-teardown boundaries) under active multi-agent `cargo`/`rustc` load — 87/87 S4 comparisons (and 60/60 native S4 renders) were byte-identical. Two concrete non-determinism hazards were fixed: (1) `Session::pin` (`scene`, `render`, and `desert` uniform buffers) and `Session::new` (`probe_list`) now write at creation via a lost-device-safe `buffer_init` instead of `queue.write_buffer`, ruling out that path; (2) passing `&ray.max_drift` into `accept_state` inside `integrator.wgsl` triggered an Apple Metal miscompilation on multi-dispatch renders that zeroed `ln_facold`/`min_radius`/`max_drift` on whole 32-thread simdgroups (50/50 failures at 320×180 `max_steps=2, budget=1` even with CPU waits between submissions; 0/50 with `MTL_SHADER_VALIDATION=1`), causing intermittent `edits_while_the_cpu_is_behind_the_gpu` and `gpu_image_agrees_with_the_oracle` failures and drift in `docs/validation/data.json`. Passing `max_drift` through a local scalar copy in `init_rays` and `advance` dropped that to 0/450 and is guarded by `multi_dispatch_advance_matches_single_dispatch_across_workgroups`. Whether either hazard caused the single T20 S4 browser mismatch remains unproven until a failing S4 run is captured.
 
 **Effort:** S
 **Priority:** P2
@@ -502,18 +502,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Effort:** S
 **Priority:** P3
 **Depends on:** None.
-
-### Build the procedural Arizona terrain off the browser's main thread
-
-**What:** Build the S4 page's Arizona terrain (1.8 million procedural heights and their pyramids) in a Web Worker or on the GPU, or ship it as hash-named assets like Papoose's, so switching the Desert menu does not stall the page.
-
-**Why:** The terrain is built synchronously inside the edit, on the main thread: about 0.4 s for the heights alone in WASM, a visible freeze on the first switch to Arizona (T20 review, item 12).
-
-**Context:** `render::environment::arizona::terrain`, reached from `web::Grounds` through `diff::columns::load_terrain`. A worker needs its own WASM instance and a transfer of the heights; prebuilding in `requestIdleCallback` once the figure is live is the cheap first step (the `Grounds` cache then holds it).
-
-**Effort:** M
-**Priority:** P2
-**Depends on:** T20 (S4 demo, part 1).
 
 ## Site
 
@@ -764,6 +752,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Build the procedural Arizona terrain off the browser's main thread
+
+**Completed:** branch `fix/s4-frames-arizona-freeze` (2026-12-31). The first switch of `s4.html`'s Desert menu to Arizona now builds the 1.8 M heights, maximum pyramids and per-layer steepness in a one-shot Web Worker (`site/src/live/terrain.ts`, `site/src/workers/oracle.worker.ts`) running `render::environment::arizona::build_packed`, transfers the 16.7 MB packed `Float32Array`/`Float64Array` back zero-copy, installs the bit-identical `Terrain` into main-thread WASM `Grounds` (`install_arizona_terrain`), and terminates the worker immediately so no worker heap remains resident. `OrbitView`'s `prepareEdit` keeps the live canvas responsive behind the loading card and source note while building, cancels and terminates the worker on a switch back to Papoose, shares the in-flight worker across edits during the build (including off-screen switches joined by `loadScene`), rolls back with a status notice on worker or download failure, and reuses the cached terrain on later switches. In Chrome on an idle Apple M5 Pro the longest frame across the first switch dropped from 183–200 ms to 16.8 ms (covered by `webgpu.spec.ts` and `terrain.test.tsx`).
 
 ### Active-ray compaction between dispatches
 

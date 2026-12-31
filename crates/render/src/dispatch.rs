@@ -466,6 +466,41 @@ fn diagnostics_texture(device: &wgpu::Device, keep: bool, size: (u32, u32)) -> w
     pixel_texture(device, "warp-sim diagnostics", DIAGNOSTICS_FORMAT, size)
 }
 
+/// Creates a buffer initialised with `contents` at creation, like
+/// `wgpu::util::DeviceExt::create_buffer_init`, without panicking when the
+/// device is already lost or out of memory: an invalid buffer leaves its
+/// error to the enclosing `Renderer::scoped` / `Renderer::check`.
+fn buffer_init(
+    device: &wgpu::Device,
+    label: &str,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    if contents.is_empty() {
+        return device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: 0,
+            usage,
+            mapped_at_creation: false,
+        });
+    }
+    let unpadded = contents.len() as wgpu::BufferAddress;
+    let align_mask = wgpu::COPY_BUFFER_ALIGNMENT - 1;
+    let padded = ((unpadded + align_mask) & !align_mask).max(wgpu::COPY_BUFFER_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: padded,
+        usage,
+        mapped_at_creation: true,
+    });
+    if let Ok(mut view) = buffer.get_mapped_range_mut(..) {
+        view.slice(..contents.len()).copy_from_slice(contents);
+        drop(view);
+        buffer.unmap();
+    }
+    buffer
+}
+
 impl Renderer {
     /// Starts rendering `job`. Fails before any GPU work when the job does
     /// not pack or exceeds the device's limits, or, in a browser, when it
@@ -666,14 +701,14 @@ impl Session {
             U::STORAGE | U::COPY_SRC | U::COPY_DST,
         );
         let indirect = buffer("warp-sim indirect args", 36, U::INDIRECT | U::COPY_DST);
-        let probe_list = buffer(
+        // Written at creation: immutable for the session, no queue write needed
+        // (COPY_SRC: the resource test reads it to see it alive).
+        let probe_list = buffer_init(
+            device,
             "warp-sim probe pixels",
-            4 * probe_pixels.len() as u64,
-            U::STORAGE | U::COPY_DST,
+            bytemuck::cast_slice(&probe_pixels),
+            U::STORAGE | U::COPY_SRC,
         );
-        renderer
-            .queue
-            .write_buffer(&probe_list, 0, bytemuck::cast_slice(&probe_pixels));
         let probe_rays = buffer(
             "warp-sim probe rays",
             ray_bytes * u64::from(probe_count.max(1)),
@@ -855,15 +890,16 @@ impl Session {
 
     fn pin(&mut self, generation: Generation, job: &GpuJob) {
         let device = &self.renderer.device;
+        // Written at creation, like BatchParams in begin_batch: no queue write
+        // the GPU could race before the revision's first dispatch (COPY_SRC:
+        // the resource test reads them to see them alive).
         let uniform = |label, bytes: &[u8]| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: bytes.len() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.renderer.queue.write_buffer(&buffer, 0, bytes);
-            buffer
+            buffer_init(
+                device,
+                label,
+                bytes,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+            )
         };
         let scene = uniform(
             "warp-sim scene params",
@@ -1283,8 +1319,6 @@ impl Session {
     }
 
     fn begin_batch(&mut self, assignment: Assignment) {
-        use wgpu::util::DeviceExt;
-
         let range = self.batches[assignment.batch].clone();
         let count = range.end - range.start;
         self.serial += 1;
@@ -1304,15 +1338,13 @@ impl Session {
             work_budget: self.full_batch.saturating_mul(self.options.rhs_budget),
         };
         // Written at creation: no queue write the GPU could still race.
-        let params = self
-            .renderer
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("warp-sim batch"),
-                contents: bytemuck::bytes_of(&params),
-                // COPY_SRC: the resource test reads it to see it alive.
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
-            });
+        let params = buffer_init(
+            &self.renderer.device,
+            "warp-sim batch",
+            bytemuck::bytes_of(&params),
+            // COPY_SRC: the resource test reads it to see it alive.
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
+        );
         let pinned = self.pinned(assignment.generation);
         let frame_group = self.frame_group(
             &params,
@@ -1881,16 +1913,14 @@ pub(crate) mod tests {
                 s.finished.clone(),
                 s.queue.clone(),
                 s.qstate.clone(),
+                s.probe_list.clone(),
                 s.probe_rays.clone(),
             ]
             .into_iter()
             .chain(s.in_flight.as_ref().map(|f| f.params.clone()))
+            .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
             .collect();
-            let written: Vec<wgpu::Buffer> =
-                [s.qstate.clone(), s.indirect.clone(), s.probe_list.clone()]
-                    .into_iter()
-                    .chain(s.revisions.iter().flat_map(|p| p.buffers.iter().cloned()))
-                    .collect();
+            let written: Vec<wgpu::Buffer> = vec![s.qstate.clone(), s.indirect.clone()];
             let textures = [s.image.clone(), s.diagnostics.clone()];
             // Controls: every probe works on a live resource.
             for (k, b) in read.iter().enumerate() {
@@ -1936,7 +1966,7 @@ pub(crate) mod tests {
             "the first revision was released"
         );
         for (k, b) in first.iter().enumerate() {
-            assert!(fails(&|| write_to(b)), "released revision buffer {k}");
+            assert!(fails(&|| copy_from(b)), "released revision buffer {k}");
         }
         drop(s);
         r.render(&job, options, |_| {})

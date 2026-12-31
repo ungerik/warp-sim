@@ -615,9 +615,13 @@ residual does not depend on where the sky is:
 The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
-All render times on this page were measured for v0.8.0. The renderer has not
-changed since; they were kept because the machine was busy when the page was
-regenerated for v0.9.0, v1.0.0 and v1.0.1.
+All render times on this page were measured for v0.8.0 and kept because the
+machine was busy during later regenerations; since v0.8.0 `crates/render`
+changed in precomputed terrain packing (`arizona::build_packed`/`from_packed`,
+`Terrain::with_precomputed`), writing `Session::pin` uniform buffers and
+`probe_list` at creation, and passing `max_drift` through a local scalar copy
+in `integrator.wgsl` to avoid an Apple Metal miscompilation (not the
+integrator's physics or step work).
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -709,7 +713,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-29 from commit [`8384eb748f38`](https://github.com/ungerik/warp-sim/commit/8384eb748f382d570fbef03cfa7dfeda24f07759) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-31 from commit [`feb853f8e49b`](https://github.com/ungerik/warp-sim/commit/feb853f8e49b0f58fb69f2b14b13c5449f07e99b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -723,12 +727,12 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
 | `crates/geodesic` | `53ed13bc07db8fd456139585c8509b442adc8cbe` |
 | `crates/oracle` | `9bf40465807acaa7826be59eb55b8b8d65c15fca` |
-| `crates/render` | `a1f4d67839953d9ec39f523238755eef031a38b8` |
+| `crates/render` | `452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d` |
 | `crates/diff` | `bf929619a6911f0783b614846cd085eac848d5e1` |
 | `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `5c47cb917c07205546e6c249f6b99df14c5f2069` |
+| `Cargo.lock` | `99face57f0965dc41b3f022d78bda3261c3b6030` |
 
 </details>
 <!-- generated:end provenance -->

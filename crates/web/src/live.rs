@@ -253,10 +253,12 @@ extern "C" {
 }
 
 thread_local! {
-    /// The terrains the page's views built, kept when a view is freed or a
-    /// start fails ([`keep_built`]): a figure that starts again (scrolled
-    /// back into view, or a Retry) takes them over instead of decoding its
-    /// height assets again ([`Grounds::with_built`]).
+    /// The terrains the page's views built, kept when a view is freed, a
+    /// start fails, or a Web Worker installs a procedural Arizona terrain
+    /// ([`keep_built`], [`install_arizona_terrain`]): a figure that starts
+    /// again (scrolled back into view, or a Retry) or updates clones their
+    /// `Arc` handles instead of emptying the cache so overlapping starts
+    /// never lose a prebuilt terrain ([`Grounds::with_built`]).
     static BUILT: RefCell<Vec<DesertInputs>> = const { RefCell::new(Vec::new()) };
     /// Environment shader families already pre-compiled asynchronously into
     /// this page's browser shader cache (keyed by `render::shader::prewarm_modules`).
@@ -307,6 +309,21 @@ async fn prewarm_pipelines_for(captured: &JsValue, job: &render::GpuJob) {
 /// Keeps `built` for the page's next view (BUILT).
 fn hand_back(built: Vec<DesertInputs>) {
     BUILT.with_borrow_mut(|kept| *kept = keep_built(std::mem::take(kept), built));
+}
+
+/// Installs a procedural Arizona terrain built in a Web Worker into the page's
+/// cache so the next [`LiveView::update`] or [`LiveView::start_interactive`]
+/// reuses it directly without rebuilding 1.8 M heights or their pyramids on
+/// the browser's main thread.
+#[wasm_bindgen]
+pub fn install_arizona_terrain(seed: u32, data: &[f32], steepness: &[f64]) -> Result<(), JsError> {
+    let terrain = render::environment::arizona::from_packed(data, steepness)
+        .ok_or_else(|| JsError::new("invalid packed Arizona terrain payload"))?;
+    hand_back(vec![Grounds::arizona_entry(
+        seed,
+        std::sync::Arc::new(terrain),
+    )]);
+    Ok(())
 }
 
 fn js(err: impl std::fmt::Display) -> JsError {
@@ -397,7 +414,10 @@ impl LiveView {
     ) -> Result<LiveView, JsValue> {
         let pixels = preview_pixels.map_or(PREVIEW_PIXELS, preview_budget);
         let assets = assets.map(asset_bytes).transpose()?.unwrap_or_default();
-        let mut grounds = Grounds::new(assets).with_built(BUILT.take());
+        // Clone the Arc-backed cache entries rather than taking them so an
+        // overlapping start (scrolling away and back while WebGPU compiles
+        // shaders) still sees any installed Arizona or Papoose terrain.
+        let mut grounds = Grounds::new(assets).with_built(BUILT.with_borrow(Clone::clone));
         let view = Self::open(
             canvas,
             &scene_json,
@@ -406,9 +426,9 @@ impl LiveView {
             &mut grounds,
         )
         .await;
-        if view.is_err() {
-            // The terrains it took over, and any it built, wait for the next start.
-            hand_back(grounds.into_built());
+        match &view {
+            Ok(v) => hand_back(v.grounds.built().to_vec()),
+            Err(_) => hand_back(grounds.into_built()),
         }
         view
     }
@@ -512,6 +532,9 @@ impl LiveView {
     /// [`LiveView::start`] does), or one of another image size, and the
     /// revision shown stays.
     pub fn update(&mut self, scene_json: String) -> Result<String, JsValue> {
+        // Pick up any terrain built off the main thread since this view opened,
+        // keeping the Arc handle in BUILT so overlapping starts still see it.
+        self.grounds.merge_built(BUILT.with_borrow(Clone::clone));
         let jobs = live_jobs(&scene_json, self.preview_pixels, &self.grounds)
             .map_err(|err| scene_error(&err))?;
         let LiveJobs {
@@ -539,6 +562,9 @@ impl LiveView {
         self.revision = *revision;
         // The walker stands on the ground the canvas now renders.
         self.grounds.commit(&jobs);
+        // The page's cache follows, or the next update's merge would push
+        // this ground out for older ones and every edit would rebuild it.
+        hand_back(self.grounds.built().to_vec());
         self.done = false;
         Ok(revision.to_string())
     }

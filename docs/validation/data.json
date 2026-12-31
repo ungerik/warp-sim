@@ -1,8 +1,8 @@
 {
   "provenance": {
-    "date": "2026-12-29",
+    "date": "2026-12-31",
     "fingerprint": {
-      "commit": "8384eb748f382d570fbef03cfa7dfeda24f07759",
+      "commit": "feb853f8e49b0f58fb69f2b14b13c5449f07e99b",
       "trees": [
         [
           "crates/metric-compiler",
@@ -22,7 +22,7 @@
         ],
         [
           "crates/render",
-          "a1f4d67839953d9ec39f523238755eef031a38b8"
+          "452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d"
         ],
         [
           "crates/diff",
@@ -42,7 +42,7 @@
         ],
         [
           "Cargo.lock",
-          "5c47cb917c07205546e6c249f6b99df14c5f2069"
+          "99face57f0965dc41b3f022d78bda3261c3b6030"
         ]
       ],
       "dirty": false
@@ -733,7 +733,7 @@
             "angle_max_rad": 0.0001028423000734681,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 294.0068827160494
+            "gpu_mean_rhs": 294.0070447530864
           },
           {
             "tolerance": 2e-7,
@@ -742,7 +742,7 @@
             "angle_max_rad": 0.00008428250977027444,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 312.61472800925924
+            "gpu_mean_rhs": 312.6147955246914
           },
           {
             "tolerance": 1.5e-7,
@@ -751,7 +751,7 @@
             "angle_max_rad": 0.00007706702752184902,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 326.5767052469136
+            "gpu_mean_rhs": 326.5767997685185
           },
           {
             "tolerance": 1.1920928955078125e-7,
@@ -813,7 +813,7 @@
             "angle_max_rad": 0.00008985791953431389,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 312.59853298611114
+            "gpu_mean_rhs": 312.5985667438272
           },
           {
             "tolerance": 1.6837082553130917e-7,
@@ -822,7 +822,7 @@
             "angle_max_rad": 0.0000876198861327864,
             "judged_flips": 0,
             "failed": 0,
-            "gpu_mean_rhs": 320.8536135223765
+            "gpu_mean_rhs": 320.8536202739198
           },
           {
             "tolerance": 1.5e-7,
@@ -936,7 +936,7 @@
               "sky": 56580,
               "displacement_max_px": 0.24048437344515078,
               "displacement_p99_px": 0.0033120492644565834,
-              "displacement_median_px": 0.0001450008745546169,
+              "displacement_median_px": 0.00014500559723859213,
               "angle_max_rad": 0.00006996801200889161,
               "travel_time_max_rel": 4.1281996108124256e-7,
               "frequency_ratio_max_rel": 8.411939728109181e-7,
@@ -963,9 +963,9 @@
             "oracle_max_null_drift": 1.3765261330324308e-11,
             "gpu_max_null_drift": 2.106922920575016e-6,
             "oracle_mean_steps": 383.1826041666667,
-            "gpu_mean_steps": 57.52029513888889,
+            "gpu_mean_steps": 57.52032986111111,
             "oracle_mean_rhs": 2327.7232291666664,
-            "gpu_mean_rhs": 463.19477430555554
+            "gpu_mean_rhs": 463.19512152777776
           },
           "oracle_seconds": 0.518431833
         },

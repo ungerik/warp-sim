@@ -15,7 +15,7 @@
 //! ```
 
 use diff::columns::{DesertInputs, JobInputs};
-use render::environment::{AssetBytes, Terrain};
+use render::environment::{AssetBytes, Site, Terrain};
 use render::{CAMERA_DISTANCE_RANGE, GpuJob};
 use scene::{RevisionId, Scene};
 
@@ -99,10 +99,42 @@ impl Grounds {
         self
     }
 
+    /// The terrains built so far, oldest first, for sharing or handing back
+    /// to the page's cache.
+    pub fn built(&self) -> &[DesertInputs] {
+        &self.built
+    }
+
     /// The terrains built so far, oldest first, for the page's next view
     /// ([`Grounds::with_built`]).
     pub fn into_built(self) -> Vec<DesertInputs> {
         self.built
+    }
+
+    /// Merges terrains built elsewhere (such as a procedural Arizona terrain
+    /// built in a Web Worker) into the cache without displacing the current
+    /// ground beyond [`GROUNDS_KEPT`].
+    pub fn merge_built(&mut self, built: Vec<DesertInputs>) {
+        if built.is_empty() {
+            return;
+        }
+        self.built = keep_built(std::mem::take(&mut self.built), built);
+    }
+
+    /// Wraps a prebuilt procedural Arizona terrain as a cache entry for
+    /// [`Grounds::merge_built`] / [`keep_built`].
+    pub fn arizona_entry(seed: u32, terrain: std::sync::Arc<Terrain>) -> DesertInputs {
+        DesertInputs {
+            path: String::new(),
+            site: Site::Arizona,
+            grids: Vec::new(),
+            elevation_origin: 0.0,
+            sun: [0.0, 0.0, 1.0],
+            hull: None,
+            seed,
+            doors_open: false,
+            terrain: Some(terrain),
+        }
     }
 
     /// Loads the terrain of `inputs`' desert, if it has one, from a terrain
@@ -113,7 +145,7 @@ impl Grounds {
         let Some(desert) = &mut inputs.desert else {
             return Ok(());
         };
-        if let Some(built) = self.built.iter().find(|b| b.same_terrain(desert)) {
+        if let Some(built) = self.built.iter().find(|b| same_ground(b, desert)) {
             desert.terrain = built.terrain.clone();
             return Ok(());
         }
@@ -128,7 +160,7 @@ impl Grounds {
             return;
         };
         self.current = desert.terrain.clone();
-        if !self.built.iter().any(|b| b.same_terrain(desert)) {
+        if !self.built.iter().any(|b| same_ground(b, desert)) {
             if self.built.len() >= GROUNDS_KEPT {
                 self.built.remove(0);
             }
@@ -143,13 +175,23 @@ impl Grounds {
     }
 }
 
+/// Whether `a` and `b` share the same terrain data. Procedural Arizona grids
+/// depend only on their seed (`elevation_origin` only sets atmosphere altitude),
+/// so a worker-built terrain serves any Arizona scene with that seed.
+fn same_ground(a: &DesertInputs, b: &DesertInputs) -> bool {
+    match (a.site, b.site) {
+        (Site::Arizona, Site::Arizona) => a.seed == b.seed,
+        _ => a.same_terrain(b),
+    }
+}
+
 /// The terrains a page keeps for its next view: those `kept` and then
 /// `built` by a view freed or a start that failed, one per terrain, the
 /// newest [`GROUNDS_KEPT`]. A view that built none (one not steered, which
 /// takes no assets) leaves the page's terrains as they were.
 pub fn keep_built(mut kept: Vec<DesertInputs>, built: Vec<DesertInputs>) -> Vec<DesertInputs> {
     for inputs in built {
-        kept.retain(|k| !k.same_terrain(&inputs));
+        kept.retain(|k| !same_ground(k, &inputs));
         kept.push(inputs);
     }
     kept.drain(..kept.len().saturating_sub(GROUNDS_KEPT));
@@ -496,6 +538,53 @@ mod tests {
         let page = keep_built(page, vec![arizona(3)]);
         assert_eq!(seeds(&page).len(), GROUNDS_KEPT);
         assert_eq!(seeds(&page).last(), Some(&3));
+    }
+
+    // Value: protects=an Arizona terrain built off the main thread and merged into Grounds is reused directly (same Arc, no rebuild) regardless of the scene's elevation_origin while keeping Papoose in the cache; fails_when=merge_built evicts Papoose, same_ground compares elevation_origin for Arizona, or live_jobs ignores the prebuilt entry; why_new=off-main-thread Arizona worker installation merges prebuilt terrains into Grounds; seam=none; no_claim=worker messaging
+    #[test]
+    fn prebuilt_arizona_terrain_is_reused_without_rebuilding_or_evicting_papoose() {
+        use std::sync::Arc;
+
+        let mut grounds = Grounds::new(s4_assets());
+        let papoose_jobs = live_jobs(&s4(|_| {}), None, &grounds).unwrap();
+        grounds.commit(&papoose_jobs);
+        let papoose = papoose_jobs.full.desert.unwrap().terrain;
+        assert!(
+            !grounds
+                .built()
+                .iter()
+                .any(|b| b.site == Site::Arizona && b.seed == 1)
+        );
+
+        let (data, steepness) = render::environment::arizona::build_packed(1);
+        let prebuilt = Arc::new(
+            render::environment::arizona::from_packed(&data, &steepness).expect("unpacked"),
+        );
+        grounds.merge_built(vec![Grounds::arizona_entry(1, Arc::clone(&prebuilt))]);
+        assert!(
+            grounds
+                .built()
+                .iter()
+                .any(|b| b.site == Site::Arizona && b.seed == 1)
+        );
+
+        let arizona_scene = s4(|v| {
+            let site = &mut v["entities"][0];
+            site["site"] = serde_json::json!("arizona");
+            site["terrain"] = serde_json::json!([]);
+            site["elevation_origin"] = serde_json::json!(800.0);
+            site["seed"] = serde_json::json!(1);
+        });
+        let jobs = live_jobs(&arizona_scene, None, &grounds).unwrap();
+        assert!(Arc::ptr_eq(
+            &jobs.full.desert.as_ref().unwrap().terrain,
+            &prebuilt
+        ));
+        grounds.commit(&jobs);
+
+        // Papoose is still cached beside Arizona (GROUNDS_KEPT == 2).
+        let back = live_jobs(&s4(|_| {}), None, &grounds).unwrap();
+        assert!(Arc::ptr_eq(&back.full.desert.unwrap().terrain, &papoose));
     }
 
     /// Cameras outside the range the GPU column renders cleanly are the
