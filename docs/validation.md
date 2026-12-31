@@ -711,7 +711,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-29 from commit [`8384eb748f38`](https://github.com/ungerik/warp-sim/commit/8384eb748f382d570fbef03cfa7dfeda24f07759) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-31 from commit [`0f26107c0b11`](https://github.com/ungerik/warp-sim/commit/0f26107c0b1171d3ed402422dcac0c81da4fd085) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -725,7 +725,7 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
 | `crates/geodesic` | `53ed13bc07db8fd456139585c8509b442adc8cbe` |
 | `crates/oracle` | `9bf40465807acaa7826be59eb55b8b8d65c15fca` |
-| `crates/render` | `a1f4d67839953d9ec39f523238755eef031a38b8` |
+| `crates/render` | `b82f3d7ae6059a0b8a19725be2d5a07f25ac1d0b` |
 | `crates/diff` | `bf929619a6911f0783b614846cd085eac848d5e1` |
 | `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
