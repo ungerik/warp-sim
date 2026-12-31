@@ -15,7 +15,7 @@ use render::environment::{
 };
 use render::{
     Beacon, CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
-    LatticeWave, Sky, SkyImage, SkyProjection, Voyage,
+    LatticeWave, Passing, Sky, SkyImage, SkyProjection, Voyage,
 };
 use scene::{Doors, RevisionId, Scene, SkyPattern, WormholeDestination};
 
@@ -184,6 +184,15 @@ pub fn inputs(scene: &Scene) -> JobInputs {
             auto_exposure: v.auto_exposure,
             vignette: v.vignette,
             outside: v.outside,
+            passing: Passing {
+                ship_half_length: if v.ship {
+                    scene.warp_bubbles().next().map_or(0.0, ship_half_length)
+                } else {
+                    0.0
+                },
+                lights: v.track_lights.map(|l| [l.radius, l.spacing]),
+                track_offset: speed * c.time,
+            },
             samples: render::VOYAGE_SAMPLES,
         }
     });
@@ -229,6 +238,13 @@ pub fn inputs(scene: &Scene) -> JobInputs {
                 WormholeDestination::BlackHole => Destination::BlackHole,
             }),
     }
+}
+
+/// Half the length of the ship in a passing bubble: 0.46 of the bubble's
+/// radius, where a wall as thin as the page's leaves space flat to within a
+/// few parts in a thousand, and less in a bubble that is mostly wall.
+pub fn ship_half_length(bubble: &scene::WarpBubble) -> f64 {
+    (0.46 * bubble.radius).min((bubble.radius - 1.5 * bubble.wall).max(0.2 * bubble.radius))
 }
 
 /// The black hole's accretion disk, its inner edge resolved (the prograde

@@ -1054,6 +1054,14 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const pinch = useRef<number | undefined>(undefined);
   /** Where the one pointer went down, until it moves away: a click so far. */
   const click = useRef<{ x: number; y: number } | undefined>(undefined);
+  /** Whether the model was told of a pointer going down (`press`) and not yet up. */
+  const pressed = useRef(false);
+  const release = () => {
+    const file = fileOf();
+    if (!pressed.current || !file) return;
+    pressed.current = false;
+    tick((v) => model.release?.(v, file) ?? v);
+  };
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!active || (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -1061,6 +1069,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     pinch.current = undefined;
     const alone = pointers.current.size === 1 && (e.pointerType !== 'mouse' || e.button === 0);
     click.current = rayMode && alone && !e.shiftKey ? { x: e.clientX, y: e.clientY } : undefined;
+    const file = fileOf();
+    if (pointers.current.size > 1) release();
+    else if (model.press && file && !rayMode) {
+      const box = e.currentTarget.getBoundingClientRect();
+      const place = {
+        x: (e.clientX - box.left) / Math.max(box.width, 1),
+        y: (e.clientY - box.top) / Math.max(box.height, 1),
+      };
+      pressed.current = true;
+      tick((v) => model.press!(v, place, e.shiftKey || (e.buttons & 2) !== 0, file));
+    }
   };
   /** Tells the model where the pointer hovers, if it asks (`point`). */
   const hover = (e: React.PointerEvent<HTMLDivElement>, over: boolean) => {
@@ -1123,6 +1142,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     click.current = undefined;
     pointers.current.delete(e.pointerId);
     pinch.current = undefined;
+    release();
     if (!clicked || !active) return;
     const box = e.currentTarget.getBoundingClientRect();
     const [u, v] = [(clicked.x - box.left) / box.width, (clicked.y - box.top) / box.height];

@@ -10,15 +10,18 @@
 
 import type { CameraPreset } from './camera';
 import { clamp } from './math';
+import { bubbleSupportRadius, firstLight, type ShipLight, shipLight, type ShipSight, shipSight, timeOfSight } from './passing-light';
 import { entityOf, type SceneFile } from './view';
 
 export type VoyageMode = 'warp-voyage' | 'rocket-voyage' | 'manual-warp' | 'manual-rocket';
+export { bubbleSupportRadius };
+
 export type VoyageViewpoint = 'cockpit' | 'outside';
 
 /** Full accelerate -> cruise -> decelerate -> arrive cycle length, in seconds. */
 export const VOYAGE_DURATION = 36.0;
 /** Wall-clock seconds for one full outside-camera pass across the view. */
-export const OUTSIDE_CYCLE_SEC = 16.0;
+export const OUTSIDE_CYCLE_SEC = 24.0;
 
 /**
  * Starting distance to the spiral galaxy at d = 0, and its disk radius: also
@@ -34,7 +37,9 @@ export const VOYAGE_TRAVEL = 57.5;
 export const DEFAULT_WARP_PEAK = 20.0;
 /** Default bubble speed (c) and camera standoff distance for the outside view. */
 export const DEFAULT_OUTSIDE_SPEED = 2.0;
-export const DEFAULT_OUTSIDE_DISTANCE = 60.0;
+export const DEFAULT_OUTSIDE_DISTANCE = 40.0;
+/** Opening field of view outside: narrower than the cockpit's, so the ship is a ship and no speck. */
+export const DEFAULT_OUTSIDE_FOV = 60;
 
 export const FOV_RANGE: readonly [number, number] = [35, 120];
 export const RADIUS_RANGE: readonly [number, number] = [4, 24];
@@ -45,7 +50,10 @@ export const ROCKET_SPEED_RANGE: readonly [number, number] = [0, 0.99];
 export const OUTSIDE_SPEED_RANGE: readonly [number, number] = [0.1, 20];
 export const OUTSIDE_DISTANCE_RANGE: readonly [number, number] = [30, 120];
 
-const PROFILE_CUTOFF = 2 ** -24;
+/** How far round the track the outside camera swings, up or down, in degrees. */
+export const ELEVATION_LIMIT = 75;
+/** Scene time per degree of pull while no light of the ship has arrived to pull at. */
+const UNSEEN_TIME_PER_DEG = 0.4;
 
 const GPU_STEP_FLOOR = 64 * 2 ** -23;
 const WALL_FLOOR_MARGIN = 8.0;
@@ -85,6 +93,18 @@ export interface VoyageView {
   outsideDistance: number;
   /** External coordinate scene time t for the outside camera (c = 1; bubble passes x = 0 at t = 0). */
   outsideTime: number;
+  /** How far the outside camera is swung round the track, degrees: positive looks down on the ship. */
+  outsideElevationDeg: number;
+  /** Whether the outside camera keeps turning to where the ship is seen. */
+  outsideFollow: boolean;
+  /** The reader holds the ship (a drag that moves time): playback waits. */
+  outsideHeld: boolean;
+  /** The other viewpoint's field of view, kept for the way back. */
+  otherFovDeg: number;
+  /** Outside: the ship at the bubble's centre, the lights at rest along the track, the marks over the picture. */
+  ship: boolean;
+  trackLights: boolean;
+  marks: boolean;
   /** Whether the animation is actively playing. */
   playing: boolean;
   /** Warp bubble radius R (used in warp modes). */
@@ -161,23 +181,14 @@ export interface OutsideTelemetry {
   supportBoomTime: number | null;
   /** Mach-cone viewing angle from broadside (+y), in degrees (negative = left), for v > 1. */
   boomAngleDeg: number | null;
-  /** Retarded track x-positions of the bubble centre's visible image(s) at scene time t. */
-  apparentImages: number[];
+  /** The ship as the camera sees it now, or undefined before its first light arrives. */
+  sight: ShipSight | undefined;
+  /** Where on the track the ship was when that light left it. */
+  sightX: number | undefined;
+  /** When the ship's first light arrives, for v > 1, else null. */
+  firstLight: number | null;
   /** Human-readable phase label for the outside camera. */
   phase: string;
-}
-
-/**
- * Support radius of a spherical Alcubierre top-hat bubble (matching
- * `Lobe::new` in `crates/metric/src/flat_slice.rs`): beyond it f = 0 exactly.
- */
-export function bubbleSupportRadius(radius: number, wall: number): number {
-  const sigma = 1 / Math.max(wall, 1e-6);
-  const q = Math.exp(-2 * sigma * radius);
-  const num = (1 + q) * (1 + q);
-  const a = num / PROFILE_CUTOFF - 1 - q * q;
-  const supportExp = 0.5 * (a + Math.sqrt(Math.max(a * a - 4 * q * q, 0)));
-  return radius + Math.log(supportExp) / (2 * sigma);
 }
 
 /** Effective outside standoff distance, kept strictly outside the bubble's support sphere. */
@@ -213,17 +224,23 @@ export function outsideTimeRange(
   return [Math.floor(tStart), Math.ceil(tExit)];
 }
 
-/** Opening scene time for the outside camera: right after the optical boom for v > 1, or broadside pass for v ≤ 1. */
-export function outsideDefaultTime(speed: number, distance: number): number {
+/**
+ * Opening scene time for the outside camera: for v > 1 just after the ship's
+ * first light arrived, for v ≤ 1 as the ship comes up from the left.
+ */
+export function outsideDefaultTime(speed: number, distance: number, radius = 10, wall = 1.8): number {
   const v = clamp(speed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
-  if (v > 1) {
-    const boom = distance * Math.sqrt(1 - 1 / (v * v));
-    return Math.round((boom + 4) * 2) / 2;
-  }
-  return Math.round(distance * 2) / 2;
+  const light = shipLight(v, radius, Math.max(wall, minWallFor(radius, v)));
+  const first = firstLight(light, distance);
+  const time = first ? first.time + 2 : (timeOfSight(light, distance, -15) ?? distance);
+  return Math.round(time * 2) / 2;
 }
 
-/** Exact analytical retarded-time telemetry for the outside camera. */
+/**
+ * What the outside camera sees: the ship through its own light, traced through
+ * the wall (passing-light.ts), and the arrival times of the bubble's Mach cone
+ * for light that crosses it unbent.
+ */
 export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
   const v = clamp(view.outsideSpeed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
   const wall = Math.max(view.wall, minWallFor(view.radius, v));
@@ -240,26 +257,10 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
   const supportBoomTime = boomTime !== null ? boomTime - bubbleSupportRadius(view.radius, wall) : null;
   const boomAngleDeg = superluminal ? -Math.asin(1 / v) * RAD : null;
 
-  // Solve t - t_ret = sqrt((v t_ret)^2 + D^2) with t_ret <= t.
-  let apparentImages: number[] = [];
-  if (v < 1) {
-    const disc = v * v * t * t + (1 - v * v) * d * d;
-    const tRet = (t - Math.sqrt(Math.max(disc, 0))) / (1 - v * v);
-    apparentImages = [v * tRet];
-  } else if (v === 1) {
-    if (t > 0) {
-      const tRet = (t * t - d * d) / (2 * t);
-      apparentImages = [tRet];
-    }
-  } else {
-    const disc = v * v * t * t - (v * v - 1) * d * d;
-    if (disc >= 0 && t > 0) {
-      const root = Math.sqrt(disc);
-      const tPlus = (-t + root) / (v * v - 1);
-      const tMinus = (-t - root) / (v * v - 1);
-      apparentImages = root < 1e-6 ? [v * tPlus] : [v * tPlus, v * tMinus];
-    }
-  }
+  const light = shipLight(v, view.radius, wall);
+  const sight = shipSight(light, d, t);
+  const sightX = sight && v * (t - sight.delay);
+  const first = firstLight(light, d)?.time ?? null;
 
   let phase: string;
   if (superluminal) {
@@ -268,20 +269,20 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
     } else if (wallBoomTime !== null && t < wallBoomTime) {
       phase = 'Outer wall tail arriving — blueshifted streaks near Mach angle';
     } else if (boomTime !== null && t < boomTime) {
-      phase = 'Near wall crossing Mach cone — bright arc & dark wake opening';
+      phase = 'Wall crossing the Mach cone — the ship lights up, dark wake opening';
     } else {
       phase = 'After centre boom — forward ring sweeping right, dark wake left';
     }
-  } else if (v === 1) {
-    phase = t <= 0 ? 'Approaching at c — light still catching up' : t < d ? 'Approaching at c' : 'Receding past broadside';
   } else {
-    const xApp = apparentImages[0] ?? 0;
+    const kind = v === 1 ? 'at c' : 'subluminal';
+    const width = Math.atan2(view.radius, d) * RAD;
+    const angle = sight?.angleDeg ?? -90;
     phase =
-      xApp < -view.radius
-        ? 'Approaching from the left (subluminal)'
-        : xApp <= view.radius
+      angle < -width
+        ? `Approaching from the left (${kind})`
+        : angle <= width
           ? 'Passing broadside across the view'
-          : 'Receding to the right (subluminal)';
+          : `Receding to the right (${kind})`;
   }
 
   return {
@@ -295,7 +296,9 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
     outerWallBoomTime,
     supportBoomTime,
     boomAngleDeg,
-    apparentImages,
+    sight,
+    sightX,
+    firstLight: first,
     phase,
   };
 }
@@ -623,6 +626,7 @@ export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   if (!view.playing || !(dtSec > 0)) return view;
   const dt = Math.min(dtSec, 0.1);
   if (view.viewpoint === 'outside') {
+    if (view.outsideHeld) return view;
     const wall = Math.max(view.wall, minWallFor(view.radius, view.outsideSpeed));
     const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
     const [tMin, tMax] = outsideTimeRange(view.outsideSpeed, d, view.radius, wall);
@@ -688,6 +692,8 @@ export function clampView(view: VoyageView): VoyageView {
     manualDistance: Math.max(0, finiteOr(view.manualDistance, 0)),
     outsideYawDeg: wrapDeg(finiteOr(view.outsideYawDeg, 0)),
     outsidePitchDeg: clamp(finiteOr(view.outsidePitchDeg, 0), -PITCH_LIMIT, PITCH_LIMIT),
+    outsideElevationDeg: clamp(finiteOr(view.outsideElevationDeg, 0), -ELEVATION_LIMIT, ELEVATION_LIMIT),
+    otherFovDeg: clamp(finiteOr(view.otherFovDeg, DEFAULT_OUTSIDE_FOV), FOV_RANGE[0], FOV_RANGE[1]),
     outsideSpeed,
     outsideDistance,
     outsideTime: clamp(finiteOr(view.outsideTime, outsideDefaultTime(outsideSpeed, effDist)), tMin, tMax),
@@ -699,7 +705,7 @@ export function clampView(view: VoyageView): VoyageView {
 export function look(view: VoyageView, dYawDeg: number, dPitchDeg: number): VoyageView {
   if (view.viewpoint === 'outside') {
     return clampView({
-      ...view,
+      ...setFollow(view, false),
       outsideYawDeg: view.outsideYawDeg + dYawDeg,
       outsidePitchDeg: view.outsidePitchDeg + dPitchDeg,
     });
@@ -708,6 +714,203 @@ export function look(view: VoyageView, dYawDeg: number, dPitchDeg: number): Voya
     ...view,
     yawDeg: view.yawDeg + dYawDeg,
     pitchDeg: view.pitchDeg + dPitchDeg,
+  });
+}
+
+/** The passing bubble as the renderer takes it, and the camera's distance from its track. */
+export function passingBubble(view: VoyageView): { speed: number; wall: number; distance: number; light: ShipLight } {
+  const speed = clamp(view.outsideSpeed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
+  const wall = Math.max(view.wall, minWallFor(view.radius, speed));
+  return {
+    speed,
+    wall,
+    distance: effectiveOutsideDistance(view.outsideDistance, view.radius, wall),
+    light: shipLight(speed, view.radius, wall),
+  };
+}
+
+/** The outside camera's direction, as yaw from broadside and pitch, of an image `angleDeg` along the track. */
+function aimAt(angleDeg: number, elevationDeg: number): { yawDeg: number; pitchDeg: number } {
+  const [a, e] = [angleDeg * DEG, elevationDeg * DEG];
+  return {
+    yawDeg: Math.atan2(Math.sin(a), Math.cos(a) * Math.cos(e)) * RAD,
+    pitchDeg: Math.asin(clamp(-Math.cos(a) * Math.sin(e), -1, 1)) * RAD,
+  };
+}
+
+/** Where the ship is seen; before its first light, where that light will come from. */
+function shipAngle(view: VoyageView): number {
+  const { light, distance } = passingBubble(view);
+  const sight = shipSight(light, distance, view.outsideTime) ?? firstLight(light, distance)?.sight;
+  return sight?.angleDeg ?? (view.outsideTime < 0 ? -80 : 80);
+}
+
+/** Where the outside camera looks: at the ship while it follows it, else where the reader turned it. */
+export function outsideLook(view: VoyageView): { yawDeg: number; pitchDeg: number } {
+  if (view.outsideFollow) return aimAt(shipAngle(view), view.outsideElevationDeg);
+  return { yawDeg: view.outsideYawDeg, pitchDeg: view.outsidePitchDeg };
+}
+
+/** Follows the ship, or stays turned to where it was seen last. */
+export function setFollow(view: VoyageView, follow: boolean): VoyageView {
+  if (follow === view.outsideFollow) return view;
+  const { yawDeg, pitchDeg } = outsideLook(view);
+  return clampView({ ...view, outsideFollow: follow, outsideYawDeg: yawDeg, outsidePitchDeg: pitchDeg });
+}
+
+type Vec = readonly [number, number, number];
+
+/**
+ * A direction (x along the track, y across it, z up) in the outside camera's
+ * picture: right and up from its middle, in half picture heights, or
+ * undefined where it lies behind the camera.
+ */
+export function inPicture(view: VoyageView, [x, y, z]: Vec): { x: number; y: number } | undefined {
+  const { yawDeg, pitchDeg } = outsideLook(view);
+  const [sy, cy, sp, cp] = [
+    Math.sin(yawDeg * DEG),
+    Math.cos(yawDeg * DEG),
+    Math.sin(pitchDeg * DEG),
+    Math.cos(pitchDeg * DEG),
+  ];
+  const level = x * sy + y * cy;
+  const depth = level * cp + z * sp;
+  if (depth <= 1e-3 * Math.hypot(x, y, z)) return undefined;
+  const scale = 1 / (depth * Math.tan((view.fovDeg * DEG) / 2));
+  return { x: (x * cy - y * sy) * scale, y: (z * cp - level * sp) * scale };
+}
+
+/** The way from the outside camera to where the ship is seen, and to where it really is now. */
+export function shipDirections(view: VoyageView): { seen: Vec | undefined; now: Vec } {
+  const { speed, distance, light } = passingBubble(view);
+  const e = view.outsideElevationDeg * DEG;
+  const across = (along: number, away: number): Vec => [along, away * Math.cos(e), -away * Math.sin(e)];
+  const sight = shipSight(light, distance, view.outsideTime);
+  const a = (sight?.angleDeg ?? 0) * DEG;
+  return {
+    seen: sight && across(Math.sin(a), Math.cos(a)),
+    now: across(speed * view.outsideTime, distance),
+  };
+}
+
+/** The ship's image in the picture (`inPicture`) and the radius within which a pointer takes hold of it. */
+export function shipInPicture(view: VoyageView): { x: number; y: number; reach: number } | undefined {
+  const { seen } = shipDirections(view);
+  const at = seen && inPicture(view, seen);
+  if (!at) return undefined;
+  const { distance, light } = passingBubble(view);
+  const away = shipSight(light, distance, view.outsideTime)?.delay ?? distance;
+  return { ...at, reach: Math.max(view.radius / away / Math.tan((view.fovDeg * DEG) / 2), 0.12) };
+}
+
+/** Moves time until the ship is seen `byDeg` further along its track. */
+export function pullShip(view: VoyageView, byDeg: number): VoyageView {
+  if (byDeg === 0) return view;
+  const { light, distance } = passingBubble(view);
+  const first = firstLight(light, distance);
+  const sight = shipSight(light, distance, view.outsideTime);
+  let outsideTime = view.outsideTime + byDeg * UNSEEN_TIME_PER_DEG;
+  if (sight) {
+    const target = sight.angleDeg + byDeg;
+    outsideTime =
+      first && target < first.sight.angleDeg
+        ? first.time - (first.sight.angleDeg - target) * UNSEEN_TIME_PER_DEG
+        : (timeOfSight(light, distance, target) ?? outsideTime);
+  } else if (first && outsideTime > first.time) {
+    // The pull carries on where the first light shows the ship.
+    const target = first.sight.angleDeg + (outsideTime - first.time) / UNSEEN_TIME_PER_DEG;
+    outsideTime = timeOfSight(light, distance, target) ?? outsideTime;
+  }
+  return clampView({ ...view, outsideTime });
+}
+
+/**
+ * Pulls the ship's image `by` half picture heights to the right, by moving
+ * time, so that it stays under the pointer that holds it.
+ */
+export function dragShip(view: VoyageView, by: number): VoyageView {
+  const { light, distance } = passingBubble(view);
+  const sight = shipSight(light, distance, view.outsideTime);
+  const middle = Math.tan((view.fovDeg * DEG) / 2) * RAD;
+  if (!sight) return pullShip(view, by * middle);
+  const e = view.outsideElevationDeg * DEG;
+  const at = (angleDeg: number) => {
+    const a = angleDeg * DEG;
+    return inPicture(view, [Math.sin(a), Math.cos(a) * Math.cos(e), -Math.cos(a) * Math.sin(e)]);
+  };
+  const from = at(sight.angleDeg);
+  if (!from) return pullShip(view, by * middle);
+  // The angle whose place in the picture is `by` to the right (two secant steps).
+  let turn = by * middle;
+  for (let i = 0; i < 2; i++) {
+    const to = at(sight.angleDeg + turn);
+    if (!to || Math.abs(to.x - from.x) < 1e-9) break;
+    turn *= by / (to.x - from.x);
+  }
+  return pullShip(view, turn);
+}
+
+/**
+ * Flies round the ship. The passing bubble stands still in its own
+ * coordinates, so a camera beside the track that waits sees it from the same
+ * places as one flying round it: sideways, this is time. Up and down swings
+ * the camera round the track. The ship keeps its place in the picture.
+ */
+export function flyRound(view: VoyageView, byDeg: number, upDeg: number): VoyageView {
+  const aim = (v: VoyageView) => aimAt(shipAngle(v), v.outsideElevationDeg);
+  const before = aim(view);
+  const moved = pullShip(clampView({ ...view, outsideElevationDeg: view.outsideElevationDeg + upDeg }), byDeg);
+  const after = aim(moved);
+  return clampView({
+    ...moved,
+    outsideYawDeg: moved.outsideYawDeg + after.yawDeg - before.yawDeg,
+    outsidePitchDeg: moved.outsidePitchDeg + after.pitchDeg - before.pitchDeg,
+  });
+}
+
+/**
+ * Another bubble or distance, at the time that shows the ship in the same
+ * direction as before, or just after its first light where there is none.
+ */
+export function withPassing(
+  view: VoyageView,
+  change: Partial<Pick<VoyageView, 'outsideSpeed' | 'outsideDistance' | 'radius' | 'wall'>>,
+): VoyageView {
+  const was = passingBubble(view);
+  const sight = shipSight(was.light, was.distance, view.outsideTime);
+  const next = clampView({ ...view, ...change });
+  const { light, distance } = passingBubble(next);
+  const first = firstLight(light, distance);
+  let outsideTime = next.outsideTime;
+  if (sight) {
+    outsideTime = timeOfSight(light, distance, sight.angleDeg) ?? (first ? first.time + 1 : outsideTime);
+  } else if (first) {
+    const wait = (firstLight(was.light, was.distance)?.time ?? view.outsideTime) - view.outsideTime;
+    outsideTime = first.time - Math.max(wait, 0);
+  }
+  return clampView({ ...next, outsideTime });
+}
+
+/** The wheel outside: closer to the track or further off, no closer than the bubble allows. */
+export function dolly(view: VoyageView, factor: number): VoyageView {
+  const { distance, wall } = passingBubble(view);
+  const outsideDistance = clamp(
+    distance * factor,
+    effectiveOutsideDistance(OUTSIDE_DISTANCE_RANGE[0], view.radius, wall),
+    OUTSIDE_DISTANCE_RANGE[1],
+  );
+  return withPassing(view, { outsideDistance });
+}
+
+/** Changes sides, each with its own field of view. */
+export function setViewpoint(view: VoyageView, viewpoint: VoyageViewpoint): VoyageView {
+  if (viewpoint === view.viewpoint) return view;
+  return clampView({
+    ...view,
+    viewpoint,
+    fovDeg: view.otherFovDeg,
+    otherFovDeg: view.fovDeg,
+    outsideHeld: false,
   });
 }
 
@@ -803,6 +1006,13 @@ export function viewOfScene(file: SceneFile): VoyageView {
     outsideSpeed: DEFAULT_OUTSIDE_SPEED,
     outsideDistance: DEFAULT_OUTSIDE_DISTANCE,
     outsideTime: outsideDefaultTime(DEFAULT_OUTSIDE_SPEED, DEFAULT_OUTSIDE_DISTANCE),
+    outsideElevationDeg: 0,
+    outsideFollow: false,
+    outsideHeld: false,
+    otherFovDeg: DEFAULT_OUTSIDE_FOV,
+    ship: true,
+    trackLights: true,
+    marks: true,
     playing: !reducedMotion,
     radius: rawBubble?.radius ?? 10.0,
     wall: rawBubble?.wall ?? 1.8,
@@ -826,11 +1036,17 @@ export function sceneFor(base: SceneFile, view: VoyageView, width: number, heigh
     const wall = Math.max(view.wall, minWallFor(view.radius, v));
     const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
     const t = view.outsideTime;
-    const yaw = view.outsideYawDeg * DEG;
-    const pitch = view.outsidePitchDeg * DEG;
+    const aim = outsideLook(view);
+    const yaw = aim.yawDeg * DEG;
+    const pitch = aim.pitchDeg * DEG;
     const cp = Math.cos(pitch);
+    const elevation = view.outsideElevationDeg * DEG;
     // Straight ahead is broadside across the track (+y); positive yaw turns right (+x).
-    const camPos: [number, number, number] = [-v * t, -d, 0];
+    const camPos: [number, number, number] = [
+      -v * t,
+      -d * Math.cos(elevation),
+      d * Math.sin(elevation),
+    ];
     const lookAt: [number, number, number] = [
       camPos[0] + cp * Math.sin(yaw),
       camPos[1] + cp * Math.cos(yaw),
@@ -863,6 +1079,11 @@ export function sceneFor(base: SceneFile, view: VoyageView, width: number, heigh
           galaxy: view.galaxy,
           starfield: false,
           outside: true,
+          ...(view.ship ? { ship: true } : {}),
+          // Rows of lights just clear of the bubble, one row's step a bubble's width.
+          ...(view.trackLights
+            ? { track_lights: { radius: Math.ceil(bubbleSupportRadius(view.radius, wall)) + 2, spacing: 2 * view.radius } }
+            : {}),
           galaxy_distance: view.galaxyDistance,
           galaxy_radius: view.galaxyRadius,
         },
@@ -955,42 +1176,59 @@ export function sceneFor(base: SceneFile, view: VoyageView, width: number, heigh
 export function presetsFor(start: VoyageView, view?: VoyageView): CameraPreset<VoyageView>[] {
   if (view?.viewpoint === 'outside') {
     const aimOut = (outsideYawDeg: number, outsidePitchDeg: number) => (v: VoyageView) =>
-      clampView({ ...v, outsideYawDeg, outsidePitchDeg });
-    const t = outsideTelemetryOf(view);
+      clampView({ ...v, outsideFollow: false, outsideElevationDeg: 0, outsideYawDeg, outsidePitchDeg });
+    // Follows the ship from where it is seen `angleDeg` past broadside.
+    const beside = (angleDeg: number, outsideElevationDeg: number) => (v: VoyageView) => {
+      const { light, distance } = passingBubble(v);
+      const first = firstLight(light, distance);
+      const time = timeOfSight(light, distance, angleDeg) ?? (first ? first.time + 1 : v.outsideTime);
+      return clampView({ ...v, outsideFollow: true, outsideElevationDeg, outsideTime: time });
+    };
+    const superluminal = view.outsideSpeed > 1;
     return [
       {
         name: 'Broadside (0°)',
         description:
-          'Looking straight across the warp bubble’s track: watch it cross in front of the Milky Way and spiral galaxy from left to right.',
+          'Looking straight across the track: the ship, its bubble and the lights along the track cross in front of the Milky Way and the spiral galaxy.',
         apply: aimOut(0, 0),
       },
       {
-        name: t.superluminal ? 'Optical boom' : 'Closest pass',
-        description: t.superluminal
-          ? 'Jump just after the centre boom arrives: a bright forward-moving bubble ring sweeps right while a wide dark band (mostly redshifted starlight around a narrow trapped core) stretches left.'
-          : 'Jump to the instant the passing bubble’s light crosses dead centre in front of the camera.',
+        name: superluminal ? 'Optical boom' : 'Closest pass',
+        description: superluminal
+          ? 'Just after the ship’s first light arrives: everything it sent forwards comes in at once, from the Mach angle on the left, far into the blue.'
+          : 'The moment the ship is seen straight ahead of the camera, at its closest.',
         apply: (v) => {
-          const ot = outsideTelemetryOf(v);
-          const boomTime = ot.boomTime !== null ? Math.round((ot.boomTime + 4) * 2) / 2 : ot.distance;
-          const boomYaw = ot.boomAngleDeg !== null ? Math.round(ot.boomAngleDeg * 0.5) : 0;
+          const { light, distance } = passingBubble(v);
+          const first = firstLight(light, distance);
           return clampView({
             ...v,
-            outsideYawDeg: boomYaw,
+            outsideFollow: false,
+            outsideElevationDeg: 0,
+            outsideYawDeg: first ? Math.round(first.sight.angleDeg * 0.5) : 0,
             outsidePitchDeg: 0,
-            outsideTime: boomTime,
+            outsideTime: first ? first.time + 1 : (timeOfSight(light, distance, 0) ?? distance),
           });
         },
       },
       {
+        name: 'From above',
+        description: 'Camera swung round the track to look down on the ship, and turning with it.',
+        apply: beside(0, 50),
+      },
+      {
+        name: 'From behind',
+        description: 'The ship from behind as it recedes: its light arrives redshifted, and at every speed at least a little of it does arrive.',
+        apply: beside(55, 12),
+      },
+      {
         name: 'Incoming (−35°)',
         description:
-          'Looking left along the incoming track: above 1 c, the time-reversed second image recedes into the distance here.',
+          'Looking left along the incoming track: above 1 c the ship never appears here before the Mach angle, and the bubble’s dark wake recedes this way.',
         apply: aimOut(-35, 0),
       },
       {
         name: 'Outgoing (+35°)',
-        description:
-          'Looking right along the outgoing track as the forward image of the warp bubble races away.',
+        description: 'Looking right along the outgoing track as the ship races away, redder and redder.',
         apply: aimOut(35, 0),
       },
     ];

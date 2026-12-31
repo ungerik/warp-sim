@@ -1051,6 +1051,11 @@ impl Session {
                 None,
                 self.renderer.density_map().clone(),
             ),
+            None if job.voyage.is_some_and(|v| v.outside) => (
+                self.renderer.passing_bubble_integrator().clone(),
+                None,
+                self.renderer.density_map().clone(),
+            ),
             None if job.voyage.is_some() => (
                 self.renderer.voyage_integrator().clone(),
                 None,

@@ -170,6 +170,10 @@ const STATUS_HIT_DISK: u32 = 0x20000u;
 // A CLASS_DISK ray that continued through the disk and reached the sky sphere
 // (rather than falling into the horizon); its final state lies on r_sky.
 const STATUS_DISK_SKY: u32 = 0x40000u;
+// The ray waits for the shading pass having ended on a ship's hull, or
+// trapped (env_ends_deferred); neither bit: on the sky.
+const STATUS_END_HULL: u32 = 0x80000u;
+const STATUS_END_TRAPPED: u32 = 0x100000u;
 
 // Whether the ray this invocation traces is on a wormhole's far side
 // (STATUS_FAR_SIDE), for the lamp in a black bounce, which can be on either
@@ -272,6 +276,10 @@ struct RenderParams {
     // The lattice's gravitational-wave mode (env_lattice_wave.wgsl):
     // (separation, magnification, slab half thickness or 0, flags).
     lattice_wave: vec4f,
+    // Along a passing bubble's track (env_voyage_outside.wgsl): (the
+    // bubble's place among the lights, their spacing or 0, their rows'
+    // radius, half the ship's length or 0).
+    voyage_track: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written
@@ -1395,6 +1403,20 @@ fn advance(
                         if (trap_budget > 0.0 && h_in_bubble && trial.in_bubble) {
                             ray.trapped += abs(trial.x.x - hx.x);
                         }
+                        if (env_has_ship()) {
+                            // Space is flat where the ship is, so the step's
+                            // chord is the ray there.
+                            let s = env_ship_hit(hx.yzw, trial.x.yzw);
+                            if (s <= 1.0) {
+                                hx = mix(hx, trial.x, s);
+                                hn = trial.n;
+                                h_ln_p = trial.ln_p;
+                                ray.min_radius = min(ray.min_radius, radius(hx));
+                                ray.steps += 1u;
+                                code = CLASS_HULL;
+                                break;
+                            }
+                        }
                         let r0_h = radius(hx);
                         let r1_h = radius(trial.x);
                         ray.min_radius = min(ray.min_radius, min(r0_h, r1_h));
@@ -1781,6 +1803,10 @@ fn advance(
                     // so advance compiles without voyage_sky or BB_LUT registers.
                     ray.status = (ray.status & ~STATUS_CLASS_MASK) | STATUS_SHADING;
                     go_shade = true;
+                } else if (env_ends_deferred() && (code == CLASS_HULL || code == CLASS_TRAPPED)) {
+                    ray.status = (ray.status & ~STATUS_CLASS_MASK) | STATUS_SHADING
+                        | select(STATUS_END_TRAPPED, STATUS_END_HULL, code == CLASS_HULL);
+                    go_shade = true;
                 } else if (code != CLASS_ACTIVE) {
                     ray.status = finish(i, ray, code);
                 } else {
@@ -1861,17 +1887,27 @@ fn advance_shade(
                 let texel = vec2u(p % render.width, p / render.width);
                 var code = CLASS_SKY;
                 var colour: vec3f;
+                var alpha = -1.0;
                 if (rev != scene.revision.x) {
                     code = CLASS_CANCELLED;
                     colour = class_color(CLASS_CANCELLED) / 255.0;
+                } else if (env_ends_deferred()) {
+                    if ((st & STATUS_END_HULL) != 0u) {
+                        code = CLASS_HULL;
+                    } else if ((st & STATUS_END_TRAPPED) != 0u) {
+                        code = CLASS_TRAPPED;
+                    }
+                    let seen = env_end_shade(p, code, rays[i].x, rays[i].k);
+                    colour = seen.rgb;
+                    alpha = seen.a;
                 } else {
                     let k = rays[i].k;
                     let d = metric_exit_direction(k);
                     let g = metric_frequency_shift(k);
                     colour = env_sky_shade(d, g, pixel_angle(p));
                 }
-                rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING)) | code;
-                textureStore(image, texel, vec4f(colour, env_pixel_alpha(code)));
+                rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING | STATUS_END_HULL | STATUS_END_TRAPPED)) | code;
+                textureStore(image, texel, vec4f(colour, select(env_pixel_alpha(code), alpha, alpha >= 0.0)));
                 if (batch.sample == 0u || class_failed(code)) {
                     textureStore(diagnostics, texel, vec4u(code, rays[i].steps, rays[i].rhs, rev));
                 }

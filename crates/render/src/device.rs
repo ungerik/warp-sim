@@ -120,6 +120,9 @@ pub(crate) struct Pipelines {
     /// The integrator over the stars environment with the voyage sky
     /// (`shader::voyage_environment`), for voyage jobs only.
     pub voyage: Arc<OnceLock<Integrator>>,
+    /// The same with what an outside camera sees
+    /// (`shader::passing_bubble_environment`), for voyages seen from outside.
+    pub passing_bubble: Arc<OnceLock<Integrator>>,
     /// The integrator over the 3D space-lattice environment
     /// (`shader::lattice_environment`), for lattice jobs only.
     pub lattice: Arc<OnceLock<Integrator>>,
@@ -277,6 +280,7 @@ impl Pipelines {
             revision_layout,
             stars: Default::default(),
             voyage: Default::default(),
+            passing_bubble: Default::default(),
             lattice: Default::default(),
             wormhole: Default::default(),
             black_bounce: Default::default(),
@@ -435,6 +439,19 @@ impl Renderer {
             "warp-sim integrator (voyage)",
             METRIC_WGSL,
             shader::voyage_environment,
+            &[&p.frame_layout, &p.revision_layout],
+        )
+    }
+
+    /// The integrator over the voyage seen from outside its bubble, built on
+    /// first use.
+    pub(crate) fn passing_bubble_integrator(&self) -> &Integrator {
+        let p = &self.pipelines;
+        self.integrator(
+            &p.passing_bubble,
+            "warp-sim integrator (passing bubble)",
+            METRIC_WGSL,
+            shader::passing_bubble_environment,
             &[&p.frame_layout, &p.revision_layout],
         )
     }

@@ -57,7 +57,7 @@ pub use dispatch::{
 pub use job::{
     Beacon, CAMERA_DISTANCE_RANGE, CameraRays, DISK_TEMPERATURE_RANGE, Destination, Disk, GpuJob,
     GpuSettings, JobError, LATTICE_CYCLE_T, Lattice, LatticeFlowMode, LatticeWave, MIN_TOLERANCE,
-    Sky, TELESCOPE_SAMPLES, Telescope, VOYAGE_SAMPLES, Voyage,
+    Passing, Sky, TELESCOPE_SAMPLES, Telescope, VOYAGE_SAMPLES, Voyage,
 };
 pub use layout::{GpuRay, STATUS_AT_HOLE, STATUS_DISK_SKY, STATUS_FAR_SIDE, STATUS_HIT_DISK};
 pub use live::{LiveRender, PREVIEW_BUDGET_BATCH, preview_budget_batch};

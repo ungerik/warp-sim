@@ -588,6 +588,27 @@ pub struct Voyage {
     /// the bubble pass across the view.
     #[serde(default, skip_serializing_if = "is_false")]
     pub outside: bool,
+    /// Only with `outside`: a ship at rest at the bubble's centre, lit by its
+    /// own lamps. Painted by the GPU column only, as a desert's hull is.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ship: bool,
+    /// Only with `outside`: rows of lights at rest in the outside universe
+    /// along the bubble's track. Painted by the GPU column only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_lights: Option<TrackLights>,
+}
+
+/// Rows of lights along a passing bubble's track, at rest in the outside
+/// universe: eight rows parallel to the track, evenly spaced around it, with
+/// one light each at every whole multiple of `spacing` along the track,
+/// counted from where the bubble is at camera time 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackLights {
+    /// Distance of every row from the track; the bubble must pass inside it.
+    pub radius: f64,
+    /// Distance between neighbouring lights of a row.
+    pub spacing: f64,
 }
 
 impl Voyage {

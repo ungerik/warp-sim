@@ -591,6 +591,7 @@ mod tests {
                 auto_exposure: false,
                 vignette: false,
                 outside: false,
+                passing: Default::default(),
                 samples: 1,
             }),
             revision: [43; 32],

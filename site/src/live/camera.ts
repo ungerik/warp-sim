@@ -116,6 +116,14 @@ export interface CameraModel<V extends { fovDeg: number }> {
     size: { width: number; height: number },
     file: SceneFile,
   ): V;
+  /**
+   * The one pointer going down at `place` (fractions of the picture's width
+   * and height), before any drag: for a model whose picture holds something
+   * to take hold of. `alt` as for `drag`. `release` follows once it is up, or
+   * a second finger makes it a pinch.
+   */
+  press?(view: V, place: { x: number; y: number }, alt: boolean, file: SceneFile): V;
+  release?(view: V, file: SceneFile): V;
   /** The wheel, a pinch, + and −: `factor` below 1 moves closer or forward. */
   zoom(view: V, factor: number, file: SceneFile): V;
   /**

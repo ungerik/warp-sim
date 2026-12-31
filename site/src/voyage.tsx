@@ -30,8 +30,8 @@ function Page() {
       <p>
         Look out from the cockpit of a spaceship as its warp bubble carries it from rest past the
         speed of light towards a spiral galaxy, then brakes to a stop in front of it &mdash; or
-        switch <strong>Viewpoint</strong> to <strong>Outside (passing bubble)</strong> to stand at
-        rest beside its track and watch the bubble cross the sky.{' '}
+        switch <strong>Viewpoint</strong> to <strong>Outside (passing bubble)</strong> to stand
+        beside its track, take hold of the ship and pull it through time.{' '}
         <strong>Drag the picture</strong> to look around 360&deg;.
       </p>
       <OrbitView
@@ -122,119 +122,131 @@ function Page() {
       <h2 id="outside-preview">Seen from outside: a passing warp bubble</h2>
       <p>
         Switch <strong>Viewpoint</strong> to <strong>Outside (passing bubble)</strong> to step off
-        the ship and stand at rest in flat space beside its flight track while a constant-velocity
-        Alcubierre bubble (
-        <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) crosses in front of
-        the Milky Way and the spiral galaxy. Each pixel&rsquo;s light ray is traced backwards in
-        time through the moving geometry, meeting the bubble wall where the bubble actually was when
-        the light crossed it &mdash; never a frozen snapshot at one instant. Scrubbing{' '}
-        <strong>Scene time</strong> back and forth replays the exact same frames deterministically.
-        Like the cockpit view, this outside view is a <i>preview</i>: the comoving coordinate
-        transform is proven in double precision against an independent time-dependent external
-        integrator across subluminal, luminal and superluminal speeds. Against the f64 oracle on
-        640&times;360 outside frames (<code>D = 60</code>, <code>R = 10</code>, wall{' '}
-        <code>1.8</code>), the GPU matches with zero class flips everywhere and 99&thinsp;% of
-        pixels within 0.004&thinsp;px; the largest sky displacement is 0.004&thinsp;px at
-        0.5&thinsp;c and 0.0002&ndash;0.17&thinsp;px across 2&thinsp;c (all under the 0.5&thinsp;px
-        validation line), rising to 0.89&thinsp;px at 5&thinsp;c and 0.81&thinsp;px at 10&thinsp;c
-        right at the sharpest caustic pinch where warp scenes have no critical mask yet. Full
-        validation is open milestone-4 work.
+        the ship and stand at rest beside its track while the bubble (
+        <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) flies past at a
+        constant speed. The ship hangs at the bubble&rsquo;s centre, and rows of lights at rest
+        along the track show how the bubble bends what is behind it. Every light ray is traced
+        backwards through the moving bubble, so it meets the bubble where the bubble was when the
+        light crossed it.
       </p>
       <p>
-        <strong>Below the speed of light (0.5&thinsp;c &ndash; 0.9&thinsp;c):</strong> light
-        outruns the bubble, so you see a single compact lensed distortion glide smoothly from left
-        to right. Its front wall contracts space and its rear wall expands it, bending the Milky Way
-        and spiral galaxy into bright curved arcs while leaving the rest of the sky untouched.
-        Because the metric moves as light crosses it, deflected starlight shifts in frequency by{' '}
+        <strong>Take hold of the ship and pull it</strong> along its track: time runs with it,
+        forwards and back. Drag the sky to look around. Hold Shift to fly round the ship, or let the
+        camera <strong>follow the ship</strong> and drag anywhere. Flying round it sideways and
+        letting time pass come to the same thing, because the passing bubble looks alike from every
+        point beside its track; only the background differs. The map under the picture shows the
+        same moment from above. You can drag the ship there too, and yourself nearer or further off.
+      </p>
+      <p>
+        <strong>Why you see the ship where it no longer is.</strong> Its light needs time to reach
+        you, and the ship flies on meanwhile. The amber mark shows where you see it, the blue one
+        where it really is. The light does not come straight either: inside the bubble it is carried
+        along with the ship, and only the wall lets it go. The bright line on the map is that light
+        ray, traced through the wall.
+      </p>
+      <p>
+        <strong>Slower than light (0.5&thinsp;c):</strong> the ship&rsquo;s light runs ahead of it,
+        so you see it coming, blue at first, in its own colour as it passes and redder as it leaves.
+        Around it the front wall contracts space and the rear wall expands it, which bends the Milky
+        Way and the galaxy into arcs. Light changes colour on its way through a moving wall by{' '}
         <code>g = (1 + v&middot;d&#x0302;<sub>sky</sub>) / (1 + v&middot;d&#x0302;<sub>cam</sub>)</code>{' '}
         (McMonigal, Lewis &amp; O&rsquo;Byrne,{' '}
-        <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>): unbent stars keep their true
-        colours (<code>g = 1</code>), while rays deflected through the walls shift mildly red or
-        blue.
+        <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>), so starlight that is not
+        bent keeps its colour.
       </p>
       <Still
         name="voyage-outside-subluminal"
-        alt="A 0.5 c warp bubble passing broadside in front of the Milky Way and a spiral galaxy. A single compact bean-shaped lens distortion sits at the centre of the frame, pinching the spiral galaxy's core onto its left edge and stretching its arms along the bright curved rim while surrounding stars stay calm."
+        alt="A white spaceship with two rings floats inside a round bubble at the middle of the picture. The bubble squeezes a spiral galaxy and the Milky Way behind it into bright curved arcs, while the orange and blue lights along the track and the stars around it stay in place."
       >
-        Subluminal pass at 0.5&thinsp;c (<code>t = 60</code>, camera 60 from the track,{' '}
-        <code>R = 10</code>, wall 1.8): a single compact lensed image crosses broadside in front of
-        the spiral galaxy, with no trapped horizon rays. (
-        <a href="demo/voyage-outside-subluminal.json">scene file</a>)
+        0.5&thinsp;c at <code>t = 40</code>, seen from 40 beside the track (bubble radius 10, wall
+        1.8). The ship is seen 7&deg; past the closest point, its light shifted to 0.94 of its
+        frequency. (<a href="demo/voyage-outside-subluminal.json">scene file</a>)
       </Still>
       <p>
-        <strong>Faster than light (&gt; 1&thinsp;c) &mdash; early tail lensing before the boom:</strong>{' '}
-        above light speed the bubble outruns the light it bends, forming a Mach cone whose wavefront
-        from the bubble&rsquo;s centre arrives at{' '}
-        <code>t<sub>boom</sub> = D &radic;(1 &minus; 1/v&sup2;)</code> (52.0 at 2&thinsp;c and{' '}
-        <code>D = 60</code>) from the Mach angle <code>cos&thinsp;&theta; = &minus;1/v</code>{' '}
-        (&minus;30&deg; left of broadside; Müller &amp; Weiskopf,{' '}
+        <strong>Faster than light (2&thinsp;c):</strong> now the ship outruns its own light, and no
+        picture of it can warn you. The light it sheds piles up on a cone behind it, as the sound of
+        a supersonic aircraft does. Until that Mach cone reaches you, the ship has already passed
+        and you still see nothing of it. The first sign is the faint outer edge of the wall, which
+        sweeps the stars and lights near the Mach angle apart, <code>sin&thinsp;&theta; = 1/v</code>{' '}
+        or 30&deg; to the left (Müller &amp; Weiskopf,{' '}
         <a href="https://arxiv.org/abs/1107.5650">arXiv:1107.5650</a>; Clark, Hiscock &amp; Larson,{' '}
-        <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>). A sphere of radius{' '}
-        <code>r</code> meets that wavefront <code>r</code> earlier, at{' '}
-        <code>t<sub>boom</sub> &minus; r</code>: so the <code>r = R</code> wall midpoint arrives at{' '}
-        <code>t = 42.0</code>, and the sky stays genuinely calm only until the smooth outer tail of
-        Alcubierre&rsquo;s wall crosses the Mach cone (up to about <code>t = 35</code>, where
-        deflections stay under 0.02&deg;). By <code>t = 40</code> &mdash; still ahead of the{' '}
-        <code>r = R</code> wall &mdash; rays aimed near &minus;30&deg; graze the outer slope at{' '}
-        <code>r &approx; 12</code> (where the shift is already ~10&thinsp;% of its peak) along a
-        long chord parallel to the bubble&rsquo;s path, visibly streaking and{' '}
-        <strong>blueshifting</strong> stars (up to 10.8&deg; bend and <code>g = 1.69&times;</code>)
-        before the main bubble arrives.
+        <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>).
       </p>
       <Still
         name="voyage-outside-before-boom"
-        alt="A starry sky with the Milky Way and an untouched spiral galaxy at centre, seen at 2 c and t = 40 before the main wall arrives. Left of centre around 30 degrees, a small oval patch of stars is already streaked and faintly blueshifted by the outer tail of the approaching wall."
+        alt="A calm starry sky with the Milky Way and an untouched spiral galaxy at the centre. Only on the left, four lights along the track and the stars between them are drawn out and pushed apart around an empty patch. There is no ship."
       >
-        At 2&thinsp;c and <code>t = 40</code>, before the <code>r = R</code> wall arrives at{' '}
-        <code>t = 42.0</code>: rays along the &minus;30&deg; Mach direction graze the smooth outer
-        wall tail at <code>r &approx; 12</code>, streaking and blueshifting stars left of centre
-        while the spiral galaxy ahead is still undisturbed. (
+        2&thinsp;c at <code>t = 22</code>: the ship is already 44 past you, and its first light is
+        still on the way. On the left the wall&rsquo;s outer edge starts to bend the stars. (
         <a href="demo/voyage-outside-before-boom.json">scene file</a>)
       </Still>
       <p>
-        <strong>After the centre boom &mdash; forward ring, redshifted dark band and trapped core:</strong>{' '}
-        once the main wall and centre cross the Mach cone (<code>t &ge; 52.0</code> at 2&thinsp;c),
-        the picture splits into two distinct features moving apart. Sweeping right is a bright,
-        sharply outlined <strong>forward-moving bubble ring</strong> showing lensed, modestly
-        blueshifted Milky Way light inside and around its wall. Stretching left all the way to the
-        edge of the frame is a wide <strong>pitch-black receding band</strong> (light from the
-        bubble&rsquo;s earlier approach arriving late in reverse time). That wide black band has two
-        different causes: only a narrow horizontal core (~2&thinsp;% of the frame at{' '}
-        <code>t = 56</code>) consists of genuinely <strong>trapped horizon rays</strong> that cannot
-        escape the superluminal flow. Most of the dark band surrounding that core consists of
-        escaped background sky rays whose starlight is <strong>redshifted to darkness</strong>: the
-        frequency ratio drops below 1&thinsp;% (down to <code>g &approx; 0.0025</code>) right beside
-        the trapped core, then rises smoothly outwards through a few per cent to a few tens of per
-        cent across the band (median <code>g &approx; 0.075</code>, passing roughly 0.02, 0.1 and
-        0.3 to about 0.5 near the band&rsquo;s edge). At those ratios visible starlight is shifted
-        into the infrared and strongly dimmed, so the whole band reads black to the eye. Switch on
-        the <strong>Numbered grid sky</strong> under Diagnostics &mdash; or compare the two{' '}
-        <code>t = 56</code> stills below &mdash; to separate the narrow black trapped core from the
-        wide stretched band of redshifted sky around it.
+        <strong>The flash.</strong> Then everything the ship sent forwards arrives at once: light
+        that hung in the bubble&rsquo;s front wall for a long time comes in together with light that
+        only just left. It is blueshifted without limit at first, <code>g = 1/(1 &minus; v
+        cos&thinsp;&alpha;)</code> for light flying at the angle <code>&alpha;</code> to the
+        track, and falls quickly from there. On the map this is the blue edge along which all the
+        rings touch.
+      </p>
+      <Still
+        name="voyage-outside-first-light"
+        alt="Left of the middle a small, intensely blue ship shines at the edge of a large bubble full of white streaked lights and a blue loop of the Milky Way. The spiral galaxy beside it is drawn out into a long bright band that ends at the ship."
+      >
+        2&thinsp;c at <code>t = 25</code>, two time units after the first light: the ship&rsquo;s
+        light arrives at 2.4 times its frequency, and the wall pulls the galaxy towards it. The small
+        black dot beside the ship is where the dark wake opens. (
+        <a href="demo/voyage-outside-first-light.json">scene file</a>)
+      </Still>
+      <p>
+        <strong>One ship, not two.</strong> A supersonic source is heard twice, once from where it
+        is going and once, backwards, from where it came. A ship in a warp bubble is seen only once:
+        for the second picture its light would have to leave the bubble flying ahead of the cone,
+        within 60&deg; of the flight direction at 2&thinsp;c, and the front wall holds all such light
+        back. What recedes to the left is a wake without a ship.
+        In its core are rays that never come from the sky at all. Around it lies starlight
+        redshifted into the dark, the more the nearer it is to the core.
       </p>
       <Still
         name="voyage-outside-after-boom"
-        alt="At 2 c and t = 56, just after the centre boom. Near the centre sits a bright, rounded bubble ring with distorted Milky Way light inside it; to its left a wide pitch-black horizontal band stretches all the way to the left edge of the starry sky."
+        alt="The spaceship floats in a bright-rimmed, D-shaped bubble right of the middle, its hull now in warm colours. The bubble's rim shows the bent Milky Way. To its left a wide, completely black band stretches to the edge of the picture."
       >
-        At 2&thinsp;c and <code>t = 56</code>, just after the centre boom (<code>t = 52.0</code>):
-        the bright forward-moving bubble ring sweeps right across the Milky Way while a wide dark
-        receding band stretches to the left edge. Outside its narrow trapped core, the band is
-        escaped starlight whose frequency ratio rises from under 1&thinsp;% beside the core through
-        a few per cent to a few tens of per cent toward the edge, shifted into the infrared and
-        dimmed to darkness. (
+        2&thinsp;c at <code>t = 37</code>: the bubble moves off to the right with the ship in it, its
+        light at 0.67 of its frequency, while the dark wake stretches to the left. (
         <a href="demo/voyage-outside-after-boom.json">scene file</a>)
       </Still>
       <Still
         name="voyage-outside-after-boom-grid"
-        alt="The exact same 2 c, t = 56 frame rendered with the 10-degree coloured numbered grid sky. Inside the left band, only a narrow solid-black horizontal oval is trapped; above, below and to the left of it, stretched coloured grid tiles reach the left edge, proving those rays escaped to the sky."
+        alt="The same moment with a sky of coloured ten-degree tiles. The ship is a grey shape inside its bubble. In the left band only a long black oval is empty; all around it the coloured tiles are squeezed into thin stripes that reach the picture's edge."
       >
-        The exact same <code>t = 56</code> frame on the 10&deg; numbered grid (unshifted by Doppler
-        dimming): only the narrow solid-black horizontal oval inside the left wake is genuinely
-        trapped rays; the wide stretched coloured tiles around it are escaped sky rays whose redshift
-        gradient (from <code>g &lt; 0.01</code> at the core&rsquo;s rim to ~0.5 near the edge)
-        shifts and dims them to black in the starfield view above. (
+        The same moment on a sky of 10&deg; tiles without colour shifts, the ship in grey. Only the
+        black oval is trapped light. The stripes round it come from the sky, and are black in the
+        picture above because they are redshifted. (
         <a href="demo/voyage-outside-after-boom-grid.json">scene file</a>)
       </Still>
+      <p>
+        <strong>The way out.</strong> As the ship recedes its light keeps coming, redder and
+        dimmer: above light speed it is never seen to arrive with less than{' '}
+        <code>1/(1 + v)</code> of its frequency, a third at 2&thinsp;c and a sixth at 5&thinsp;c.
+      </p>
+      <Still
+        name="voyage-outside-receding"
+        alt="The ship from behind inside a dark round bubble with a thin bright rim. Its hull glows only dim brown, its two engines pale blue. The rows of lights along the track run past it and meet far away on the right."
+      >
+        2&thinsp;c at <code>t = 78</code>, the camera swung a little above the track and turned after
+        the ship: 0.39 of its frequency. The lights along the track are at rest and keep their
+        colour. (<a href="demo/voyage-outside-receding.json">scene file</a>)
+      </Still>
+      <p>
+        Like the cockpit view this is a <i>preview</i>. The bubble&rsquo;s bending of light is
+        checked in double precision against an independent integrator that moves the bubble through
+        time, below, at and above light speed. On 640&times;360 frames of the sky without a ship (60
+        beside the track), 99&thinsp;% of the renderer&rsquo;s pixels lie within 0.004&thinsp;px of
+        the double-precision reference; the largest error is 0.17&thinsp;px up to 2&thinsp;c and
+        0.89&thinsp;px at 5&thinsp;c, at the sharpest pinch. The ship appears where a second trace,
+        made for the marks and the map, expects it, to 0.05&deg;. The ship itself and the lights are
+        drawn by the GPU only. The ship is lit by its own lamps: no starlight falls on it, and it
+        casts no shadow.
+      </p>
       <p>
         <strong>Camera optics (non-GR):</strong> the{' '}
         <strong>Bloom &amp; diffraction spikes</strong>,{' '}

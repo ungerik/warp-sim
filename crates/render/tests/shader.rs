@@ -187,6 +187,7 @@ fn render_and_batch_params_layouts_match_rust() {
             ("lattice", offset_of!(RenderParams, lattice)),
             ("lattice_meta", offset_of!(RenderParams, lattice_meta)),
             ("lattice_wave", offset_of!(RenderParams, lattice_wave)),
+            ("voyage_track", offset_of!(RenderParams, voyage_track)),
         ],
     );
     assert_layout(
@@ -902,6 +903,10 @@ fn no_call_passes_aliased_pointers() {
         (
             "integrator (voyage)",
             shader::integrator_source(METRIC_WGSL, &shader::voyage_environment()),
+        ),
+        (
+            "integrator (passing bubble)",
+            shader::integrator_source(METRIC_WGSL, &shader::passing_bubble_environment()),
         ),
         (
             "integrator (desert)",

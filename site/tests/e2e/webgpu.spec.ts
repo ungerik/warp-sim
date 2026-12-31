@@ -741,7 +741,7 @@ test('Warp bubble outside view: crosses the sky, switches speeds, and gives the 
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
   await expect(figure.locator('svg.warp-hud')).toHaveCount(0);
 
-  // Scrub to t = 56 (just after the 2 c optical boom), capture revision and frame.
+  // Scrub to t = 56 (well after the ship's first light at 2 c), capture revision and frame.
   const slider = figure.getByRole('slider', { name: 'Scene time' });
   await slider.fill('56');
   await frame.scrollIntoViewIfNeeded();
@@ -765,6 +765,34 @@ test('Warp bubble outside view: crosses the sky, switches speeds, and gives the 
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
   const shot56b = await canvas.screenshot();
   expect(Buffer.compare(shot56a, shot56b)).toBe(0);
+
+  // The ship's mark stands on the ship: taken there and pulled, it stays under
+  // the pointer, and time moves; the renderer draws the moment it is pulled to.
+  await slider.fill('30');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  const middle = async () => {
+    const box = (await figure.locator('.warp-mark-seen > i').boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const held = await middle();
+  await page.mouse.move(held.x, held.y);
+  await page.mouse.down();
+  await page.mouse.move(held.x + 120, held.y, { steps: 6 });
+  expect(Math.abs((await middle()).x - held.x - 120)).toBeLessThan(6);
+  await page.mouse.up();
+  expect(Number(await slider.inputValue())).toBeGreaterThan(31);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+
+  // Following it brings it to the middle of the picture.
+  await figure.getByRole('button', { name: 'Follows the ship' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  const seen = await middle();
+  const picture = (await frame.boundingBox())!;
+  expect(Math.abs(seen.x - picture.x - picture.width / 2)).toBeLessThan(2);
+  expect(Math.abs(seen.y - picture.y - picture.height / 2)).toBeLessThan(2);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 
   // Subluminal speed preset (0.5 c) also renders cleanly.
   const revBeforeSub = (await figure.getAttribute('data-revision')) ?? '';

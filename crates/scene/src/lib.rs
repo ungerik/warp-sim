@@ -131,7 +131,7 @@ pub use model::{
     Entity, Environment, Hull, HullShape, LapseLobe, Lattice, LatticeFlowMode, LatticeWave,
     OracleSettings, ParticleMedium, SCHEMA_VERSION, Scene, ShiftLobe, Site, Sky, SkyImage,
     SkyPattern, SkyProjection, Sun, TERRAIN_HEIGHT_STEP, Telescope, TerrainGrid, TestParticleSet,
-    Voyage, WarpBubble, Wormhole, WormholeDestination, WormholeShape, WormholeSide,
+    TrackLights, Voyage, WarpBubble, Wormhole, WormholeDestination, WormholeShape, WormholeSide,
 };
 pub use parse::{MAX_SCENE_ENTITIES, entity_path};
 pub use revision::{ParseRevisionIdError, RevisionId};

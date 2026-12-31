@@ -8,17 +8,24 @@ import {
   bubbleSupportRadius,
   clampView,
   DEFAULT_GALAXY_DISTANCE,
+  dolly,
+  dragShip,
   effectiveOutsideDistance,
   flightState,
+  flyRound,
   HUD_SPECTRUM_THZ,
   HUD_SPEED_MAX,
   hudShift,
   look,
+  outsideLook,
   outsideTelemetryOf,
   outsideTimeRange,
   presetsFor,
   ROCKET_SPEED_RANGE,
   sceneFor,
+  setFollow,
+  setViewpoint,
+  shipInPicture,
   speedGauge,
   spectrumPosition,
   spectrumWindow,
@@ -27,8 +34,10 @@ import {
   VISIBLE_THZ,
   VOYAGE_DURATION,
   VOYAGE_TRAVEL,
+  type VoyageView,
   voyageDistanceAt,
   warpTimeForSpeed,
+  withPassing,
 } from '../../src/live/voyage';
 
 const voyageFile = JSON.parse(
@@ -468,8 +477,13 @@ describe('outside camera passing warp bubble', () => {
     });
     expect(sub.superluminal).toBe(false);
     expect(sub.boomTime).toBeNull();
-    expect(sub.apparentImages).toHaveLength(1);
-    expect(sub.apparentImages[0]).toBeCloseTo(0, 9);
+    expect(sub.firstLight).toBeNull();
+    // Through the bubble light gains ground, so the ship is seen past the
+    // place a straight line would give: a little right of broadside.
+    expect(sub.sight!.angleDeg).toBeGreaterThan(2);
+    expect(sub.sight!.angleDeg).toBeLessThan(8);
+    expect(sub.sightX).toBeCloseTo(0.5 * (60 - sub.sight!.delay), 9);
+    expect(sub.phase).toMatch(/broadside/i);
 
     // At 2 c and D = 60, centre boom arrives at 60 * sqrt(3)/2 ≈ 51.96 at -30°;
     // the r = R wall midpoint arrives R = 10 earlier (41.96), and the outer wall
@@ -486,7 +500,8 @@ describe('outside camera passing warp bubble', () => {
     expect(supCalm.wallBoomTime).toBeCloseTo(60 * Math.sqrt(3) / 2 - 10, 9);
     expect(supCalm.outerWallBoomTime).toBeCloseTo(60 * Math.sqrt(3) / 2 - 17.2, 9);
     expect(supCalm.boomAngleDeg).toBeCloseTo(-30, 9);
-    expect(supCalm.apparentImages).toHaveLength(0);
+    expect(supCalm.sight).toBeUndefined();
+    expect(supCalm.firstLight).toBeCloseTo(40.4, 1);
 
     // At t = 40 (between outer wall shell 34.8 and r = R wall 42.0), rays along
     // the Mach cone already streak and blueshift through the outer wall tail.
@@ -499,7 +514,7 @@ describe('outside camera passing warp bubble', () => {
     });
     expect(supTail.superluminal).toBe(true);
     expect(supTail.phase).toMatch(/outer wall tail/i);
-    expect(supTail.apparentImages).toHaveLength(0);
+    expect(supTail.sight).toBeUndefined();
 
     const supAfter = outsideTelemetryOf({
       ...base,
@@ -509,9 +524,9 @@ describe('outside camera passing warp bubble', () => {
       outsideTime: 60,
     });
     expect(supAfter.phase).toMatch(/forward ring/i);
-    expect(supAfter.apparentImages).toHaveLength(2);
-    expect(supAfter.apparentImages[0]).toBeCloseTo(0, 9);
-    expect(supAfter.apparentImages[1]).toBeCloseTo(-80, 9);
+    // One picture of the ship, never a second one flying backwards.
+    expect(supAfter.sight!.angleDeg).toBeGreaterThan(10);
+    expect(supAfter.sightX!).toBeLessThan(supAfter.bubbleX - 100);
   });
 
   it('produces deterministic scene JSON for the same scene time and keeps camera outside support', () => {
@@ -531,7 +546,14 @@ describe('outside camera passing warp bubble', () => {
 
     const parsed = JSON.parse(json1) as {
       camera: { time: number; position: number[]; look_at: number[] };
-      entities: { kind: string; outside?: boolean; starfield?: boolean; velocity?: number[] }[];
+      entities: {
+        kind: string;
+        outside?: boolean;
+        starfield?: boolean;
+        velocity?: number[];
+        ship?: boolean;
+        track_lights?: { radius: number; spacing: number };
+      }[];
     };
     expect(parsed.camera.time).toBe(56);
     expect(parsed.camera.position).toEqual([-112, -60, 0]);
@@ -540,6 +562,14 @@ describe('outside camera passing warp bubble', () => {
     expect(flight.outside).toBe(true);
     expect(flight.starfield).toBe(false);
     expect(flight.velocity).toEqual([2, 0, 0]);
+    expect(flight.ship).toBe(true);
+    // The rows of lights clear the bubble and stay between it and the camera.
+    expect(flight.track_lights!.radius).toBeGreaterThan(bubbleSupportRadius(10, 1.8));
+    expect(flight.track_lights!.radius).toBeLessThan(effectiveOutsideDistance(30, 10, 1.8));
+    const bare = JSON.parse(sceneFor(voyageFile, { ...out, ship: false, trackLights: false }, 640, 360)) as typeof parsed;
+    expect(Object.keys(bare.entities.find((e) => e.kind === 'voyage')!)).not.toEqual(
+      expect.arrayContaining(['ship']),
+    );
 
     // Large bubble with thick wall pushes effective standoff strictly outside support sphere.
     const bigSupport = bubbleSupportRadius(24, 5);
@@ -572,5 +602,76 @@ describe('outside camera passing warp bubble', () => {
     expect(back.timeSec).toBe(14.5);
     expect(presetsFor(start, out).map((p) => p.name)).toContain('Optical boom');
     expect(presetsFor(start, back).map((p) => p.name)).toContain('Rear view (180°)');
+  });
+
+  // Value: protects=the reader's moves outside: a held ship stays under the pointer, flying round keeps it in place in the picture, following keeps it in the middle, another distance or speed keeps its direction, and playback waits while it is held; fails_when=one of them moves time or the camera inconsistently with the ship's light; why_new=all of them are new; seam=none; no_claim=pointer events (orbit-view.test.tsx)
+  const passing = (change: Partial<VoyageView>) =>
+    clampView({ ...setViewpoint(viewOfScene(voyageFile), 'outside'), outsideSpeed: 2, outsideDistance: 40, outsideTime: 26, ...change });
+
+  it('keeps a held ship under the pointer, and brings it back from before its first light', () => {
+    for (const outsideSpeed of [0.5, 2, 5]) {
+      let view = passing({ outsideSpeed, outsideTime: 32 });
+      const from = shipInPicture(view)!.x;
+      for (let i = 0; i < 10; i++) view = dragShip(view, 0.03);
+      expect(shipInPicture(view)!.x - from).toBeCloseTo(0.3, 2);
+      expect(view.outsideTime).toBeGreaterThan(32);
+    }
+    const early = dragShip(passing({}), -1.5);
+    expect(shipInPicture(early)).toBeUndefined();
+    let back = early;
+    for (let i = 0; i < 60; i++) back = dragShip(back, 0.05);
+    expect(shipInPicture(back)).toBeDefined();
+  });
+
+  it('flies round the ship without moving it in the picture, and follows it', () => {
+    const view = passing({});
+    const at = shipInPicture(view)!;
+    const flown = flyRound(view, 12, 25);
+    expect(flown.outsideElevationDeg).toBe(25);
+    expect(flown.outsideTime).toBeGreaterThan(view.outsideTime);
+    // Off the middle, turning the camera shears the place a little.
+    expect(shipInPicture(flown)!.x).toBeCloseTo(at.x, 0);
+    expect(shipInPicture(flown)!.y).toBeCloseTo(at.y, 0);
+
+    const following = setFollow(flown, true);
+    for (const outsideTime of [24, 30, 45, 80]) {
+      const seen = shipInPicture({ ...following, outsideTime })!;
+      expect(seen.x).toBeCloseTo(0, 9);
+      expect(seen.y).toBeCloseTo(0, 9);
+    }
+    // Letting go leaves the camera turned to where it looked.
+    const { outsideYawDeg, outsidePitchDeg } = setFollow(following, false);
+    expect(outsideYawDeg).toBeCloseTo(outsideLook(following).yawDeg, 9);
+    expect(outsidePitchDeg).toBeCloseTo(outsideLook(following).pitchDeg, 9);
+    // The camera stays outside the bubble at every elevation.
+    const { camera } = JSON.parse(sceneFor(voyageFile, passing({ outsideElevationDeg: 60 }), 640, 360)) as {
+      camera: { position: number[] };
+    };
+    expect(Math.hypot(camera.position[1], camera.position[2])).toBeCloseTo(40, 9);
+    expect(camera.position[2]).toBeGreaterThan(30);
+  });
+
+  it('keeps the ship’s direction when the distance, the speed or the bubble changes', () => {
+    const view = passing({ outsideTime: 32 });
+    const angle = outsideTelemetryOf(view).sight!.angleDeg;
+    for (const next of [
+      dolly(view, 1.6),
+      withPassing(view, { outsideSpeed: 0.7 }),
+      withPassing(view, { radius: 6 }),
+    ]) {
+      expect(outsideTelemetryOf(next).sight!.angleDeg).toBeCloseTo(angle, 4);
+    }
+    // Never nearer than the bubble's own reach.
+    expect(outsideTelemetryOf(dolly(view, 0.01)).distance).toBeGreaterThan(bubbleSupportRadius(10, 1.8) + 3);
+  });
+
+  it('waits while the ship is held, and gives each side its own field of view', () => {
+    const view = passing({ playing: true });
+    expect(advanceVoyage({ ...view, outsideHeld: true }, 0.05).outsideTime).toBe(view.outsideTime);
+    expect(advanceVoyage(view, 0.05).outsideTime).toBeGreaterThan(view.outsideTime);
+    const inside = clampView({ ...viewOfScene(voyageFile), fovDeg: 90 });
+    const outside = setViewpoint(inside, 'outside');
+    expect(outside.fovDeg).toBe(60);
+    expect(setViewpoint(outside, 'cockpit').fovDeg).toBe(90);
   });
 });

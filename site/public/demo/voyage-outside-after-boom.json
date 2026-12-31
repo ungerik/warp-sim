@@ -6,61 +6,70 @@
       "kind": "warp_bubble",
       "id": "bubble",
       "centre": [
-        0.0,
-        0.0,
-        0.0
+        0,
+        0,
+        0
       ],
-      "radius": 10.0,
+      "radius": 10,
       "wall": 1.8,
-      "speed": 2.0,
+      "speed": 2,
       "direction": [
-        1.0,
-        0.0,
-        0.0
+        1,
+        0,
+        0
       ],
-      "clock_rate": 1.0
+      "clock_rate": 1
     },
     {
       "kind": "voyage",
       "id": "flight",
       "velocity": [
-        2.0,
-        0.0,
-        0.0
+        2,
+        0,
+        0
       ],
-      "distance": 0.0,
+      "distance": 0,
       "doppler": true,
+      "hdr": false,
+      "bloom": true,
+      "auto_exposure": false,
+      "vignette": false,
       "galaxy": true,
       "starfield": false,
       "outside": true,
-      "galaxy_distance": 72.0,
+      "ship": true,
+      "track_lights": {
+        "radius": 27,
+        "spacing": 20
+      },
+      "galaxy_distance": 72,
       "galaxy_radius": 12.5
     }
   ],
   "camera": {
     "model": "pinhole",
-    "time": 56.0,
+    "time": 37,
     "position": [
-      -112.0,
-      -60.0,
-      0.0
+      -74,
+      -40,
+      0
     ],
     "look_at": [
-      -112.0,
-      -59.0,
-      0.0
+      -74,
+      -39,
+      0
     ],
     "up": [
-      0.0,
-      0.0,
-      1.0
+      0,
+      0,
+      1
     ],
-    "vertical_fov_deg": 75.0,
+    "vertical_fov_deg": 60,
     "width": 1280,
     "height": 720
   },
   "sky": {
-    "r_sky": 10000.0,
+    "r_sky": 10000,
     "pattern": "stars"
   }
 }

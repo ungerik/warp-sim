@@ -843,6 +843,65 @@ fn bubble_issues(path: &str, b: &WarpBubble) -> Vec<Issue> {
     found
 }
 
+/// What an outside camera sees along the track: a ship and rows of lights
+/// belong to a voyage seen from outside one spherical bubble, and the bubble,
+/// with all of the space it bends, passes inside the rows. Their light is
+/// drawn where rays run straight.
+fn passing_bubble(draft: &Draft, voyage: &Voyage, path: &str, issues: &mut Vec<Issue>) {
+    let mut refuse = |field: &str, message: String| {
+        issues.push(Issue::new(format!("{path}.{field}"), message));
+    };
+    let field = if voyage.ship {
+        "ship"
+    } else if voyage.track_lights.is_some() {
+        "track_lights"
+    } else {
+        return;
+    };
+    if !voyage.outside {
+        refuse(
+            field,
+            "only an outside voyage camera sees it: set outside".to_owned(),
+        );
+        return;
+    }
+    let lobes: Vec<_> = flat_slice_lobes_of(draft).collect();
+    let spherical = matches!(
+        lobes.as_slice(),
+        [(_, LobeRef::WarpBubble(bubble))] if bubble.shape.is_sphere()
+    );
+    if !spherical {
+        refuse(
+            field,
+            "needs exactly one bubble, a spherical one".to_owned(),
+        );
+        return;
+    }
+    let Some(lights) = &voyage.track_lights else {
+        return;
+    };
+    if !(lights.spacing.is_finite() && (1.0..=1e4).contains(&lights.spacing)) {
+        refuse(
+            "track_lights.spacing",
+            format!("must be in [1, 1e4], got {}", format_f64(lights.spacing)),
+        );
+    }
+    let Some(Ok(slice)) = flat_slice(draft) else {
+        return;
+    };
+    let reach = slice.support_radius(0);
+    if !(lights.radius.is_finite() && lights.radius > reach && lights.radius <= 1e4) {
+        refuse(
+            "track_lights.radius",
+            format!(
+                "must be more than {}, where the bubble stops bending space, and at most 1e4, got {}",
+                format_f64(reach),
+                format_f64(lights.radius)
+            ),
+        );
+    }
+}
+
 /// Interstellar voyage surroundings: at most one, on flat spacetime or warp
 /// bubbles (not beside a black hole or desert environment), with finite
 /// velocity, distance and galaxy bounds, and below light speed (by the f32
@@ -902,6 +961,7 @@ fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
                 "an outside voyage camera needs a warp_bubble to watch",
             ));
         }
+        passing_bubble(draft, voyage, &path, issues);
         if !(voyage.distance.is_finite() && voyage.distance.abs() <= 1e6) {
             issues.push(Issue::new(
                 format!("{path}.distance"),

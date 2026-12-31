@@ -567,6 +567,220 @@
   }
 }
 
+/* The outside view's marks (passing-bubble.tsx): the ship as seen, and where
+   it is by now. Each sits at its place in half picture heights from the
+   middle, held at the picture's edge where that lies outside. */
+.warp-marks {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  container-type: size;
+  pointer-events: none;
+  color: #ffc247;
+  font: 500 clamp(0.62rem, 2.6cqh, 0.82rem) / 1.25 ui-monospace, 'SF Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  text-shadow:
+    0 0 2px #000,
+    0 0 5px rgb(0 0 0 / 0.9);
+}
+
+.warp-mark {
+  position: absolute;
+  top: clamp(1rem, calc(50% - var(--mark-y) * 50cqh), calc(100% - 1rem));
+  left: clamp(1rem, calc(50% + var(--mark-x) * 50cqh), calc(100% - 1rem));
+}
+
+.warp-mark > i {
+  position: absolute;
+  filter: drop-shadow(0 0 1px #000);
+  transform: translate(-50%, -50%);
+}
+
+.warp-mark > span {
+  position: absolute;
+  width: max-content;
+  transform: translate(-50%, 0);
+}
+
+.warp-mark b {
+  font-weight: 700;
+}
+
+.warp-mark small {
+  font-size: inherit;
+}
+
+/* A phone's picture has no room for the numbers; the readings below have them. */
+@container (max-width: 36rem) {
+  .warp-mark small {
+    display: none;
+  }
+}
+
+/* Corner brackets round the ship. */
+.warp-mark-seen > i {
+  width: 34cqh;
+  height: 22cqh;
+  background:
+    linear-gradient(currentcolor 0 0) 0 0 / 2.4cqh 1.5px,
+    linear-gradient(currentcolor 0 0) 0 0 / 1.5px 2.4cqh,
+    linear-gradient(currentcolor 0 0) 100% 0 / 2.4cqh 1.5px,
+    linear-gradient(currentcolor 0 0) 100% 0 / 1.5px 2.4cqh,
+    linear-gradient(currentcolor 0 0) 0 100% / 2.4cqh 1.5px,
+    linear-gradient(currentcolor 0 0) 0 100% / 1.5px 2.4cqh,
+    linear-gradient(currentcolor 0 0) 100% 100% / 2.4cqh 1.5px,
+    linear-gradient(currentcolor 0 0) 100% 100% / 1.5px 2.4cqh;
+  background-repeat: no-repeat;
+  opacity: 0.8;
+}
+
+.warp-mark-seen > span {
+  top: 12.5cqh;
+}
+
+.warp-mark-now {
+  color: #9fd8ff;
+}
+
+.warp-mark-now > i {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 1.5px solid currentcolor;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.warp-mark-now > span {
+  bottom: 0.9rem;
+}
+
+/* At the edge the text turns inwards. */
+.warp-mark[data-off='right'] > span {
+  right: 0;
+  transform: none;
+}
+
+.warp-mark[data-off='left'] > span {
+  left: 0;
+  transform: none;
+}
+
+.warp-mark-seen[data-off] > i {
+  display: none;
+}
+
+.warp-mark-now[data-off='right'] > i {
+  border-width: 1.5px 1.5px 0 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.warp-mark-now[data-off='left'] > i {
+  border-width: 0 0 1.5px 1.5px;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.warp-marks-note {
+  position: absolute;
+  bottom: 8cqh;
+  left: 50%;
+  width: max-content;
+  max-width: 92%;
+  margin: 0;
+  padding: 0.3em 0.8em;
+  border-radius: 0.5em;
+  background: rgb(0 6 14 / 0.6);
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+/* The outside view's map. */
+.warp-map {
+  margin: 0;
+}
+
+.warp-map > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.55rem;
+  background: #060a14;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.warp-map > figcaption {
+  margin-top: 0.4rem;
+}
+
+.warp-map-track {
+  stroke: rgb(255 255 255 / 0.25);
+}
+
+.warp-map-light {
+  fill: #ffb163;
+}
+
+.warp-map-wave {
+  fill: none;
+  stroke: #e8edf5;
+  opacity: 0.55;
+}
+
+.warp-map-wave[data-shift='far-blue'] {
+  stroke: #5b7cff;
+  opacity: 0.8;
+}
+
+.warp-map-wave[data-shift='blue'] {
+  stroke: #9cc4ff;
+}
+
+.warp-map-wave[data-shift='red'] {
+  stroke: #ff9a5c;
+}
+
+.warp-map-wave[data-shift='far-red'] {
+  stroke: #d8402f;
+}
+
+.warp-map-bubble {
+  fill: rgb(159 216 255 / 0.12);
+  stroke: #9fd8ff;
+}
+
+.warp-map-ship path {
+  fill: #9fd8ff;
+}
+
+.warp-map-ship path[data-off] {
+  fill: none;
+  stroke: #9fd8ff;
+}
+
+.warp-map-ship text {
+  fill: #9fd8ff;
+}
+
+.warp-map-ray {
+  fill: none;
+  stroke: #ffc247;
+}
+
+.warp-map-seen path {
+  fill: none;
+  stroke: #ffc247;
+}
+
+.warp-map-seen text {
+  fill: #ffc247;
+}
+
+.warp-map-camera {
+  fill: #fff;
+  cursor: ns-resize;
+}
+
 /* Warp voyage playback & cockpit telemetry (voyage.tsx). The transport:
    play, restart, the flight's time across the row and its value. */
 .warp-voyage-playback {

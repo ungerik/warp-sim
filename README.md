@@ -299,6 +299,16 @@ toward a grand-design spiral galaxy:
 
 ![View from inside a spaceship warp bubble traveling at twice the speed of light toward a glowing blue-shifted spiral galaxy surrounded by 3D stars and the Milky Way](site/public/demo/voyage.png)
 
+**Seen from outside:** switch **Viewpoint** to stand at rest beside the track while
+the bubble passes, at 0.1 to 20 c, with its ship at the centre and rows of lights
+at rest along the way. Take hold of the ship and pull it through time, hold Shift to
+fly round it, or let the camera follow it (`F`). A map under the picture shows the
+same moment from above: the ship's light waves in the colours you would see, the Mach
+cone they form above light speed, and the one ray that reaches you now, so you can see
+why the ship appears where it no longer is.
+
+![A spaceship in a bright-rimmed bubble at twice the speed of light, seen from beside its track, with a wide black wake to its left and the Milky Way bent around the bubble](site/public/demo/voyage-outside-after-boom.png)
+
 ### Two black holes at once
 
 [Try it live](https://warp-sim.unger.software/two-black-holes.html) · source: [`site/two-black-holes.html`](site/two-black-holes.html)

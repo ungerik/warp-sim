@@ -13,9 +13,13 @@ import {
   DEFAULT_GALAXY_DISTANCE,
   DEFAULT_GALAXY_RADIUS,
   DEFAULT_OUTSIDE_DISTANCE,
+  DEFAULT_OUTSIDE_FOV,
   DEFAULT_OUTSIDE_SPEED,
   DEFAULT_WARP_PEAK,
+  dolly,
+  dragShip,
   flightState,
+  flyRound,
   formatC,
   FOV_RANGE,
   HUD_SPEED_MAX,
@@ -28,12 +32,16 @@ import {
   OUTSIDE_SPEED_PRESETS,
   OUTSIDE_SPEED_RANGE,
   outsideDefaultTime,
+  outsideLook,
   outsideTelemetryOf,
   outsideTimeRange,
   presetsFor,
   RADIUS_RANGE,
   ROCKET_SPEED_RANGE,
   sceneFor,
+  setFollow,
+  setViewpoint,
+  shipInPicture,
   speedGauge,
   spectrumPosition,
   spectrumWindow,
@@ -42,7 +50,6 @@ import {
   VOYAGE_DURATION,
   type VoyageMode,
   type VoyageView,
-  type VoyageViewpoint,
   VISIBLE_NM,
   VISIBLE_THZ,
   WALL_RANGE,
@@ -50,11 +57,13 @@ import {
   WARP_SPEED_RANGE,
   warpTimeForSpeed,
   withFov,
+  withPassing,
 } from '../live/voyage';
+import { OutsideMarks, PassingMap, shiftText, shiftWord } from './passing-bubble';
 import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 
 export const VOYAGE_LEGEND =
-  'Drag to look 360° around the spaceship cockpit, scroll or pinch to change the field of view. Keys, once you click the picture: Space plays or pauses the flight, arrows look around, [ and ] change the field of view, Home resets.';
+  'Drag to look 360° around the spaceship cockpit, scroll or pinch to change the field of view. Keys, once you click the picture: Space plays or pauses the flight, arrows look around, [ and ] change the field of view, Home resets. Outside the bubble: drag the ship to pull it through time, drag the sky to look around, Shift-drag to fly round the ship, scroll or pinch to move closer, F follows the ship.';
 
 const PLACEHOLDER: VoyageView = {
   viewpoint: 'cockpit',
@@ -73,6 +82,13 @@ const PLACEHOLDER: VoyageView = {
   outsideSpeed: DEFAULT_OUTSIDE_SPEED,
   outsideDistance: DEFAULT_OUTSIDE_DISTANCE,
   outsideTime: outsideDefaultTime(DEFAULT_OUTSIDE_SPEED, DEFAULT_OUTSIDE_DISTANCE),
+  outsideElevationDeg: 0,
+  outsideFollow: false,
+  outsideHeld: false,
+  otherFovDeg: DEFAULT_OUTSIDE_FOV,
+  ship: true,
+  trackLights: true,
+  marks: true,
   playing: false,
   radius: 10.0,
   wall: 1.8,
@@ -426,6 +442,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
   const viewpointId = useId();
   const timeId = useId();
   const speedGroupId = useId();
+  const cameraId = useId();
   const isOutside = view.viewpoint === 'outside';
   const telemetry = telemetryOf(view);
   const outsideTelemetry = isOutside ? outsideTelemetryOf(view) : null;
@@ -459,28 +476,11 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
     return () => cancelAnimationFrame(raf);
   }, [playing]);
 
-  const setViewpoint = (viewpoint: VoyageViewpoint) => {
-    steer((v) => clampView({ ...v, viewpoint }));
-  };
-
   if (isOutside && outsideTelemetry) {
     const [tMin, tMax] = outsideTimeRange(outsideTelemetry.speed, outsideTelemetry.distance, view.radius, view.wall);
     const tVal = Number(view.outsideTime.toFixed(1));
-    const imagesLabel = outsideTelemetry.superluminal
-      ? outsideTelemetry.apparentImages.length >= 2
-        ? '2 (forward ring & receding wake)'
-        : outsideTelemetry.wallBoomTime !== null && outsideTelemetry.time >= outsideTelemetry.wallBoomTime
-          ? '1 (near wall crossing)'
-          : outsideTelemetry.outerWallBoomTime !== null && outsideTelemetry.time >= outsideTelemetry.outerWallBoomTime
-            ? 'tail lensing near Mach angle'
-            : '0 (sky still calm)'
-      : outsideTelemetry.apparentImages.length === 0
-        ? '0 (light not here yet)'
-        : '1 (single image)';
-    const boomReadout =
-      outsideTelemetry.boomTime !== null && outsideTelemetry.boomAngleDeg !== null
-        ? `t = ${outsideTelemetry.boomTime.toFixed(1)} (${Math.round(outsideTelemetry.boomAngleDeg)}°)`
-        : `t = ${outsideTelemetry.distance.toFixed(0)} (broadside)`;
+    const { sight, sightX, firstLight } = outsideTelemetry;
+    const angle = sight && Math.round(sight.angleDeg);
 
     return (
       <>
@@ -489,10 +489,10 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             Viewpoint
           </span>
           <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
-            <button type="button" aria-pressed={false} onClick={() => setViewpoint('cockpit')}>
+            <button type="button" aria-pressed={false} onClick={() => steer((v) => setViewpoint(v, 'cockpit'))}>
               Inside (cockpit)
             </button>
-            <button type="button" aria-pressed={true} onClick={() => setViewpoint('outside')}>
+            <button type="button" aria-pressed={true} onClick={() => steer((v) => setViewpoint(v, 'outside'))}>
               Outside (passing bubble)
             </button>
           </div>
@@ -555,11 +555,11 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
                 aria-pressed={Math.abs(view.outsideSpeed - p.speed) < 0.005}
                 onClick={() =>
                   steer((v) => {
-                    const nextDist = outsideTelemetryOf({ ...v, outsideSpeed: p.speed }).distance;
+                    const { distance } = outsideTelemetryOf({ ...v, outsideSpeed: p.speed });
                     return clampView({
                       ...v,
                       outsideSpeed: p.speed,
-                      outsideTime: outsideDefaultTime(p.speed, nextDist),
+                      outsideTime: outsideDefaultTime(p.speed, distance, v.radius, v.wall),
                     });
                   })
                 }
@@ -569,6 +569,22 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             ))}
           </div>
         </div>
+
+        <div className="ui-row">
+          <span className="ui-title" id={cameraId}>
+            Camera
+          </span>
+          <div className="ui-seg" role="group" aria-labelledby={cameraId}>
+            <button type="button" aria-pressed={!view.outsideFollow} onClick={() => steer((v) => setFollow(v, false))}>
+              Watches the sky
+            </button>
+            <button type="button" aria-pressed={view.outsideFollow} onClick={() => steer((v) => setFollow(v, true))}>
+              Follows the ship
+            </button>
+          </div>
+        </div>
+
+        <PassingMap view={view} steer={steer} tick={tick} />
 
         <div className="warp-telemetry" role="group" aria-label="Outside observer telemetry">
           <span className="warp-stat">
@@ -580,20 +596,28 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             <strong>{outsideTelemetry.speed.toFixed(2)} c</strong>
           </span>
           <span className="warp-stat">
-            <small>Apparent images</small>
-            <strong>{imagesLabel}</strong>
+            <small>Ship seen</small>
+            <strong>
+              {angle === undefined ? 'not yet' : angle === 0 ? 'straight ahead' : `${Math.abs(angle)}° ${angle > 0 ? 'right' : 'left'}`}
+            </strong>
           </span>
           <span className="warp-stat">
-            <small>{outsideTelemetry.superluminal ? 'Centre optical boom' : 'Broadside sight'}</small>
-            <strong>{boomReadout}</strong>
+            <small>Colour of its light</small>
+            <strong>{sight ? `${shiftText(sight.shift)} ${shiftWord(sight.shift)}` : '—'}</strong>
           </span>
           <span className="warp-stat">
-            <small>True bubble x</small>
-            <strong>{outsideTelemetry.bubbleX.toFixed(1)}</strong>
+            <small>Ship really at</small>
+            <strong>{`x = ${outsideTelemetry.bubbleX.toFixed(0)}`}</strong>
           </span>
           <span className="warp-stat">
-            <small>Outside camera</small>
-            <strong>At rest (0 g)</strong>
+            <small>{sightX === undefined && firstLight !== null ? 'First light arrives' : 'Seen where it was at'}</small>
+            <strong>
+              {sight && sightX !== undefined
+                ? `x = ${sightX.toFixed(0)}, ${sight.delay.toFixed(0)} earlier`
+                : firstLight !== null
+                  ? `t = ${firstLight.toFixed(1)}`
+                  : '—'}
+            </strong>
           </span>
         </div>
       </>
@@ -619,10 +643,10 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
           Viewpoint
         </span>
         <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
-          <button type="button" aria-pressed={true} onClick={() => setViewpoint('cockpit')}>
+          <button type="button" aria-pressed={true} onClick={() => steer((v) => setViewpoint(v, 'cockpit'))}>
             Inside (cockpit)
           </button>
-          <button type="button" aria-pressed={false} onClick={() => setViewpoint('outside')}>
+          <button type="button" aria-pressed={false} onClick={() => steer((v) => setViewpoint(v, 'outside'))}>
             Outside (passing bubble)
           </button>
         </div>
@@ -805,7 +829,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
     });
   };
 
-  const toggle = (key: 'hdr' | 'doppler' | 'galaxy' | 'starfield' | 'bloom' | 'autoExposure' | 'vignette', label: ReactNode) => (
+  const toggle = (key: 'ship' | 'trackLights' | 'marks' | 'hdr' | 'doppler' | 'galaxy' | 'starfield' | 'bloom' | 'autoExposure' | 'vignette', label: ReactNode) => (
     <Switch checked={view[key]} onChange={(on) => steer((v) => ({ ...v, [key]: on }))}>
       {label}
     </Switch>
@@ -834,7 +858,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
               step={0.1}
               text={`${view.outsideSpeed.toFixed(2)} c`}
               widest="20.00 c"
-              onChange={(outsideSpeed) => steer((v) => clampView({ ...v, outsideSpeed }))}
+              onChange={(outsideSpeed) => steer((v) => withPassing(v, { outsideSpeed }))}
             />
             <Dial
               label="Camera distance"
@@ -844,11 +868,11 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
               step={2}
               text={`${outsideTelemetryOf(view).distance.toFixed(0)}`}
               widest="120"
-              onChange={(outsideDistance) => steer((v) => clampView({ ...v, outsideDistance }))}
+              onChange={(outsideDistance) => steer((v) => withPassing(v, { outsideDistance }))}
             />
           </div>
           <p className="ui-note">
-            Camera at rest outside the bubble’s path: each light ray meets the bubble where it was when the light crossed the wall. Above 1 c, rays grazing the smooth outer wall tail streak and blueshift near the Mach angle before the bubble splits into a bright forward ring and a wide dark receding wake.
+            The camera is at rest beside the track, and every light ray meets the bubble where it was when the light crossed its wall. Another speed or distance keeps the ship where you see it, by moving time.
           </p>
         </div>
       ) : (
@@ -928,7 +952,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
             text={`${view.radius.toFixed(1)}`}
             widest="24.0"
             disabled={!hasBubble}
-            onChange={(radius) => steer((v) => clampView({ ...v, radius }))}
+            onChange={(radius) => steer((v) => (isOutside ? withPassing(v, { radius }) : clampView({ ...v, radius })))}
           />
           <Dial
             label="Wall thickness"
@@ -939,7 +963,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
             text={`${view.wall.toFixed(1)}`}
             widest="5.0"
             disabled={!hasBubble}
-            onChange={(wall) => steer((v) => clampView({ ...v, wall }))}
+            onChange={(wall) => steer((v) => (isOutside ? withPassing(v, { wall }) : clampView({ ...v, wall })))}
           />
         </div>
       </div>
@@ -952,6 +976,9 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
           {toggle('doppler', <>Doppler shift &amp; beaming</>)}
           {toggle('galaxy', 'Spiral galaxy')}
           {!isOutside && toggle('starfield', '3D foreground stars')}
+          {isOutside && toggle('ship', 'Ship')}
+          {isOutside && toggle('trackLights', 'Lights along the track')}
+          {isOutside && toggle('marks', 'Marks over the picture')}
         </div>
       </div>
 
@@ -991,28 +1018,47 @@ export const voyage: CameraModel<VoyageView> = {
   fovRange: FOV_RANGE,
   viewOf: (file) => viewOfScene(file),
   sceneFor: (base, view, width, height) => sceneFor(base, view, width, height),
-  drag(view, dx, dy, _alt, size) {
+  // Outside, a drag that starts on the ship pulls it along its track, which
+  // moves time; with Shift, or while the camera follows the ship, any drag
+  // flies round it. Elsewhere the reader turns the camera, as in the cockpit.
+  press(view, place, alt) {
+    if (view.viewpoint !== 'outside') return view;
+    const ship = shipInPicture(view);
+    // Fractions of a 16:9 picture as half heights from its middle.
+    const [x, y] = [((place.x - 0.5) * 2 * 16) / 9, (0.5 - place.y) * 2];
+    const onShip = ship !== undefined && Math.hypot(x - ship.x, y - ship.y) <= ship.reach;
+    return alt || view.outsideFollow || onShip ? { ...view, outsideHeld: true } : view;
+  },
+  release: (view) => (view.outsideHeld ? { ...view, outsideHeld: false } : view),
+  drag(view, dx, dy, alt, size) {
     const perPixel = view.fovDeg / Math.max(size.height, 1);
+    if (view.viewpoint === 'outside') {
+      const turn = 150 / Math.max(size.width, 1);
+      if (alt || view.outsideFollow) return flyRound(view, dx * turn, dy * turn);
+      if (view.outsideHeld) return dragShip(view, (2 * dx) / Math.max(size.height, 1));
+    }
     return look(view, -dx * perPixel, dy * perPixel);
   },
   zoom(view, factor) {
-    return withFov(view, view.fovDeg * factor);
+    return view.viewpoint === 'outside' ? dolly(view, factor) : withFov(view, view.fovDeg * factor);
   },
-  arrow(view, dx, dy) {
+  arrow(view, dx, dy, alt) {
+    if (view.viewpoint === 'outside' && (alt || view.outsideFollow)) return flyRound(view, dx, dy);
     return look(view, -dx, dy);
   },
   key(view, key) {
     if (key === ' ') return { ...view, playing: !view.playing };
+    if (key === 'f' && view.viewpoint === 'outside') return setFollow(view, !view.outsideFollow);
     return undefined;
   },
   withFov: (view, fovDeg) => withFov(view, fovDeg),
   presets: (start, view) => presetsFor(start, view),
   openingNote: () =>
-    'Inside the spaceship’s warp bubble heading toward the spiral galaxy: drag to look 360°, switch to Rear view for the superluminal horizon, or switch Viewpoint to Outside to watch the bubble pass.',
+    'Inside the spaceship’s warp bubble heading toward the spiral galaxy: drag to look 360°, switch to Rear view for the superluminal horizon, or switch Viewpoint to Outside to stand beside its track, take hold of the ship and pull it through time.',
   readout: ({ view }) => {
     if (view.viewpoint === 'outside') {
       const t = outsideTelemetryOf(view);
-      const yaw = Math.round(view.outsideYawDeg);
+      const yaw = Math.round(outsideLook(view).yawDeg);
       const aim =
         Math.abs(yaw) <= 5
           ? 'broadside'
@@ -1046,7 +1092,9 @@ export const voyage: CameraModel<VoyageView> = {
     );
   },
   overlay: (view) =>
-    view.viewpoint === 'outside' ? null : (
+    view.viewpoint === 'outside' ? (
+      <OutsideMarks view={view} />
+    ) : (
       <CockpitHud speed={flightState(view).speed} shift={hudShift(view)} />
     ),
   presetsLabel: 'Look',
