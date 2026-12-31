@@ -416,19 +416,20 @@ for name in gravitational-wave gravitational-wave-above gravitational-wave-inspi
 done
 ```
 
-After editing the passing-bubble scenes on `voyage.html`, the voyage shaders
+After editing the warp-bubble scenes on `voyage.html`, the voyage shaders
 ([`env_voyage.wgsl`](../crates/render/shaders/env_voyage.wgsl),
 [`env_voyage_outside.wgsl`](../crates/render/shaders/env_voyage_outside.wgsl),
 [`post_voyage.wgsl`](../crates/render/shaders/post_voyage.wgsl)), the star sky
 shader or the flat-slice bubble metric in
 [`crates/metric/shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl),
-re-render the nine `voyage-outside-*` stills:
+re-render the cockpit poster `voyage.png` and the nine `voyage-outside-*` stills:
 
 ```sh
-for scene in site/public/demo/voyage-outside-*.json; do
+for scene in site/public/demo/voyage.json site/public/demo/voyage-outside-*.json; do
   cargo run --release -p cli -- render "$scene" --gpu-only -o "${scene%.json}.png"
 done
-rm -f site/public/demo/voyage-outside-*.probes.json
+rm -f site/public/demo/voyage.probes.json site/public/demo/voyage-outside-*.probes.json
+(cd site && npm run art -- thumbs) # the site's cards and menu show the poster
 ```
 
 What crawlers read without running the pages' JavaScript lives beside the

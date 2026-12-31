@@ -142,9 +142,10 @@ startup:
 warp-sim mcp --http 127.0.0.1:7337 --warmup all
 ```
 
-`--warmup` (and the `warmup` array of `server_status`) accepts any comma-separated
-combination of `stars`, `desert`, `voyage`, `voyage_outside`, `lattice`,
-`wormhole`, `wormhole_to_hole`, `black_bounce`, or `all` (CLI only).
+`--warmup` accepts any comma-separated combination of `stars`, `desert`,
+`voyage`, `voyage_outside`, `lattice`, `wormhole`, `wormhole_to_hole` and
+`black_bounce`, or `all`. The `warmup` argument of the `server_status` tool
+takes the same names as a JSON array, one name per element, without `all`.
 
 Endpoints:
 - `POST http://127.0.0.1:7337/mcp` — MCP JSON-RPC 2.0 endpoint (no authentication; supports `Content-Length` and `Transfer-Encoding: chunked`)

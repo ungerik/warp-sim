@@ -14,5 +14,7 @@
 
 ### Fixed
 
-- The `f64` reference integrator no longer hangs on light rays travelling at rest in comoving coordinates beside a warp bubble moving at exactly light speed (`1 c`).
-- Long straight flat-space steps past the origin now compute exact segment closest-approach distance instead of letting cubic Hermite interpolation undershoot below zero.
+Both were found while building the outside view, in the `f64` reference integrator; no scene of an earlier release is known to be affected.
+
+- A light ray at rest in the scene's coordinates, such as light flying along beside a warp bubble that moves at exactly `1 c`, now ends as sky instead of never finishing.
+- The closest approach to the origin of a long straight step through flat space is now exact. The estimate used before could fall below zero, which made a ray far from the centre look as if it had passed through it.
