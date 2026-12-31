@@ -694,7 +694,7 @@ Pages served locally at `http://localhost:5173/` (and live at `https://warp-sim.
 | Page | Path | What it shows |
 |---|---|---|
 | Home | `/` | Project overview and the cards of all demos |
-| Past the speed of light | `/voyage.html` | Inside an Alcubierre warp bubble (0 → 100 c) vs. Special-Relativity rocket |
+| Past the speed of light | `/voyage.html` | Inside an Alcubierre warp bubble (0 → 100 c) vs. Special-Relativity rocket, or outside beside the track watching it pass (0.1–20 c) |
 | The S4 hover test | `/s4.html` | Hovering disc in a tunable warp bubble over Papoose Lake terrain |
 | Black holes | `/black-hole.html` | Fly around a black hole (with photo/panorama/webcam sky), the *Interstellar* accretion disk, and EHT M87\* / Sgr A\* comparison |
 | Two black holes at once | `/two-black-holes.html` | Two black holes and their shadows in shadows (Majumdar–Papapetrou) |
@@ -748,15 +748,22 @@ npm run build && npx vite preview
 |---|---|
 | Controls below the pictures | **M87\*** or **Sagittarius A\***, **Show measured ring**, **EHT resolution (20 µas)** or **Perfect telescope**, **Blur (µas)** (0–40 µas), **Viewing angle** (1°–89° from the spin axis), **Spin a/M** (0–0.99). The view is fixed to Earth's vantage point, so dragging does nothing. Without WebGPU, the lead controls still switch between the project-rendered stills |
 
-#### Inside a warp bubble (warp voyage)
+#### Inside a warp bubble / seen from outside (warp voyage)
 
 | Input | Action |
 |---|---|
-| Drag or arrow keys | Look 360° around the spaceship cockpit (forward toward the spiral galaxy, out the side window, or astern at the superluminal rear horizon) |
-| `Space` | Play or pause the flight animation |
-| Wheel, pinch, `[` / `]` | Change field of view (35°–120°) |
+| Drag or arrow keys (inside) | Look 360° around the spaceship cockpit (forward toward the spiral galaxy, out the side window, or astern at the superluminal rear horizon) |
+| Drag the ship (outside) | Pull the ship along its track (moves **Scene time**) |
+| Drag the sky or arrow keys (outside) | Look around from beside the track |
+| Shift-drag or right-drag (outside, or any drag while following) | Fly round the ship (sideways moves time; up/down swings round the track; `Shift` + arrow keys do the same) |
+| `F` (outside) | Switch **Camera** between **Watches the sky** and **Follows the ship** |
+| `Space` | Play or pause the flight or pass |
+| Wheel or pinch | Inside: change field of view (35°–120°). Outside: move closer or farther from the track (**Camera distance**, up to 120) |
+| `[` / `]` | Change field of view (35°–120°) |
 | `Home` | Return to the starting view |
-| Controls below the picture | Cockpit view presets, play / pause and restart (from 0 c) buttons, timeline scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), **Cruise speed** (0.1–100 c, warp voyage only), bubble radius & wall thickness, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky**, **HDR output**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
+| **Viewpoint** | **Inside (cockpit)** or **Outside (passing bubble)** |
+| Controls below the picture (inside) | Cockpit view presets, play / pause and restart (from 0 c) buttons, **Flight time** scrubber, **Flight mode** (Warp voyage, Relativistic rocket, Manual warp, Manual rocket), **Cruise speed** (0.1–100 c, warp voyage only), **Bubble radius** & **Wall thickness**, **Doppler shift & beaming**, **Spiral galaxy**, **3D foreground stars**, **Numbered grid sky**, **HDR output**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
+| Controls below the picture (outside) | Look presets (**Broadside (0°)**, **Optical boom** / **Closest pass**, **From above**, **From behind**, **Incoming (−35°)**, **Outgoing (+35°)**), play / pause and **Restart pass** buttons, **Scene time** scrubber, **Bubble speed** presets (0.5 c–10 c) and dial (0.1–20 c), **Camera** (**Watches the sky** or **Follows the ship**), live top-down map (drag the ship through time, or drag yourself nearer or farther from the track), **Camera distance** dial (up to 120), **Bubble radius** & **Wall thickness**, **Doppler shift & beaming**, **Spiral galaxy**, **Ship**, **Lights along the track**, **Marks over the picture**, **Numbered grid sky**, **HDR output**, and under **Camera optics (non-GR)**: **Bloom & diffraction spikes**, **Auto-exposure (eye adaptation)**, **Optical vignette** |
 
 #### Two black holes at once
 
@@ -980,6 +987,10 @@ warp-sim mcp --http 127.0.0.1:7337 --warmup all   # POST /mcp, GET /health
 claude mcp add --transport http warp-sim http://127.0.0.1:7337/mcp
 ```
 
+`--warmup` accepts any comma-separated combination of `stars`, `desert`,
+`voyage`, `voyage_outside`, `lattice`, `wormhole`, `wormhole_to_hole`,
+`black_bounce`, or `all`.
+
 The server has **no authentication**. It only binds to loopback addresses and
 refuses requests from web pages on other origins, but any program on your
 machine can call it, and its tools write files where they are told to. Add
@@ -1109,7 +1120,7 @@ the release on `main` but uploads nothing.
 | [`geodesic`](crates/geodesic) | Geodesic integration in coordinate time, brick-face re-projection, termination classes |
 | [`oracle`](crates/oracle) | CPU f64 reference renderer (pure tile function) |
 | [`render`](crates/render) | wgpu f32 compute renderer (the GPU column) |
-| [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, shift/lapse lobes, test particles, the dot-particle lattice, wormholes) and BLAKE3 revision ids |
+| [`scene`](crates/scene) | Canonical JSON scenes (black holes, charged holes at rest, warp bubbles, voyage surroundings, shift/lapse lobes, test particles, the dot-particle lattice, wormholes) and BLAKE3 revision ids |
 | [`diff`](crates/diff) | Validation ladder, heatmaps, error atlas, sampled-vs-direct proof, evidence stamps |
 | [`layers`](crates/layers) | Tier-2 curvature, Mode A quantum-plausibility diagnostics, timelike test particles, pure-GR overlays |
 | [`fit`](crates/fit) | Inverse fitting to observation targets (planned) |

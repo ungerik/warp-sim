@@ -83,6 +83,40 @@
 //! canonical form) or `heart`, Lazar's heart-shaped field, dimpled on the
 //! axis against its flow.
 //!
+//! Showcase Demo 4 adds `voyage` surroundings: at most one per scene, on flat
+//! spacetime or warp bubbles (never beside a black hole, charged black holes,
+//! a wormhole, an environment, a lattice or a picture sky). It sets the
+//! comoving frame's asymptotic background shift to `-velocity` and paints the
+//! Doppler-shifted spiral galaxy and 3D foreground starfield in the GPU column
+//! only:
+//!
+//! ```json
+//! { "kind": "voyage", "id": "flight", "velocity": [2.0, 0.0, 0.0],
+//!   "distance": 0.0, "doppler": true, "galaxy": true, "starfield": true,
+//!   "outside": true, "ship": true,
+//!   "track_lights": { "radius": 27.0, "spacing": 20.0 } }
+//! ```
+//!
+//! Only `velocity` is required (in units of c, up to [`MAX_BUBBLE_SPEED`];
+//! without a `warp_bubble` it is a Special Relativity rocket and must stay
+//! strictly below light speed). `distance` (default `0.0`), `doppler`,
+//! `galaxy` and `starfield` (all default `true`), `galaxy_distance` (default
+//! `72.0`) and `galaxy_radius` (default `12.5`) may be omitted. `hdr` and the
+//! labelled non-GR camera-optics layers `bloom`, `auto_exposure` and
+//! `vignette` default to `false` and are left out of the canonical form when
+//! `false`. `outside` (default `false`, also omitted when `false`) places the
+//! camera at rest in the outside universe rather than in the cockpit; it
+//! requires a `warp_bubble` whose speed and direction equal `velocity`, and
+//! `camera.position` stays in the bubble's coordinates `x' = x − v t`, so a
+//! pass sweeps `camera.time` and `camera.position` together. `ship` (default
+//! `false`, omitted when `false`) paints a ship at rest at the bubble's centre
+//! and `track_lights` (omitted when absent) paints eight rows of lights at
+//! rest along the track, both in the GPU column only; either requires
+//! `outside`, exactly one spherical `warp_bubble` and a speed of at least
+//! `0.001 c`, with `track_lights.radius` beyond the bubble's support (up to
+//! `1e4`), `track_lights.spacing` in `[1, 1e4]` and `|speed * camera.time|`
+//! at most `1e9`.
+//!
 //! In place of a `black_hole`, one to four `charged_black_hole` entities
 //! stand at rest wherever they are put: the Majumdar–Papapetrou spacetime of
 //! black holes that each carry as much charge as their mass allows, so that

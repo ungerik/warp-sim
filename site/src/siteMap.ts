@@ -56,7 +56,7 @@ export const TOPICS: readonly SiteTopic[] = [
         page: 'voyage',
         href: 'voyage.html',
         label: 'Past the speed of light',
-        line: 'Ride a ship towards a galaxy and watch a black horizon open behind you.',
+        line: 'Ride a ship in a warp bubble past light speed, or watch it pass from beside the track.',
         image: 'voyage',
       },
       {

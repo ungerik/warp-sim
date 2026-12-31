@@ -142,6 +142,10 @@ startup:
 warp-sim mcp --http 127.0.0.1:7337 --warmup all
 ```
 
+`--warmup` (and the `warmup` array of `server_status`) accepts any comma-separated
+combination of `stars`, `desert`, `voyage`, `voyage_outside`, `lattice`,
+`wormhole`, `wormhole_to_hole`, `black_bounce`, or `all` (CLI only).
+
 Endpoints:
 - `POST http://127.0.0.1:7337/mcp` — MCP JSON-RPC 2.0 endpoint (no authentication; supports `Content-Length` and `Transfer-Encoding: chunked`)
 - `GET http://127.0.0.1:7337/health` — live GPU adapter, warm pipelines, cached terrains, and average warm render latency JSON
