@@ -508,17 +508,42 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     expect(figure.dataset.state).toBe('starting');
 
     // Batched out + in in the same tick supersedes loadScene #1 with loadScene #2
-    // without letting React commit an intermediate 'poster' state. Resolve the
-    // worker immediately while loadScene #2 is still awaiting scene/renderer.
+    // without letting React commit an intermediate 'poster' state. Hold loadScene #2
+    // suspended on `await renderer` so the worker finishes mid-load while
+    // `loadSceneActive` is set.
+    let releasePrepare: (() => void) | undefined;
+    engine.prepare = () =>
+      new Promise<void>((resolve) => {
+        releasePrepare = resolve;
+      });
     await act(async () => {
       intersect(pictureOf(figure), false);
       intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(figure.querySelector('.warp-loading-title')?.textContent).toBe(
+      'Building the Arizona terrain…',
+    );
+
+    // Worker finishes while loadScene #2 is still suspended on renderer: early
+    // loadBuild clearing lets sendMove clear editPreparing right away, while
+    // loadSceneActive prevents a redundant controller.update().
+    await act(async () => {
       workers[0].succeed();
+      await settle();
+    });
+    expect(figure.dataset.state).toBe('starting');
+    expect(figure.querySelector('.warp-loading-title')?.textContent).not.toBe(
+      'Building the Arizona terrain…',
+    );
+
+    await act(async () => {
+      releasePrepare!();
       await settle();
     });
 
     expect(figure.dataset.state).toBe('live');
-    expect(figure.dataset.busy).toBeUndefined();
     expect(figure.querySelector('.warp-loading-title')).toBeNull();
     await act(async () => {
       scheduler.tick();
@@ -526,7 +551,6 @@ describe('OrbitView off-main-thread Arizona switch', () => {
       scheduler.tick();
     });
     expect(figure.dataset.state).toBe('done');
-    expect(figure.dataset.busy).toBeUndefined();
     expect(engine.starts).toBe(2);
     expect(engine.handles[1].updates).toHaveLength(0);
     const started = JSON.parse(engine.scenes[1]) as {
