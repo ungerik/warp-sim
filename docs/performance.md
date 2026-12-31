@@ -743,9 +743,12 @@ higher than an idle Mac's and only the before/after comparison holds):
 | Voyage (`voyage.json`, 75° stars) | 4.75 ms | 4.59 ms | 23.36 ms | 23.53 ms |
 | S4 desert (all six daytime views) | 82.68 ms | 80.50 ms | 358.88 ms | 355.44 ms |
 
-At 1280×720 every star-sky view is within 1% of before (slightly faster on
-`black-hole` and the 100° view), and pictures without stars (numbered-grid
-black hole and daytime S4 desert) are bit-for-bit identical.
+At 1280×720 every star-sky view is within 1.6% of before (at most 0.7% slower,
+and slightly faster on `black-hole` and the 100° view). On the 421×237
+previews, three scenes were 3–11% faster while the 100° preview rose from
+3.51 to 4.07 ms (+16%, within single-run noise on the shared machine). Pictures
+without stars (numbered-grid black hole and daytime S4 desert) are bit-for-bit
+identical.
 
 ## What would help next
 

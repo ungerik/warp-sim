@@ -129,7 +129,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** Regenerate `docs/validation.md` with nothing else running, so its render times are current, and remove the sentence below the speed table that says they were measured for v0.8.0.
 
-**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0, v1.0.0 and v1.0.1: the times came out up to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
+**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0, v1.0.0 and v1.0.1: the times came out up to 5 times too slow. The v0.8.0 times were kept across those releases and across the per-pixel star-disc change (which alters only star skies and leaves the numbered-grid validation stills identical).
 
 **Context:** `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page` from a clean, committed tree takes about 6 minutes. The times are the `oracle_seconds` and `gpu_seconds` fields of `docs/validation/data.json`. A full-HD frame should take about 51 ms on an Apple M5 Pro.
 
@@ -291,7 +291,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** Find which f32 rounding sets the error atlas's floor B (the position and time sums of each step, the momentum, or the metric evaluated near r = 3M) and remove it where it is cheap, for instance with compensated (two-float) sums in the step update, then re-measure A and B with the atlas.
 
-**Why:** The atlas measures the GPU column's error as θ ≈ (A · tol + B) · M / (b − b_c). With the mask widened to ε_crit = 0.1 (D17, 2026-10-21) the floor at the mask's edge is 5.6 × 10⁻⁵ rad, so frames up to 4K at 60° and a 3° view of the shadow's edge meet the line; views whose pixels subtend about the floor or less still miss it (the 0.6° view from 5000 M: 0.82 px), and a lower floor would also let ε_crit shrink back.
+**Why:** The atlas measures the GPU column's error as θ ≈ (A · tol + B) · M / (b − b_c). With the mask widened to ε_crit = 0.1 (D17, 2026-10-21) the floor at the mask's edge is 5.6 × 10⁻⁵ rad, so frames up to 4K at 60° and a 3° view of the shadow's edge meet the line; views whose pixels subtend about the floor or less still miss it (the 0.6° view from 5000 M: 0.76 px; the 0.03° view from 100000 M: 16.8 px), and a lower floor would also let ε_crit shrink back.
 
 **Context:** `crates/diff/src/tolerance.rs` (A, B and the policy), `crates/diff/src/atlas.rs` (the photon-ring, size and long-path rows), `crates/render/shaders/integrator.wgsl`. The milestone-2 cell-relative ray state may lower B on its own; measure before building anything.
 
