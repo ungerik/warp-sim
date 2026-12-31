@@ -6,8 +6,9 @@
 //
 // Environment interface (see env_stars.wgsl):
 //
-//   fn env_sky(d: vec3f) -> vec3f        the colour of a ray that ends SKY
-//                                        leaving along the unit direction d
+//   fn env_sky(d, g, pixel) -> vec3f     the colour of a ray that ends SKY
+//                                        leaving along unit direction d with
+//                                        frequency ratio g and pixel angle pixel
 //   fn env_hit(x0, x1: vec3f) -> EnvHit  the first surface on the chord
 //                                        from x0 to x1, if any
 //   fn env_shade(hit, p, d) -> vec3f     the colour of a surface hit at p by

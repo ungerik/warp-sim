@@ -447,10 +447,10 @@ fn voyage_star_light(
 // conservation so integrated star brightness never shifts between preview and
 // full resolution.
 fn voyage_background_sky(d: vec3f, point: CubePoint, g: f32, pixel: f32, flags: u32) -> vec3f {
-    let sigma = max(0.85, STAR_SIGMA) * pixel;
+    let sigma_px = max(0.85, STAR_SIGMA);
+    let sigma = sigma_px * pixel;
     let reach = STAR_REACH * sigma;
-    let centre_reach = STAR_REACH * max(0.85, STAR_SIGMA) * (2.0 * render.tan_half_fov / f32(render.height));
-    let span_reach = max(reach, centre_reach);
+    let span_reach = star_span_reach(reach, sigma_px);
     let uv_bound = reach * (1.0 / 1.05);
     let sigma_ref = STAR_REFERENCE_PIXEL * STAR_SIGMA;
     let exposure = pow(10.0, 0.4 * STAR_FULL_PIXEL)

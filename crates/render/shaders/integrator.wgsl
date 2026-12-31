@@ -953,10 +953,11 @@ fn sky_class(status: u32) -> u32 {
 // δ cos²θ radially and δ cos θ across (solid angle δ² cos³θ), where δ is the
 // centre pixel's angle. Taking the geometric mean δ cos^(3/2)θ = √(dΩ) matches
 // each pixel's solid angle so star discs keep the same pixel area and
-// radiometric flux everywhere on the frame without undersampling tangentially
-// on wide views (δ cos²θ shrinks below 0.3 px across at 100°–150° corners,
-// making stars drop out between pixel centres; δ cos θ still widens stars
-// radially by 1/cos θ).
+// radiometric flux everywhere on the frame: at 100° corners, tangential width
+// stays at ~0.46–0.49 px (versus ~0.29 px for δ cos²θ) without the 1/cos θ
+// radial bloat of δ cos θ. At extreme pinhole views (120°–150°, where cos θ
+// falls to 0.13) tangential width drops to ~0.42–0.27 px, trading mild
+// pan-time aliasing at the extreme edges against up to 7.7× radial smearing.
 fn pixel_angle(p: u32) -> f32 {
     let px = p % render.width;
     let py = p / render.width;

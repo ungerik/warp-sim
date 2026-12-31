@@ -51,7 +51,7 @@
 // adds the ground, the hull and the sun behind the same interface. Its sky
 // is the star-sky piece (sky_stars.wgsl), which render::shader puts before
 // it; the Milky Way's density map is filled by a module of its own
-// (density_map.wgsl). Its star sky goes through `stars_sky(d, g)`, which
+// (density_map.wgsl). Its star sky goes through `stars_sky(d, g, pixel)`, which
 // render::shader supplies: the plain star sky for still scenes, or the
 // voyage piece (env_voyage.wgsl), compiled only for voyage jobs so its
 // code costs the other scenes no registers.

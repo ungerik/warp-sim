@@ -72,10 +72,16 @@ impl Default for GpuSettings {
 /// (r_min ≥ 10 M) stay below the 0.5 px line with a 2× margin at 10⁵ M
 /// (0.25 px, crossing 0.5 px near 2 × 10⁵ M from f32's ~7 × 10⁻⁷ rad
 /// angular floor). That 2× margin holds only for rays beyond 10 M: next to
-/// the photon ring (r_min ≥ 3.3 M), the f32 floor (4.9 × 10⁻⁵ rad) reaches
-/// 16.8 px at 0.03° FOV, which stays below 0.5 px on the live canvas only
-/// because its field of view is 30° or wider (at 30°, 0.26 px at a 4K
-/// 3840×2160 corner, 0.38 px in 2160×3840 portrait).
+/// the photon ring (r_min ≥ 3.3 M), the f32 floor (4.9 × 10⁻⁵ rad in the
+/// 100000 M row; up to 7.4 × 10⁻⁵ rad in the photon-ring row at the same
+/// 1.2 × 10⁻⁷ tolerance) reaches 16.8 px at 0.03° FOV. In the black-hole
+/// controls' 30° minimum FOV (and landscape frames up to 4K, 3840×2160),
+/// 4.9 × 10⁻⁵ rad is 0.26 px at a corner (0.20 px at the centre) and even
+/// 7.4 × 10⁻⁵ rad stays at 0.39 px; 30° portrait 4K (2160×3840) reaches
+/// 0.38 px for 4.9 × 10⁻⁵ rad and 0.58 px at 7.4 × 10⁻⁵ rad. `live_checks`
+/// does not enforce a FOV floor, so custom or narrower-FOV scenes (e.g. the
+/// 10° disk view if paired with `r_sky` > 10⁴ M) cross 0.5 px near the
+/// photon ring just as the atlas shows.
 pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 1e5);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step

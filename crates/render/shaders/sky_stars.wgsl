@@ -74,8 +74,10 @@ fn sky_color(d: vec3f) -> vec3f {
 // and δ cos θ across (solid angle δ² cos³θ), where δ is the centre pixel's
 // angle. Sizing each pixel's disc by the geometric mean δ cos^(3/2)θ = √(dΩ)
 // matches the pixel's solid angle so discs keep constant pixel area and flux
-// everywhere on wide views without undersampling tangentially (as δ cos²θ
-// would) or bloating radially (as δ or δ cos θ do). The sky is exposed for
+// everywhere on wide views: 100° corners stay well-sampled (~0.46 px across,
+// vs ~0.29 px for δ cos²θ) without bloating radially by 1/cos θ (as δ or
+// δ cos θ do), accepting mild tangential undersampling only at extreme
+// 120°–150° corners (~0.42–0.27 px across). The sky is exposed for
 // its radiance, as a camera of fixed f-number is: a star's light per pixel
 // grows as the pixels shrink (exposure ∝ 1/dΩ), so a narrow field of view
 // shows fainter stars, and a live view's preview, stretched over the full
@@ -93,8 +95,11 @@ fn sky_color(d: vec3f) -> vec3f {
 // looks at the cell it lies in, and at its eight neighbours (across a cube
 // edge on the next face) when a disc can reach past the margin. A class
 // whose discs would reach past the neighbours, cells smaller than a star at
-// this pixel size, is left out: at a full-HD 60° view that starts at
-// magnitude 11, whose stars show at about 4/255 at their brightest.
+// the centre pixel's size, is left out: at a full-HD 60° view that starts at
+// magnitude 11, whose stars show at about 4/255 at the image centre. Off-axis
+// pixels keep the same class set via `star_span_reach` so wide views show no
+// sudden density ring or GPU warp divergence, even though omitted classes
+// would be brighter at 1/cos³θ towards wide corners.
 
 const SKY_GRID: u32 = 0u;
 const SKY_STARS: u32 = 1u;
@@ -388,6 +393,16 @@ fn star_cells(face: u32, own: vec2f, n: f32, span: i32) -> StarCells {
     return near;
 }
 
+// Search span and faint-class cutoff reach: keeps both on the largest star
+// size (the centre pixel's), so every pixel evaluates the same magnitude
+// classes (no pop-in ring across wide views, no extra corner iterations or
+// warp divergence) and no star disc is cut off. Shared by `stars_over` and
+// `voyage_background_sky`.
+fn star_span_reach(reach: f32, sigma_px: f32) -> f32 {
+    let centre_reach = STAR_REACH * sigma_px * (2.0 * render.tan_half_fov / f32(render.height));
+    return max(reach, centre_reach);
+}
+
 // The light of the stars in direction d (a unit vector) over a background
 // `glow`, linear RGB before tone mapping, for a pixel spanning `pixel`
 // radians (its equal-solid-angle angular width √dΩ). Nowhere are the faint
@@ -398,12 +413,7 @@ fn stars_over(glow: vec3f, d: vec3f, most: f32, pixel: f32) -> vec3f {
     // This pixel's star standard deviation on the sky.
     let sigma = STAR_SIGMA * pixel;
     let reach = STAR_REACH * sigma;
-    // Keep both the faint-class cutoff and star_cells' search span on the
-    // largest star size (the centre pixel's), so every pixel draws the same
-    // magnitude classes (no pop-in ring across wide views, no extra corner
-    // iterations or warp divergence) and no star disc is cut off.
-    let centre_reach = STAR_REACH * STAR_SIGMA * (2.0 * render.tan_half_fov / f32(render.height));
-    let span_reach = max(reach, centre_reach);
+    let span_reach = star_span_reach(reach, STAR_SIGMA);
     // A star of STAR_FULL_PIXEL centred on a pixel of STAR_REFERENCE_PIXEL
     // fills it to 1; on smaller pixels its flux concentrates into less sky
     // (exposure ∝ 1/pixel² = 1/dΩ), keeping integrated flux invariant.

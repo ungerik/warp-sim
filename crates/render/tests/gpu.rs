@@ -2012,9 +2012,14 @@ fn corner_stars_stay_pixel_sized_on_a_wide_view() {
         corner_lit <= 3 * centre_lit.max(1),
         "corner star covers too many pixels: {corner_lit} vs centre {centre_lit}"
     );
+    // Because the corner pixel subtends a smaller solid angle (~cos³θ) than a
+    // centre pixel of the same 100° view, flux conservation (exposure ∝ 1/dΩ)
+    // makes the unsaturated star noticeably brighter at the corner than at the
+    // centre; reverting exposure to centre-pixel scaling would leave corner_peak
+    // near or below centre_peak.
     assert!(
-        corner_peak >= 0.8 * centre_peak,
-        "corner star dimmed unexpectedly: peak {corner_peak:.3} vs centre {centre_peak:.3}"
+        corner_peak > 1.5 * centre_peak,
+        "corner star failed to brighten with smaller pixel solid angle: peak {corner_peak:.3} vs centre {centre_peak:.3}"
     );
 }
 

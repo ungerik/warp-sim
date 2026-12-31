@@ -625,12 +625,20 @@ column. A pixel of the 0.6° view from 5000 M already subtends about as much
 as the f32 floor at the mask's edge (about 5 × 10⁻⁵ rad), so there the
 floor is reached; in the 0.03° view from 100000 M that same angular floor
 (4.9 × 10⁻⁵ rad) spans 16.8 px, over 30 times the 0.5 px line. That is
-acceptable for the live canvas because its field of view is 30° or wider,
-not 0.03°, so each pixel spans a far larger angle: at 30° the same
-4.9 × 10⁻⁵ rad error is 0.02 px at the 320×180 size of the table, 0.13 px
-at 1920×1080, and 0.26 px at a corner of the largest 4K frame (3840×2160;
-0.20 px at its centre, and 0.38 px in 2160×3840 portrait) — still under
-the 0.5 px line.
+acceptable for the black-hole live canvas because its controls keep the
+field of view at 30° or wider, not 0.03°, so each pixel spans a far larger
+angle: at 30°, 4.9 × 10⁻⁵ rad is 0.02 px at the 320×180 size of the table
+(at tolerance 1.2 × 10⁻⁷; at the 10⁻⁶ tolerance 320×180 actually chooses,
+the photon-ring table's 2.7 × 10⁻⁴ rad is 0.12 px), 0.13 px at 1920×1080,
+and 0.26 px at a corner of a 4K landscape frame (3840×2160; 0.20 px at its
+centre). Even the photon-ring table's worst measurement at 1.2 × 10⁻⁷
+(7.4 × 10⁻⁵ rad) stays under the 0.5 px line in 4K landscape (0.39 px at a
+corner, 0.30 px at the centre), though a 30° 4K portrait frame (2160×3840)
+reaches 0.38 px for the 100000 M measurement and 0.58 px at the photon-ring
+table's worst. The live validator itself does not enforce a minimum field
+of view (and the accretion-disk view allows 10°, though its shipped scene
+caps distance at 5000 M through its 10⁴ M sky), so custom narrow views at
+10⁵ M cross 0.5 px next to the photon ring just as the table shows.
 
 <!-- generated:begin atlas-weak-field -->
 | Camera | Field of view | Smallest pixel angle | GPU step tolerance | Rays beyond 10 M: count / largest / 99th percentile displacement | Travel time beyond 10 M: largest relative difference | Whole image: largest judged displacement | Scene file |

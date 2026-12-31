@@ -175,7 +175,7 @@ fn far_line(ray: ptr<function, Ray>, d: vec3f, far: bool) -> FarLine {
 // The far side has the near one's star field without its Milky Way's glow.
 const FAR_CROWDING: f32 = 1.5;
 
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3f {
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, pixel: f32) -> vec3f {
     let d = metric_exit_direction((*ray).k);
     if (render.sky != SKY_STARS) {
         if (far) {
@@ -183,7 +183,7 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3
         }
         return sky_color(d) / 255.0;
     }
-    let pixel = 2.0 * render.tan_half_fov / f32(render.height);
+    let centre_pixel = 2.0 * render.tan_half_fov / f32(render.height);
     var footprint = 0.0;
     // The place the ray is seen from, for the plane it moves in.
     var place = (*ray).x.yzw;
@@ -199,12 +199,13 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3
     // Stars in a sky shrunk below the pixels: fewer of them would hit a
     // pixel's centre, each at full brightness, so they dim instead, and go
     // before single ones would sparkle.
-    let dimmed = min(2.0 * pixel / footprint, 1.0) * (1.0 - smoothstep(8.0, 24.0, footprint / pixel));
+    let dimmed = min(2.0 * centre_pixel / footprint, 1.0)
+        * (1.0 - smoothstep(8.0, 24.0, footprint / centre_pixel));
     // Each side has its own part of the star field.
-    var stars = stars_over(vec3f(0.0), select(NEAR_SKY * d, vec3f(d.z, -d.x, -d.y), far), select(1e9, FAR_CROWDING, far), star_pixel);
+    var stars = stars_over(vec3f(0.0), select(NEAR_SKY * d, vec3f(d.z, -d.x, -d.y), far), select(1e9, FAR_CROWDING, far), pixel);
     if (far) {
         // As many again, laid over the first at an angle.
-        stars += stars_over(vec3f(0.0), NEAR_SKY * d.yzx, FAR_CROWDING, star_pixel);
+        stars += stars_over(vec3f(0.0), NEAR_SKY * d.yzx, FAR_CROWDING, pixel);
     }
     stars *= dimmed;
     // The bending stretches a pixel along the plane the ray moves in, not
@@ -216,7 +217,7 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3
     // new pair starts from nothing where the arc outgrows the others: a
     // number of pieces that jumped would show as a shear in every edge, along
     // a circle round the mouth that wanders as the camera moves.
-    let part = min(footprint, max(2.0 * pixel, footprint / SKY_PARTS));
+    let part = min(footprint, max(2.0 * centre_pixel, footprint / SKY_PARTS));
     let pairs = ceil(0.5 * (footprint / part - 1.0) - 1e-3);
     var light = vec3f(0.0);
     for (var i = -pairs; i <= pairs; i += 1.0) {
@@ -228,7 +229,7 @@ fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, star_pixel: f32) -> vec3
     light /= footprint;
     // The giant in front of the mouth, or of the sky beside it.
     if (destination() == DESTINATION_GAS_GIANT && line.reach > 0.0) {
-        let before = banded_giant(line.camera, line.first, line.reach, pixel, fold_over_ring(line, d));
+        let before = banded_giant(line.camera, line.first, line.reach, centre_pixel, fold_over_ring(line, d));
         light = before.rgb + before.a * light;
     }
     return srgb_encode(1.0 - exp(-light));
