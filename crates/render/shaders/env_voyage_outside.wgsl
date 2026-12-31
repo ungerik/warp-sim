@@ -8,8 +8,9 @@
 //   the ship     sits at the bubble's centre, at rest in the coordinates the
 //                rays are traced in, x' = x − v t. Space bends little there
 //                (columns::ship_half_length), so a step's chord is the ray
-//                and env_ship_hit marches the ship's distance function along it. The bending, the delay and the
-//                shift of its light are the ray's own.
+//                and env_ship_hit marches the ship's distance function along
+//                it. The bending, the delay and the shift of its light are the
+//                ray's own.
 //   the lights   are at rest outside, in rows along the track beyond the
 //                bubble's support sphere. Light runs straight there: from the
 //                camera to the sphere, and from the sphere to the sky. So the
@@ -339,8 +340,14 @@ fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f {
         // Going back in time by s the ray is at start + s (d + v⃗) as the
         // bubble moves along, and at start + s d for the outside.
         let enters = time_to_sphere(start - sphere.p0.xyz, d + flow, sphere.p2.w, false);
-        var light = track_light(start - sphere.p0.xyz, d, 0.0, enters, 0.0, 1.0, flags);
-        if (code == CLASS_SKY && enters < NO_STEP_CAP) {
+        // A camera among the bent space sees only what lies past it.
+        let off = start - sphere.p0.xyz;
+        let within = dot(off, off) < sphere.p2.w * sphere.p2.w;
+        var light = vec3f(0.0);
+        if (!within) {
+            light = track_light(off, d, 0.0, enters, 0.0, 1.0, flags);
+        }
+        if (code == CLASS_SKY && (within || enters < NO_STEP_CAP)) {
             let out = metric_exit_direction(k);
             let back = time_to_sphere(x.yzw - sphere.p0.xyz, -(out + flow), sphere.p2.w, false);
             if (back < NO_STEP_CAP) {

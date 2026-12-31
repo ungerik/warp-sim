@@ -944,20 +944,6 @@ fn passing_bubble(draft: &Draft, voyage: &Voyage, path: &str, issues: &mut Vec<I
         return;
     };
     let reach = slice.support_radius(0);
-    let centre = lobes[0].1.centre();
-    if draft
-        .camera
-        .as_ref()
-        .is_some_and(|c| norm(&std::array::from_fn(|i| c.position[i] - centre[i])) <= reach)
-    {
-        refuse(
-            "track_lights",
-            format!(
-                "the camera must be more than {} from the bubble's centre: the lights are drawn where light runs straight",
-                format_f64(reach)
-            ),
-        );
-    }
     if !(lights.radius.is_finite() && lights.radius > reach && lights.radius <= 1e4) {
         refuse(
             "track_lights.radius",

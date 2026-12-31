@@ -314,3 +314,70 @@ fn light_from_the_hull_has_its_momentum_there() {
         assert!(worst < 0.01, "{at}: {worst}");
     }
 }
+
+// Value: protects=two places the straight-light shortcuts of the outside view leave: light at rest beside a bubble at exactly c is starlight, and the track's lights bend with the sky when the camera (looking round a recorded ray) stands in the space the bubble bends; fails_when=the first ends in a failure class, or the second draws the lights along the unbent ray or not at all; why_new=review findings; seam=columns and render::Renderer; no_claim=the lights' look
+#[test]
+fn starlight_at_rest_and_track_lights_from_within() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let renderer =
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"));
+    let render = |speed: f64, away: f64, look: [f64; 3], (width, height): (u32, u32), lit: bool| {
+        let lights = if lit {
+            serde_json::json!({"radius": 40.0, "spacing": 10.0})
+        } else {
+            serde_json::Value::Null
+        };
+        let text = serde_json::json!({
+            "schema_version": 1, "name": "within",
+            "entities": [
+                {"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0], "radius": 10.0, "wall": 1.8,
+                 "speed": speed, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0},
+                {"kind": "voyage", "id": "flight", "velocity": [speed, 0.0, 0.0], "outside": true,
+                 "starfield": false, "galaxy": false, "track_lights": lights}
+            ],
+            "camera": {"model": "pinhole", "time": 0.0, "position": [0.0, -away, 0.0],
+                       "look_at": [look[0], look[1] - away, look[2]], "up": [0.0, 0.0, 1.0],
+                       "vertical_fov_deg": 60.0, "width": width, "height": height},
+            "sky": {"r_sky": 10000.0, "pattern": "stars"}
+        })
+        .to_string();
+        let (scene, revision) = scene::parse_with_revision(&text).expect("a scene");
+        let job = columns::chosen_gpu_job(&columns::inputs(&scene), revision)
+            .expect("GPU job")
+            .0;
+        let options = SessionOptions {
+            read_diagnostics: true,
+            ..Default::default()
+        };
+        renderer.render(&job, options, |_| {}).expect("render")
+    };
+    let at_rest = render(1.0, 40.0, [-1.0, 0.0, 0.0], (1, 1), false);
+    assert_eq!(
+        TerminationClass::from_code(at_rest.diagnostics[0][0]),
+        Some(TerminationClass::Sky)
+    );
+
+    // Deep in the bent space and looking out of it, the pixels the lights
+    // change: were they drawn along the unbent rays, one in ten would stay
+    // where it is at any speed.
+    let lights = |speed: f64| -> Vec<bool> {
+        let picture = |lit: bool| render(speed, 8.0, [0.0, -1.0, 0.0], (640, 360), lit).rgba;
+        let (with, without) = (picture(true), picture(false));
+        with.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(without.as_chunks::<4>().0)
+            .map(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 40))
+            .collect()
+    };
+    let (still, bent) = (lights(0.001), lights(0.5));
+    let count = |lit: &[bool]| lit.iter().filter(|l| **l).count();
+    let both = still.iter().zip(&bent).filter(|(a, b)| **a && **b).count();
+    let (still, bent) = (count(&still), count(&bent));
+    eprintln!("lights: {still} pixels beside a slow bubble, {bent} at 0.5 c, {both} the same");
+    assert!(still > 200 && bent > 200, "{still}, {bent}");
+    assert!(both * 50 < bent, "{both} of {bent}");
+}

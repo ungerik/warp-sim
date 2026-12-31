@@ -167,7 +167,8 @@ pub struct Trace {
     /// Total number of equatorial disk crossings along the ray.
     pub disk_crossings: u32,
     /// Whether the ray reached the sky sphere (`SKY`, `FAR_SKY`, or a `DISK`
-    /// ray that continued through the disk to `r_sky`).
+    /// ray that continued through the disk to `r_sky`), or is light at rest
+    /// in flat space, whose state stays where it was.
     pub reached_sky: bool,
 }
 
@@ -519,7 +520,11 @@ where
             trace.class = TerminationClass::MaxSteps;
             break;
         }
-        if h_cap_step == f64::INFINITY && limits.t_end.is_none() && f[1..] == [0.0; 7] {
+        if kind == Kind::Null
+            && h_cap_step == f64::INFINITY
+            && limits.t_end.is_none()
+            && f[1..] == [0.0; 7]
+        {
             // Light at rest in these coordinates in flat space, such as light
             // that flies along beside a warp bubble at exactly c: nothing
             // changes from here on, however long a step. To the distant stars
