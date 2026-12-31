@@ -225,10 +225,11 @@ exit direction, travel time and frequency ratio (near-side disk rays that
 fall into the horizon behind the disk have no sky exit; disagreeing on sky vs
 captured behind the disk counts as a class flip). The acceptance line on the
 first crossing radius outside the critical mask is a relative difference of
-10⁻³ (0.1 %): the steepest thin-disk radial emission law (ε ∝ r⁻⁴) maps a
-relative radius error Δr/r into 4 · Δr/r of intensity error, so Δr/r < 10⁻³
-keeps that error below one 8-bit step (1/255) and well below half a pixel's
-projected footprint on the disk.
+10⁻⁴ (0.01 %): the steepest radial feature in `accretion_disk.wgsl` is the
+inner-edge rise `smoothstep(r_in, 1.09 r_in, r)` with peak slope
+1.5 / 0.09 ≈ 16.67 per unit Δr/r_in, so Δr/r < 10⁻⁴ keeps that emission
+change below half an 8-bit step (16.67 × 10⁻⁴ = 1.67 × 10⁻³ < 0.5/255) and
+well below half a pixel's projected footprint on the disk.
 
 The oracle still paints `DISK` pixels in warm amber; the GPU still paints its
 glowing physical blackbody disk (procedural spiral streaks, optical depth,
@@ -279,8 +280,10 @@ The comparison follows the milestone-1 acceptance definition
   no error of a whole real pixel, in any direction, stays under the line.
   The provisional line is 0.5 pixel.
 - **Critical mask.** Pixels whose oracle ray came within 3M(1 + ε_crit) of
-  the hole, with ε_crit = 0.1, have their displacement reported, not
-  judged. Near the photon sphere a ray's error grows exponentially with
+  the hole (for a spinning Kerr hole, scaled to the retrograde outer photon
+  orbit r_ph+(M, a)(1 + ε_crit), giving 3.9928 M at a/M = 0.6), with
+  ε_crit = 0.1, have their displacement and first disk-crossing difference
+  reported, not judged. Near the photon sphere a ray's error grows exponentially with
   every half orbit: linearising the orbit equation d²u/dφ² + u = 3Mu²
   around u = 1/(3M) gives δ'' = δ, so a deviation δ grows like e^φ, a
   factor e^π ≈ 23 per half orbit. No finite precision renders that region
@@ -293,9 +296,15 @@ The comparison follows the milestone-1 acceptance definition
   and near-horizon scenes) puts every pixel in the mask: those scenes are
   judged on class flips and failed rays only, and their displacements are
   reported.
+- **Disk crossing radius.** For scenes with an accretion disk, every agreed
+  `DISK` pixel compares the Boyer-Lindquist radius of its first equatorial
+  crossing between the GPU and the oracle, with a provisional acceptance line
+  of 10⁻⁴ relative error outside the critical mask. Escaping `DISK` rays also
+  have their sky exit direction, travel time and frequency ratio compared, and
+  disagreeing on sky vs captured behind the disk counts as a class flip.
 - **Class flips and failed rays.** Both renderers must end every ray in the
-  same class, inside the mask too, and that class must be a settled one (sky
-  or captured): a ray that ends in a failure class (out of steps, step size
+  same class, inside the mask too, and that class must be a settled one (sky,
+  captured or accretion disk): a ray that ends in a failure class (out of steps, step size
   underflow, null drift, invalid metric) fails the comparison even when both
   renderers fail it alike. A flip is excused only when the class edge has
   moved by less than a pixel: the GPU gives the pixel the settled class that
@@ -450,7 +459,7 @@ checks run in the test suite, separately from the measurements on this page.
 
 ## The error atlas
 
-The comparison above judges four stills. The error atlas asks where the f32
+The comparison above judges five stills. The error atlas asks where the f32
 renderer is weakest and how its error behaves there: one row per kind of
 stress, each tagged with the milestone that first populates it. Milestone 1
 populates five rows; warp-wall gradients and caustics join with the warp

@@ -386,7 +386,7 @@ pub fn execute<S: TileSource, G: GpuColumn>(
             "shifted by the Doppler effect and gravity"
         };
         reporter.line(format_args!(
-            "accretion disk: {look}, painted by the GPU column only; the oracle traces the same rays without it"
+            "accretion disk: {look}, emission painted by the GPU column only; the oracle checks equatorial crossings and paints them flat amber"
         ));
     }
     if inputs.lattice.is_some_and(|l| l.wave.is_some()) {

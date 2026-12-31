@@ -225,10 +225,11 @@ function diskHolder(scene: SceneFile): { hole: Hole; wormhole?: WormholeEntity }
 
 /**
  * Where `ray` first meets the accretion disk of the scene's black hole, if it
- * does. The disk glows but stops no ray, so no ray ends on it. Its radii are
- * the hole's own (Boyer-Lindquist), which a spinning hole has at
- * x² + y² = r² + a² in its plane. As the renderer does (accretion_disk.wgsl,
- * env_glow), each step's crossing is that of the straight line to its end.
+ * does. Crossing rays are classed `DISK` while continuing through the plane.
+ * Its radii are the hole's own (Boyer-Lindquist), which a spinning hole has at
+ * x² + y² = r² + a² in its plane. Matching the GPU shader's cubic Hermite
+ * crossing (`integrator.wgsl`), this walks the Hermite-subdivided polyline
+ * (`ray.points`) rather than only the straight chords between step endpoints.
  */
 function onDisk(ray: RayLine, scene: SceneFile): Vec3 | undefined {
   const holder = diskHolder(scene);
@@ -237,12 +238,9 @@ function onDisk(ray: RayLine, scene: SceneFile): Vec3 | undefined {
   const { hole, wormhole } = holder;
   const { position = ORIGIN, mass = 1, spin = 0 } = hole;
   const inner = disk.inner_radius ?? mass * iscoRadius(spin);
-  const ends = ray.steps.map((step) => {
-    const p = ray.points[step];
-    return wormhole ? flatPlace(p, wormhole) : p;
-  });
-  for (let i = 1; i < ends.length; i++) {
-    const [from, to] = [ends[i - 1], ends[i]];
+  const pts = ray.points.map((p) => (wormhole ? flatPlace(p, wormhole) : p));
+  for (let i = 1; i < pts.length; i++) {
+    const [from, to] = [pts[i - 1], pts[i]];
     const [before, after] = [from[2] - position[2], to[2] - position[2]];
     // A camera in the plane does not cross it by leaving it.
     if (before >= 0 === after >= 0 || (i === 1 && before === 0)) continue;

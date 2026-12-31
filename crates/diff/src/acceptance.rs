@@ -72,11 +72,13 @@ pub const EPSILON_CRIT: f64 = 0.1;
 pub const ACCEPTANCE_LINE_PX: f64 = 0.5;
 
 /// Provisional relative acceptance line for the first accretion-disk crossing
-/// radius (|r_gpu − r_oracle| / r_oracle): 10⁻³ (0.1%). Derived from keeping
-/// the steepest thin-disk radial emission law (ε ∝ r⁻⁴) below one 8-bit
-/// colour step (4 · Δr/r < 1/255 ⇒ Δr/r < 10⁻³); geometrically this also keeps
-/// the radial shift well under half a pixel on the gallery camera.
-pub const DISK_CROSSING_LINE_REL: f64 = 1e-3;
+/// radius (|r_gpu − r_oracle| / r_oracle): 10⁻⁴ (0.01%). Derived from the
+/// steepest radial gradient in `accretion_disk.wgsl`, the inner-edge rise
+/// `smoothstep(r_in, 1.09 r_in, r)` with peak slope `1.5 / 0.09 ≈ 16.67` per
+/// unit `Δr / r_in`: keeping that emission change below half an 8-bit step
+/// (`0.5 / 255 ≈ 1.96 × 10⁻³`) requires `Δr / r < 1.18 × 10⁻⁴`, rounded down
+/// to `10⁻⁴` (`16.67 × 10⁻⁴ = 1.67 × 10⁻³ < 0.5 / 255`).
+pub const DISK_CROSSING_LINE_REL: f64 = 1e-4;
 
 /// What one pixel's comparison found.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,15 +113,16 @@ pub enum Outcome {
     ClassFlip,
     /// Both rays reached the sky; the displacement in pixels.
     Sky(f64),
-    /// Same settled non-SKY class (CAPTURED, HULL, TRAPPED).
+    /// Same settled non-sky class (CAPTURED, HULL, GROUND, TRAPPED, or a DISK
+    /// ray that fell into the horizon behind the disk).
     Agree,
     /// The same failure class in both columns: judged, never an agreement.
     Failed,
 }
 
 /// Whether a ray ended where the scene put it (the sky, the horizon, a
-/// hull, the ground, a warp bubble's trap) rather than in a failure of the
-/// integration or unfinished.
+/// hull, the ground, a warp bubble's trap, or the accretion disk) rather than
+/// in a failure of the integration or unfinished.
 pub fn settled(class: TerminationClass) -> bool {
     matches!(
         class,
@@ -469,17 +472,21 @@ fn compare_fates(
                 c.flips.judged += 1;
             }
             Outcome::ClassFlip
-        } else if o.class == TerminationClass::Disk {
-            c.disk_pixels += 1;
-            let crossing_rel = match (o.disk_crossing_radius, g.disk_crossing_radius) {
-                (Some(ro), Some(rg)) if ro > 0.0 => relative(rg, ro),
-                _ => f64::INFINITY,
-            };
-            t.disk_crossings.push(crossing_rel);
+        } else if settled(o.class) {
+            if o.class == TerminationClass::Disk {
+                c.disk_pixels += 1;
+                let crossing_rel = match (o.disk_crossing_radius, g.disk_crossing_radius) {
+                    (Some(ro), Some(rg)) if ro > 0.0 => relative(rg, ro),
+                    _ => f64::INFINITY,
+                };
+                t.disk_crossings.push(crossing_rel);
+            }
             if o.has_sky_exit() {
                 let w = geometry.width as usize;
                 let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
                 let angle = angle_between(&o.exit_direction, &g.exit_direction);
+                // A NaN (of either sign) would sort below every displacement and
+                // drop out of the maximum: count it as infinitely displaced.
                 let angle = if angle.is_nan() { f64::INFINITY } else { angle };
                 t.stats.angle_max_rad = t.stats.angle_max_rad.max(angle);
                 let px = angle / pixel_angle;
@@ -497,28 +504,6 @@ fn compare_fates(
             } else {
                 Outcome::Agree
             }
-        } else if o.class.is_sky() {
-            let w = geometry.width as usize;
-            let pixel_angle = geometry.pixel_angle((i % w) as u32, (i / w) as u32);
-            let angle = angle_between(&o.exit_direction, &g.exit_direction);
-            // A NaN (of either sign) would sort below every displacement and
-            // drop out of the maximum: count it as infinitely displaced.
-            let angle = if angle.is_nan() { f64::INFINITY } else { angle };
-            t.stats.angle_max_rad = t.stats.angle_max_rad.max(angle);
-            let px = angle / pixel_angle;
-            t.displacements.push(px);
-            t.stats.sky += 1;
-            t.stats.travel_time_max_rel = t
-                .stats
-                .travel_time_max_rel
-                .max(relative(g.travel_time, o.travel_time));
-            t.stats.frequency_ratio_max_rel = t
-                .stats
-                .frequency_ratio_max_rel
-                .max(relative(g.frequency_ratio, o.frequency_ratio));
-            Outcome::Sky(px)
-        } else if settled(o.class) {
-            Outcome::Agree
         } else {
             c.failed += 1;
             Outcome::Failed
@@ -1442,8 +1427,8 @@ mod tests {
             disk_crossing_radius: r_disk,
             ..record(TerminationClass::Disk, dir, min_r)
         };
-        // Pixel 0: judged DISK+sky, tiny crossing difference (1e-4 < 1e-3).
-        // Pixel 1: judged DISK+captured, tiny crossing difference (2e-4 < 1e-3).
+        // Pixel 0: judged DISK+sky, tiny crossing difference (5e-5 < 1e-4).
+        // Pixel 1: judged DISK+captured, tiny crossing difference (8e-5 < 1e-4).
         // Pixel 2: critical DISK+sky, large crossing difference (0.5, not judged).
         let oracle = [
             disk_ray(Some(10.0), [1.0, 0.0, 0.0], 6.0),
@@ -1451,8 +1436,8 @@ mod tests {
             disk_ray(Some(4.0), [1.0, 0.0, 0.0], 3.1),
         ];
         let gpu_good = [
-            disk_ray(Some(10.001), [1.0, 0.0, 0.0], 6.0),
-            disk_ray(Some(5.001), [0.0; 3], 4.0),
+            disk_ray(Some(10.0005), [1.0, 0.0, 0.0], 6.0),
+            disk_ray(Some(5.0004), [0.0; 3], 4.0),
             disk_ray(Some(6.0), [1.0, 0.0, 0.0], 3.1),
         ];
         let (c, outcomes) = compare_records(&g, &oracle, &gpu_good);
@@ -1464,7 +1449,7 @@ mod tests {
         assert_eq!(outcomes[1].kind, Outcome::Agree);
         let jd = c.judged.disk.as_ref().expect("judged disk stats");
         assert_eq!(jd.pixels, 2);
-        assert!((jd.crossing_max_rel - 2e-4).abs() < 1e-12);
+        assert!((jd.crossing_max_rel - 8e-5).abs() < 1e-12);
         let cd = c.critical.disk.as_ref().expect("critical disk stats");
         assert_eq!(cd.pixels, 1);
         assert!((cd.crossing_max_rel - 0.5).abs() < 1e-12);

@@ -379,7 +379,9 @@ pub fn gpu_job(
 }
 
 /// The GPU job of an oracle job, with the f32 integrator's `settings`,
-/// painting the oracle's sky, the numbered grid.
+/// painting the oracle's sky (the numbered grid) and matching the oracle's
+/// thin equatorial disk geometry when present so `diff_oracle` and the
+/// validation harness agree on `TerminationClass::Disk` rays.
 pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
     let t = job.camera_tetrad();
     let camera = CameraRays {
@@ -393,6 +395,13 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         width: job.camera().width,
         height: job.camera().height,
     };
+    let disk = job.disk().map(|d| Disk {
+        inner_radius: d.inner_radius,
+        outer_radius: d.outer_radius,
+        temperature: 4500.0,
+        film_look: false,
+        telescope: None,
+    });
     GpuJob {
         metric: *job.metric(),
         camera,
@@ -400,7 +409,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         sky: Sky::NumberedGrid,
         desert: None,
         voyage: None,
-        disk: None,
+        disk,
         lattice: None,
         destination: Default::default(),
         beacon: None,
@@ -555,9 +564,10 @@ mod tests {
     }
 
     // Value: protects=a scene's disk reaching the GPU job with its look, its outer edge, and the ISCO of the hole's own mass and spin as the inner edge when left out; fails_when=disk_inputs drops the disk or film_look, or passes the dimensionless spin as a (wrong edge for M != 1); why_new=disk_inputs is new and untested; seam=none; no_claim=the disk's pixels
-    /// A scene's accretion disk reaches the GPU job, its inner edge resolved
-    /// to the prograde ISCO of a hole of mass 2 (so a spin passed in the
-    /// wrong units shows); the oracle's job traces the same rays without it.
+    /// A scene's accretion disk reaches both the GPU job and the oracle job,
+    /// its inner edge resolved to the prograde ISCO of a hole of mass 2 (so a
+    /// spin passed in the wrong units shows); `gpu_job_for` mirrors the
+    /// oracle's disk radii so `diff_oracle` agrees on `DISK` rays.
     #[test]
     fn a_scene_disk_reaches_the_gpu_job_with_its_inner_edge() {
         let scene = |disk: serde_json::Value| {
@@ -594,7 +604,12 @@ mod tests {
                 spin: 1.2,
             })
         );
-        assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
+        let for_oracle = gpu_job_for(&job, GpuSettings::default());
+        let for_disk = for_oracle.disk.expect("gpu_job_for mirrors oracle disk");
+        assert_eq!(
+            (for_disk.inner_radius, for_disk.outer_radius),
+            (disk.inner_radius, disk.outer_radius)
+        );
 
         assert_eq!(disk.telescope, None);
         // Its telescope reaches the job, with the stills' samples.

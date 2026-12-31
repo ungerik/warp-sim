@@ -136,9 +136,10 @@ describe('what a ray is looked at from', () => {
     close(pivotOf(ray(points, 1), withDisk({ inner_radius: edge + 1e-6, outer_radius: 40 })), [0, 30, 0]);
     // Without a crossing on the disk, the bend.
     close(pivotOf(ray(points, 1), withDisk({ outer_radius: 9 })), points[1]);
-    // The renderer crosses a step's chord, not the curve drawn in it.
+    // Matching the GPU shader's cubic Hermite crossing, onDisk follows the
+    // subdivided curve rather than only the straight chord between steps.
     const curved = { ...ray([[0, -20, 8], [0, -14, -1], [0, -4, -8]], 1), steps: [0, 2] };
-    close(pivotOf(curved, withDisk({ outer_radius: 40 })), [0, -12, 0]);
+    close(pivotOf(curved, withDisk({ outer_radius: 40 })), [0, -20 + (6 * 8) / 9, 0]);
     // Nor is a camera in the plane seen crossing it.
     close(pivotOf(ray([[0, -20, 0], [0, -4, -8]], 1), withDisk({ outer_radius: 40 })), [0, -4, -8]);
   });

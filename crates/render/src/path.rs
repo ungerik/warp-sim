@@ -258,7 +258,7 @@ impl RayPath {
         }
         let focus = if crossed_chart {
             points.len().checked_sub(1)
-        } else if self.ending().is_sky() {
+        } else if self.last.reached_sky() {
             if turned < STRAIGHT {
                 None
             } else {
@@ -430,9 +430,21 @@ mod tests {
         assert_eq!(straight.line().focus, None);
         let hit = RayPath {
             last: ray(1, path.rays[1].x, [0.0, 1.0, 0.0], TerminationClass::Hull),
-            ..straight
+            ..straight.clone()
         };
         assert_eq!(hit.line().focus, Some(1), "what the ray hit");
+        let mut disk_sky = ray(1, path.rays[1].x, [0.0, 1.0, 0.0], TerminationClass::Disk);
+        disk_sky.status |= crate::STATUS_HIT_DISK | crate::STATUS_DISK_SKY;
+        assert_eq!(
+            RayPath {
+                last: disk_sky,
+                ..straight
+            }
+            .line()
+            .focus,
+            None,
+            "an escaping straight DISK ray does not focus on r_sky"
+        );
 
         // A ray crossing a wormhole's throat flips to the far sheet; the line
         // stops on the throat and focuses there.

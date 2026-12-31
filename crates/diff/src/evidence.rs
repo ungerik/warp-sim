@@ -343,10 +343,18 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
     } else {
         3.0 * (1.0 + acceptance::EPSILON_CRIT)
     };
-    let mut b = format!(
-        "| Measure | Outside the mask: displacement judged | Critical mask (r < {} M): displacement for information |\n|---|---|---|\n",
-        sci(mask_r)
-    );
+    let has_disk = j.disk.is_some() || k.disk.is_some();
+    let mut b = if has_disk {
+        format!(
+            "| Measure | Outside the mask: judged | Critical mask (r < {} M): for information |\n|---|---|---|\n",
+            sci(mask_r)
+        )
+    } else {
+        format!(
+            "| Measure | Outside the mask: displacement judged | Critical mask (r < {} M): displacement for information |\n|---|---|---|\n",
+            sci(mask_r)
+        )
+    };
     b += &format!(
         "| Pixels | {} | {} |\n",
         j.pixels,

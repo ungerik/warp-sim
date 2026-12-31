@@ -30,6 +30,8 @@ pub struct OracleTileDiagnostics {
     pub sky_count: u32,
     pub captured_count: u32,
     pub trapped_count: u32,
+    #[serde(default)]
+    pub disk_count: u32,
     pub failure_count: u32,
     pub max_null_drift: f64,
     pub max_steps: u32,
@@ -113,6 +115,7 @@ pub fn render_oracle_tile_core(
     let mut sky_count = 0u32;
     let mut captured_count = 0u32;
     let mut trapped_count = 0u32;
+    let mut disk_count = 0u32;
     let mut failure_count = 0u32;
     let mut max_null_drift = 0.0_f64;
     let mut max_steps = 0u32;
@@ -128,6 +131,7 @@ pub fn render_oracle_tile_core(
             c if c.is_sky() => sky_count += 1,
             TerminationClass::Captured => captured_count += 1,
             TerminationClass::Trapped => trapped_count += 1,
+            TerminationClass::Disk => disk_count += 1,
             c if is_failure(c) => failure_count += 1,
             _ => {}
         }
@@ -143,6 +147,7 @@ pub fn render_oracle_tile_core(
             sky_count,
             captured_count,
             trapped_count,
+            disk_count,
             failure_count,
             max_null_drift,
             max_steps,
@@ -233,13 +238,15 @@ pub fn render_diff_tile_core(
         }
         let other_hole = a.class == TerminationClass::Captured
             && inputs.metric.captor(&a.final_position) != inputs.metric.captor(&b.final_position);
-        if a.class != b.class || other_hole {
+        let disk_fate_flip =
+            a.class == TerminationClass::Disk && a.has_sky_exit() != b.has_sky_exit();
+        if a.class != b.class || other_hole || disk_fate_flip {
             class_flips += 1;
             heatmap.extend_from_slice(&[232, 62, 232, 255]);
             continue;
         }
-        if !a.class.is_sky() {
-            // Matching non-sky (captured/trapped) interior: dark slate.
+        if !a.has_sky_exit() {
+            // Matching non-sky (captured/trapped/captured-disk) interior: dark slate.
             heatmap.extend_from_slice(&[18, 24, 38, 255]);
             continue;
         }
@@ -639,5 +646,41 @@ mod tests {
         let full_diff = render_diff_tile_core(KERR_SCENE, 0, 0, 32, 18, 1e-6).unwrap();
         assert_eq!(full_diff.diagnostics.failure_pixels, 0);
         assert!(full_diff.diagnostics.max_displacement_px < 0.5);
+    }
+
+    #[test]
+    fn oracle_and_diff_tiles_count_disk_pixels_and_compare_escaping_disk_rays() {
+        let disk_scene = r#"{
+            "schema_version": 1,
+            "name": "kerr-disk-test",
+            "entities": [
+                {
+                    "kind": "black_hole", "id": "bh",
+                    "mass": 1.0, "spin": 0.6, "position": [0.0, 0.0, 0.0],
+                    "disk": { "outer_radius": 20.0, "temperature": 4500.0, "film_look": false }
+                }
+            ],
+            "camera": {
+                "model": "pinhole", "time": 0.0,
+                "position": [0.0, -40.0, 5.0], "look_at": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                "vertical_fov_deg": 40.0, "width": 24, "height": 16
+            }
+        }"#;
+        let tile = render_oracle_tile_core(disk_scene, 0, 0, 24, 16).unwrap();
+        assert_eq!(tile.diagnostics.failure_count, 0);
+        assert!(tile.diagnostics.disk_count > 0, "expected DISK pixels");
+        assert_eq!(
+            tile.diagnostics.sky_count
+                + tile.diagnostics.captured_count
+                + tile.diagnostics.trapped_count
+                + tile.diagnostics.disk_count
+                + tile.diagnostics.failure_count,
+            24 * 16
+        );
+
+        let diff = render_diff_tile_core(disk_scene, 0, 0, 24, 16, 1e-5).unwrap();
+        assert_eq!(diff.diagnostics.failure_pixels, 0);
+        assert!(diff.diagnostics.max_displacement_px > 0.0);
+        assert!(diff.diagnostics.max_displacement_px < 0.5);
     }
 }

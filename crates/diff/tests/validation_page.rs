@@ -12,10 +12,11 @@
 //! renders the page as `docs/validation.html`. Tests never write tracked
 //! files unasked: a plain test run must leave the tree as it found it.
 //!
-//! What it measures: four gallery scenes rendered by both columns and
+//! What it measures: five gallery scenes rendered by both columns and
 //! compared as decision D17 defines it; the oracle against Darwin's
 //! deflection, the critical impact parameter, Synge's shadow edge, Gyoto's
-//! probe rays and Bruneton's tables; the WGSL metric against the f64
+//! probe rays, Bruneton's tables and the Schwarzschild thin-disk crossing
+//! radius; the WGSL metric against the f64
 //! metric; the error atlas (a zoomed view of the shadow's edge, distant
 //! cameras, a sub-pixel camera pan, the sky-radius convergence, and the
 //! black-hole scene at every sweep tolerance, at 320×180 only unless
@@ -330,8 +331,7 @@ fn render_gpu(
     job: &Job,
     tolerance: f64,
 ) -> (Vec<PixelRecord>, Vec<u8>) {
-    let mut gj = columns::gpu_job_for(job, settings(tolerance));
-    gj.disk = inputs.disk;
+    let gj = columns::gpu_job_for(job, settings(tolerance));
     let mut records: Vec<Option<PixelRecord>> = vec![None; gj.pixel_count() as usize];
     let frame = r
         .render(
