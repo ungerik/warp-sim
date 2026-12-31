@@ -18,6 +18,12 @@ pub const STATUS_FAR_SIDE: u32 = 0x8000;
 /// Status bit of a ray in the space of the black hole a wormhole leads to,
 /// whose position is counted from the hole's centre (WGSL `STATUS_AT_HOLE`).
 pub const STATUS_AT_HOLE: u32 = 0x10000;
+/// Status bit of a ray that crossed the black hole's thin equatorial
+/// accretion disk (`z = 0`, `r_in <= r <= r_out`; WGSL `STATUS_HIT_DISK`).
+pub const STATUS_HIT_DISK: u32 = 0x20000;
+/// Status bit of a `CLASS_DISK` ray that continued through the disk and
+/// reached the sky sphere (`r_sky`; WGSL `STATUS_DISK_SKY`).
+pub const STATUS_DISK_SKY: u32 = 0x40000;
 
 /// One ray of the persistent ray-state buffer, mirroring WGSL `Ray` (112
 /// bytes). The state survives dispatch boundaries whole: position, momentum,
@@ -56,7 +62,9 @@ pub struct GpuRay {
     pub revision: u32,
     /// Coordinate time of the accepted steps that start and end in the
     /// metric's trap region (`metric::MetricProvider::in_trap_region`):
-    /// the ray ends TRAPPED once it exceeds the trap budget.
+    /// the ray ends TRAPPED once it exceeds the trap budget. On a black-hole
+    /// accretion-disk scene (`STATUS_HIT_DISK` set, no trap region), holds the
+    /// Boyer-Lindquist equatorial radius of the first disk crossing.
     pub trapped: f32,
     /// The Killing energy k_t at the camera, which the ray conserves in a
     /// static metric (`metric::MetricProvider::trapped_at_horizon`).
@@ -88,6 +96,19 @@ impl GpuRay {
     /// the hole's.
     pub fn at_far_hole(&self) -> bool {
         self.status & STATUS_AT_HOLE != 0
+    }
+
+    /// Whether the ray reached the sky sphere (`SKY`, `FAR_SKY`, or a `DISK`
+    /// ray that continued through the disk to `r_sky`).
+    pub fn reached_sky(&self) -> bool {
+        self.class().is_some_and(TerminationClass::is_sky) || (self.status & STATUS_DISK_SKY) != 0
+    }
+
+    /// Boyer-Lindquist equatorial radius of the first accretion-disk crossing
+    /// for a ray classed `DISK` (`None` otherwise).
+    pub fn disk_crossing_radius(&self) -> Option<f64> {
+        (self.class() == Some(TerminationClass::Disk) && (self.status & STATUS_HIT_DISK) != 0)
+            .then(|| f64::from(self.trapped))
     }
 
     /// The accretion disk's sums in [`GpuRay::glow_shift`]: the emission the

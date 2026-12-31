@@ -69,6 +69,7 @@ pub fn record_for(px: u32, py: u32) -> PixelRecord {
         min_radius: 3.0 + f,
         final_position: [-f, f, 2.0 * f, 1e4],
         final_momentum: [-1.0, f.sin(), f.cos(), -0.0],
+        disk_crossing_radius: None,
     }
 }
 

@@ -24,6 +24,7 @@ interface Summary {
   sky: number;
   captured: number;
   trapped: number;
+  disk: number;
   failures: number;
   maxDispPx: number;
   p95DispPx: number;
@@ -57,6 +58,7 @@ export function OracleCanvas({
     sky: 0,
     captured: 0,
     trapped: 0,
+    disk: 0,
     failures: 0,
     maxDispPx: 0,
     p95DispPx: 0,
@@ -87,6 +89,7 @@ export function OracleCanvas({
       sky: 0,
       captured: 0,
       trapped: 0,
+      disk: 0,
       failures: 0,
       maxDispPx: 0,
       p95DispPx: 0,
@@ -133,6 +136,7 @@ export function OracleCanvas({
         acc.sky += d.sky_count;
         acc.captured += d.captured_count;
         acc.trapped += d.trapped_count;
+        acc.disk += d.disk_count ?? 0;
         acc.failures += d.failure_count;
         setSummary({ ...acc });
       }
@@ -185,6 +189,7 @@ export function OracleCanvas({
           <>
             <span>
               Sky: {summary.sky} · Captured: {summary.captured} · Trapped: {summary.trapped}
+              {summary.disk > 0 && ` · Accretion disk: ${summary.disk}`}
             </span>
             <span>
               Max null drift: <code>{summary.maxNullDrift.toExponential(2)}</code> · Failures:{' '}

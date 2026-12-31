@@ -91,7 +91,8 @@ export const interstellar: CameraModel<DiskView> = {
   roleDescription: 'black hole with accretion disk view',
   legend: blackHole.legend,
   hint: 'Drag the picture to fly around the disk',
-  debugNote: 'The disk ends no ray: its light is collected as the ray passes through.',
+  debugNote:
+    'Rays that cross the disk are classed as accretion disk; they still continue through it to collect light from later crossings and the sky behind.',
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it, spin the hole and switch the shifts on.',
   placeholder: PLACEHOLDER,
@@ -164,8 +165,12 @@ export function InterstellarSection() {
             orbit (3.83 M at this spin; the spin slider moves it) out to 20 M, glowing as a 4500 K blackbody like the
             film&rsquo;s. The film look leaves out the shifts of colour and brightness, as the film did; switch to
             physics to see them. Both looks are colour-graded like the film&rsquo;s frames. The disk is a{' '}
-            <strong>preview</strong>: only the GPU paints it, and the f64 oracle has not checked it yet. The still shown
-            until your GPU takes over is the same view rendered by <code>warp-sim render</code>.
+            <strong>preview</strong>: the same ray-tracing and equatorial-crossing code was checked against the f64
+            oracle on this opening configuration (spin a/M = 0.6 from the film&rsquo;s camera,{' '}
+            <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">validation page</a>), while
+            other spins and cameras and the disk&rsquo;s colours, brightness, procedural streaks and unshifted film look
+            are unchecked GPU-only layers. The still shown until your GPU takes over is the same view rendered by{' '}
+            <code>warp-sim render</code>.
           </>
         }
       />

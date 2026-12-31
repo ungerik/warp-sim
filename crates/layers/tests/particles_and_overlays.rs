@@ -22,6 +22,7 @@ fn timelike_limits(length_unit: f64) -> Limits {
         null_tolerance: 1e-6,
         t_end: None,
         length_unit,
+        disk: None,
     }
 }
 

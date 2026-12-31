@@ -96,6 +96,7 @@ fn limits() -> Limits {
         null_tolerance: 1e-6,
         t_end: None,
         length_unit: 1.0,
+        disk: None,
     }
 }
 

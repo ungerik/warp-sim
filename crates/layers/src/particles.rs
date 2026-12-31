@@ -345,6 +345,7 @@ pub fn trace_null_bundle<M: MetricProvider + ?Sized>(
         null_tolerance: 1e-5,
         t_end: None,
         length_unit: spec.length_unit,
+        disk: None,
     };
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -489,6 +490,7 @@ fn class_name(class: TerminationClass) -> &'static str {
         TerminationClass::Trapped => "trapped",
         TerminationClass::Hull => "hull",
         TerminationClass::Ground => "ground",
+        TerminationClass::Disk => "disk",
         TerminationClass::MaxSteps => "max_steps",
         TerminationClass::StepUnderflow => "step_underflow",
         TerminationClass::NullDriftExceeded => "null_drift_exceeded",

@@ -411,3 +411,164 @@ fn frequency_ratio_between_static_observers() {
         record.frequency_ratio
     );
 }
+
+/// Starts a Schwarzschild probe ray in the meridian plane `x = 0` at radius
+/// `r_start` and elevation `inclination_rad` above the equatorial plane
+/// `z = 0`, with impact parameter `b`. When `downward` is true the ray moves
+/// toward `z = 0` on the near side (`Δφ = inclination_rad`); when false it
+/// arcs over the top of the black hole toward the far side (`Δφ = π −
+/// inclination_rad`, then `2π − inclination_rad` for the n=1 subring).
+fn meridian_probe_start(
+    b: f64,
+    r_start: f64,
+    inclination_rad: f64,
+    downward: bool,
+) -> geodesic::RayState {
+    let metric = provider();
+    let eq = probe::equatorial_start(&metric, MASS, b, r_start, probe::Leg::Incoming)
+        .expect("probe reaches r_start");
+    let (s, c) = inclination_rad.sin_cos();
+    // Orthonormal basis in the x = 0 plane: e_r from origin to start point
+    // (0, -cos ι, sin ι), e_t tangent toward -z (downward) or +z (upward).
+    let er = [0.0, -c, s];
+    let et = if downward { [0.0, -s, -c] } else { [0.0, s, c] };
+    let (kr, kt) = (eq.k[1], eq.k[2]);
+    let x = [0.0, r_start * er[0], r_start * er[1], r_start * er[2]];
+    let k = [
+        eq.k[0],
+        kr * er[0] + kt * et[0],
+        kr * er[1] + kt * et[1],
+        kr * er[2] + kt * et[2],
+    ];
+    geodesic::RayState { x, k }
+}
+
+// Value: protects=the f64 integrator's equatorial disk crossing radius and DISK termination class against the exact Schwarzschild elliptic-integral crossing radius on direct near-side, plunging (b < b_c), far-side lensed, and n=1 photon-ring probe rays, as well as misses inside r_in and outside r_out; fails_when=locate_equatorial_crossing mislocates z = 0, Boyer-Lindquist radius or [r_in, r_out] bounds are wrong, or DISK is set on misses or overwrites a failure class; why_new=T15 oracle disk validation; seam=geodesic::integrate and referee::schwarzschild_disk_crossing_radius; no_claim=Kerr non-zero spin crossing radii (checked against GPU in validation_page)
+#[test]
+fn disk_crossing_radius_matches_analytic_on_probe_rays() {
+    let metric = provider();
+    let r_start = 50.0;
+    let disk = geodesic::Disk {
+        inner_radius: 6.0,
+        outer_radius: 20.0,
+        spin: 0.0,
+    };
+    let mut lim = limits(1e4);
+    lim.disk = Some(disk);
+
+    // (b, inclination_deg, downward, target_dphi)
+    let cases: &[(f64, f64, bool, f64)] = &[
+        // Direct near-side crossings (incoming leg, before periapsis).
+        (7.5, 25.0, true, 25.0_f64.to_radians()),
+        (10.0, 40.0, true, 40.0_f64.to_radians()),
+        (14.0, 55.0, true, 55.0_f64.to_radians()),
+        // Plunging ray (b < b_c = 5.196 M) crossing the near side before capture.
+        (4.2, 20.0, true, 20.0_f64.to_radians()),
+        // Far-side upper arch (outgoing leg, Δφ = π − ι).
+        (7.0, 10.0, false, PI - 10.0_f64.to_radians()),
+        (9.0, 15.0, false, PI - 15.0_f64.to_radians()),
+        (11.0, 20.0, false, PI - 20.0_f64.to_radians()),
+        // Far-side lower arch (outgoing leg, Δφ = π + ι, crossing after passing
+        // outside the disk on the near side at r > 20 M).
+        (6.5, 6.0, true, PI + 6.0_f64.to_radians()),
+    ];
+
+    let mut worst_rel = 0.0_f64;
+    for &(b, inc_deg, downward, target_dphi) in cases {
+        let exact = referee::schwarzschild_disk_crossing_radius(b, MASS, r_start, target_dphi)
+            .unwrap_or_else(|| panic!("no analytic crossing for b={b}, inc={inc_deg}°"));
+        assert!(
+            exact >= disk.inner_radius && exact <= disk.outer_radius,
+            "test case b={b}, inc={inc_deg}° expects hit inside [{}, {}], got {exact}",
+            disk.inner_radius,
+            disk.outer_radius
+        );
+        let start = meridian_probe_start(b, r_start, inc_deg.to_radians(), downward);
+        let trace = geodesic::integrate(&metric, start, geodesic::Kind::Null, &lim, |_| {});
+        assert_eq!(
+            trace.class,
+            TerminationClass::Disk,
+            "b={b}, inc={inc_deg}°, downward={downward}"
+        );
+        let crossing = trace.disk_crossing.expect("first disk crossing recorded");
+        assert!(
+            crossing.x[3].abs() < 1e-11,
+            "crossing not on z = 0: z = {:e}",
+            crossing.x[3]
+        );
+        let rel = ((crossing.radius - exact) / exact).abs();
+        worst_rel = worst_rel.max(rel);
+        assert!(
+            rel < 1e-6,
+            "b={b}, inc={inc_deg}°: oracle {}, analytic {exact}, rel {rel:e}",
+            crossing.radius
+        );
+        assert!(
+            rel < 1e-8,
+            "b={b}, inc={inc_deg}°: regression guard, rel {rel:e}"
+        );
+    }
+    assert!(worst_rel < 1e-8, "worst rel {worst_rel:e}");
+
+    // Secondary (n=1) crossing alone: a disk whose inner edge sits outside
+    // the far-side crossing's radius so only the n=1 crossing hits it, or
+    // vice versa, checked directly by restricting the disk around the n=1 radius.
+    let (b_ring, inc_ring) = (5.21, 10.0_f64.to_radians());
+    let r_n1 =
+        referee::schwarzschild_disk_crossing_radius(b_ring, MASS, r_start, 2.0 * PI - inc_ring)
+            .expect("n=1 analytic crossing");
+    let mut ring_lim = limits(1e4);
+    ring_lim.disk = Some(geodesic::Disk {
+        inner_radius: r_n1 - 0.2,
+        outer_radius: r_n1 + 0.2,
+        spin: 0.0,
+    });
+    let ring_trace = geodesic::integrate(
+        &metric,
+        meridian_probe_start(b_ring, r_start, inc_ring, false),
+        geodesic::Kind::Null,
+        &ring_lim,
+        |_| {},
+    );
+    assert_eq!(ring_trace.class, TerminationClass::Disk);
+    let ring_cross = ring_trace.disk_crossing.expect("n=1 crossing");
+    let ring_rel = ((ring_cross.radius - r_n1) / r_n1).abs();
+    assert!(
+        ring_rel < 1e-8,
+        "n=1 crossing: oracle {}, analytic {r_n1}, rel {ring_rel:e}",
+        ring_cross.radius
+    );
+
+    // Misses: crossing outside r_out stays SKY; plunging inside r_in stays CAPTURED.
+    let miss_sky = geodesic::integrate(
+        &metric,
+        meridian_probe_start(30.0, r_start, 30.0_f64.to_radians(), true),
+        geodesic::Kind::Null,
+        &lim,
+        |_| {},
+    );
+    assert_eq!(miss_sky.class, TerminationClass::Sky);
+    assert!(miss_sky.disk_crossing.is_none());
+
+    let miss_cap = geodesic::integrate(
+        &metric,
+        meridian_probe_start(2.0, r_start, 60.0_f64.to_radians(), true),
+        geodesic::Kind::Null,
+        &lim,
+        |_| {},
+    );
+    assert_eq!(miss_cap.class, TerminationClass::Captured);
+    assert!(miss_cap.disk_crossing.is_none());
+
+    // A failure class (MAX_STEPS) is never masked by an earlier disk crossing.
+    let mut fail_lim = lim;
+    fail_lim.max_steps = 40;
+    let fail_trace = geodesic::integrate(
+        &metric,
+        meridian_probe_start(7.5, r_start, 25.0_f64.to_radians(), true),
+        geodesic::Kind::Null,
+        &fail_lim,
+        |_| {},
+    );
+    assert_eq!(fail_trace.class, TerminationClass::MaxSteps);
+}

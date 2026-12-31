@@ -1,13 +1,14 @@
 //! Heatmaps: where, and by how much, the GPU column differs from the oracle.
 //!
-//! The displacement heatmap colours sky pixels by log₁₀ of the displacement
-//! on a viridis-like ramp from [`FLOOR_PX`] (and below) to [`CEILING_PX`];
-//! displacements at or above the acceptance line are red. Class flips are
-//! magenta, pixels both columns end in the same settled non-SKY class
-//! (CAPTURED) black, rays that fail in both columns orange. Outcomes
-//! measured but not judged (displacements inside the critical mask, flips
-//! where the oracle's class edge moved by less than a pixel) keep their
-//! colour, dimmed halfway to grey.
+//! The displacement heatmap colours pixels that reached the sky (including
+//! escaping `DISK` rays) by log₁₀ of the displacement on a viridis-like ramp
+//! from [`FLOOR_PX`] (and below) to [`CEILING_PX`]; displacements at or above
+//! the acceptance line are red. Class flips are magenta, pixels both columns
+//! end in the same settled non-sky class (CAPTURED, TRAPPED, GROUND, HULL, or
+//! a DISK ray captured behind the disk) black, rays that fail in both columns
+//! orange. Outcomes measured but not judged (displacements inside the critical
+//! mask, flips where the oracle's class edge moved by less than a pixel) keep
+//! their colour, dimmed halfway to grey.
 //!
 //! The travel-time and frequency-ratio heatmaps ([`relative_rgba`]) colour
 //! sky pixels by the relative difference on the same ramp over

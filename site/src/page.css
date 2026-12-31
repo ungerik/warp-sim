@@ -495,3 +495,48 @@ figcaption,
   width: 100%;
   height: auto;
 }
+
+/* Validation-ladder triptych on black-hole.html: oracle still, GPU still and
+   displacement heatmap side by side on wide screens, stacked on phones. */
+.validation-ladder {
+  margin: 1.5rem 0;
+}
+
+.validation-triptych {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.validation-panel {
+  min-width: 0;
+}
+
+.validation-panel-title {
+  margin: 0 0 0.3rem;
+  color: #1a1a1a;
+  font: 600 0.85rem/1.3 system-ui, sans-serif;
+}
+
+.validation-panel > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+}
+
+.validation-legend {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  height: auto;
+  margin: 0.75rem 0 0.5rem;
+  border: 1px solid #e5e5e5;
+}
+
+@media (max-width: 36rem) {
+  .validation-triptych {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+}

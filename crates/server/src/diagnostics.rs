@@ -36,6 +36,8 @@ pub struct ClassCounts {
     pub captured: u64,
     pub hull: u64,
     pub ground: u64,
+    #[serde(default)]
+    pub disk: u64,
     pub trapped: u64,
     pub max_steps: u64,
     pub step_underflow: u64,
@@ -61,6 +63,7 @@ impl ClassCounts {
             Some(TerminationClass::Captured) => self.captured += 1,
             Some(TerminationClass::Hull) => self.hull += 1,
             Some(TerminationClass::Ground) => self.ground += 1,
+            Some(TerminationClass::Disk) => self.disk += 1,
             Some(TerminationClass::Trapped) => self.trapped += 1,
             Some(TerminationClass::MaxSteps) => self.max_steps += 1,
             Some(TerminationClass::StepUnderflow) => self.step_underflow += 1,
@@ -150,7 +153,7 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
     if let Some(bh) = scene.black_hole()
         && let Some(disk) = &bh.disk
     {
-        gpu_only.push("black_hole.disk".to_owned());
+        gpu_only.push("black_hole.disk (shading: emission, colour grade)".to_owned());
         if disk.film_look {
             non_gr.push("black_hole.disk.film_look (no Doppler/gravitational shift)".to_owned());
         }

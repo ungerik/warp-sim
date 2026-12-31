@@ -37,8 +37,9 @@ pub struct JobInputs {
     /// Interstellar voyage surroundings (3D foreground stars, approaching
     /// spiral galaxy, Doppler shift), painted by the GPU column.
     pub voyage: Option<Voyage>,
-    /// The black hole's accretion disk (Showcase Demo 2), painted by the
-    /// GPU column only: the oracle traces the same rays without it.
+    /// The black hole's accretion disk (Showcase Demo 2): both columns detect
+    /// equatorial crossings as `TerminationClass::Disk`; the GPU column also
+    /// paints the glowing sheet's emission and colour grade.
     pub disk: Option<Disk>,
     /// 3D cubic space-lattice overlay, painted by the GPU column only.
     pub lattice: Option<Lattice>,
@@ -307,13 +308,19 @@ pub fn load_sky_image(
 /// through something the oracle rejects; it is reported like a scene error,
 /// under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
 pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene::Issue>> {
-    Job::new(
+    let job = Job::new(
         inputs.metric,
         inputs.camera.clone(),
         inputs.settings.clone(),
         *revision.as_bytes(),
     )
-    .map_err(|err| vec![job_error_issue(&err)])
+    .map_err(|err| vec![job_error_issue(&err)])?;
+    match inputs.disk {
+        Some(disk) => job
+            .with_disk(disk.inner_radius, disk.outer_radius)
+            .map_err(|err| vec![job_error_issue(&err)]),
+        None => Ok(job),
+    }
 }
 
 /// [`gpu_job`] at the step tolerance the pixel size calls for
@@ -372,7 +379,9 @@ pub fn gpu_job(
 }
 
 /// The GPU job of an oracle job, with the f32 integrator's `settings`,
-/// painting the oracle's sky, the numbered grid.
+/// painting the oracle's sky (the numbered grid) and matching the oracle's
+/// thin equatorial disk geometry when present so `diff_oracle` and the
+/// validation harness agree on `TerminationClass::Disk` rays.
 pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
     let t = job.camera_tetrad();
     let camera = CameraRays {
@@ -386,6 +395,13 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         width: job.camera().width,
         height: job.camera().height,
     };
+    let disk = job.disk().map(|d| Disk {
+        inner_radius: d.inner_radius,
+        outer_radius: d.outer_radius,
+        temperature: 4500.0,
+        film_look: false,
+        telescope: None,
+    });
     GpuJob {
         metric: *job.metric(),
         camera,
@@ -393,7 +409,7 @@ pub fn gpu_job_for(job: &Job, settings: GpuSettings) -> GpuJob {
         sky: Sky::NumberedGrid,
         desert: None,
         voyage: None,
-        disk: None,
+        disk,
         lattice: None,
         destination: Default::default(),
         beacon: None,
@@ -548,9 +564,10 @@ mod tests {
     }
 
     // Value: protects=a scene's disk reaching the GPU job with its look, its outer edge, and the ISCO of the hole's own mass and spin as the inner edge when left out; fails_when=disk_inputs drops the disk or film_look, or passes the dimensionless spin as a (wrong edge for M != 1); why_new=disk_inputs is new and untested; seam=none; no_claim=the disk's pixels
-    /// A scene's accretion disk reaches the GPU job, its inner edge resolved
-    /// to the prograde ISCO of a hole of mass 2 (so a spin passed in the
-    /// wrong units shows); the oracle's job traces the same rays without it.
+    /// A scene's accretion disk reaches both the GPU job and the oracle job,
+    /// its inner edge resolved to the prograde ISCO of a hole of mass 2 (so a
+    /// spin passed in the wrong units shows); `gpu_job_for` mirrors the
+    /// oracle's disk radii so `diff_oracle` agrees on `DISK` rays.
     #[test]
     fn a_scene_disk_reaches_the_gpu_job_with_its_inner_edge() {
         let scene = |disk: serde_json::Value| {
@@ -579,7 +596,20 @@ mod tests {
         gpu.validate().unwrap();
         assert_eq!(gpu.disk, Some(disk));
         let job = oracle_job(&job_inputs, revision).unwrap();
-        assert_eq!(gpu_job_for(&job, GpuSettings::default()).disk, None);
+        assert_eq!(
+            job.disk(),
+            Some(geodesic::Disk {
+                inner_radius: disk.inner_radius,
+                outer_radius: disk.outer_radius,
+                spin: 1.2,
+            })
+        );
+        let for_oracle = gpu_job_for(&job, GpuSettings::default());
+        let for_disk = for_oracle.disk.expect("gpu_job_for mirrors oracle disk");
+        assert_eq!(
+            (for_disk.inner_radius, for_disk.outer_radius),
+            (disk.inner_radius, disk.outer_radius)
+        );
 
         assert_eq!(disk.telescope, None);
         // Its telescope reaches the job, with the stills' samples.

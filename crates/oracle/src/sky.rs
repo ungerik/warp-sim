@@ -124,6 +124,7 @@ pub fn class_color(class: TerminationClass) -> [u8; 4] {
         TerminationClass::OutOfDomain => [0, 255, 255, 255],
         TerminationClass::InvalidMetric => [255, 0, 0, 255],
         TerminationClass::Ground => [139, 90, 43, 255],
+        TerminationClass::Disk => [235, 160, 45, 255],
         TerminationClass::Active
         | TerminationClass::Cancelled
         | TerminationClass::Sky
@@ -171,7 +172,7 @@ mod tests {
             .into_iter()
             .filter(|c| !c.is_sky() && !matches!(c, Active | Cancelled | Captured | Trapped))
             .collect();
-        assert_eq!(failures.len(), 7);
+        assert_eq!(failures.len(), 8);
         let captured = class_color(TerminationClass::Captured);
         assert_eq!(class_color(Trapped), captured);
         let mut flags = HashSet::new();

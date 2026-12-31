@@ -16,7 +16,7 @@ Try the interactive demos live in your browser at **[warp-sim.unger.software](ht
 
 `warp-sim` is a curved-spacetime renderer and metric lab written in Rust, WGSL, and WebGPU. Every pixel traces a light ray backwards through a spacetime metric — around a spinning black hole or two black holes at once, through traversable wormholes, inside a faster-than-light Alcubierre warp bubble, or across sculpted custom geometries.
 
-- **Verified where validated, honestly labelled elsewhere.** Real-time relativity visualizations usually approximate or fake optics. `warp-sim` pairs its live `f32` WebGPU ray tracer (**the GPU column**) with an offline double-precision `f64` CPU reference renderer (**the oracle**). Schwarzschild, Kerr, and the flat-slice warp bubbles are compiled from one symbolic definition to both Rust and WGSL, while the charged black holes, wormholes, and black bounce are hand-written pairs; every metric is checked symbolically with SymPy. The Schwarzschild black-hole validation scenes (one uncharged hole, or none) are verified against Bruneton's deflection tables, Darwin's analytic formula, and Gyoto probe rays, and compared pixel-by-pixel between the GPU column and the oracle ([`docs/validation.md`](docs/validation.md)). The warp-bubble, wormhole, black-bounce, and S4 scenes — as well as GPU-only overlays such as the accretion disk and dot lattice — are labelled *previews*: their metrics pass SymPy and selected light rays are compared with the oracle, but they have not passed the full validation ladder yet. The two-black-holes scene is not among the scenes measured on the validation page either; its tests compare where every pixel's ray ends in fourteen images between the GPU column and the oracle.
+- **Verified where validated, honestly labelled elsewhere.** Real-time relativity visualizations usually approximate or fake optics. `warp-sim` pairs its live `f32` WebGPU ray tracer (**the GPU column**) with an offline double-precision `f64` CPU reference renderer (**the oracle**). Schwarzschild, Kerr, and the flat-slice warp bubbles are compiled from one symbolic definition to both Rust and WGSL, while the charged black holes, wormholes, and black bounce are hand-written pairs; every metric is checked symbolically with SymPy. The Schwarzschild black-hole validation scenes (one uncharged hole, or none) and the opening Kerr accretion-disk view (spin `a/M = 0.6`, checking ray geometry and first equatorial crossing radius) are verified against Bruneton's deflection tables, Darwin's analytic formula, Gyoto probe rays, and the Schwarzschild thin-disk crossing-radius elliptic integral, and compared pixel-by-pixel between the GPU column and the oracle ([`docs/validation.md`](docs/validation.md)). The warp-bubble, wormhole, black-bounce, and S4 scenes — as well as GPU-only visual layers such as the disk's emission/colour grade, the radio-telescope gas, and the dot lattice — are labelled *previews*: their metrics pass SymPy and selected light rays are compared with the oracle, but they have not passed the full validation ladder yet. The two-black-holes scene is not among the scenes measured on the validation page either; its tests compare where every pixel's ray ends in fourteen images between the GPU column and the oracle.
 - **Honest optics, labelled extras.** Given a metric, the general-relativity layer renders what the equations say — no art-direction knobs. Non-GR effects (such as *Interstellar*'s unshifted accretion disk or a glowing corona) are kept in explicit, toggleable layers.
 - **Interactive physics you can steer and inspect.** Drop your own photo, 360° panorama, or webcam behind a black hole; compare a simulated Kerr black hole side by side with real Event Horizon Telescope images of M87\* and Sagittarius A\*; watch a black hole open smoothly into a wormhole; or click any pixel to inspect its bent 3D light ray from the side.
 - **Built for both humans and AI agents.** The same engine powers the live web lab, a native CLI (`warp-sim render`, `batch`, `inspect`, `diff`), and a local MCP server (`warp-sim mcp`) with a warm GPU for automated parameter sweeps and lensing analysis.
@@ -167,7 +167,11 @@ orbit out to 20 M, seen from the film's camera position (James et al. 2015,
 look, without the disk's Doppler and gravitational shifts as the film showed it
 (a labelled non-GR layer); one click switches to what physics says. A spin
 slider moves the shadow and the disk's inner edge. The disk is a *preview*:
-only the GPU column paints it, and the oracle traces the same rays without it.
+the same ray-tracing and equatorial-crossing code was checked against the f64
+oracle on this opening configuration (`a/M = 0.6` from the film's camera,
+[`docs/validation.md`](docs/validation.md)), while other spins and cameras and
+the disk's emission, colours, procedural streaks and unshifted film look are
+unchecked GPU-only layers.
 
 ![A black shadow with a thin glowing disk across its middle, cream white where it is brightest and orange where it fades, its far side bent over the top of the shadow and under its bottom](site/public/demo/interstellar.png)
 
@@ -230,7 +234,11 @@ to 128 µas, resized to 720 × 720, and given the scale bar by
   interferometric reconstruction, and the false-colour map (`afmhot`) encodes
   brightness only. Spin (`a/M = 0.80`) for both holes and Sagittarius A\*'s
   viewing angle (10°) and sky orientation are our choices rather than
-  measurements. The radio gas is a *preview*: only the GPU column paints it.
+  measurements. The radio gas is a *preview*: the same ray-tracing and
+  disk-crossing code was checked against the f64 oracle on the Interstellar
+  view (`a/M = 0.6` from one camera, [`docs/validation.md`](docs/validation.md)),
+  not at these spins or cameras, and the optically thin radio brightness,
+  Gaussian beam blur and false-colour scale are GPU-only.
 
 Any scene can enable this pass: add a `telescope` block to a black hole's `disk`
 with `gravitational_radius_uas` (`GM/(c²D)`), `beam_fwhm_uas` (Gaussian blur

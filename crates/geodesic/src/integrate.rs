@@ -52,6 +52,40 @@ impl Kind {
     }
 }
 
+/// A thin accretion disk in the equatorial plane `z = 0`, between the
+/// Boyer-Lindquist radii `inner_radius` and `outer_radius`, around a black
+/// hole of spin parameter `spin` (in length units, `a = (a/M) * M`; 0 for
+/// Schwarzschild). On `z = 0`, Kerr-Schild coordinates satisfy
+/// `x² + y² = r² + a²`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disk {
+    pub inner_radius: f64,
+    pub outer_radius: f64,
+    pub spin: f64,
+}
+
+impl Disk {
+    /// Boyer-Lindquist radius on the equatorial plane `z = 0`.
+    pub fn radius_at(&self, x: &Vec4) -> f64 {
+        (x[1] * x[1] + x[2] * x[2] - self.spin * self.spin)
+            .max(0.0)
+            .sqrt()
+    }
+}
+
+/// One equatorial crossing of a thin [`Disk`] by a ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DiskCrossing {
+    /// Crossing event `x^μ = (t, x, y, 0)` in the chart.
+    pub x: Vec4,
+    /// Affine 4-momentum `k^μ` at the crossing.
+    pub k: Vec4,
+    /// Boyer-Lindquist radius `r = √(max(x² + y² − a², 0))` at `z = 0`.
+    pub radius: f64,
+    /// Coordinate time elapsed `t_cross − t_start` (negative for backward rays).
+    pub elapsed: f64,
+}
+
 /// Termination limits and tolerances of one integration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
@@ -78,6 +112,11 @@ pub struct Limits {
     /// same rays instead of collapsing into STEP_UNDERFLOW at small s.
     /// Anything but a finite positive value counts as 1.
     pub length_unit: f64,
+    /// Optional thin equatorial accretion disk. Rays that cross `z = 0` inside
+    /// `[inner_radius, outer_radius]` record their first crossing and finish
+    /// as [`TerminationClass::Disk`] unless the integration ends in a failure
+    /// class.
+    pub disk: Option<Disk>,
 }
 
 /// A coarse safety cap: steps never exceed this multiple of max(r, L) with L
@@ -122,6 +161,14 @@ pub struct Trace {
     /// Largest relative constraint drift measured across brick face crossings
     /// (before face null re-projection).
     pub max_face_null_drift: f64,
+    /// First crossing of the equatorial accretion disk (`limits.disk`), if the
+    /// ray crossed `z = 0` between `inner_radius` and `outer_radius`.
+    pub disk_crossing: Option<DiskCrossing>,
+    /// Total number of equatorial disk crossings along the ray.
+    pub disk_crossings: u32,
+    /// Whether the ray reached the sky sphere (`SKY`, `FAR_SKY`, or a `DISK`
+    /// ray that continued through the disk to `r_sky`).
+    pub reached_sky: bool,
 }
 
 /// dY/dt for Y = (x^μ, k^μ): dx^μ/dt = k^μ/k^t and dk^μ/dt = a^μ/k^t, the
@@ -364,6 +411,9 @@ where
         min_radius: start.radius(),
         face_crossings: 0,
         max_face_null_drift: 0.0,
+        disk_crossing: None,
+        disk_crossings: 0,
+        reached_sky: false,
     };
 
     // The side of a wormhole's throat the ray is on, and so whose stars it
@@ -387,6 +437,7 @@ where
         && start.x[1] * start.k[1] + start.x[2] * start.k[2] + start.x[3] * start.k[3] > 0.0
     {
         // Already on or beyond the sky sphere and moving outward.
+        trace.reached_sky = true;
         trace.class = sky_class(far);
         return trace;
     }
@@ -506,6 +557,30 @@ where
             sky = true;
         }
 
+        // Thin equatorial accretion disk crossing: half-open sides so a step
+        // ending on z = 0 counts once, excluding a camera sitting on z = 0.
+        if let Some(disk) = limits.disk
+            && ((y[3] >= 0.0) != (y1[3] >= 0.0))
+            && !(trace.steps == 0 && y[3] == 0.0)
+        {
+            let (yc, _, _) =
+                locate_equatorial_crossing(&mut rhs_fn, &y, &f, (y1, f1, h_taken), tol);
+            let abs_c = absolute(&yc);
+            let xc = [abs_c[0], abs_c[1], abs_c[2], abs_c[3]];
+            let r_disk = disk.radius_at(&xc);
+            if r_disk >= disk.inner_radius && r_disk <= disk.outer_radius {
+                trace.disk_crossings += 1;
+                if trace.disk_crossing.is_none() {
+                    trace.disk_crossing = Some(DiskCrossing {
+                        x: xc,
+                        k: [abs_c[4], abs_c[5], abs_c[6], abs_c[7]],
+                        radius: r_disk,
+                        elapsed: yc[0],
+                    });
+                }
+            }
+        }
+
         trace.steps += 1;
         let r1 = radius(&y1);
         let v0 = radial_rate(&y, &f);
@@ -580,11 +655,20 @@ where
         observer(&state);
 
         if let Some(class) = state_checks(metric, &state, kind, limits, &mut trace.max_null_drift) {
-            trace.class = class;
+            trace.class = if class == TerminationClass::Captured && trace.disk_crossings > 0 {
+                TerminationClass::Disk
+            } else {
+                class
+            };
             break;
         }
         if sky {
-            trace.class = sky_class(far);
+            trace.reached_sky = true;
+            trace.class = if trace.disk_crossings > 0 {
+                TerminationClass::Disk
+            } else {
+                sky_class(far)
+            };
             break;
         }
         if trap_budget.is_some_and(|budget| trapped_time > budget)
@@ -636,6 +720,51 @@ fn locate_sky_crossing(
             hi = frac;
         }
         let newton = frac - residual / (radial_rate(&trial.y, &trial.dydt) * h);
+        frac = if newton > lo && newton < hi && newton.is_finite() {
+            newton
+        } else {
+            0.5 * (lo + hi)
+        };
+    }
+    best
+}
+
+/// Re-takes the step from `y` with safeguarded Newton iteration on the step
+/// size so that it ends on the equatorial plane `z = 0`, given that `y[3]`
+/// and `full.0[3]` lie on opposite sides of `z = 0` (half-open). Returns the
+/// crossing state, its derivative, and the step size taken.
+fn locate_equatorial_crossing(
+    rhs_fn: &mut impl FnMut(&State) -> State,
+    y: &State,
+    f: &State,
+    full: (State, State, f64),
+    tol: Tolerances,
+) -> (State, State, f64) {
+    let z0 = y[3];
+    let z1 = full.0[3];
+    let h = full.2;
+    if z1 == 0.0 {
+        return full;
+    }
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let mut best = full;
+    let mut frac = (z0 / (z0 - z1)).clamp(0.0, 1.0);
+    let neg0 = z0 < 0.0;
+    for _ in 0..60 {
+        let trial = dopri5::step(rhs_fn, y, f, frac * h, tol);
+        let z = trial.y[3];
+        best = (trial.y, trial.dydt, frac * h);
+        let scale = radius(&trial.y).max(1.0);
+        if z.abs() <= 4.0 * f64::EPSILON * scale || (hi - lo) <= 4.0 * f64::EPSILON {
+            break;
+        }
+        if (z < 0.0) == neg0 {
+            lo = frac;
+        } else {
+            hi = frac;
+        }
+        let dz = trial.dydt[3] * h;
+        let newton = frac - z / dz;
         frac = if newton > lo && newton < hi && newton.is_finite() {
             newton
         } else {

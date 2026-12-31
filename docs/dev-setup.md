@@ -116,8 +116,9 @@ What the GPU suite covers:
   ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
   null and desert bubble scenes
   ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
-- **Accretion disk (the Interstellar view):** the disk paints over rays that end exactly
-  where they do without it; the physical look makes the approaching side
+- **Accretion disk (the Interstellar view):** the disk paints over rays that
+  follow the same paths and end at the same state as without it (crossing rays
+  finish classed `DISK`); the physical look makes the approaching side
   outshine the receding one while the film look keeps them even; a camera in
   the disk's plane sees both halves alike
   ([`crates/render/tests/gpu.rs`](../crates/render/tests/gpu.rs)).

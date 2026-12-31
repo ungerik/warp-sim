@@ -325,6 +325,7 @@ pub fn trace_geodesics(
         null_tolerance: 1e-5,
         t_end: None,
         length_unit,
+        disk: None,
     };
 
     let explicit_sets: Vec<TestParticleSet> = scene.test_particle_sets().cloned().collect();

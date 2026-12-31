@@ -200,6 +200,71 @@ f32 renderer: close to the horizon the components of each ray's momentum
 change by large factors along the ray, which is where the GPU's null
 re-projection ([Two renderers](#two-renderers)) earns its place.
 
+### A spinning black hole with an accretion disk
+
+<!-- generated:begin scene-accretion-disk -->
+| f64 oracle (CPU) | f32 GPU column | Displacement heatmap |
+|:---:|:---:|:---:|
+| ![oracle still](validation/images/accretion-disk-oracle.png) | ![GPU still](validation/images/accretion-disk-gpu.png) | ![displacement heatmap](validation/images/accretion-disk-heatmap.png) |
+| **Travel-time difference** | **Frequency-ratio difference** | |
+| ![travel-time difference heatmap](validation/images/accretion-disk-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/accretion-disk-frequency.png) | |
+
+| Measure | Outside the mask: judged | Critical mask (r < 3.9928 M): for information |
+|---|---|---|
+| Pixels | 50166 | 7434 (12.91 % of the image) |
+| Sky displacement: max / 99th percentile / median | 0.1179 / 0.0101 / 2.1×10⁻⁴ px | 8.1646 / 1.2294 / 0.0213 px |
+| First disk crossing radius: max / 99th percentile / median (relative) | 4.1×10⁻⁵ / 2.4×10⁻⁵ / 2.3×10⁻⁶ | 0.0127 / 3.4×10⁻⁴ / 5.1×10⁻⁶ |
+| Travel time / frequency ratio: largest relative difference | 5.9×10⁻⁷ / 4.1×10⁻⁶ | 6.4×10⁻⁶ / 1.0×10⁻⁵ |
+| Pixels whose colour differs | 17745 | 1844 |
+
+| Whole image | |
+|---|---|
+| Accretion-disk pixels (`DISK` in both columns) | 19588 (34.01 % of the image) |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (2764 edge pixels) | 0 / 1 |
+| Rays that failed in both columns (a failure class, never an agreement) | 0 |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.3×10⁻¹¹ / 4.2×10⁻⁶ |
+| Mean steps per ray: oracle / GPU | 433 / 41 |
+| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.1×10⁻⁷ |
+| Oracle render time (18 CPU threads) | 531.5 ms |
+| Scene file | [`validation/scenes/accretion-disk.json`](validation/scenes/accretion-disk.json), revision `cea123ba16eb` |
+<!-- generated:end scene-accretion-disk -->
+
+The Interstellar camera (74.1 M away, 3.44° above the equatorial plane, 16°
+field of view; [James et al. 2015](#sources)) looking at a Kerr black hole of
+spin a/M = 0.6 with a thin equatorial accretion disk from its prograde
+innermost stable circular orbit (r_in ≈ 3.83 M) out to 20 M, against the
+numbered sky grid. Both integrators follow each ray past the disk to the sky
+or the horizon—so later crossings and the background sky are still collected
+and integration failures are never masked—and classify any settled ray that
+crossed z = 0 inside [r_in, r_out] as `DISK`. On the GPU, each crossing is
+found by bisecting the step's cubic Hermite curve (not the straight chord
+between step endpoints); on the oracle, by safeguarded Newton iteration with
+DOPRI5 substeps.
+
+Across the whole 320×180 picture, every agreed `DISK` pixel compares the
+Boyer-Lindquist radius of its first equatorial crossing between the two
+renderers (split by the critical mask just like the sky displacement), and
+every `DISK` ray that continues through the disk to the sky also compares its
+exit direction, travel time and frequency ratio (near-side disk rays that
+fall into the horizon behind the disk have no sky exit; disagreeing on sky vs
+captured behind the disk counts as a class flip). The acceptance line on the
+first crossing radius outside the critical mask is a relative difference of
+10⁻⁴ (0.01 %): the steepest radial feature in `accretion_disk.wgsl` is the
+inner-edge rise `smoothstep(r_in, 1.09 r_in, r)` with peak slope
+1.5 / 0.09 ≈ 16.67 per unit Δr/r_in, so Δr/r < 10⁻⁴ keeps that emission
+change below half an 8-bit step (16.67 × 10⁻⁴ = 1.67 × 10⁻³ < 0.5/255) and
+well below half a pixel's projected footprint on the disk.
+
+The oracle still paints `DISK` pixels in warm amber; the GPU still paints its
+glowing physical blackbody disk (procedural spiral streaks, optical depth,
+Doppler and gravitational frequency shifts and ACES colour grade) over the
+numbered sky grid. That is why every disk pixel appears in "Pixels whose
+colour differs": this comparison validates one configuration (spin a/M = 0.6
+from the film's camera) and its **ray geometry**—which pixels cross the disk,
+where their first crossing lands, and where escaping rays reach the sky—not
+other spins or cameras and not the GPU-only emission texture, brightness or
+colour grade.
+
 ## Two renderers
 
 | | Oracle | GPU column |
@@ -239,8 +304,10 @@ The comparison follows the milestone-1 acceptance definition
   no error of a whole real pixel, in any direction, stays under the line.
   The provisional line is 0.5 pixel.
 - **Critical mask.** Pixels whose oracle ray came within 3M(1 + ε_crit) of
-  the hole, with ε_crit = 0.1, have their displacement reported, not
-  judged. Near the photon sphere a ray's error grows exponentially with
+  the hole (for a spinning Kerr hole, scaled to the retrograde outer photon
+  orbit r_ph+(M, a)(1 + ε_crit), giving 3.9928 M at a/M = 0.6), with
+  ε_crit = 0.1, have their displacement and first disk-crossing difference
+  reported, not judged. Near the photon sphere a ray's error grows exponentially with
   every half orbit: linearising the orbit equation d²u/dφ² + u = 3Mu²
   around u = 1/(3M) gives δ'' = δ, so a deviation δ grows like e^φ, a
   factor e^π ≈ 23 per half orbit. No finite precision renders that region
@@ -253,9 +320,15 @@ The comparison follows the milestone-1 acceptance definition
   and near-horizon scenes) puts every pixel in the mask: those scenes are
   judged on class flips and failed rays only, and their displacements are
   reported.
+- **Disk crossing radius.** For scenes with an accretion disk, every agreed
+  `DISK` pixel compares the Boyer-Lindquist radius of its first equatorial
+  crossing between the GPU and the oracle, with a provisional acceptance line
+  of 10⁻⁴ relative error outside the critical mask. Escaping `DISK` rays also
+  have their sky exit direction, travel time and frequency ratio compared, and
+  disagreeing on sky vs captured behind the disk counts as a class flip.
 - **Class flips and failed rays.** Both renderers must end every ray in the
-  same class, inside the mask too, and that class must be a settled one (sky
-  or captured): a ray that ends in a failure class (out of steps, step size
+  same class, inside the mask too, and that class must be a settled one (sky,
+  captured or accretion disk): a ray that ends in a failure class (out of steps, step size
   underflow, null drift, invalid metric) fails the comparison even when both
   renderers fail it alike. A flip is excused only when the class edge has
   moved by less than a pixel: the GPU gives the pixel the settled class that
@@ -304,6 +377,7 @@ part of the oracle, so a failure points at its cause.
 | Synge's shadow edge | shadow radius seen by a static camera at r = 10, 30, 100 M: 27.6946° at 10 M, 9.6327° at 30 M, 2.9486° at 100 M | 2.1×10⁻¹² | 10⁻⁸ | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Gyoto probe rays | 46 escaped rays (swept azimuth, travel time, periapsis, exit momentum) and 12 captured rays (class) | 5.6×10⁻⁹ (worst over the five observables) | 10⁻⁶ (guard 10⁻⁸) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
 | Bruneton's deflection table | Δ(e, u) at 432 table nodes | 6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values | 10⁻⁶; 3.0×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
+| Thin-disk crossing radius | 9 Schwarzschild probe rays (near side, plunging, far-side arches, n = 1 subring) against the exact elliptic integral | 1.7×10⁻¹² (largest relative difference) | 10⁻⁶ (guard 10⁻⁸) | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Dop853 (Hairer's 8th-order integrator) | the same geodesic equation integrated independently through periapsis and through the horizon | gate only, not re-measured here | 10⁻¹⁰ | [`dop853_referee.rs`](../crates/geodesic/tests/dop853_referee.rs) |
 | SymPy and the Catalogue of Spacetimes | metric, inverse, all 40 Christoffel symbols and the acceleration at sample points | gate only, not re-measured here | 10⁻¹⁰ | [`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs), [`referee/`](../referee/README.md) |
 <!-- generated:end referees -->
@@ -342,6 +416,14 @@ part of the oracle, so a failure points at its cause.
   carry their generator's own first-order error (up to 2.5 × 10⁻⁵ rad), so
   the oracle is also compared with an independent high-precision evaluation
   of each table node ([`fixtures/bruneton`](../fixtures/bruneton/README.md)).
+- **Thin-disk crossing radius** ([Darwin 1959](#sources);
+  [Luminet 1979](#sources)). For Schwarzschild meridian probe rays launched
+  from 50 M at varied inclinations and impact parameters—crossing the
+  equatorial plane z = 0 on the near side, on plunging trajectories (b < b_c),
+  on the lensed far-side arches (Δφ = π ± ι), and on the secondary (n = 1)
+  photon-ring crossing—the oracle's `DISK` crossing radius is checked against
+  the exact elliptic-integral orbit equation. Full thin-disk isoradials of
+  Luminet (1979) are a planned follow-up.
 - **Dop853**, the 8th-order Dormand-Prince integrator of
   [Hairer, Nørsett & Wanner 1993](#sources) (through the
   [`ode_solvers`](https://crates.io/crates/ode_solvers) crate), integrates
@@ -402,7 +484,7 @@ checks run in the test suite, separately from the measurements on this page.
 
 ## The error atlas
 
-The comparison above judges four stills. The error atlas asks where the f32
+The comparison above judges five stills. The error atlas asks where the f32
 renderer is weakest and how its error behaves there: one row per kind of
 stress, each tagged with the milestone that first populates it. Milestone 1
 populates five rows; warp-wall gradients and caustics join with the warp
@@ -481,7 +563,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 548.4 ms |
+| Oracle render time (18 CPU threads) | 421.1 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -615,13 +697,16 @@ residual does not depend on where the sky is:
 The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
-All render times on this page were measured for v0.8.0 and kept because the
-machine was busy during later regenerations; since v0.8.0 `crates/render`
-changed in precomputed terrain packing (`arizona::build_packed`/`from_packed`,
+The black-hole render times in the speed table and for the non-disk gallery
+scenes were measured for v0.8.0 and kept when the page was regenerated on a
+busy machine (for v0.9.0, v1.0.0, v1.0.1, v1.0.2, and after adding the
+accretion-disk ray class). Since v0.8.0, `crates/render` changed in precomputed
+terrain packing (`arizona::build_packed`/`from_packed`,
 `Terrain::with_precomputed`), writing `Session::pin` uniform buffers and
-`probe_list` at creation, and passing `max_drift` through a local scalar copy
-in `integrator.wgsl` to avoid an Apple Metal miscompilation (not the
-integrator's physics or step work).
+`probe_list` at creation, passing `max_drift` through a local scalar copy in
+`integrator.wgsl` to avoid an Apple Metal miscompilation, and adding the
+accretion-disk ray class (which leaves non-disk scenes on the same equations
+and revision IDs). They wait for a quiet machine to be measured again.
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -713,7 +798,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-31 from commit [`feb853f8e49b`](https://github.com/ungerik/warp-sim/commit/feb853f8e49b0f58fb69f2b14b13c5449f07e99b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-31 from commit [`b3a9a0b88b91`](https://github.com/ungerik/warp-sim/commit/b3a9a0b88b9109f83fa990d2c318df07fdd7f37b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -725,14 +810,14 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 |---|---|
 | `crates/metric-compiler` | `dbe9d33318964979c947efef01533ef92488d42e` |
 | `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
-| `crates/geodesic` | `53ed13bc07db8fd456139585c8509b442adc8cbe` |
-| `crates/oracle` | `9bf40465807acaa7826be59eb55b8b8d65c15fca` |
-| `crates/render` | `452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d` |
-| `crates/diff` | `bf929619a6911f0783b614846cd085eac848d5e1` |
-| `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
+| `crates/geodesic` | `814a510e9a582d4a9628a3bdf7264056f93c7674` |
+| `crates/oracle` | `151f583b1c1b2762c1a3d051b2041ecb91b37dcf` |
+| `crates/render` | `f433e0096b782e921aa1fa3f72de7f2643857782` |
+| `crates/diff` | `6bba6eda5c610f1fc1f547c5f8645e5387ad82b4` |
+| `crates/scene` | `6bd202136867dc115c5278017c6d8d6df0334f97` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `99face57f0965dc41b3f022d78bda3261c3b6030` |
+| `Cargo.lock` | `4c5d383f0eacbf830e03a180769d6bc990a6d624` |
 
 </details>
 <!-- generated:end provenance -->
@@ -764,10 +849,18 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 - Hartle, J. B., & Hawking, S. W. (1972). Solutions of the Einstein-Maxwell
   equations with many black holes. *Communications in Mathematical Physics*
   26, 87–101. [doi:10.1007/BF01645696](https://doi.org/10.1007/BF01645696)
+- James, O., von Tunzelmann, E., Franklin, P., & Thorne, K. S. (2015).
+  Gravitational lensing by spinning black holes in astrophysics, and in the
+  movie *Interstellar*. *Classical and Quantum Gravity* 32, 065001.
+  [doi:10.1088/0264-9381/32/6/065001](https://doi.org/10.1088/0264-9381/32/6/065001),
+  [arXiv:1502.03808](https://arxiv.org/abs/1502.03808)
 - Johnson, M. D., Lupsasca, A., Strominger, A., et al. (2020). Universal
   interferometric signatures of a black hole's photon ring. *Science
   Advances* 6, eaaz1310.
   [doi:10.1126/sciadv.aaz1310](https://doi.org/10.1126/sciadv.aaz1310)
+- Luminet, J.-P. (1979). Image of a spherical black hole with thin accretion
+  disk. *Astronomy & Astrophysics* 75, 228–235.
+  [INSPIRE 1730378](https://inspirehep.net/literature/1730378)
 - Majumdar, S. D. (1947). A class of exact solutions of Einstein's field
   equations. *Physical Review* 72, 390–398.
   [doi:10.1103/PhysRev.72.390](https://doi.org/10.1103/PhysRev.72.390)

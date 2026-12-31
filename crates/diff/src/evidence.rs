@@ -197,6 +197,14 @@ pub struct Bruneton {
     pub worst_rel_reference: f64,
 }
 
+/// Thin-disk equatorial crossing radius on Schwarzschild probe rays against
+/// the closed-form elliptic integral (`oracle::referee::schwarzschild_disk_crossing_radius`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiskCrossing {
+    pub rays: usize,
+    pub worst_rel: f64,
+}
+
 /// The oracle against its referees.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Referees {
@@ -205,6 +213,7 @@ pub struct Referees {
     pub synge: Vec<SyngeRow>,
     pub gyoto: Gyoto,
     pub bruneton: Bruneton,
+    pub disk_crossing: DiskCrossing,
 }
 
 impl Referees {
@@ -329,10 +338,23 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
             format!("{judged} | none")
         }
     };
-    let mut b = format!(
-        "| Measure | Outside the mask: displacement judged | Critical mask (r < {} M): displacement for information |\n|---|---|---|\n",
-        sci(3.0 * (1.0 + acceptance::EPSILON_CRIT))
-    );
+    let mask_r = if has_mask {
+        s.geometry.critical_radius()
+    } else {
+        3.0 * (1.0 + acceptance::EPSILON_CRIT)
+    };
+    let has_disk = j.disk.is_some() || k.disk.is_some();
+    let mut b = if has_disk {
+        format!(
+            "| Measure | Outside the mask: judged | Critical mask (r < {} M): for information |\n|---|---|---|\n",
+            sci(mask_r)
+        )
+    } else {
+        format!(
+            "| Measure | Outside the mask: displacement judged | Critical mask (r < {} M): displacement for information |\n|---|---|---|\n",
+            sci(mask_r)
+        )
+    };
     b += &format!(
         "| Pixels | {} | {} |\n",
         j.pixels,
@@ -362,6 +384,21 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
         "| Sky displacement: max / 99th percentile / median | {} |\n",
         cell(disp(j), disp(k))
     );
+    if j.disk.is_some() || k.disk.is_some() {
+        let disk_rel = |t: &acceptance::Stats| match &t.disk {
+            None => "no disk pixels".to_owned(),
+            Some(d) => format!(
+                "{} / {} / {}",
+                sci(d.crossing_max_rel),
+                sci(d.crossing_p99_rel),
+                sci(d.crossing_median_rel)
+            ),
+        };
+        b += &format!(
+            "| First disk crossing radius: max / 99th percentile / median (relative) | {} |\n",
+            cell(disk_rel(j), disk_rel(k))
+        );
+    }
     // An empty region has no differences to report, not zero ones.
     let rels = |t: &acceptance::Stats| {
         if t.sky == 0 {
@@ -390,6 +427,13 @@ pub fn comparison_tables(s: &SceneEvidence, cpu_threads: usize) -> String {
         cell(colours(j), colours(k))
     );
     b += "\n| Whole image | |\n|---|---|\n";
+    if c.disk_pixels > 0 {
+        b += &format!(
+            "| Accretion-disk pixels (`DISK` in both columns) | {} ({:.2} % of the image) |\n",
+            c.disk_pixels,
+            100.0 * c.disk_pixels as f64 / c.pixels.max(1) as f64
+        );
+    }
     b += &format!(
         "| Class flips: judged / where the oracle's class edge moved by less than a pixel ({} edge pixels) | {} / {} |\n",
         c.flips.boundary_pixels, c.flips.judged, c.flips.edge_moved
@@ -456,6 +500,8 @@ pub const GYOTO_GATE: f64 = 1e-6;
 pub const BRUNETON_REFERENCE_GATE: f64 = 1e-6;
 /// Radians: the stored table holds float32 values.
 pub const BRUNETON_STORED_GATE: f64 = 3e-5;
+/// Relative crossing-radius gate for Schwarzschild thin-disk probe rays.
+pub const DISK_CROSSING_GATE: f64 = 1e-6;
 /// The metric probe's gate on g, g⁻¹ and the acceleration (f32 against f64).
 pub const METRIC_PROBE_GATE: f64 = 1e-5;
 /// The regression guard the oracle's referee tests keep below the gates.
@@ -512,6 +558,13 @@ fn referees_block(r: &Referees) -> String {
         sci(r.bruneton.worst_abs_stored_rad),
         decade(BRUNETON_REFERENCE_GATE),
         decade(BRUNETON_STORED_GATE)
+    );
+    t += &format!(
+        "| Thin-disk crossing radius | {} Schwarzschild probe rays (near side, plunging, far-side arches, n = 1 subring) against the exact elliptic integral | {} (largest relative difference) | {} (guard {}) | [`referees.rs`](../crates/oracle/tests/referees.rs) |\n",
+        r.disk_crossing.rays,
+        sci(r.disk_crossing.worst_rel),
+        decade(DISK_CROSSING_GATE),
+        decade(REFEREE_GUARD)
     );
     t += "| Dop853 (Hairer's 8th-order integrator) | the same geodesic equation integrated independently through periapsis and through the horizon | gate only, not re-measured here | 10⁻¹⁰ | [`dop853_referee.rs`](../crates/geodesic/tests/dop853_referee.rs) |\n";
     t += "| SymPy and the Catalogue of Spacetimes | metric, inverse, all 40 Christoffel symbols and the acceleration at sample points | gate only, not re-measured here | 10⁻¹⁰ | [`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs), [`referee/`](../referee/README.md) |\n";
@@ -876,6 +929,11 @@ impl Evidence {
                 r.bruneton.worst_abs_stored_rad,
                 BRUNETON_STORED_GATE,
             ),
+            (
+                "disk crossing radius",
+                r.disk_crossing.worst_rel,
+                DISK_CROSSING_GATE,
+            ),
             ("metric probe g", self.metric_probe.g, METRIC_PROBE_GATE),
             (
                 "metric probe g_inv",
@@ -900,6 +958,7 @@ impl Evidence {
             ("Gyoto escaped rays", r.gyoto.escaped),
             ("Gyoto captured rays", r.gyoto.captured),
             ("Bruneton table nodes", r.bruneton.samples),
+            ("disk crossing rays", r.disk_crossing.rays),
             ("metric probe points", self.metric_probe.points),
             ("gallery scenes", self.scenes.len()),
             ("timings", self.performance.rows.len()),

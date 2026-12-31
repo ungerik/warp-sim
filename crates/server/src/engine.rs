@@ -928,8 +928,9 @@ impl Engine {
         })?;
         let settings = diff::tolerance::choose(&columns::geometry(&resolved.inputs)).settings();
         // Use `gpu_job_for(&oracle_job, settings)` so both GPU and oracle trace
-        // the exact same spacetime to the numbered-grid sky (no false ClassFlips
-        // from GPU-only ground, hull, disk, stars, or voyage layers).
+        // the exact same spacetime (and equatorial disk geometry, when present)
+        // to the numbered-grid sky (no false ClassFlips from GPU-only ground,
+        // hull, stars, or voyage layers).
         let gpu_job = columns::gpu_job_for(&oracle_job, settings);
 
         let layers_note = (!resolved.honesty.gpu_only_layers.is_empty()).then(|| {

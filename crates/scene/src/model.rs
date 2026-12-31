@@ -867,9 +867,10 @@ impl ChargedBlackHole {
 /// It glows as a blackbody of `temperature` in its own rest frame; the GPU
 /// column sees it at the shifted temperature g·T, g the Doppler and
 /// gravitational shift of the light between the orbiting gas and the
-/// camera. Painted by the GPU column only: the oracle traces the same rays
-/// without it. With a `telescope` it is transparent radio-bright gas seen
-/// through a telescope's blur instead ([`Telescope`]).
+/// camera. Both integrators detect equatorial crossings (`DISK`); the emission,
+/// streaks, shifts and colour grade are painted by the GPU column only. With a
+/// `telescope` it is transparent radio-bright gas seen through a telescope's
+/// blur instead ([`Telescope`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccretionDisk {

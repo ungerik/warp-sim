@@ -62,6 +62,7 @@ export const ENDINGS: readonly Ending[] = [
   { codes: [2, 10], name: 'horizon, no way out', colour: [0, 0, 0] },
   { codes: [3], name: 'craft', colour: [128, 128, 128] },
   { codes: [11], name: 'ground, plants', colour: [139, 90, 43] },
+  { codes: [13], name: 'accretion disk', colour: [235, 160, 45] },
   { codes: [4], name: 'too many steps', colour: [255, 0, 255], failed: true },
   { codes: [5], name: 'steps too small', colour: [255, 255, 0], failed: true },
   { codes: [6], name: 'rounding error too large', colour: [255, 128, 0], failed: true },

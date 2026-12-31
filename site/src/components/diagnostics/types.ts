@@ -121,6 +121,7 @@ export interface OracleTileDiagnostics {
   sky_count: number;
   captured_count: number;
   trapped_count: number;
+  disk_count?: number;
   failure_count: number;
   max_null_drift: number;
   max_steps: number;

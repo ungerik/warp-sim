@@ -691,6 +691,7 @@ fn class_codes_match_the_termination_classes() {
         (TerminationClass::Trapped, "CLASS_TRAPPED"),
         (TerminationClass::Ground, "CLASS_GROUND"),
         (TerminationClass::FarSky, "CLASS_FAR_SKY"),
+        (TerminationClass::Disk, "CLASS_DISK"),
     ];
     assert_eq!(names.len(), TerminationClass::ALL.len());
     for (class, name) in names {
@@ -701,6 +702,8 @@ fn class_codes_match_the_termination_classes() {
     assert_eq!(u32_constant(&m, "TRIAL_COST"), render::TRIAL_COST);
     assert_eq!(u32_constant(&m, "STATUS_FAR_SIDE"), render::STATUS_FAR_SIDE);
     assert_eq!(u32_constant(&m, "STATUS_AT_HOLE"), render::STATUS_AT_HOLE);
+    assert_eq!(u32_constant(&m, "STATUS_HIT_DISK"), render::STATUS_HIT_DISK);
+    assert_eq!(u32_constant(&m, "STATUS_DISK_SKY"), render::STATUS_DISK_SKY);
 }
 
 /// The wormhole's shader paints the destination a scene names, and the gas
@@ -784,6 +787,7 @@ fn shader_flag_colours_match_the_oracle_palette() {
         (TerminationClass::OutOfDomain, "CLASS_OUT_OF_DOMAIN"),
         (TerminationClass::InvalidMetric, "CLASS_INVALID_METRIC"),
         (TerminationClass::Ground, "CLASS_GROUND"),
+        (TerminationClass::Disk, "CLASS_DISK"),
     ];
     for (class, name) in classes {
         let case = format!("case {name}: {{ return vec3f(");

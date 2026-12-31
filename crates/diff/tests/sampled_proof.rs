@@ -106,6 +106,7 @@ fn coarse_bounds_accelerates_flat_cells_and_certifies_validity() {
         null_tolerance: 1e-6,
         t_end: None,
         length_unit: 6.0,
+        disk: None,
     };
 
     for offset in [-8.0, -4.0, 0.0, 5.0, 22.0] {
@@ -181,6 +182,7 @@ fn static_reconstruction_proof_on_first_shift_lobe() {
         null_tolerance: 1e-6,
         t_end: None,
         length_unit: 6.0,
+        disk: None,
     };
 
     // 25 probe rays spanning core, wall, and grazing equator with an oblique
@@ -387,6 +389,7 @@ fn run_black_hole_sampled_row<M: MetricProvider + Christoffel>(
         null_tolerance: 1e-6,
         t_end: None,
         length_unit: 1.0,
+        disk: None,
     };
 
     // Sample at two resolutions (`brick_dims = 8` -> h=1.5M, `brick_dims = 16` -> h=0.75M)

@@ -13,7 +13,7 @@
 //! ```text
 //! offset  size  field
 //!      0     8  magic "WARPTILE"
-//!      8     4  format version (u32) = 1
+//!      8     4  format version (u32) = 2
 //!     12    32  scene revision id
 //!     44    32  settings hash (oracle inputs + build, see job::settings_hash)
 //!     76    16  tile x, y, width, height (u32 each)
@@ -26,7 +26,8 @@
 //!                   px, py, class code, steps, rhs_evaluations (u32 each)
 //!                   exit_direction[3], travel_time, frequency_ratio,
 //!                   max_null_drift, min_radius, final_position[4],
-//!                   final_momentum[4] (f64 bit patterns)
+//!                   final_momentum[4], disk_crossing_radius (f64 bit patterns;
+//!                   0.0 when no disk crossing)
 //! ```
 //!
 //! The payload holds what the outputs need and nothing more: the PNG needs
@@ -45,7 +46,7 @@ use crate::files;
 use crate::pipeline::TileRender;
 
 pub const MAGIC: [u8; 8] = *b"WARPTILE";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 const HEADER_LEN: usize = 8 + 4 + 32 + 32 + 16 + 8 + 32;
 /// Five u32 and the f64s of [`PixelRecord::floats`] per probe record.
 const PROBE_LEN: usize = 5 * 4 + PixelRecord::FLOAT_COUNT * 8;
@@ -724,15 +725,17 @@ mod tests {
                 .contains("not a warp-sim")
         );
 
-        let mut bad_version = good;
-        bad_version[8] = 2;
-        fs::write(&path, &bad_version).unwrap();
-        assert!(
-            store
-                .load(TILE, PROBES)
-                .unwrap_err()
-                .contains("format version 2")
-        );
+        for wrong in [1u32, FORMAT_VERSION + 1] {
+            let mut bad_version = good.clone();
+            bad_version[8..12].copy_from_slice(&wrong.to_le_bytes());
+            fs::write(&path, &bad_version).unwrap();
+            assert!(
+                store
+                    .load(TILE, PROBES)
+                    .unwrap_err()
+                    .contains(&format!("format version {wrong}"))
+            );
+        }
     }
 
     /// A payload that passes the checksum but does not decode (an unknown

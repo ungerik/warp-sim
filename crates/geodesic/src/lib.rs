@@ -13,8 +13,8 @@ mod integrate;
 
 pub use dopri5::Tolerances;
 pub use integrate::{
-    Kind, Limits, MAX_STEP_OVER_R, RayState, Trace, complete_time_component, constraint_drift,
-    hermite_min, integrate, reproject_time_component, rhs,
+    Disk, DiskCrossing, Kind, Limits, MAX_STEP_OVER_R, RayState, Trace, complete_time_component,
+    constraint_drift, hermite_min, integrate, reproject_time_component, rhs,
 };
 
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,9 @@ use serde::{Deserialize, Serialize};
 ///    │  ├─ step count ≥ max_steps .............. MAX_STEPS
 ///    │  ├─ the step's chord meets a hull ........ HULL (render only, an
 ///    │  │                                         environment's surface)
-///    │  └─ the step's chord meets the ground .... GROUND (render only)
+///    │  ├─ the step's chord meets the ground .... GROUND (render only)
+///    │  └─ crossed the equatorial disk and ...... DISK (ray still finishes
+///    │     settled (not failed)                   collecting light behind)
 ///    └─ revision cancelled (render only) ........ CANCELLED
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -78,11 +80,15 @@ pub enum TerminationClass {
     /// Crossed the sky sphere outward on the far side of a wormhole
     /// (Showcase Demo 5): SKY, in the other universe.
     FarSky = 12,
+    /// Crossed the black hole's thin equatorial accretion disk (`z = 0`,
+    /// Boyer-Lindquist `r_in <= r <= r_out`) before settling on the sky or
+    /// the horizon.
+    Disk = 13,
 }
 
 impl TerminationClass {
     /// All classes, in code order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Active,
         Self::Sky,
         Self::Captured,
@@ -96,6 +102,7 @@ impl TerminationClass {
         Self::Trapped,
         Self::Ground,
         Self::FarSky,
+        Self::Disk,
     ];
 
     /// The diagnostics-texture code.
@@ -130,7 +137,7 @@ mod tests {
             assert_eq!(TerminationClass::from_code(class.code()), Some(class));
         }
         let codes: Vec<u32> = TerminationClass::ALL.iter().map(|c| c.code()).collect();
-        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-        assert_eq!(TerminationClass::from_code(13), None);
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+        assert_eq!(TerminationClass::from_code(14), None);
     }
 }

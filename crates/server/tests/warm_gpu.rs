@@ -149,3 +149,33 @@ fn warm_engine_and_mcp_reuse_compiled_shaders_and_terrains() {
     assert_eq!(resp["result"]["content"][1]["type"], "image");
     assert_eq!(resp["result"]["content"][1]["mimeType"], "image/png");
 }
+
+#[test]
+fn diff_oracle_accepts_accretion_disk_scene() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+
+    let engine = Engine::new(EngineConfig::default());
+    let out = engine
+        .diff_oracle(&SceneInput {
+            preset: Some("interstellar-physics".to_owned()),
+            camera: CameraOverride {
+                width: Some(160),
+                height: Some(90),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let c = &out.comparison;
+    assert!(c.accepted(), "diff_oracle rejected disk scene: {c:?}");
+    assert!(c.disk_pixels > 0, "expected DISK pixels in diff_oracle");
+    assert_eq!(c.flips.judged, 0, "unexpected judged flips: {:?}", c.flips);
+    let jd = c.judged.disk.as_ref().expect("judged disk crossing stats");
+    assert!(
+        jd.crossing_max_rel < diff::acceptance::DISK_CROSSING_LINE_REL,
+        "crossing error {jd:?}"
+    );
+}
