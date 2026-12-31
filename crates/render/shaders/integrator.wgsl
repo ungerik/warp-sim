@@ -397,9 +397,11 @@ const ERR_FLOOR: f32 = 1e-30;
 // bookkeeping the metric never reads, and a floor that grew with the time
 // since the camera ended rays from distant cameras STEP_UNDERFLOW where the
 // oracle's go on (a warp bubble's wall seen from 600 m, a black hole's
-// shadow from 7 × 10⁴ M). A time-dependent metric (Demo 4's moving bubble)
-// needs τ carried precisely first (TODOS.md, "A GPU step floor for
-// distant cameras").
+// shadow from 7 × 10⁴ M). A single constant-velocity moving bubble avoids
+// time dependence by transforming into comoving coordinates; a genuinely
+// time-dependent metric (several bubbles moving at different velocities, or
+// one changing shape in time) needs τ carried precisely first (TODOS.md,
+// "A GPU step floor for distant cameras").
 const MAX_STEP_OVER_R: f32 = 1.0;
 const F32_EPSILON: f32 = 1.1920929e-7;
 const STEP_FLOOR_ULPS: f32 = 64.0;
@@ -890,6 +892,30 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
         }
         let alpha2 = ab.x * ab.x;
         *alpha2_out = alpha2;
+        if (has_bg_shift() && dot(ab.yzw, ab.yzw) > 1e-4 * alpha2) {
+            // Boosted flat slice: g(k, k) = -(α k^t)² + |k⃗ - β k^t|².
+            // Checking and projecting p = k⃗ - β k^t avoids the O(|β|⁴ ε)
+            // cancellation and double root (disc = 0) of the quadratic in k^t
+            // on the superluminal Mach cone (1 + v·d = 0).
+            let kt = (*k).x;
+            let p = (*k).yzw - ab.yzw * kt;
+            let p2 = dot(p, p);
+            let denom = alpha2 * kt * kt;
+            let drift = abs(p2 - denom) / denom;
+            if (!is_finite(drift) || !(p2 > 0.0)) {
+                return CLASS_NULL_DRIFT_EXCEEDED;
+            }
+            let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(dot(ab.yzw, ab.yzw) / alpha2, 0.0);
+            let tolerance = render.null_tolerance + rounding;
+            if (!at_camera) {
+                *max_drift = max(*max_drift, drift);
+                if (drift > tolerance) {
+                    return CLASS_NULL_DRIFT_EXCEEDED;
+                }
+            }
+            *k = vec4f(kt, ab.yzw * kt + (ab.x * abs(kt)) * (p * inverseSqrt(p2)));
+            return CLASS_ACTIVE;
+        }
         let a = -alpha2 + dot(ab.yzw, ab.yzw);
         let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(a / alpha2, 0.0);
         let tolerance = render.null_tolerance + rounding;

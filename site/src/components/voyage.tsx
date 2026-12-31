@@ -464,14 +464,16 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
   };
 
   if (isOutside && outsideTelemetry) {
-    const [tMin, tMax] = outsideTimeRange(outsideTelemetry.speed, outsideTelemetry.distance, view.radius);
+    const [tMin, tMax] = outsideTimeRange(outsideTelemetry.speed, outsideTelemetry.distance, view.radius, view.wall);
     const tVal = Number(view.outsideTime.toFixed(1));
     const imagesLabel = outsideTelemetry.superluminal
       ? outsideTelemetry.apparentImages.length >= 2
-        ? '2 (forward & time-reversed)'
+        ? '2 (forward ring & receding wake)'
         : outsideTelemetry.wallBoomTime !== null && outsideTelemetry.time >= outsideTelemetry.wallBoomTime
-          ? '1 (wall boom erupting)'
-          : '0 (light not here yet)'
+          ? '1 (near wall crossing)'
+          : outsideTelemetry.outerWallBoomTime !== null && outsideTelemetry.time >= outsideTelemetry.outerWallBoomTime
+            ? 'tail lensing near Mach angle'
+            : '0 (sky still calm)'
       : outsideTelemetry.apparentImages.length === 0
         ? '0 (light not here yet)'
         : '1 (single image)';
@@ -515,7 +517,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             onClick={() =>
               steer((v) => {
                 const ot = outsideTelemetryOf(v);
-                const [start] = outsideTimeRange(ot.speed, ot.distance, v.radius);
+                const [start] = outsideTimeRange(ot.speed, ot.distance, v.radius, v.wall);
                 return clampView({ ...v, outsideTime: start, playing: true });
               })
             }
@@ -846,7 +848,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
             />
           </div>
           <p className="ui-note">
-            Camera at rest outside the bubble’s path: each light ray meets the bubble where it was when the light crossed the wall. Above 1 c, the bubble outruns its own light and splits into two images after its optical boom arrives.
+            Camera at rest outside the bubble’s path: each light ray meets the bubble where it was when the light crossed the wall. Above 1 c, rays grazing the smooth outer wall tail streak and blueshift near the Mach angle before the bubble splits into a bright forward ring and a wide dark receding wake.
           </p>
         </div>
       ) : (

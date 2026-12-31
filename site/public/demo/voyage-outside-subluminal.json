@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "name": "voyage-outside-subluminal",
+  "entities": [
+    {
+      "kind": "warp_bubble",
+      "id": "bubble",
+      "centre": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 10.0,
+      "wall": 1.8,
+      "speed": 0.5,
+      "direction": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "clock_rate": 1.0
+    },
+    {
+      "kind": "voyage",
+      "id": "flight",
+      "velocity": [
+        0.5,
+        0.0,
+        0.0
+      ],
+      "distance": 0.0,
+      "doppler": true,
+      "galaxy": true,
+      "starfield": false,
+      "outside": true,
+      "galaxy_distance": 72.0,
+      "galaxy_radius": 12.5
+    }
+  ],
+  "camera": {
+    "model": "pinhole",
+    "time": 60.0,
+    "position": [
+      -30.0,
+      -60.0,
+      0.0
+    ],
+    "look_at": [
+      -30.0,
+      -59.0,
+      0.0
+    ],
+    "up": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "vertical_fov_deg": 75.0,
+    "width": 1280,
+    "height": 720
+  },
+  "sky": {
+    "r_sky": 10000.0,
+    "pattern": "stars"
+  }
+}

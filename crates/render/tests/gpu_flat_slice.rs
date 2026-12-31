@@ -1253,10 +1253,17 @@ fn voyage_outside_camera_matches_oracle_and_is_deterministic() {
         (metric, ojob, gjob)
     };
 
-    // Test both subluminal (0.5 c, centred at t = 60) and superluminal (2.0 c at
-    // t = 56, just after t_boom = 51.96, where both forward and receding images
-    // sit inside the 75° 16:9 frame and rays cross the Mach cone k'_t ≤ 0).
-    for (speed, t_cam) in [(0.5_f64, 60.0_f64), (2.0, 56.0)] {
+    // Test subluminal (0.5 c, centred at t = 60), early superluminal tail
+    // lensing right on the Mach cone (2.0 c at t = 40, where 1 + v·d = 0
+    // crosses the frame and rays graze the outer wall slope), and post-boom
+    // superluminal (2.0 c at t = 56, after t_boom = 51.96, where both the
+    // forward ring and the dark receding wake with its trapped core sit inside
+    // the 75° 16:9 frame).
+    for (speed, t_cam, max_extreme_skipped, expect_trapped) in [
+        (0.5_f64, 60.0_f64, 0usize, false),
+        (2.0, 40.0, 0, false),
+        (2.0, 56.0, 6, true),
+    ] {
         let (w, h) = (96, 54);
         let (metric, ojob, gjob) = make_jobs(speed, t_cam, 60.0, w, h);
         // Probe a horizontal line across the track plus off-axis rows.
@@ -1281,25 +1288,71 @@ fn voyage_outside_camera_matches_oracle_and_is_deterministic() {
             )
             .expect("single-dispatch outside render");
 
-        // Zero failed rays anywhere in the frame.
-        let failed = single
-            .diagnostics
-            .iter()
-            .filter(|d| {
-                !matches!(
-                    TerminationClass::from_code(d[0]),
-                    Some(TerminationClass::Sky | TerminationClass::Trapped)
-                )
-            })
-            .count();
+        // Zero failed rays anywhere in the frame, and confirm trapped pixels
+        // appear when expected.
+        let mut failed = 0usize;
+        let mut trapped_pixels = 0usize;
+        for d in &single.diagnostics {
+            match TerminationClass::from_code(d[0]) {
+                Some(TerminationClass::Sky) => {}
+                Some(TerminationClass::Trapped) => trapped_pixels += 1,
+                _ => failed += 1,
+            }
+        }
         assert_eq!(failed, 0, "v={speed} t={t_cam}: {failed} failed rays");
+        if expect_trapped {
+            assert!(
+                trapped_pixels > 10,
+                "v={speed} t={t_cam}: expected trapped core pixels, got {trapped_pixels}"
+            );
+        } else {
+            assert_eq!(
+                trapped_pixels, 0,
+                "v={speed} t={t_cam}: unexpected trapped pixels ({trapped_pixels})"
+            );
+        }
 
-        // Compare every probe ray against the f64 oracle.
+        // Compare every probe ray against the f64 oracle. A class mismatch
+        // fails unless it satisfies the diff harness's moved-edge rule: a
+        // 4-neighbour has the GPU's settled class in both columns.
         let mut bent_checked = 0usize;
+        let mut edge_flips = 0usize;
+        let mut extreme_shift_skipped = 0usize;
         for (&(px, py), probe) in probes.iter().zip(&single.probes) {
             let orec = oracle::trace_pixel(&ojob, px, py);
             let gclass = probe.class().expect("known class");
-            if orec.class == TerminationClass::Sky && gclass == TerminationClass::Sky {
+            assert!(
+                matches!(
+                    orec.class,
+                    TerminationClass::Sky | TerminationClass::Trapped
+                ) && matches!(gclass, TerminationClass::Sky | TerminationClass::Trapped),
+                "v={speed} t={t_cam} px=({px},{py}): unsettled class oracle={:?}, gpu={gclass:?}",
+                orec.class
+            );
+            if orec.class != gclass {
+                let mut edge_moved = false;
+                for (dx, dy) in [(-1_i32, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (px as i32 + dx, py as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let (nx, ny) = (nx as u32, ny as u32);
+                    let ng =
+                        TerminationClass::from_code(single.diagnostics[(ny * w + nx) as usize][0]);
+                    if ng == Some(gclass) && oracle::trace_pixel(&ojob, nx, ny).class == gclass {
+                        edge_moved = true;
+                        break;
+                    }
+                }
+                assert!(
+                    edge_moved,
+                    "v={speed} t={t_cam} px=({px},{py}): non-edge class flip oracle={:?}, gpu={gclass:?}",
+                    orec.class
+                );
+                edge_flips += 1;
+                continue;
+            }
+            if orec.class == TerminationClass::Sky {
                 let k64 = probe.k.map(f64::from);
                 let gdir = metric.sky_direction(&k64);
                 let gg = 1.0 / (-k64[0]);
@@ -1309,26 +1362,36 @@ fn voyage_outside_camera_matches_oracle_and_is_deterministic() {
                     .clamp(-1.0, 1.0);
                 let ang = dot.acos();
                 let g_rel = (gg - orec.frequency_ratio).abs() / orec.frequency_ratio.max(1.0);
-                // Smooth wall & flat rays agree tightly; rays grazing the sharp
-                // superluminal horizon edge can amplify f32 step differences.
+                // Smooth wall & flat rays agree tightly; count any rays with
+                // extreme horizon-edge redshift/blueshift and bound the count.
                 let near_horizon = orec.frequency_ratio < 0.05 || orec.frequency_ratio > 20.0;
-                if !near_horizon {
+                if near_horizon {
+                    extreme_shift_skipped += 1;
+                } else {
                     assert!(
                         ang < 2e-3,
-                        "v={speed} px=({px},{py}): GPU dir off by {ang:.2e} rad (gpu={gdir:?}, oracle={:?})",
+                        "v={speed} t={t_cam} px=({px},{py}): GPU dir off by {ang:.2e} rad (gpu={gdir:?}, oracle={:?})",
                         orec.exit_direction
                     );
                     assert!(
                         g_rel < 2e-3,
-                        "v={speed} px=({px},{py}): GPU g={gg} vs oracle={} (rel {g_rel:.2e})",
+                        "v={speed} t={t_cam} px=({px},{py}): GPU g={gg} vs oracle={} (rel {g_rel:.2e})",
                         orec.frequency_ratio
                     );
-                }
-                if (orec.frequency_ratio - 1.0).abs() > 0.01 {
-                    bent_checked += 1;
+                    if (orec.frequency_ratio - 1.0).abs() > 0.01 {
+                        bent_checked += 1;
+                    }
                 }
             }
         }
+        assert!(
+            edge_flips <= 2,
+            "v={speed} t={t_cam}: too many moved-edge flips ({edge_flips})"
+        );
+        assert!(
+            extreme_shift_skipped <= max_extreme_skipped,
+            "v={speed} t={t_cam}: {extreme_shift_skipped} extreme-shift probes skipped (limit {max_extreme_skipped})"
+        );
         assert!(
             bent_checked >= 2,
             "v={speed} t={t_cam}: expected bent & frequency-shifted probe rays, got {bent_checked}"

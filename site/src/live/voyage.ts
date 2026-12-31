@@ -153,8 +153,12 @@ export interface OutsideTelemetry {
   superluminal: boolean;
   /** Arrival time of the bubble centre's optical boom D √(1 − 1/v²) for v > 1, else null. */
   boomTime: number | null;
-  /** Arrival time of the near wall edge's boom max(D − R, 0) √(1 − 1/v²) for v > 1, else null. */
+  /** Arrival time of the r = R wall midpoint's Mach cone D √(1 − 1/v²) − R for v > 1, else null. */
   wallBoomTime: number | null;
+  /** Arrival time of the outer wall shell (R + 4 wall) where visible tail lensing begins, else null. */
+  outerWallBoomTime: number | null;
+  /** Arrival time of the support sphere (beyond which f = 0 identically), else null. */
+  supportBoomTime: number | null;
   /** Mach-cone viewing angle from broadside (+y), in degrees (negative = left), for v > 1. */
   boomAngleDeg: number | null;
   /** Retarded track x-positions of the bubble centre's visible image(s) at scene time t. */
@@ -183,19 +187,26 @@ export function effectiveOutsideDistance(distance: number, radius: number, wall:
 
 /**
  * Scene-time range [tMin, tMax] for one outside pass of a bubble at speed `v`
- * past a camera at standoff `distance`. For v > 1 it opens just before the
- * near wall's optical boom arrives so the reader sees the calm sky erupt into
- * two splitting images; for v ≤ 1 it runs from left-edge entry to right-edge exit.
+ * past a camera at standoff `distance`. For v > 1 it opens in the calm sky
+ * before the support sphere's Mach cone arrives (t_centre − r_support), passes
+ * through the early outer-tail lensing and centre boom, and follows the forward
+ * ring across the view; for v ≤ 1 it runs from left-edge entry to right-edge exit.
  */
-export function outsideTimeRange(speed: number, distance: number, radius: number): readonly [number, number] {
+export function outsideTimeRange(
+  speed: number,
+  distance: number,
+  radius: number,
+  wall = 1.8,
+): readonly [number, number] {
   const v = clamp(speed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
   const d = Math.max(distance, 1);
   const spanX = Math.max(95, 1.55 * d);
   const tExit = spanX / v + Math.hypot(spanX, d);
   let tStart: number;
   if (v > 1) {
-    const wallBoom = Math.max(d - radius, 0) * Math.sqrt(1 - 1 / (v * v));
-    tStart = wallBoom - 12;
+    const boom = d * Math.sqrt(1 - 1 / (v * v));
+    const rSup = bubbleSupportRadius(radius, wall);
+    tStart = Math.min(boom - radius - 14, boom - rSup - 2);
   } else {
     tStart = -spanX / v + Math.hypot(spanX, d);
   }
@@ -221,7 +232,12 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
   const bubbleX = v * t;
   const superluminal = v > 1;
   const boomTime = superluminal ? d * Math.sqrt(1 - 1 / (v * v)) : null;
-  const wallBoomTime = superluminal ? Math.max(d - view.radius, 0) * Math.sqrt(1 - 1 / (v * v)) : null;
+  // A sphere of radius r moving at v > 1 meets the Mach wavefront at perpendicular
+  // distance r from the centre along the Mach ray, so light from it arrives r/c = r
+  // earlier than the centre's boom: t(r) = D √(1 − 1/v²) − r.
+  const wallBoomTime = boomTime !== null ? boomTime - view.radius : null;
+  const outerWallBoomTime = boomTime !== null ? boomTime - (view.radius + 4 * wall) : null;
+  const supportBoomTime = boomTime !== null ? boomTime - bubbleSupportRadius(view.radius, wall) : null;
   const boomAngleDeg = superluminal ? -Math.asin(1 / v) * RAD : null;
 
   // Solve t - t_ret = sqrt((v t_ret)^2 + D^2) with t_ret <= t.
@@ -247,12 +263,14 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
 
   let phase: string;
   if (superluminal) {
-    if (wallBoomTime !== null && t < wallBoomTime) {
-      phase = 'Before optical boom — light has not arrived yet';
+    if (outerWallBoomTime !== null && t < outerWallBoomTime) {
+      phase = 'Before Mach cone — sky still calm';
+    } else if (wallBoomTime !== null && t < wallBoomTime) {
+      phase = 'Outer wall tail arriving — blueshifted streaks near Mach angle';
     } else if (boomTime !== null && t < boomTime) {
-      phase = 'Optical boom arriving — near wall erupting at Mach angle';
+      phase = 'Near wall crossing Mach cone — bright arc & dark wake opening';
     } else {
-      phase = 'After boom — two images splitting apart (forward & time-reversed)';
+      phase = 'After centre boom — forward ring sweeping right, dark wake left';
     }
   } else if (v === 1) {
     phase = t <= 0 ? 'Approaching at c — light still catching up' : t < d ? 'Approaching at c' : 'Receding past broadside';
@@ -274,6 +292,8 @@ export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
     superluminal,
     boomTime,
     wallBoomTime,
+    outerWallBoomTime,
+    supportBoomTime,
     boomAngleDeg,
     apparentImages,
     phase,
@@ -605,7 +625,7 @@ export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   if (view.viewpoint === 'outside') {
     const wall = Math.max(view.wall, minWallFor(view.radius, view.outsideSpeed));
     const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
-    const [tMin, tMax] = outsideTimeRange(view.outsideSpeed, d, view.radius);
+    const [tMin, tMax] = outsideTimeRange(view.outsideSpeed, d, view.radius, wall);
     const span = Math.max(tMax - tMin, 1);
     const dtScene = (span / OUTSIDE_CYCLE_SEC) * dt;
     const raw = view.outsideTime + dtScene;
@@ -645,8 +665,9 @@ export function clampView(view: VoyageView): VoyageView {
     OUTSIDE_DISTANCE_RANGE[0],
     OUTSIDE_DISTANCE_RANGE[1],
   );
-  const effDist = effectiveOutsideDistance(outsideDistance, radius, Math.max(wall, minWallFor(radius, outsideSpeed)));
-  const [tMin, tMax] = outsideTimeRange(outsideSpeed, effDist, radius);
+  const effWall = Math.max(wall, minWallFor(radius, outsideSpeed));
+  const effDist = effectiveOutsideDistance(outsideDistance, radius, effWall);
+  const [tMin, tMax] = outsideTimeRange(outsideSpeed, effDist, radius, effWall);
   return {
     ...view,
     viewpoint: view.viewpoint === 'outside' ? 'outside' : 'cockpit',
@@ -946,7 +967,7 @@ export function presetsFor(start: VoyageView, view?: VoyageView): CameraPreset<V
       {
         name: t.superluminal ? 'Optical boom' : 'Closest pass',
         description: t.superluminal
-          ? 'Jump right after the Mach cone arrives: a single superluminal bubble erupts out of a calm sky and splits into two images racing in opposite directions.'
+          ? 'Jump just after the centre boom arrives: a bright forward-moving bubble ring sweeps right while a wide dark band (mostly redshifted starlight around a narrow trapped core) stretches left.'
           : 'Jump to the instant the passing bubble’s light crosses dead centre in front of the camera.',
         apply: (v) => {
           const ot = outsideTelemetryOf(v);

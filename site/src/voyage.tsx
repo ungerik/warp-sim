@@ -5,13 +5,23 @@
 // smooth dynamic acceleration, superluminal cruise, deceleration to a stop,
 // and direct comparison against Special Relativity (no bubble).
 
-import { StrictMode } from 'react';
+import { type ReactNode, StrictMode } from 'react';
 
 import { OrbitView } from './components/OrbitView';
 import { SitePage } from './components/SitePage';
 import { voyage } from './components/voyage';
 import { mount } from './mount';
 import './page.css';
+
+/** A still of a scene file beside the claim it shows, rendered by `warp-sim render`. */
+function Still({ name, alt, children }: { name: string; alt: string; children: ReactNode }) {
+  return (
+    <figure className="warp-figure">
+      <img src={`demo/${name}.png`} width={1280} height={720} loading="lazy" alt={alt} />
+      <figcaption className="warp-caption">{children}</figcaption>
+    </figure>
+  );
+}
 
 function Page() {
   return (
@@ -119,44 +129,106 @@ function Page() {
         time through the moving geometry, meeting the bubble wall where the bubble actually was when
         the light crossed it &mdash; never a frozen snapshot at one instant. Scrubbing{' '}
         <strong>Scene time</strong> back and forth replays the exact same frames deterministically.
-        Like the cockpit view, this outside view is a <i>preview</i>: its constant-velocity comoving
-        implementation is proven in double precision against an independent time-dependent external
-        integrator across subluminal, luminal and superluminal speeds, while the full pixel-by-pixel
-        validation ladder is open milestone-4 work.
+        Like the cockpit view, this outside view is a <i>preview</i>: the comoving coordinate
+        transform is proven in double precision against an independent time-dependent external
+        integrator across subluminal, luminal and superluminal speeds. Against the f64 oracle on
+        640&times;360 outside frames (<code>D = 60</code>, <code>R = 10</code>, wall{' '}
+        <code>1.8</code>), the GPU matches with zero class flips everywhere and 99&thinsp;% of
+        pixels within 0.004&thinsp;px; the largest sky displacement is 0.004&thinsp;px at
+        0.5&thinsp;c and 0.0002&ndash;0.17&thinsp;px across 2&thinsp;c (all under the 0.5&thinsp;px
+        validation line), rising to 0.89&thinsp;px at 5&thinsp;c and 0.81&thinsp;px at 10&thinsp;c
+        right at the sharpest caustic pinch where warp scenes have no critical mask yet. Full
+        validation is open milestone-4 work.
       </p>
       <p>
         <strong>Below the speed of light (0.5&thinsp;c &ndash; 0.9&thinsp;c):</strong> light
-        outruns the bubble, so you see a single lensed warp bubble glide smoothly from left to
-        right. As the bubble passes, its front wall contracts space and its rear wall expands it,
-        bending background stars and spiral arms into curved arcs. Because the metric changes with
-        time as the bubble moves across the sky, starlight that is deflected by the moving walls
-        also shifts in frequency by{' '}
+        outruns the bubble, so you see a single compact lensed distortion glide smoothly from left
+        to right. Its front wall contracts space and its rear wall expands it, bending the Milky Way
+        and spiral galaxy into bright curved arcs while leaving the rest of the sky untouched.
+        Because the metric moves as light crosses it, deflected starlight shifts in frequency by{' '}
         <code>g = (1 + v&middot;d&#x0302;<sub>sky</sub>) / (1 + v&middot;d&#x0302;<sub>cam</sub>)</code>{' '}
-        (see McMonigal, Lewis &amp; O&rsquo;Byrne,{' '}
-        <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>): unbent stars stay at their
-        true colours (<code>g = 1</code>), while lensed arcs are blueshifted on one side of the wall
-        and redshifted on the other.
+        (McMonigal, Lewis &amp; O&rsquo;Byrne,{' '}
+        <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>): unbent stars keep their true
+        colours (<code>g = 1</code>), while rays deflected through the walls shift mildly red or
+        blue.
       </p>
+      <Still
+        name="voyage-outside-subluminal"
+        alt="A 0.5 c warp bubble passing broadside in front of the Milky Way and a spiral galaxy. A single compact bean-shaped lens distortion sits at the centre of the frame, pinching the spiral galaxy's core onto its left edge and stretching its arms along the bright curved rim while surrounding stars stay calm."
+      >
+        Subluminal pass at 0.5&thinsp;c (<code>t = 60</code>, camera 60 from the track,{' '}
+        <code>R = 10</code>, wall 1.8): a single compact lensed image crosses broadside in front of
+        the spiral galaxy, with no trapped horizon rays. (
+        <a href="demo/voyage-outside-subluminal.json">scene file</a>)
+      </Still>
       <p>
-        <strong>Faster than light (&gt; 1&thinsp;c) &mdash; the optical sonic boom:</strong> once
-        the bubble exceeds 1&thinsp;c, it outruns the light it bends, just as a supersonic aircraft
-        outruns its sound (Müller &amp; Weiskopf,{' '}
+        <strong>Faster than light (&gt; 1&thinsp;c) &mdash; early tail lensing before the boom:</strong>{' '}
+        above light speed the bubble outruns the light it bends, forming a Mach cone whose wavefront
+        from the bubble&rsquo;s centre arrives at{' '}
+        <code>t<sub>boom</sub> = D &radic;(1 &minus; 1/v&sup2;)</code> (52.0 at 2&thinsp;c and{' '}
+        <code>D = 60</code>) from the Mach angle <code>cos&thinsp;&theta; = &minus;1/v</code>{' '}
+        (&minus;30&deg; left of broadside; Müller &amp; Weiskopf,{' '}
         <a href="https://arxiv.org/abs/1107.5650">arXiv:1107.5650</a>; Clark, Hiscock &amp; Larson,{' '}
-        <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>). Scrub{' '}
-        <strong>Scene time</strong> before the <strong>Centre optical boom</strong> time{' '}
-        <code>t<sub>boom</sub> = D &radic;(1 &minus; 1/v&sup2;)</code>: even though the bubble has
-        already physically passed closest approach (<code>t = 0</code>), the sky looks completely
-        calm because no light from the bubble has reached you yet. When the Mach cone arrives (first
-        from the near edge of the wall at{' '}
-        <code>(D &minus; R) &radic;(1 &minus; 1/v&sup2;)</code>), a violent flash of lensed,
-        blueshifted starlight erupts out of empty sky at the Mach angle{' '}
-        <code>cos&thinsp;&theta; = &minus;1/v</code> (30&deg; left of broadside at 2&thinsp;c) and{' '}
-        <strong>splits into two separate images racing in opposite directions</strong>: a forward
-        image sweeping right in forward time, and a second <em>time-reversed</em> image receding left
-        along the incoming track &mdash; light from the bubble&rsquo;s earlier approach arriving
-        late. Dark black crescents inside the superluminal walls mark trapped horizons where
-        backward light rays cannot escape the faster-than-light flow.
+        <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>). A sphere of radius{' '}
+        <code>r</code> meets that wavefront <code>r</code> earlier, at{' '}
+        <code>t<sub>boom</sub> &minus; r</code>: so the <code>r = R</code> wall midpoint arrives at{' '}
+        <code>t = 42.0</code>, and the sky stays genuinely calm only until the smooth outer tail of
+        Alcubierre&rsquo;s wall crosses the Mach cone (up to about <code>t = 35</code>, where
+        deflections stay under 0.02&deg;). By <code>t = 40</code> &mdash; still ahead of the{' '}
+        <code>r = R</code> wall &mdash; rays aimed near &minus;30&deg; graze the outer slope at{' '}
+        <code>r &approx; 12</code> (where the shift is already ~10&thinsp;% of its peak) along a
+        long chord parallel to the bubble&rsquo;s path, visibly streaking and{' '}
+        <strong>blueshifting</strong> stars (up to 10.8&deg; bend and <code>g = 1.69&times;</code>)
+        before the main bubble arrives.
       </p>
+      <Still
+        name="voyage-outside-before-boom"
+        alt="A starry sky with the Milky Way and an untouched spiral galaxy at centre, seen at 2 c and t = 40 before the main wall arrives. Left of centre around 30 degrees, a small oval patch of stars is already streaked and faintly blueshifted by the outer tail of the approaching wall."
+      >
+        At 2&thinsp;c and <code>t = 40</code>, before the <code>r = R</code> wall arrives at{' '}
+        <code>t = 42.0</code>: rays along the &minus;30&deg; Mach direction graze the smooth outer
+        wall tail at <code>r &approx; 12</code>, streaking and blueshifting stars left of centre
+        while the spiral galaxy ahead is still undisturbed. (
+        <a href="demo/voyage-outside-before-boom.json">scene file</a>)
+      </Still>
+      <p>
+        <strong>After the centre boom &mdash; forward ring, redshifted dark band and trapped core:</strong>{' '}
+        once the main wall and centre cross the Mach cone (<code>t &ge; 52.0</code> at 2&thinsp;c),
+        the picture splits into two distinct features moving apart. Sweeping right is a bright,
+        sharply outlined <strong>forward-moving bubble ring</strong> showing lensed, modestly
+        blueshifted Milky Way light inside and around its wall. Stretching left all the way to the
+        edge of the frame is a wide <strong>pitch-black receding band</strong> (light from the
+        bubble&rsquo;s earlier approach arriving late in reverse time). That wide black band has two
+        different causes: only a narrow horizontal core (~2&thinsp;% of the frame at{' '}
+        <code>t = 56</code>) consists of genuinely <strong>trapped horizon rays</strong> that cannot
+        escape the superluminal flow. Most of the dark band surrounding that core consists of
+        escaped background sky rays whose starlight has been <strong>redshifted to darkness</strong>{' '}
+        (down below 1&thinsp;% of its emitted frequency, <code>g &lt; 0.01</code>), shifting visible
+        starlight far into the infrared where the eye sees black. Switch on the{' '}
+        <strong>Numbered grid sky</strong> under Diagnostics &mdash; or compare the two{' '}
+        <code>t = 56</code> stills below &mdash; to separate the narrow black trapped core from the
+        wide stretched band of severely redshifted sky around it.
+      </p>
+      <Still
+        name="voyage-outside-after-boom"
+        alt="At 2 c and t = 56, just after the centre boom. Near the centre sits a bright, rounded bubble ring with distorted Milky Way light inside it; to its left a wide pitch-black horizontal band stretches all the way to the left edge of the starry sky."
+      >
+        At 2&thinsp;c and <code>t = 56</code>, just after the centre boom (<code>t = 52.0</code>):
+        the bright forward-moving bubble ring sweeps right across the Milky Way while a wide dark
+        receding band stretches to the left edge. Most of that black band is starlight redshifted
+        below 1&thinsp;% of its frequency into infrared darkness. (
+        <a href="demo/voyage-outside-after-boom.json">scene file</a>)
+      </Still>
+      <Still
+        name="voyage-outside-after-boom-grid"
+        alt="The exact same 2 c, t = 56 frame rendered with the 10-degree coloured numbered grid sky. Inside the left band, only a narrow solid-black horizontal oval is trapped; above, below and to the left of it, stretched coloured grid tiles reach the left edge, proving those rays escaped to the sky."
+      >
+        The exact same <code>t = 56</code> frame on the 10&deg; numbered grid (unshifted by Doppler
+        dimming): only the narrow solid-black horizontal oval inside the left wake is genuinely
+        trapped rays; the wide stretched coloured tiles around it are escaped sky rays that went
+        black in the starfield view above purely from extreme redshift. (
+        <a href="demo/voyage-outside-after-boom-grid.json">scene file</a>)
+      </Still>
       <p>
         <strong>Camera optics (non-GR):</strong> the{' '}
         <strong>Bloom &amp; diffraction spikes</strong>,{' '}

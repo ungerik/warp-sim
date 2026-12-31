@@ -471,18 +471,35 @@ describe('outside camera passing warp bubble', () => {
     expect(sub.apparentImages).toHaveLength(1);
     expect(sub.apparentImages[0]).toBeCloseTo(0, 9);
 
-    // At 2 c and D = 60, centre boom arrives at 60 * sqrt(3)/2 ≈ 51.96 at -30°.
-    const supBefore = outsideTelemetryOf({
+    // At 2 c and D = 60, centre boom arrives at 60 * sqrt(3)/2 ≈ 51.96 at -30°;
+    // the r = R wall midpoint arrives R = 10 earlier (41.96), and the outer wall
+    // shell R + 4 * 1.8 = 17.2 arrives at 34.76.
+    const supCalm = outsideTelemetryOf({
+      ...base,
+      viewpoint: 'outside',
+      outsideSpeed: 2.0,
+      outsideDistance: 60,
+      outsideTime: 30,
+    });
+    expect(supCalm.phase).toMatch(/sky still calm/i);
+    expect(supCalm.boomTime).toBeCloseTo(60 * Math.sqrt(3) / 2, 9);
+    expect(supCalm.wallBoomTime).toBeCloseTo(60 * Math.sqrt(3) / 2 - 10, 9);
+    expect(supCalm.outerWallBoomTime).toBeCloseTo(60 * Math.sqrt(3) / 2 - 17.2, 9);
+    expect(supCalm.boomAngleDeg).toBeCloseTo(-30, 9);
+    expect(supCalm.apparentImages).toHaveLength(0);
+
+    // At t = 40 (between outer wall shell 34.8 and r = R wall 42.0), rays along
+    // the Mach cone already streak and blueshift through the outer wall tail.
+    const supTail = outsideTelemetryOf({
       ...base,
       viewpoint: 'outside',
       outsideSpeed: 2.0,
       outsideDistance: 60,
       outsideTime: 40,
     });
-    expect(supBefore.superluminal).toBe(true);
-    expect(supBefore.boomTime).toBeCloseTo(60 * Math.sqrt(3) / 2, 9);
-    expect(supBefore.boomAngleDeg).toBeCloseTo(-30, 9);
-    expect(supBefore.apparentImages).toHaveLength(0);
+    expect(supTail.superluminal).toBe(true);
+    expect(supTail.phase).toMatch(/outer wall tail/i);
+    expect(supTail.apparentImages).toHaveLength(0);
 
     const supAfter = outsideTelemetryOf({
       ...base,
@@ -491,6 +508,7 @@ describe('outside camera passing warp bubble', () => {
       outsideDistance: 60,
       outsideTime: 60,
     });
+    expect(supAfter.phase).toMatch(/forward ring/i);
     expect(supAfter.apparentImages).toHaveLength(2);
     expect(supAfter.apparentImages[0]).toBeCloseTo(0, 9);
     expect(supAfter.apparentImages[1]).toBeCloseTo(-80, 9);
