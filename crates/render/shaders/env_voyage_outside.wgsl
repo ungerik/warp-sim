@@ -180,10 +180,13 @@ fn ship_shade(x: vec4f, k: vec4f, flags: u32) -> vec3f {
     let axes = track_axes();
     let p = (x.yzw - scene.entities[0].p0.xyz) / render.voyage_track.w * axes;
     let ab = bubble_alpha_beta(x);
-    // An observer at rest with the ship: its frequency for the ray is α|kᵗ|,
-    // the camera's is 1.
-    let g = select(1.0, clamp(1.0 / max(ab.x * abs(k.x), 1e-30), 0.01, 10000.0), (flags & VOYAGE_DOPPLER) != 0u);
-    let along = normalize(k.yzw - ab.yzw * k.x) * axes;
+    let m = k.yzw - ab.yzw * k.x;
+    // An observer at rest with the ship, u ∝ (1, 0): its frequency for the
+    // ray is −k_t/√(α² − β²) with −k_t = α² kᵗ + β·m, the camera's is 1.
+    // columns::ship_half_length keeps β well below α on the ship.
+    let own = abs(ab.x * ab.x * k.x + dot(ab.yzw, m)) / sqrt(max(ab.x * ab.x - dot(ab.yzw, ab.yzw), 1e-6));
+    let g = select(1.0, clamp(1.0 / max(own, 1e-30), 0.01, 10000.0), (flags & VOYAGE_DOPPLER) != 0u);
+    let along = normalize(m) * axes;
     let surface = ship_surface(p);
     let n = surface.xyz;
     let part = u32(surface.w);

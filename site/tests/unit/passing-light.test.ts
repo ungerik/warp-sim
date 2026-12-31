@@ -59,20 +59,21 @@ describe('light from the ship in a passing bubble', () => {
 
   // Value: protects=the marks and the grab for a fast flight in a large bubble with a thin wall, where a light ray needs the most steps; fails_when=the step limit ends rays inside the bubble, which then counts them as held and the page says the ship is never seen; why_new=review finding: at 20 c with radius 24 and wall 0.6 no ray came out; seam=none; no_claim=speed of the trace
   it('gets out of the largest, thinnest and fastest bubble the dials reach', () => {
-    for (const [speed, radius, wall] of [
-      [20, 24, 0.6],
-      [20, 24, 5],
-      [20, 4, 0.6],
-      [0.1, 24, 0.6],
-      [1, 24, 0.6],
+    // The camera stands outside the space the bubble bends, as on the page.
+    for (const [speed, radius, wall, distance] of [
+      [20, 24, 0.6, 40],
+      [20, 24, 5, 70],
+      [20, 4, 0.6, 40],
+      [0.1, 24, 0.6, 40],
+      [1, 24, 0.6, 40],
     ]) {
       const light = shipLight(speed, radius, wall);
       const free = light.rays.filter((r) => r.escaped);
       expect(free.length, `${speed} c, ${radius}, ${wall}`).toBeGreaterThan(90);
       if (speed > 1) {
-        const first = firstLight(light, 40)!;
-        expect(first.time).toBeLessThan(40 * Math.sqrt(1 - 1 / speed ** 2));
-        expect(shipSight(light, 40, 40)!.shift).toBeGreaterThan(1 / (1 + speed));
+        const first = firstLight(light, distance)!;
+        expect(first.time).toBeLessThan(distance * Math.sqrt(1 - 1 / speed ** 2));
+        expect(shipSight(light, distance, distance)!.shift).toBeGreaterThan(1 / (1 + speed));
       }
     }
   });

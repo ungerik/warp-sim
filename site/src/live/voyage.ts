@@ -807,6 +807,20 @@ export function shipInPicture(view: VoyageView): { x: number; y: number; reach: 
   return { ...at, reach: Math.max(view.radius / away / Math.tan((view.fovDeg * DEG) / 2), 0.12) };
 }
 
+/**
+ * How much time passes when the reader pulls the ship by one unit on a map
+ * that reaches `halfWidth` to either side of the camera. The ship stays under
+ * the pointer, 1/v, unless it leaves the map before its first light arrives:
+ * then the map's width stands for the whole pass.
+ */
+export function timePerMapUnit(view: VoyageView, halfWidth: number): { rate: number; followsPointer: boolean } {
+  const { speed, distance, light } = passingBubble(view);
+  const first = firstLight(light, distance);
+  if (!first || halfWidth / speed > first.time) return { rate: 1 / speed, followsPointer: true };
+  const [start, end] = outsideTimeRange(speed, distance, view.radius, view.wall);
+  return { rate: (end - start) / (2 * halfWidth), followsPointer: false };
+}
+
 /** Moves time until the ship is seen `byDeg` further along its track. */
 export function pullShip(view: VoyageView, byDeg: number): VoyageView {
   if (byDeg === 0) return view;

@@ -287,8 +287,8 @@ function Page() {
         20&thinsp;c (
         <a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/tests/passing_ship.rs">
           the test
-        </a>
-        ). The ship appears where a second trace,
+        </a>{' '}
+        repeats the worst moment at each speed). The ship appears where a second trace,
         made for the marks and the map, expects it, to 0.05&deg;. The ship itself and the lights are
         drawn by the GPU only. The ship is lit by its own lamps: no starlight falls on it, and it
         casts no shadow.

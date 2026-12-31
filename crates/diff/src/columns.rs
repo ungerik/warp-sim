@@ -191,7 +191,9 @@ pub fn inputs(scene: &Scene) -> JobInputs {
                     0.0
                 },
                 lights: v.track_lights.map(|l| [l.radius, l.spacing]),
-                track_offset: speed * c.time,
+                // Without lights nothing reads it, and a cockpit's time may
+                // be too large to multiply.
+                track_offset: v.track_lights.map_or(0.0, |_| speed * c.time),
             },
             samples: render::VOYAGE_SAMPLES,
         }
@@ -240,11 +242,38 @@ pub fn inputs(scene: &Scene) -> JobInputs {
     }
 }
 
+/// The fastest space may stream past the ship's ends, over what light covers
+/// there: the ship hovers at rest in the bubble, which past 1 nothing can.
+const SHIP_FLOW: f64 = 0.2;
+
 /// Half the length of the ship in a passing bubble: 0.46 of the bubble's
 /// radius, where a wall as thin as the page's leaves space flat to within a
-/// few parts in a thousand, and less in a bubble that is mostly wall.
+/// few parts in a thousand, and less in a bubble that is mostly wall or so
+/// fast that the little left of the wall's flow there tears at the ship.
 pub fn ship_half_length(bubble: &scene::WarpBubble) -> f64 {
-    (0.46 * bubble.radius).min((bubble.radius - 1.5 * bubble.wall).max(0.2 * bubble.radius))
+    let (radius, sigma) = (bubble.radius, 1.0 / bubble.wall);
+    let q = (-2.0 * sigma * radius).exp();
+    // v (1 − f), with Alcubierre's top hat f as metric::flat_slice writes it.
+    let flow = |r: f64| {
+        let d =
+            1.0 + q * q + (2.0 * sigma * (r - radius)).exp() + (-2.0 * sigma * (r + radius)).exp();
+        bubble.speed * (1.0 - (1.0 + q) * (1.0 + q) / d)
+    };
+    let most = SHIP_FLOW * bubble.clock_rate.min(1.0);
+    let wanted = (0.46 * radius).min((radius - 1.5 * bubble.wall).max(0.2 * radius));
+    if flow(wanted) <= most {
+        return wanted;
+    }
+    let (mut fits, mut torn) = (0.0, wanted);
+    for _ in 0..40 {
+        let middle = 0.5 * (fits + torn);
+        if flow(middle) <= most {
+            fits = middle;
+        } else {
+            torn = middle;
+        }
+    }
+    fits
 }
 
 /// The black hole's accretion disk, its inner edge resolved (the prograde
@@ -1258,6 +1287,13 @@ mod tests {
             0
         );
 
+        // A cockpit's time may be too large to multiply: nothing reads how
+        // far along the track it is.
+        let mut late: serde_json::Value = serde_json::from_str(&text).unwrap();
+        late["camera"]["time"] = serde_json::json!(1e308);
+        let (late, late_rev) = scene::parse_with_revision(&late.to_string()).expect("late voyage");
+        gpu_job(&inputs(&late), late_rev, GpuSettings::default()).expect("a late cockpit's job");
+
         // Outside camera placed inside a superluminal bubble's core is refused.
         let mut inside_core = outside_raw.clone();
         inside_core["camera"]["position"] = serde_json::json!([0.0, 0.0, 0.0]);
@@ -1272,5 +1308,49 @@ mod tests {
             .retain(|e| e["kind"] == "voyage");
         no_bubble["entities"][0]["velocity"] = serde_json::json!([0.5, 0.0, 0.0]);
         assert!(scene::parse(&no_bubble.to_string()).is_err());
+    }
+
+    // Value: protects=a ship hovers at rest in its bubble wherever a scene puts one, so its light has a frequency at every point of the hull; fails_when=the hull reaches into flow a body cannot rest in (thick walls, 100 c), or the page's bubbles get a smaller ship; why_new=review finding: at 20 c and wall 3.6 space streamed past the bow at 0.6 c; seam=metric::FlatSlice for the shift the renderer uses; no_claim=the hull's shape
+    #[test]
+    fn a_ship_is_no_longer_than_the_calm_inside_its_bubble() {
+        use metric::MetricProvider as _;
+
+        let bubble = |radius: f64, wall: f64, speed: f64, clock_rate: f64| scene::WarpBubble {
+            id: None,
+            centre: [0.0; 3],
+            radius,
+            wall,
+            speed,
+            direction: [1.0, 0.0, 0.0],
+            clock_rate,
+            shape: scene::BubbleShape::Sphere,
+        };
+        for (radius, wall) in [(10.0, 1.8), (10.0, 3.6), (24.0, 0.6), (4.0, 5.0)] {
+            for speed in [1e-3, 0.5, 2.0, 20.0, 100.0] {
+                for clock_rate in [0.5, 1.0, 2.0] {
+                    let b = bubble(radius, wall, speed, clock_rate);
+                    let half = ship_half_length(&b);
+                    let at = format!("R={radius} wall={wall} v={speed} clock={clock_rate}: {half}");
+                    assert!(half > 0.0 && half <= 0.46 * radius, "{at}");
+                    let slice =
+                        metric::FlatSlice::with_background_shift(&[b.metric()], [-speed, 0.0, 0.0])
+                            .unwrap();
+                    for x in [-half, 0.0, half] {
+                        // An observer at rest with the ship has g_tt = β² − α².
+                        let g = slice.metric(&[0.0, x, 0.0, 0.0]);
+                        let flow: f64 = (1..4).map(|i| g[0][i] * g[0][i]).sum();
+                        let light = flow - g[0][0];
+                        assert!(flow <= 0.041 * light, "{at}, {x}: {flow} of {light}");
+                    }
+                }
+            }
+        }
+        // The page's bubble at its speeds has the ship it always had.
+        for speed in [0.5, 20.0] {
+            assert_eq!(
+                ship_half_length(&bubble(10.0, 1.8, speed, 1.0)),
+                0.46 * 10.0
+            );
+        }
     }
 }

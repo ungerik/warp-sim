@@ -222,6 +222,7 @@ fn the_sky_around_the_bubble_is_as_exact_as_the_page_says() {
             all.judged.sky
         );
         assert_eq!(all.failed, 0, "{at}: failed rays");
+        assert_eq!(all.flips.judged, 0, "{at}: rays that end elsewhere");
         assert!(
             all.judged.sky > 200_000,
             "{at}: {} compared",

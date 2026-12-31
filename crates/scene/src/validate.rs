@@ -843,6 +843,37 @@ fn bubble_issues(path: &str, b: &WarpBubble) -> Vec<Issue> {
     found
 }
 
+/// The slowest bubble a ship or track lights pass in, in c: the renderer
+/// takes the track's direction from its flow, and a bubble at rest bends
+/// nothing.
+const MIN_PASSING_SPEED: f64 = 1e-3;
+
+/// The furthest the bubble may be along its track when the rows of lights
+/// are drawn: f64 still places them to 1e-6 there.
+const MAX_TRACK_OFFSET: f64 = 1e9;
+
+/// Seen from outside, the voyage's velocity is the bubble's own: only then
+/// does the bubble's inside, where the ship sits, ride along at rest.
+fn passes_with_the_voyage(draft: &Draft, voyage: &Voyage, path: &str, issues: &mut Vec<Issue>) {
+    for (located, lobe) in flat_slice_lobes_of(draft) {
+        let LobeRef::WarpBubble(bubble) = lobe else {
+            continue;
+        };
+        let per_unit = bubble.speed / norm(&bubble.direction);
+        let apart = std::array::from_fn(|i| voyage.velocity[i] - per_unit * bubble.direction[i]);
+        // A NaN is another rule's: this one speaks of two valid velocities.
+        if norm(&apart) > 1e-9 * bubble.speed.max(1.0) {
+            issues.push(Issue::new(
+                format!("{path}.velocity"),
+                format!(
+                    "seen from outside, the voyage flies with its bubble: velocity must be the speed times the direction of {}",
+                    located.path()
+                ),
+            ));
+        }
+    }
+}
+
 /// What an outside camera sees along the track: a ship and rows of lights
 /// belong to a voyage seen from outside one spherical bubble, and the bubble,
 /// with all of the space it bends, passes inside the rows. Their light is
@@ -877,9 +908,30 @@ fn passing_bubble(draft: &Draft, voyage: &Voyage, path: &str, issues: &mut Vec<I
         );
         return;
     }
+    let speed = norm(&voyage.velocity);
+    if speed < MIN_PASSING_SPEED {
+        refuse(
+            field,
+            format!(
+                "needs a bubble that moves, at least at {MIN_PASSING_SPEED} c, got {}",
+                format_f64(speed)
+            ),
+        );
+        return;
+    }
     let Some(lights) = &voyage.track_lights else {
         return;
     };
+    let along = speed * draft.camera.as_ref().map_or(0.0, |c| c.time);
+    if along.abs() > MAX_TRACK_OFFSET {
+        refuse(
+            "track_lights",
+            format!(
+                "the bubble must be within {MAX_TRACK_OFFSET:e} of the track's start, but speed times camera.time is {}",
+                format_f64(along)
+            ),
+        );
+    }
     if !(lights.spacing.is_finite() && (1.0..=1e4).contains(&lights.spacing)) {
         refuse(
             "track_lights.spacing",
@@ -960,6 +1012,9 @@ fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
                 format!("{path}.outside"),
                 "an outside voyage camera needs a warp_bubble to watch",
             ));
+        }
+        if voyage.outside {
+            passes_with_the_voyage(draft, voyage, &path, issues);
         }
         passing_bubble(draft, voyage, &path, issues);
         if !(voyage.distance.is_finite() && voyage.distance.abs() <= 1e6) {

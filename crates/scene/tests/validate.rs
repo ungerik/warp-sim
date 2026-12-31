@@ -1242,6 +1242,35 @@ fn a_passing_ship_and_track_lights_need_an_outside_camera_and_one_round_bubble()
         "ship",
         "needs exactly one bubble, a spherical one",
     );
+    // The voyage flies with its bubble, which moves, and not too far.
+    for velocity in [json!([0.5, 0.0, 0.0]), json!([0.0, 2.0, 0.0])] {
+        refused(
+            &|v| v["entities"][1]["velocity"] = velocity.clone(),
+            "velocity",
+            "the voyage flies with its bubble",
+        );
+    }
+    for (field, value) in [("ship", json!(true)), ("track_lights", lights(28.0, 20.0))] {
+        refused(
+            &|v| {
+                v["entities"][1][field] = value.clone();
+                v["entities"][0]["speed"] = json!(0.0);
+                v["entities"][1]["velocity"] = json!([0.0, 0.0, 0.0]);
+            },
+            field,
+            "needs a bubble that moves",
+        );
+    }
+    refused(
+        &|v| {
+            v["entities"][1]["track_lights"] = lights(28.0, 20.0);
+            v["camera"]["time"] = json!(1e10);
+        },
+        "track_lights",
+        "of the track's start",
+    );
+    // A direction need not be a unit vector.
+    id(&|v| v["entities"][0]["direction"] = json!([3.0, 0.0, 0.0]));
     // The bubble bends space out to 24.97.
     for (radius, spacing, field) in [
         (24.9, 20.0, "track_lights.radius"),

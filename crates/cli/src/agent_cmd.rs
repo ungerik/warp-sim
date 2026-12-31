@@ -224,7 +224,8 @@ pub struct McpArgs {
     #[arg(long, value_name = "HOST:PORT")]
     pub http: Option<SocketAddr>,
     /// Pre-compile WGSL shader pipelines on startup (comma-separated:
-    /// `stars`, `desert`, `voyage`, or `all`).
+    /// `stars`, `desert`, `voyage`, `voyage_outside`, `lattice`, `wormhole`,
+    /// `wormhole_to_hole`, `black_bounce`, or `all`).
     #[arg(long, value_name = "PIPELINES")]
     pub warmup: Option<String>,
     /// Explicit warp-sim repository root for presets and doc/research resources.

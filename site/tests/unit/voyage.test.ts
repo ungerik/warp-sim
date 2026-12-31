@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { voyage, widest } from '../../src/components/voyage';
 import type { SceneFile } from '../../src/live/view';
 import {
   advanceVoyage,
@@ -38,6 +39,7 @@ import {
   voyageDistanceAt,
   warpTimeForSpeed,
   withPassing,
+  timePerMapUnit,
 } from '../../src/live/voyage';
 
 const voyageFile = JSON.parse(
@@ -118,6 +120,45 @@ describe('voyage flight model', () => {
     expect(sr.horizonOpen).toBe(false);
   });
 
+  // Value: protects=pulling the ship over the map reaches the part of the pass where it is seen, at every speed; fails_when=time follows x / v also where the ship is off the map before its light arrives; why_new=review finding: at 10 c and 20 c every place on the map gave the same time; seam=none; no_claim=the pointer's way there
+  it('pulls a fast ship through its whole pass on the map', () => {
+    const halfWidth = 96;
+    for (const outsideSpeed of [0.5, 1, 2, 5, 10, 20]) {
+      const view: VoyageView = { ...viewOfScene(voyageFile), viewpoint: 'outside', outsideSpeed };
+      const { rate, followsPointer } = timePerMapUnit(view, halfWidth);
+      expect(followsPointer, `${outsideSpeed} c`).toBe(outsideSpeed <= 2);
+      if (followsPointer) expect(rate).toBe(1 / outsideSpeed);
+      else {
+        const [start, end] = outsideTimeRange(outsideSpeed, 40, view.radius, view.wall);
+        expect(rate * 2 * halfWidth).toBeCloseTo(end - start, 9);
+      }
+    }
+  });
+
+  // Value: protects=keys and pointer do outside what the reader sees: the right arrow looks right from either viewpoint, and nothing invisible is taken hold of; fails_when=the outside view keeps the cockpit's sign, or a press where the switched-off ship would be drags time; why_new=review findings; seam=none; no_claim=what the browser sends
+  it('turns right with the right arrow, and takes hold of the ship only where one is drawn', () => {
+    const start: VoyageView = { ...viewOfScene(voyageFile), viewpoint: 'outside', outsideTime: 30 };
+    const right = (view: VoyageView) => voyage.arrow(view, 10, 0, false, voyageFile);
+    expect(right(start).outsideYawDeg).toBeGreaterThan(start.outsideYawDeg);
+    // The cockpit's yaw grows to port.
+    const inside: VoyageView = { ...start, viewpoint: 'cockpit' };
+    expect(right(inside).yawDeg).toBeLessThan(inside.yawDeg);
+
+    const at = shipInPicture(start)!;
+    const place = { x: 0.5 + (at.x * 9) / 32, y: 0.5 - at.y / 2 };
+    const held = (view: VoyageView) => voyage.press!(view, place, false, voyageFile).outsideHeld;
+    expect(held(start)).toBe(true);
+    expect(held({ ...start, ship: false })).toBe(true);
+    expect(held({ ...start, ship: false, marks: false })).toBe(false);
+  });
+
+  // Value: protects=a readout beside a slider keeps its width while time runs; fails_when=the room is kept for the start of a pass at 0.5 c (-87.0), narrower than its end (294.0); why_new=review finding; seam=none; no_claim=widths in pixels
+  it('keeps room for the widest time', () => {
+    expect(widest([-87, 294])).toBe('294.0');
+    expect(widest([-1054, 294])).toBe('-1054.0');
+    expect(widest([-847, 1054])).toBe('1054.0');
+  });
+
   // Value: protects=a pass opens with the ship outside the picture and names what is in it, at every speed and bubble the dials reach; fails_when=the start of a pass takes light for straight (near c the ship then opens in the picture), or the phase follows the unbent Mach cone instead of the ship's first light; why_new=review findings; seam=none; no_claim=what the renderer draws
   it('opens a pass before the ship is in the picture, and says when it lights up', () => {
     for (const outsideSpeed of [0.1, 0.5, 0.9, 1, 1.05, 2, 20])
@@ -132,7 +173,7 @@ describe('voyage flight model', () => {
         });
         const { sight } = outsideTelemetryOf(view);
         if (outsideSpeed > 1) expect(sight).toBeUndefined();
-        else expect(sight?.angleDeg ?? -90, `${outsideSpeed} c, ${radius}`).toBeLessThan(-46);
+        else expect(sight!.angleDeg, `${outsideSpeed} c, ${radius}`).toBeLessThan(-46);
       }
     const at = (outsideTime: number) =>
       outsideTelemetryOf({ ...viewOfScene(voyageFile), viewpoint: 'outside', outsideTime }).phase;

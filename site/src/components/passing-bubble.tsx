@@ -14,6 +14,7 @@ import {
   inPicture,
   passingBubble,
   shipDirections,
+  timePerMapUnit,
   type VoyageView,
 } from '../live/voyage';
 
@@ -155,8 +156,8 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
   const atX = Math.max(Math.min(shipX, w - 6 * unit), -w + 6 * unit);
   const off = atX !== shipX;
 
-  /** What the pointer moves, and where it took hold of it. */
-  const hold = useRef<{ what: 'ship' | 'camera'; from: number; scale: number } | undefined>(undefined);
+  /** What the pointer moves, and the place and time where it took hold of it. */
+  const hold = useRef<{ what: 'ship' | 'camera'; x: number; time: number; scale: number } | undefined>(undefined);
   const place = (e: PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const scale = (2 * w) / Math.max(box.width, 1);
@@ -167,18 +168,18 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const { x, y, scale } = place(e);
     const camera = Math.hypot(x, y - distance) < 9 * unit;
-    // The ship is taken where it is, or comes to the pointer.
-    const onShip = Math.hypot(x - atX, y) < view.radius + 3 * unit;
-    hold.current = { what: camera ? 'camera' : 'ship', from: onShip && !off ? x - shipX : 0, scale };
+    // The ship is taken where it is, or comes to the pointer where it can.
+    const comes = !camera && timePerMapUnit(view, w).followsPointer && Math.hypot(x - atX, y) >= view.radius + 3 * unit;
+    hold.current = { what: camera ? 'camera' : 'ship', x, time: comes ? x / speed : time, scale };
     tick((v) => ({ ...v, outsideHeld: true }));
-    if (!camera && !onShip) steer((v) => clampView({ ...v, outsideTime: x / speed }));
+    if (comes) steer((v) => clampView({ ...v, outsideTime: x / speed }));
   };
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const held = hold.current;
     if (!held) return;
     if (held.what === 'ship') {
       const { x } = place(e);
-      steer((v) => clampView({ ...v, outsideTime: (x - held.from) / speed }));
+      steer((v) => clampView({ ...v, outsideTime: held.time + (x - held.x) * timePerMapUnit(v, w).rate }));
     } else {
       // The map scales with the distance: each step counts from where it is.
       const by = 1 + (e.movementY * held.scale) / distance;

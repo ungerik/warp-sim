@@ -433,11 +433,6 @@ const RestartIcon = () => (
   </svg>
 );
 
-/**
- * Right under the picture: play, restart and the flight's time (or, flying
- * by hand, the speed), then what the ship's instruments read. It also runs
- * the flight while it plays.
- */
 /** Where the reader stands: in the ship, or beside its track. */
 function ViewpointChoice({ view, steer }: Pick<ControlProps<VoyageView>, 'view' | 'steer'>) {
   const id = useId();
@@ -467,11 +462,21 @@ function ViewpointChoice({ view, steer }: Pick<ControlProps<VoyageView>, 'view' 
   );
 }
 
-/** The longest of some times as the controls write them, to keep its room (`data-keep`). */
-function widest(times: readonly number[]): string {
-  return times.map((t) => t.toFixed(1)).reduce((a, b) => (b.length > a.length ? b : a));
+/**
+ * The widest of some times as the controls write them, to keep its room
+ * (`data-keep`): of two as long the one without a minus sign, which is
+ * narrower than a digit.
+ */
+export function widest(times: readonly number[]): string {
+  const width = (text: string) => text.length - (text.startsWith('-') ? 0.5 : 0);
+  return times.map((t) => t.toFixed(1)).reduce((a, b) => (width(b) > width(a) ? b : a));
 }
 
+/**
+ * Right under the picture: play, restart and the flight's time (or, flying
+ * by hand, the speed), then what the ship's instruments read. It also runs
+ * the flight while it plays.
+ */
 function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>) {
   const timeId = useId();
   const speedGroupId = useId();
@@ -1035,7 +1040,9 @@ export const voyage: CameraModel<VoyageView> = {
     const ship = shipInPicture(view);
     // Fractions of a 16:9 picture as half heights from its middle.
     const [x, y] = [((place.x - 0.5) * 2 * 16) / 9, (0.5 - place.y) * 2];
-    const onShip = ship !== undefined && Math.hypot(x - ship.x, y - ship.y) <= ship.reach;
+    // With neither the ship nor its mark drawn there is nothing to take hold of.
+    const drawn = view.ship || view.marks;
+    const onShip = drawn && ship !== undefined && Math.hypot(x - ship.x, y - ship.y) <= ship.reach;
     return alt || view.outsideFollow || onShip ? { ...view, outsideHeld: true } : view;
   },
   release: (view) => (view.outsideHeld ? { ...view, outsideHeld: false } : view),
@@ -1053,7 +1060,8 @@ export const voyage: CameraModel<VoyageView> = {
   },
   arrow(view, dx, dy, alt) {
     if (view.viewpoint === 'outside' && (alt || view.outsideFollow)) return flyRound(view, dx, dy);
-    return look(view, -dx, dy);
+    // Outside, a positive yaw turns right; in the cockpit, to port.
+    return look(view, view.viewpoint === 'outside' ? dx : -dx, dy);
   },
   key(view, key) {
     if (key === ' ') return { ...view, playing: !view.playing };
@@ -1077,7 +1085,7 @@ export const voyage: CameraModel<VoyageView> = {
       return (
         <span
           className="ui-keep warp-readout"
-          data-keep={`broadside · v = 20.00 c · t = ${widest(outsideTimeRange(t.speed, t.distance, view.radius, view.wall))}`}
+          data-keep={`180° right · v = 20.00 c · t = ${widest(outsideTimeRange(t.speed, t.distance, view.radius, view.wall))}`}
         >
           <span>
             {aim} · v = {t.speed.toFixed(2)} c · t = {t.time.toFixed(1)}
