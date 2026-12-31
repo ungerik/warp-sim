@@ -202,12 +202,15 @@ function Page() {
         different causes: only a narrow horizontal core (~2&thinsp;% of the frame at{' '}
         <code>t = 56</code>) consists of genuinely <strong>trapped horizon rays</strong> that cannot
         escape the superluminal flow. Most of the dark band surrounding that core consists of
-        escaped background sky rays whose starlight has been <strong>redshifted to darkness</strong>{' '}
-        (down below 1&thinsp;% of its emitted frequency, <code>g &lt; 0.01</code>), shifting visible
-        starlight far into the infrared where the eye sees black. Switch on the{' '}
-        <strong>Numbered grid sky</strong> under Diagnostics &mdash; or compare the two{' '}
+        escaped background sky rays whose starlight is <strong>redshifted to darkness</strong>: the
+        frequency ratio drops below 1&thinsp;% (down to <code>g &approx; 0.0025</code>) right beside
+        the trapped core, then rises smoothly outwards through a few per cent to a few tens of per
+        cent across the band (median <code>g &approx; 0.075</code>, passing roughly 0.02, 0.1 and
+        0.3 to about 0.5 near the band&rsquo;s edge). At those ratios visible starlight is shifted
+        into the infrared and strongly dimmed, so the whole band reads black to the eye. Switch on
+        the <strong>Numbered grid sky</strong> under Diagnostics &mdash; or compare the two{' '}
         <code>t = 56</code> stills below &mdash; to separate the narrow black trapped core from the
-        wide stretched band of severely redshifted sky around it.
+        wide stretched band of redshifted sky around it.
       </p>
       <Still
         name="voyage-outside-after-boom"
@@ -215,8 +218,10 @@ function Page() {
       >
         At 2&thinsp;c and <code>t = 56</code>, just after the centre boom (<code>t = 52.0</code>):
         the bright forward-moving bubble ring sweeps right across the Milky Way while a wide dark
-        receding band stretches to the left edge. Most of that black band is starlight redshifted
-        below 1&thinsp;% of its frequency into infrared darkness. (
+        receding band stretches to the left edge. Outside its narrow trapped core, the band is
+        escaped starlight whose frequency ratio rises from under 1&thinsp;% beside the core through
+        a few per cent to a few tens of per cent toward the edge, shifted into the infrared and
+        dimmed to darkness. (
         <a href="demo/voyage-outside-after-boom.json">scene file</a>)
       </Still>
       <Still
@@ -225,8 +230,9 @@ function Page() {
       >
         The exact same <code>t = 56</code> frame on the 10&deg; numbered grid (unshifted by Doppler
         dimming): only the narrow solid-black horizontal oval inside the left wake is genuinely
-        trapped rays; the wide stretched coloured tiles around it are escaped sky rays that went
-        black in the starfield view above purely from extreme redshift. (
+        trapped rays; the wide stretched coloured tiles around it are escaped sky rays whose redshift
+        gradient (from <code>g &lt; 0.01</code> at the core&rsquo;s rim to ~0.5 near the edge)
+        shifts and dims them to black in the starfield view above. (
         <a href="demo/voyage-outside-after-boom-grid.json">scene file</a>)
       </Still>
       <p>

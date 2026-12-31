@@ -331,8 +331,22 @@ fn radial_rate(y: &State, dydt: &State) -> f64 {
     (y[1] * dydt[1] + y[2] * dydt[2] + y[3] * dydt[3]) / r
 }
 
+/// Exact closest Euclidean distance to the origin along the straight segment
+/// from `p0` to `p1` (always ≥ 0).
+fn segment_min_radius(p0: [f64; 3], p1: [f64; 3]) -> f64 {
+    let seg = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    let seg2 = seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2];
+    if seg2 == 0.0 {
+        return (p0[0] * p0[0] + p0[1] * p0[1] + p0[2] * p0[2]).sqrt();
+    }
+    let u = (-(p0[0] * seg[0] + p0[1] * seg[1] + p0[2] * seg[2]) / seg2).clamp(0.0, 1.0);
+    let q = [p0[0] + u * seg[0], p0[1] + u * seg[1], p0[2] + u * seg[2]];
+    (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt()
+}
+
 /// Minimum over s ∈ [0, 1] of the cubic Hermite interpolant of r(t) on a
-/// step of size `h` with end values `r0`, `r1` and rates `v0`, `v1`.
+/// step of size `h` with end values `r0`, `r1` and rates `v0`, `v1`, clamped
+/// to ≥ 0 since a radius cannot be negative.
 pub fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
     let (d0, d1) = (v0 * h, v1 * h);
     // p(s) = r0 + d0 s + (3(r1−r0) − 2d0 − d1) s² + (2(r0−r1) + d0 + d1) s³
@@ -359,7 +373,7 @@ pub fn hermite_min(r0: f64, r1: f64, v0: f64, v1: f64, h: f64) -> f64 {
             consider((-qb - sq) / (2.0 * qa));
         }
     }
-    best
+    best.max(0.0)
 }
 
 /// Integrates a ray from `start` until it terminates (or reaches
@@ -587,8 +601,14 @@ where
         let v1 = radial_rate(&y1, &f1);
         // A periapsis lies inside the step when r decreases at its start and
         // increases at its end along the integration direction (v·h is dr per
-        // unit step fraction, whatever the sign of h).
-        let segment_min = if v0 * h_taken < 0.0 && v1 * h_taken > 0.0 {
+        // unit step fraction, whatever the sign of h). On a straight flat step
+        // (zero acceleration at both ends and constant momentum), use the exact
+        // closest approach of the segment so a long step past the origin cannot
+        // undershoot via a cubic Hermite fit to r(t).
+        let straight_flat = y1[4..8] == y[4..8] && f[4..8] == [0.0; 4] && f1[4..8] == [0.0; 4];
+        let segment_min = if straight_flat {
+            segment_min_radius([y[1], y[2], y[3]], [y1[1], y1[2], y1[3]])
+        } else if v0 * h_taken < 0.0 && v1 * h_taken > 0.0 {
             hermite_min(r0, r1, v0, v1, h_taken)
         } else {
             r0.min(r1)
@@ -817,5 +837,19 @@ mod tests {
     #[test]
     fn hermite_min_without_interior_minimum_is_endpoint_min() {
         assert_eq!(hermite_min(2.0, 3.0, 1.0, 1.0, 1.0), 2.0);
+    }
+
+    #[test]
+    fn hermite_min_never_returns_negative() {
+        // Steep symmetric slopes over a long step make the raw cubic undershoot
+        // deep below zero; clamping keeps the estimated radius non-negative.
+        let m = hermite_min(640.0, 10_000.0, -10.0, 10.0, 1000.0);
+        assert!(m >= 0.0, "hermite_min returned negative radius {m}");
+    }
+
+    #[test]
+    fn segment_min_radius_finds_exact_closest_approach() {
+        let m = segment_min_radius([-640.0, -60.0, 0.0], [9_000.0, -60.0, 0.0]);
+        assert!((m - 60.0).abs() < 1e-12, "{m}");
     }
 }

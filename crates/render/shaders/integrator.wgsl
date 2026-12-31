@@ -717,7 +717,7 @@ fn hermite_min(r0: f32, r1: f32, v0: f32, v1: f32, h: f32) -> f32 {
             best = min(best, r0 + s * (d0 + s * (c2 + s * c3)));
         }
     }
-    return best;
+    return max(best, 0.0);
 }
 
 // Cubic Hermite interpolation of the state across a step of size h, and its
