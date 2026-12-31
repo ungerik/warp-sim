@@ -72,7 +72,8 @@ function startNote(s: Snapshot): string {
 /**
  * The source label: which renderer the reader is looking at (no still is
  * claimed without a poster); `startingNote` says what a start waits for in
- * place of its phase's own note (startNote).
+ * place of its phase's own note (`startNote`), and `busyNote` replaces the
+ * live/done suffix while an edit prepares off the main thread.
  */
 export function sourceLabel(
   s: Snapshot,

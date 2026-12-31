@@ -47,8 +47,9 @@
   visibility: visible;
 }
 
-/* Shown over the poster only while state === 'starting' (loading terrain or
-   compiling WebGPU shaders), then unmounted once the live render starts. */
+/* Shown over the poster while state === 'starting' (loading terrain or
+   compiling WebGPU shaders), and over the live canvas while an off-thread edit
+   is preparing (`busyNote`, e.g. building the procedural Arizona terrain). */
 .warp-loading {
   position: absolute;
   inset: 0;

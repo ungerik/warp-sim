@@ -32,8 +32,10 @@
 //! surface reaches in it, and each level above the largest of its four
 //! children. The curvature term only lowers the ground, so the march
 //! subtracts its smallest value over a node from the node's maximum. The
-//! pyramids are built once per terrain, the first time it is uploaded, and
-//! kept with it: a page's figure uploads its terrain again on every start.
+//! pyramids are built once per terrain — either on first upload or up front
+//! via [`Terrain::with_precomputed`] (e.g. from an off-main-thread browser
+//! worker) — and kept with it: a page's figure uploads its terrain again on
+//! every start.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

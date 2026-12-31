@@ -68,7 +68,7 @@ describe('arizonaSeedOf', () => {
     ).toBe(7);
     expect(
       arizonaSeedOf(JSON.stringify({ entities: [{ kind: 'environment', site: 'arizona' }] })),
-    ).toBe(1);
+    ).toBe(0);
     expect(arizonaSeedOf('{not json')).toBeUndefined();
   });
 });
@@ -126,6 +126,48 @@ describe('ArizonaTerrainBuilder', () => {
     // Once installed, build returns immediately without spawning another worker.
     await expect(builder.build(1)).resolves.toBeUndefined();
     expect(workers).toHaveLength(3);
+  });
+
+  // Value: protects=synchronous throws in factory() or postMessage() do not leave a rejected entry stuck in inFlight or hit a TDZ ReferenceError, and a signal-less caller is not killed when a signal-bearing peer aborts; fails_when=a synchronous worker startup error poisons inFlight forever or an anonymous caller hangs after a peer aborts; why_new=review findings (adversarial #1, standards B1/B3, spec c3); seam=FakeTerrainWorker; no_claim=real browser Worker availability
+  it('recovers from synchronous factory/postMessage throws and protects signal-less callers', async () => {
+    let calls = 0;
+    const workers: FakeTerrainWorker[] = [];
+    const builder = new ArizonaTerrainBuilder({
+      factory: () => {
+        calls += 1;
+        if (calls === 1) throw new Error('workers disabled');
+        const w = new FakeTerrainWorker();
+        if (calls === 2) {
+          w.postMessage = () => {
+            throw new Error('postMessage refused');
+          };
+        }
+        workers.push(w);
+        return w;
+      },
+      install: async () => {},
+    });
+
+    // Synchronous factory() throw: returns real error and allows retry.
+    await expect(builder.build(1)).rejects.toThrow('workers disabled');
+    // Synchronous postMessage() throw: returns real error, terminates worker, allows retry.
+    await expect(builder.build(1)).rejects.toThrow('postMessage refused');
+    expect(workers[0].terminated).toBe(true);
+
+    // Signal-less caller + signal-bearing caller: aborting the signal must NOT
+    // terminate the worker while the signal-less caller is still waiting.
+    const anon = builder.build(1);
+    const ac = new AbortController();
+    const withSignal = builder.build(1, ac.signal);
+    expect(workers).toHaveLength(2);
+    ac.abort();
+    await expect(withSignal).rejects.toMatchObject({ name: 'AbortError' });
+    expect(workers[1].terminated).toBe(false);
+
+    workers[1].succeed();
+    await expect(anon).resolves.toBeUndefined();
+    expect(workers[1].terminated).toBe(true);
+    expect(builder.isReady(1)).toBe(true);
   });
 });
 
@@ -295,22 +337,97 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     });
     expect(workers).toHaveLength(1);
 
-    // Scroll back into view before the worker finishes: loadScene waits on the same worker.
+    // Scroll back into view before the worker finishes: loadScene waits on the same worker
+    // and shows the terrain-building note during starting.
     await act(async () => {
       intersect(pictureOf(figure), true);
       await settle();
     });
     expect(workers).toHaveLength(1);
     expect(engine.starts).toBe(1);
+    expect(figure.querySelector('.warp-loading-title')?.textContent).toBe(
+      'Building the Arizona terrain…',
+    );
 
     await act(async () => {
       workers[0].succeed();
       await settle();
     });
     expect(engine.starts).toBe(2);
+    // Consuming the matching editBuild prevents a redundant handle.update on the same scene.
+    expect(engine.handles[1].updates).toHaveLength(0);
     const restarted = JSON.parse(engine.scenes[1]) as {
       entities: { kind: string; site?: string }[];
     };
     expect(restarted.entities.find((e) => e.kind === 'environment')?.site).toBe('arizona');
+  });
+
+  // Value: protects=switching back to Papoose or hitting a worker failure while loadScene is awaiting an off-screen Arizona build cancels the worker and rolls back to Papoose cleanly without wedging the figure in 'failed'; fails_when=loadScene leaks its AbortController on switch-back (leaving the worker running and starting on stale Arizona) or throws SceneError on failure (disabling controls); why_new=review findings (adversarial #2/#3, standards B2, spec c1); seam=FakeEngine and FakeTerrainWorker; no_claim=real WebGPU restart
+  it('cancels on switch-back and rolls back on failure while loadScene awaits an off-screen build', async () => {
+    const workers: FakeTerrainWorker[] = [];
+    const builder = new ArizonaTerrainBuilder({
+      factory: () => {
+        const w = new FakeTerrainWorker();
+        workers.push(w);
+        return w;
+      },
+      install: async () => {},
+    });
+    const { engine, figure } = await mountS4(builder);
+    const desertSelect = screen.getByLabelText('Desert') as HTMLSelectElement;
+
+    // 1. Switch to Arizona off-screen, scroll back into starting, then switch back to Papoose.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await act(async () => {
+      fireEvent.change(desertSelect, { target: { value: 'arizona' } });
+    });
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(workers).toHaveLength(1);
+    expect(figure.dataset.state).toBe('starting');
+
+    await act(async () => {
+      fireEvent.change(desertSelect, { target: { value: 'papoose' } });
+      await settle();
+    });
+    expect(workers[0].terminated).toBe(true);
+    expect(engine.starts).toBe(2);
+    const startedAfterCancel = JSON.parse(engine.scenes[1]) as {
+      entities: { kind: string; site?: string }[];
+    };
+    expect(startedAfterCancel.entities.find((e) => e.kind === 'environment')?.site).toBe('papoose');
+
+    // 2. Scroll away, switch to Arizona again, scroll back into starting, and fail the worker.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await act(async () => {
+      fireEvent.change(desertSelect, { target: { value: 'arizona' } });
+    });
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(workers).toHaveLength(2);
+
+    await act(async () => {
+      workers[1].crash('worker download failed');
+      await settle();
+    });
+    // Rolled back to Papoose with notice, started cleanly (NOT failed).
+    expect(desertSelect.value).toBe('papoose');
+    expect(figure.dataset.state).not.toBe('failed');
+    expect(engine.starts).toBe(3);
+    expect(screen.getByText(/worker download failed/)).toBeTruthy();
+    const startedAfterFail = JSON.parse(engine.scenes[2]) as {
+      entities: { kind: string; site?: string }[];
+    };
+    expect(startedAfterFail.entities.find((e) => e.kind === 'environment')?.site).toBe('papoose');
   });
 });

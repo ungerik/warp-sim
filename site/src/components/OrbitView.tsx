@@ -461,12 +461,16 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const editBuild = useRef<
     { token: number; key: string; abort: AbortController; rollback: V; wasEdited: boolean } | undefined
   >(undefined);
+  const loadBuild = useRef<AbortController | undefined>(undefined);
   const editToken = useRef(0);
   const cancelEditBuild = useCallback(() => {
     const active = editBuild.current;
-    if (!active) return;
+    const loading = loadBuild.current;
+    if (!active && !loading) return;
     editBuild.current = undefined;
-    active.abort.abort();
+    loadBuild.current = undefined;
+    active?.abort.abort();
+    loading?.abort();
     setEditPreparing(undefined);
   }, []);
   useEffect(() => () => cancelEditBuild(), [cancelEditBuild]);
@@ -553,13 +557,49 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       const ac = new AbortController();
       const prep = prepareEdit(json, ac.signal);
       if (prep) {
+        loadBuild.current?.abort();
+        loadBuild.current = ac;
         setEditPreparing(prep.note);
+        let failed = false;
         try {
           await prep.ready;
         } catch (err) {
-          throw new SceneError(err instanceof Error ? err.message : String(err));
+          failed = true;
+          if (ac.signal.aborted) {
+            // Switched away or start cancelled while waiting: rebuild json for
+            // the current view so the figure starts cleanly on it.
+            json = sceneOf(file, viewRef.current ?? view, canvas);
+          } else {
+            // Roll back to the pre-edit view (or the file's view) with a notice
+            // rather than wedging the figure in `failed`.
+            const activeEdit = editBuild.current;
+            const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
+            const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
+            if (activeEdit?.key === prep.key) {
+              editBuild.current = undefined;
+              activeEdit.abort.abort();
+            }
+            viewRef.current = rollback;
+            setView(rollback);
+            edited.current = prevEdited;
+            setEditNotice(err instanceof Error ? err.message : String(err));
+            json = sceneOf(file, rollback, canvas);
+          }
         } finally {
+          if (loadBuild.current === ac) loadBuild.current = undefined;
           if (!editBuild.current) setEditPreparing(undefined);
+        }
+        if (!failed) {
+          // Join succeeded: consume any matching off-screen editBuild so
+          // sendMove's handler does not fire a redundant LiveView.update once
+          // start() finishes, and re-read viewRef for any concurrent edits.
+          const activeEdit = editBuild.current;
+          if (activeEdit?.key === prep.key) {
+            editBuild.current = undefined;
+            activeEdit.abort.abort();
+            setEditPreparing(undefined);
+          }
+          json = sceneOf(file, viewRef.current ?? view, canvas);
         }
       }
     }
@@ -591,6 +631,14 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   useEffect(() => {
     if (active) setPending(false);
   }, [active]);
+  // Abort a loadScene terrain build if the start was cancelled (e.g. scrolled away).
+  useEffect(() => {
+    if (snapshot.state !== 'starting' && loadBuild.current) {
+      const ac = loadBuild.current;
+      loadBuild.current = undefined;
+      ac.abort();
+    }
+  }, [snapshot.state]);
   /**
    * The controls take moves once a start has built its scene, also while
    * the picture is off screen, until the figure fails.
@@ -692,6 +740,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           if (!isRendered(controller.current.state)) setPending(true);
           void prep.ready.then(
             () => {
+              // If loadScene is actively awaiting this build for a starting
+              // figure, let loadScene own applying the scene so we do not queue
+              // a duplicate controller.update().
+              if (loadBuild.current) return;
               if (editBuild.current?.token !== token) return;
               editBuild.current = undefined;
               const latest = viewRef.current;
@@ -699,6 +751,17 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               if (!latest || !file) {
                 setEditPreparing(undefined);
                 return;
+              }
+              const modelJson = model.sceneFor(file, latest, ...size.current, world.current);
+              if (
+                (raysRef.current.length + raysAsked.current > 0 ||
+                  rayFrame.current ||
+                  bareScene.current) &&
+                sent.current &&
+                changeOf(sent.current, modelJson) === 'scene'
+              ) {
+                hideRays();
+                letGo();
               }
               const latestJson = sceneOf(file, latest, size.current);
               if (latestJson !== sent.current) {
@@ -713,6 +776,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               setEditPreparing(undefined);
             },
             (err: unknown) => {
+              if (loadBuild.current) return;
               if (editBuild.current?.token !== token) return;
               editBuild.current = undefined;
               setEditPreparing(undefined);
@@ -735,7 +799,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       edited.current = wasEdited;
       return false;
     },
-    [controller, prepareEdit, cancelEditBuild, sceneOf, sendScene, reground],
+    [controller, model, prepareEdit, cancelEditBuild, hideRays, letGo, sceneOf, sendScene, reground],
   );
   // Live on a new start: its ground is known now.
   useEffect(() => {
@@ -1105,7 +1169,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           width={width}
           height={height}
           alt={alt}
-          startingNote={preparing ? preparingNote : undefined}
+          startingNote={preparing ? preparingNote : editPreparing}
           busyNote={editPreparing}
           className="warp-orbit-frame"
           data-rays={rayMode ? '' : undefined}
@@ -1156,7 +1220,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           poster={poster}
           posterSource="gpu"
           unsupportedNote={model.unsupportedNote}
-          startingNote={preparing ? preparingNote : undefined}
+          startingNote={preparing ? preparingNote : editPreparing}
           busyNote={editPreparing}
         />
         {controls && (

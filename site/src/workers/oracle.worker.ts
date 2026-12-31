@@ -1,7 +1,8 @@
 // Web Worker hosting one instance of the f64 WASM oracle, Diff column,
 // curvature slices, Mode A cost diagnostics, coarse bounds slices,
-// geodesic/particle tracers, the renderer's rays step by step, and an octree
-// over a scene's curvature.
+// geodesic/particle tracers, the renderer's rays step by step, an octree
+// over a scene's curvature, and one-shot procedural Arizona terrain builds
+// for Showcase Demo 6 (`site/src/live/terrain.ts`).
 
 import init, {
   build_arizona_terrain,

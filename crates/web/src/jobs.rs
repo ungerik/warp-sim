@@ -99,6 +99,12 @@ impl Grounds {
         self
     }
 
+    /// The terrains built so far, oldest first, for sharing or handing back
+    /// to the page's cache.
+    pub fn built(&self) -> &[DesertInputs] {
+        &self.built
+    }
+
     /// The terrains built so far, oldest first, for the page's next view
     /// ([`Grounds::with_built`]).
     pub fn into_built(self) -> Vec<DesertInputs> {
@@ -113,14 +119,6 @@ impl Grounds {
             return;
         }
         self.built = keep_built(std::mem::take(&mut self.built), built);
-    }
-
-    /// Whether a procedural Arizona terrain for `seed` is already built in
-    /// this cache.
-    pub fn has_arizona(&self, seed: u32) -> bool {
-        self.built
-            .iter()
-            .any(|b| b.site == Site::Arizona && b.seed == seed && b.terrain.is_some())
     }
 
     /// Wraps a prebuilt procedural Arizona terrain as a cache entry for
@@ -551,14 +549,24 @@ mod tests {
         let papoose_jobs = live_jobs(&s4(|_| {}), None, &grounds).unwrap();
         grounds.commit(&papoose_jobs);
         let papoose = papoose_jobs.full.desert.unwrap().terrain;
-        assert!(!grounds.has_arizona(1));
+        assert!(
+            !grounds
+                .built()
+                .iter()
+                .any(|b| b.site == Site::Arizona && b.seed == 1)
+        );
 
         let (data, steepness) = render::environment::arizona::build_packed(1);
         let prebuilt = Arc::new(
             render::environment::arizona::from_packed(&data, &steepness).expect("unpacked"),
         );
         grounds.merge_built(vec![Grounds::arizona_entry(1, Arc::clone(&prebuilt))]);
-        assert!(grounds.has_arizona(1));
+        assert!(
+            grounds
+                .built()
+                .iter()
+                .any(|b| b.site == Site::Arizona && b.seed == 1)
+        );
 
         let arizona_scene = s4(|v| {
             let site = &mut v["entities"][0];

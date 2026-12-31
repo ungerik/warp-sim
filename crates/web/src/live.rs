@@ -253,10 +253,12 @@ extern "C" {
 }
 
 thread_local! {
-    /// The terrains the page's views built, kept when a view is freed or a
-    /// start fails ([`keep_built`]): a figure that starts again (scrolled
-    /// back into view, or a Retry) takes them over instead of decoding its
-    /// height assets again ([`Grounds::with_built`]).
+    /// The terrains the page's views built, kept when a view is freed, a
+    /// start fails, or a Web Worker installs a procedural Arizona terrain
+    /// ([`keep_built`], [`install_arizona_terrain`]): a figure that starts
+    /// again (scrolled back into view, or a Retry) or updates clones their
+    /// `Arc` handles instead of emptying the cache so overlapping starts
+    /// never lose a prebuilt terrain ([`Grounds::with_built`]).
     static BUILT: RefCell<Vec<DesertInputs>> = const { RefCell::new(Vec::new()) };
     /// Environment shader families already pre-compiled asynchronously into
     /// this page's browser shader cache (keyed by `render::shader::prewarm_modules`).
@@ -412,7 +414,10 @@ impl LiveView {
     ) -> Result<LiveView, JsValue> {
         let pixels = preview_pixels.map_or(PREVIEW_PIXELS, preview_budget);
         let assets = assets.map(asset_bytes).transpose()?.unwrap_or_default();
-        let mut grounds = Grounds::new(assets).with_built(BUILT.take());
+        // Clone the Arc-backed cache entries rather than taking them so an
+        // overlapping start (scrolling away and back while WebGPU compiles
+        // shaders) still sees any installed Arizona or Papoose terrain.
+        let mut grounds = Grounds::new(assets).with_built(BUILT.with_borrow(Clone::clone));
         let view = Self::open(
             canvas,
             &scene_json,
@@ -421,9 +426,9 @@ impl LiveView {
             &mut grounds,
         )
         .await;
-        if view.is_err() {
-            // The terrains it took over, and any it built, wait for the next start.
-            hand_back(grounds.into_built());
+        match &view {
+            Ok(_) => hand_back(grounds.built().to_vec()),
+            Err(_) => hand_back(grounds.into_built()),
         }
         view
     }
@@ -527,8 +532,9 @@ impl LiveView {
     /// [`LiveView::start`] does), or one of another image size, and the
     /// revision shown stays.
     pub fn update(&mut self, scene_json: String) -> Result<String, JsValue> {
-        // Pick up any terrain built off the main thread since this view opened.
-        self.grounds.merge_built(BUILT.take());
+        // Pick up any terrain built off the main thread since this view opened,
+        // keeping the Arc handle in BUILT so overlapping starts still see it.
+        self.grounds.merge_built(BUILT.with_borrow(Clone::clone));
         let jobs = live_jobs(&scene_json, self.preview_pixels, &self.grounds)
             .map_err(|err| scene_error(&err))?;
         let LiveJobs {

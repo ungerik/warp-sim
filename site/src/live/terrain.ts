@@ -35,8 +35,8 @@ export interface PreparedEdit {
 
 /**
  * Returns the Arizona terrain seed a scene JSON needs, or `undefined` if the
- * scene has no Arizona environment entity. Matches `scene`'s default seed (1)
- * when omitted.
+ * scene has no Arizona environment entity. Matches `scene`'s default seed (0)
+ * when omitted (`crates/scene/src/model.rs`).
  */
 export function arizonaSeedOf(sceneJson: string): number | undefined {
   let scene: unknown;
@@ -50,7 +50,7 @@ export function arizonaSeedOf(sceneJson: string): number | undefined {
   for (const entity of entities) {
     const e = entity as { kind?: unknown; site?: unknown; seed?: unknown };
     if (e?.kind === 'environment' && e.site === 'arizona') {
-      const seed = typeof e.seed === 'number' && Number.isInteger(e.seed) && e.seed >= 0 ? e.seed : 1;
+      const seed = typeof e.seed === 'number' && Number.isInteger(e.seed) && e.seed >= 0 ? e.seed : 0;
       return seed >>> 0;
     }
   }
@@ -77,8 +77,10 @@ async function defaultInstaller(
 
 interface InFlightBuild {
   promise: Promise<void>;
-  /** Active caller abort signals; once every caller aborts, the worker is terminated. */
+  /** Active caller abort signals; once every caller aborts (and no signal-less caller waits), the worker terminates. */
   callers: Set<AbortSignal>;
+  /** Active callers that passed no AbortSignal. */
+  anonymousCallers: number;
   terminate: () => void;
 }
 
@@ -105,13 +107,6 @@ export class ArizonaTerrainBuilder {
     return this.installed.has(seed >>> 0);
   }
 
-  /** Clears cached state (for tests). */
-  reset(): void {
-    for (const build of this.inFlight.values()) build.terminate();
-    this.inFlight.clear();
-    this.installed.clear();
-  }
-
   /**
    * Builds and installs `seed`'s Arizona terrain if not already ready.
    * Rejects with `AbortError` if `signal` aborts; when no non-aborted caller
@@ -127,11 +122,15 @@ export class ArizonaTerrainBuilder {
     let entry = this.inFlight.get(key);
     if (!entry) {
       entry = this.spawn(key);
-      this.inFlight.set(key, entry);
     }
     const active = entry;
 
-    if (!signal) return active.promise;
+    if (!signal) {
+      active.anonymousCallers += 1;
+      return active.promise.finally(() => {
+        active.anonymousCallers = Math.max(0, active.anonymousCallers - 1);
+      });
+    }
 
     active.callers.add(signal);
     return new Promise<void>((resolve, reject) => {
@@ -141,7 +140,11 @@ export class ArizonaTerrainBuilder {
       };
       const onAbort = () => {
         cleanup();
-        if (active.callers.size === 0 && this.inFlight.get(key) === active) {
+        if (
+          active.callers.size === 0 &&
+          active.anonymousCallers === 0 &&
+          this.inFlight.get(key) === active
+        ) {
           this.inFlight.delete(key);
           active.terminate();
         }
@@ -165,6 +168,12 @@ export class ArizonaTerrainBuilder {
     const callers = new Set<AbortSignal>();
     let worker: TerrainWorkerLike | undefined;
     let settled = false;
+    let resolve!: () => void;
+    let reject!: (err: Error) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
 
     const cleanupWorker = () => {
       if (!worker) return;
@@ -180,88 +189,91 @@ export class ArizonaTerrainBuilder {
       }
     };
 
-    const promise = new Promise<void>((resolve, reject) => {
-      const finish = (err?: unknown) => {
-        if (settled) return;
-        settled = true;
-        cleanupWorker();
-        if (this.inFlight.get(seed)?.promise === promise) {
-          this.inFlight.delete(seed);
-        }
-        if (err === undefined) resolve();
-        else reject(err instanceof Error ? err : new Error(String(err)));
-      };
-
-      const id = this.nextId++;
-      try {
-        worker = this.factory();
-      } catch (err) {
-        finish(
-          new Error(
-            `could not start the terrain worker: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        );
-        return;
+    const finish = (err?: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanupWorker();
+      if (this.inFlight.get(seed) === entry) {
+        this.inFlight.delete(seed);
       }
+      if (err === undefined) resolve();
+      else reject(err instanceof Error ? err : new Error(String(err)));
+    };
 
-      worker.onmessage = (ev) => {
-        const res = ev.data;
-        if (!res || res.id !== id) return;
-        // Free the worker's WASM linear memory as soon as buffers are received.
-        cleanupWorker();
-        if (!res.ok) {
-          finish(new Error(`could not build the Arizona terrain: ${res.error}`));
-          return;
-        }
-        if (res.kind !== 'arizona_terrain') {
-          finish(new Error(`unexpected terrain worker response (${res.kind})`));
-          return;
-        }
-        void this.install(seed, res.data, res.steepness).then(
-          () => {
-            // If every caller already aborted while installing, do not leave
-            // an error; the terrain is now installed and reusable on the next switch.
-            this.installed.add(seed);
-            finish();
-          },
-          (err) => {
-            finish(
-              new Error(
-                `could not install the Arizona terrain: ${err instanceof Error ? err.message : String(err)}`,
-              ),
-            );
-          },
-        );
-      };
-
-      worker.onerror = (ev) => {
-        const detail = (ev as { message?: string })?.message || 'worker failed';
-        finish(new Error(`could not build the Arizona terrain: ${detail}`));
-      };
-
-      worker.onmessageerror = () => {
-        finish(new Error('could not decode the Arizona terrain message from the worker'));
-      };
-
-      try {
-        worker.postMessage({ id, kind: 'arizona_terrain', seed });
-      } catch (err) {
-        finish(
-          new Error(
-            `could not message the terrain worker: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        );
-      }
-    });
-
-    return {
+    const entry: InFlightBuild = {
       promise,
       callers,
+      anonymousCallers: 0,
       terminate() {
-        settled = true;
-        cleanupWorker();
+        finish(new DOMException('Cancelled', 'AbortError'));
       },
     };
+    // Register before starting so synchronous throws inside factory() or
+    // postMessage() remove `entry` cleanly instead of poisoning `inFlight`.
+    this.inFlight.set(seed, entry);
+
+    const id = this.nextId++;
+    try {
+      worker = this.factory();
+    } catch (err) {
+      finish(
+        new Error(
+          `could not start the terrain worker: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+      return entry;
+    }
+
+    worker.onmessage = (ev) => {
+      const res = ev.data;
+      if (!res || res.id !== id) return;
+      // Free the worker's WASM linear memory as soon as buffers are received.
+      cleanupWorker();
+      if (!res.ok) {
+        finish(new Error(`could not build the Arizona terrain: ${res.error}`));
+        return;
+      }
+      if (res.kind !== 'arizona_terrain') {
+        finish(new Error(`unexpected terrain worker response (${res.kind})`));
+        return;
+      }
+      void this.install(seed, res.data, res.steepness).then(
+        () => {
+          // If every caller already aborted while installing, do not leave
+          // an error; the terrain is now installed and reusable on the next switch.
+          this.installed.add(seed);
+          finish();
+        },
+        (err) => {
+          finish(
+            new Error(
+              `could not install the Arizona terrain: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+        },
+      );
+    };
+
+    worker.onerror = (ev) => {
+      const detail = (ev as { message?: string })?.message || 'worker failed';
+      finish(new Error(`could not build the Arizona terrain: ${detail}`));
+    };
+
+    worker.onmessageerror = () => {
+      finish(new Error('could not decode the Arizona terrain message from the worker'));
+    };
+
+    try {
+      worker.postMessage({ id, kind: 'arizona_terrain', seed });
+    } catch (err) {
+      finish(
+        new Error(
+          `could not message the terrain worker: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+    }
+
+    return entry;
   }
 }
 
