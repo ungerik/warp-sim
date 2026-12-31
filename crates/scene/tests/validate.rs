@@ -1277,6 +1277,11 @@ fn a_passing_ship_and_track_lights_need_an_outside_camera_and_one_round_bubble()
         "outside",
         "needs a warp_bubble to watch",
     );
+    // The camera may stand where the bubble bends space.
+    id(&|v| {
+        v["entities"][1]["track_lights"] = lights(28.0, 20.0);
+        v["camera"]["position"] = json!([0.0, -20.0, 0.0]);
+    });
     // A direction need not be a unit vector.
     id(&|v| v["entities"][0]["direction"] = json!([3.0, 0.0, 0.0]));
     // The bubble bends space out to 24.97.

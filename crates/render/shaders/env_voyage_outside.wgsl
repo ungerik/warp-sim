@@ -355,7 +355,9 @@ fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f {
                 // the digits of a place near the track.
                 let left_at = x.yzw - sphere.p0.xyz - back * (out + flow) + flow * (x.x + back);
                 let shift = select(1.0, clamp(g, 0.01, 10000.0), (flags & VOYAGE_DOPPLER) != 0u);
-                light += track_light(left_at, out, 0.0, NO_STEP_CAP, -(x.x + back), shift, flags);
+                // The way to there as the outside measures it: light takes
+                // longer for it where the bubble's clocks run slow.
+                light += track_light(left_at, out, 0.0, NO_STEP_CAP, length(left_at - off), shift, flags);
             }
         }
         colour += light;

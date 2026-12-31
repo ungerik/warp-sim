@@ -361,8 +361,8 @@ fn starlight_at_rest_and_track_lights_from_within() {
     );
 
     // Deep in the bent space and looking out of it, the pixels the lights
-    // change: were they drawn along the unbent rays, one in ten would stay
-    // where it is at any speed.
+    // change: with their first piece drawn along the unbent rays, as it is
+    // for a camera outside, a tenth of them would not move with the speed.
     let lights = |speed: f64| -> Vec<bool> {
         let picture = |lit: bool| render(speed, 8.0, [0.0, -1.0, 0.0], (640, 360), lit).rgba;
         let (with, without) = (picture(true), picture(false));
