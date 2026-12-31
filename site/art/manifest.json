@@ -17,7 +17,7 @@
   },
   "site/public/art/interstellar.webp": {
     "source": "site/public/demo/interstellar.png",
-    "sha256": "85c456e0c55ac17ae5264a023e9f27c83c8837814dd5abcd6ab842ea7b822f88"
+    "sha256": "caf04a85efd957d36e0afe803df501b4cc0eb2f6983b33c7dff8ff45a97a0eb5"
   },
   "site/public/art/rays.webp": {
     "source": "docs/debug-view/rays.jpg",
@@ -33,7 +33,7 @@
   },
   "site/public/art/telescope.webp": {
     "source": "site/public/demo/telescope-m87.png",
-    "sha256": "3dd47f49a683cbec94921910007d5be81861a9c99c20b7f3026d16e2293f5600"
+    "sha256": "ce15ca5f7cc3cd169e0517f677a219b00887ea32e989b7c867eb8ae2b0ab500e"
   },
   "site/public/art/two-black-holes.webp": {
     "source": "site/public/demo/two-black-holes.png",

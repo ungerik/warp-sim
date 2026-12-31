@@ -203,6 +203,30 @@ re-projection ([Two renderers](#two-renderers)) earns its place.
 ### A spinning black hole with an accretion disk
 
 <!-- generated:begin scene-accretion-disk -->
+| f64 oracle (CPU) | f32 GPU column | Displacement heatmap |
+|:---:|:---:|:---:|
+| ![oracle still](validation/images/accretion-disk-oracle.png) | ![GPU still](validation/images/accretion-disk-gpu.png) | ![displacement heatmap](validation/images/accretion-disk-heatmap.png) |
+| **Travel-time difference** | **Frequency-ratio difference** | |
+| ![travel-time difference heatmap](validation/images/accretion-disk-travel-time.png) | ![frequency-ratio difference heatmap](validation/images/accretion-disk-frequency.png) | |
+
+| Measure | Outside the mask: judged | Critical mask (r < 3.9928 M): for information |
+|---|---|---|
+| Pixels | 50166 | 7434 (12.91 % of the image) |
+| Sky displacement: max / 99th percentile / median | 0.1179 / 0.0101 / 2.1×10⁻⁴ px | 8.1646 / 1.2294 / 0.0213 px |
+| First disk crossing radius: max / 99th percentile / median (relative) | 4.1×10⁻⁵ / 2.4×10⁻⁵ / 2.3×10⁻⁶ | 0.0127 / 3.4×10⁻⁴ / 5.1×10⁻⁶ |
+| Travel time / frequency ratio: largest relative difference | 5.9×10⁻⁷ / 4.1×10⁻⁶ | 6.4×10⁻⁶ / 1.0×10⁻⁵ |
+| Pixels whose colour differs | 17745 | 1844 |
+
+| Whole image | |
+|---|---|
+| Accretion-disk pixels (`DISK` in both columns) | 19588 (34.01 % of the image) |
+| Class flips: judged / where the oracle's class edge moved by less than a pixel (2764 edge pixels) | 0 / 1 |
+| Rays that failed in both columns (a failure class, never an agreement) | 0 |
+| Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.3×10⁻¹¹ / 4.2×10⁻⁶ |
+| Mean steps per ray: oracle / GPU | 433 / 41 |
+| GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 9.1×10⁻⁷ |
+| Oracle render time (18 CPU threads) | 531.5 ms |
+| Scene file | [`validation/scenes/accretion-disk.json`](validation/scenes/accretion-disk.json), revision `cea123ba16eb` |
 <!-- generated:end scene-accretion-disk -->
 
 The Interstellar camera (74.1 M away, 3.44° above the equatorial plane, 16°
@@ -353,6 +377,7 @@ part of the oracle, so a failure points at its cause.
 | Synge's shadow edge | shadow radius seen by a static camera at r = 10, 30, 100 M: 27.6946° at 10 M, 9.6327° at 30 M, 2.9486° at 100 M | 2.1×10⁻¹² | 10⁻⁸ | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Gyoto probe rays | 46 escaped rays (swept azimuth, travel time, periapsis, exit momentum) and 12 captured rays (class) | 5.6×10⁻⁹ (worst over the five observables) | 10⁻⁶ (guard 10⁻⁸) | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
 | Bruneton's deflection table | Δ(e, u) at 432 table nodes | 6.2×10⁻⁸ relative to the mpmath value of each node; 2.5×10⁻⁵ rad from the stored float32 values | 10⁻⁶; 3.0×10⁻⁵ rad | [`external_fixtures.rs`](../crates/oracle/tests/external_fixtures.rs) |
+| Thin-disk crossing radius | 9 Schwarzschild probe rays (near side, plunging, far-side arches, n = 1 subring) against the exact elliptic integral | 1.7×10⁻¹² (largest relative difference) | 10⁻⁶ (guard 10⁻⁸) | [`referees.rs`](../crates/oracle/tests/referees.rs) |
 | Dop853 (Hairer's 8th-order integrator) | the same geodesic equation integrated independently through periapsis and through the horizon | gate only, not re-measured here | 10⁻¹⁰ | [`dop853_referee.rs`](../crates/geodesic/tests/dop853_referee.rs) |
 | SymPy and the Catalogue of Spacetimes | metric, inverse, all 40 Christoffel symbols and the acceleration at sample points | gate only, not re-measured here | 10⁻¹⁰ | [`sympy_referee.rs`](../crates/metric/tests/sympy_referee.rs), [`referee/`](../referee/README.md) |
 <!-- generated:end referees -->
@@ -538,7 +563,7 @@ The law θ ≈ (A · tol + B) · M / (b − b_c) with A = 20.6 rad and B = 3.4×
 | Null drift: oracle (along the ray) / GPU (largest single step, then re-projected) | 3.1×10⁻¹¹ / 1.7×10⁻⁶ |
 | Mean steps per ray: oracle / GPU | 434 / 52 |
 | GPU step tolerance ([chosen from the pixel size](#image-size-and-tolerance)) | 1.2×10⁻⁷ |
-| Oracle render time (18 CPU threads) | 548.4 ms |
+| Oracle render time (18 CPU threads) | 421.1 ms |
 | Scene file | [`validation/scenes/photon-ring-zoom.json`](validation/scenes/photon-ring-zoom.json), revision `3335b0663d6b` |
 <!-- generated:end atlas-photon-ring -->
 
@@ -773,7 +798,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-31 from commit [`feb853f8e49b`](https://github.com/ungerik/warp-sim/commit/feb853f8e49b0f58fb69f2b14b13c5449f07e99b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-31 from commit [`b3a9a0b88b91`](https://github.com/ungerik/warp-sim/commit/b3a9a0b88b9109f83fa990d2c318df07fdd7f37b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -785,14 +810,14 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 |---|---|
 | `crates/metric-compiler` | `dbe9d33318964979c947efef01533ef92488d42e` |
 | `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
-| `crates/geodesic` | `53ed13bc07db8fd456139585c8509b442adc8cbe` |
-| `crates/oracle` | `9bf40465807acaa7826be59eb55b8b8d65c15fca` |
-| `crates/render` | `452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d` |
-| `crates/diff` | `bf929619a6911f0783b614846cd085eac848d5e1` |
-| `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
+| `crates/geodesic` | `814a510e9a582d4a9628a3bdf7264056f93c7674` |
+| `crates/oracle` | `151f583b1c1b2762c1a3d051b2041ecb91b37dcf` |
+| `crates/render` | `f433e0096b782e921aa1fa3f72de7f2643857782` |
+| `crates/diff` | `6bba6eda5c610f1fc1f547c5f8645e5387ad82b4` |
+| `crates/scene` | `6bd202136867dc115c5278017c6d8d6df0334f97` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `99face57f0965dc41b3f022d78bda3261c3b6030` |
+| `Cargo.lock` | `4c5d383f0eacbf830e03a180769d6bc990a6d624` |
 
 </details>
 <!-- generated:end provenance -->
