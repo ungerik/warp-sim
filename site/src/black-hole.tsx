@@ -93,6 +93,64 @@ function Page() {
         Only one figure on a page renders live at a time: the others show their still until you
         scroll to them and the active figure is mostly off screen.
       </p>
+      <figure className="validation-ladder">
+        <div className="validation-triptych">
+          <div className="validation-panel">
+            <p className="validation-panel-title">f64 oracle (CPU)</p>
+            <img
+              src="images/black-hole-oracle.png"
+              width={320}
+              height={180}
+              alt="The f64 CPU oracle still of the Schwarzschild black hole in front of the 10-degree sky grid."
+            />
+          </div>
+          <div className="validation-panel">
+            <p className="validation-panel-title">f32 GPU column</p>
+            <img
+              src="images/black-hole-gpu.png"
+              width={320}
+              height={180}
+              alt="The f32 GPU still of the same Schwarzschild black hole scene, matching the oracle still."
+            />
+          </div>
+          <div className="validation-panel">
+            <p className="validation-panel-title">Displacement heatmap</p>
+            <img
+              src="images/black-hole-heatmap.png"
+              width={320}
+              height={180}
+              alt="Displacement heatmap comparing GPU and oracle exit directions: dark purple across most of the sky, brightening to teal and green beside the shadow's edge, dimmed on the rim, and black inside the shadow."
+            />
+          </div>
+        </div>
+        <img
+          className="validation-legend"
+          src="images/heatmap-legend.svg"
+          width={640}
+          height={112}
+          alt="Colour scale for GPU minus oracle sky-direction displacement from 1e-4 to 1 pixel, with the 0.5-pixel acceptance line marked in red, dimmed colours for masked pixels, magenta for class flips, black for matching non-sky classes, and orange for rays failing in both renderers."
+        />
+        <figcaption>
+          The validation ladder on this 320 × 180 scene (GPU step tolerance 10⁻⁶): the f64 oracle still,
+          the f32 GPU still and the angular displacement between their sky exit directions, measured in
+          units of each pixel&rsquo;s smallest angular width. The heatmap runs on a logarithmic scale from
+          dark purple (10⁻⁴ pixel and below) through blue (10⁻³) and teal (10⁻²) to green (10⁻¹) and yellow
+          (1 pixel), with the provisional 0.5-pixel acceptance line marked in red. Black marks pixels where
+          both renderers agree on a non-sky class (captured rays inside the shadow); dimmed colours mark
+          sky rays inside the critical mask (r &lt; 3.3 M, near the photon sphere at r = 3 M, where errors
+          grow exponentially and displacement is reported rather than judged); magenta would show a class
+          flip and orange a ray that failed in both renderers. Outside the critical mask (55,340 judged
+          pixels), the largest displacement is 0.0296 px (99th percentile 0.0025 px, median 3.5×10⁻⁵ px).
+          Inside the mask (2,260 pixels, 3.92 % of the image, mostly captured rays plus 72 sky rays on the
+          shadow&rsquo;s rim), the largest sky displacement is 0.2672 px (median 0.0749 px). Across the
+          whole image there are 0 colour differences, 0 class flips and 0 failed rays. Full tables, referee
+          checks and the error atlas live on the{' '}
+          <a href="https://github.com/ungerik/warp-sim/blob/main/docs/validation.md">
+            validation page
+          </a>
+          .
+        </figcaption>
+      </figure>
       <h2>On the photon sphere</h2>
       <Renderer
         scene="scenes/photon-sphere.json"

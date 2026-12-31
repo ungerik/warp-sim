@@ -28,18 +28,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Priority:** P2
 **Depends on:** None.
 
-### The validation-ladder figure on the first explainer page (rest of T10)
-
-**What:** `black-hole.html` ends with the oracle still, the GPU picture and the heatmap of their difference side by side.
-
-**Why:** The page says the two agree and links to the validation page, but does not show the difference itself.
-
-**Context:** `site/src/black-hole.tsx`, "How we know the picture is right"; the images exist in `docs/validation/images/`. The page's design pass is its own entry under "Site".
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None.
-
 ### Fit a metric to a witness account (milestone 3)
 
 **What:** The observation targets T1 to T5, the `fit` crate with gradient-free search (CMA-ES or Nelder-Mead over entity parameters), the routing shell as a scene entity, a predicted second viewpoint, and an explainer page for the Lazar case.
@@ -752,6 +740,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### The validation-ladder figure on the first explainer page (rest of T10)
+
+**Completed:** branch `feat/oracle-disk-validation` (2026-12-31). The "How we know the picture is right" section of `site/src/black-hole.tsx` now ends with the generated f64 oracle still (`black-hole-oracle.png`), f32 GPU still (`black-hole-gpu.png`), and displacement heatmap (`black-hole-heatmap.png`) side by side (stacking vertically at phone width), paired with `heatmap-legend.svg`, an explanation of the colour scale, and the measured displacement and class-flip numbers from `docs/validation/data.json`.
 
 ### Build the procedural Arizona terrain off the browser's main thread
 

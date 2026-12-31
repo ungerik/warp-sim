@@ -540,6 +540,57 @@ test('telescope section on black-hole.html: both pictures at one scale, with sti
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+// Value: protects=the validation-ladder figure on black-hole.html shows the oracle still, the GPU still, the displacement heatmap and its legend from docs/validation/images/, side by side on desktop and stacked cleanly at phone width with no sideways scroll; fails_when=any generated image is missing from the build, the three panels stop sitting side by side on desktop or fail to stack on phones, or the legend overflows; why_new=the validation-ladder triptych was added to black-hole.html (rest of T10); seam=the built page in Chromium without navigator.gpu; no_claim=the numerical agreement itself (crates/diff/tests/validation_page.rs)
+test('validation-ladder figure on black-hole.html: three stills side by side on desktop, stacked on phone', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/black-hole.html');
+  const figure = page.locator('figure.validation-ladder');
+  await figure.scrollIntoViewIfNeeded();
+  const panels = figure.locator('.validation-panel > img');
+  await expect(panels).toHaveCount(3);
+  for (const [i, src] of [
+    'images/black-hole-oracle.png',
+    'images/black-hole-gpu.png',
+    'images/black-hole-heatmap.png',
+  ].entries()) {
+    await expect(panels.nth(i)).toHaveAttribute('src', src);
+    await expect(panels.nth(i)).toHaveJSProperty('naturalWidth', 320);
+  }
+  const legend = figure.locator('img.validation-legend');
+  await expect(legend).toHaveAttribute('src', 'images/heatmap-legend.svg');
+  await expect(legend).toHaveJSProperty('naturalWidth', 640);
+
+  const boxes = async () => [
+    (await panels.nth(0).boundingBox())!,
+    (await panels.nth(1).boundingBox())!,
+    (await panels.nth(2).boundingBox())!,
+  ];
+  const [oracle, gpu, heatmap] = await boxes();
+  expect(oracle.width).toBeCloseTo(gpu.width, 1);
+  expect(gpu.width).toBeCloseTo(heatmap.width, 1);
+  expect(oracle.y).toBeCloseTo(gpu.y, 1);
+  expect(gpu.y).toBeCloseTo(heatmap.y, 1);
+  expect(oracle.x + oracle.width).toBeLessThan(gpu.x);
+  expect(gpu.x + gpu.width).toBeLessThan(heatmap.x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await figure.scrollIntoViewIfNeeded();
+  const [first, second, third] = await boxes();
+  expect(first.width).toBeCloseTo(second.width, 1);
+  expect(second.width).toBeCloseTo(third.width, 1);
+  expect(first.y + first.height).toBeLessThan(second.y);
+  expect(second.y + second.height).toBeLessThan(third.y);
+  const legendBox = (await legend.boundingBox())!;
+  expect(legendBox.x + legendBox.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 // Value: protects=the home page leads to every page: each topic's cards with their stills, a card pressed anywhere opens its page, and nothing scrolls sideways; fails_when=a card, its still or its link is lost, the link no longer covers the card, or a width overflows; why_new=the home page's cards now come by topic from siteMap.ts; seam=no GPU in the browser; no_claim=external links are reachable (only their addresses are checked)
 test('the home page shows every topic with its cards and stills', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
