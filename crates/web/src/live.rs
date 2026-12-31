@@ -562,6 +562,9 @@ impl LiveView {
         self.revision = *revision;
         // The walker stands on the ground the canvas now renders.
         self.grounds.commit(&jobs);
+        // The page's cache follows, or the next update's merge would push
+        // this ground out for older ones and every edit would rebuild it.
+        hand_back(self.grounds.built().to_vec());
         self.done = false;
         Ok(revision.to_string())
     }

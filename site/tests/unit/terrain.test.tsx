@@ -169,6 +169,39 @@ describe('ArizonaTerrainBuilder', () => {
     expect(workers[1].terminated).toBe(true);
     expect(builder.isReady(1)).toBe(true);
   });
+
+  // Value: protects=a stalled terrain worker times out instead of hanging the Arizona switch forever, terminates the stalled worker, and lets a retry spawn a fresh worker; fails_when=a worker that never posts a message leaves the build promise pending indefinitely; why_new=review finding (claude-code-review #7); seam=FakeTerrainWorker with Vitest fake timers; no_claim=real browser network stall timing
+  it('times out a stalled worker and allows a retry with a fresh worker', async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: FakeTerrainWorker[] = [];
+      const builder = new ArizonaTerrainBuilder({
+        factory: () => {
+          const w = new FakeTerrainWorker();
+          workers.push(w);
+          return w;
+        },
+        install: async () => {},
+      });
+
+      const stalled = builder.build(1);
+      expect(workers).toHaveLength(1);
+      const rejection = expect(stalled).rejects.toThrow(/not built within 60 s/);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rejection;
+      expect(workers[0].terminated).toBe(true);
+      expect(builder.isReady(1)).toBe(false);
+
+      const retry = builder.build(1);
+      expect(workers).toHaveLength(2);
+      workers[1].succeed();
+      await expect(retry).resolves.toBeUndefined();
+      expect(workers[1].terminated).toBe(true);
+      expect(builder.isReady(1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('OrbitView off-main-thread Arizona switch', () => {

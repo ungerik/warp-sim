@@ -723,6 +723,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     (current: V, json: string): boolean => {
       setEditNotice(undefined);
       const wasEdited = edited.current;
+      // While a build runs, `current` was never rendered: a refused move goes
+      // back to the view from before the build, which the picture shows.
+      const building = editBuild.current;
       if (prepareEdit) {
         const ac = new AbortController();
         const prep = prepareEdit(json, ac.signal);
@@ -784,6 +787,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               setView(rollback);
               edited.current = prevEdited;
               setEditNotice(err instanceof Error ? err.message : String(err));
+              // The move took the light rays and the camera moved around them
+              // away, but the picture is still seen from there: draw it from
+              // the view restored.
+              reground();
             },
           );
           return true;
@@ -794,9 +801,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       // Off the screen the move waits for the next start, which renders it.
       if (!isRendered(controller.current.state)) setPending(true);
       if (sendScene(json)) return true;
-      viewRef.current = current;
-      setView(current);
-      edited.current = wasEdited;
+      const shown = building?.rollback ?? current;
+      viewRef.current = shown;
+      setView(shown);
+      edited.current = building?.wasEdited ?? wasEdited;
       return false;
     },
     [controller, model, prepareEdit, cancelEditBuild, hideRays, letGo, sceneOf, sendScene, reground],
@@ -855,7 +863,15 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       setPreset(chosen);
       setSteered(true);
       if (json === sent.current && !before.bare) {
-        cancelEditBuild();
+        // Back on the scene shown, a build is no longer wanted; but a start
+        // may wait for the very build this scene needs, which goes on.
+        if (editBuild.current || loadBuild.current) {
+          const probe = new AbortController();
+          const needed = prepareEdit?.(json, probe.signal);
+          needed?.ready.catch(() => {});
+          probe.abort();
+          if (!needed) cancelEditBuild();
+        }
         setEditNotice(undefined);
         return;
       }
@@ -872,7 +888,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         setRays(before.rays);
       }
     },
-    [model, sceneOf, hideRays, letGo, sendMove, reground, cancelEditBuild],
+    [model, sceneOf, hideRays, letGo, sendMove, reground, prepareEdit, cancelEditBuild],
   );
   /**
    * Moves the camera around what the last light ray came from (`pivotOf`),

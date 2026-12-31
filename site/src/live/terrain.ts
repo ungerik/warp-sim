@@ -5,6 +5,7 @@
 // terrain cache, and terminates the worker immediately so no extra worker heap
 // stays resident.
 
+import { START_TIMEOUT_MS } from './controller';
 import { loadWasm } from './engine';
 import type { WorkerRequest, WorkerResponse } from '../workers/oracle.worker';
 
@@ -168,6 +169,7 @@ export class ArizonaTerrainBuilder {
     const callers = new Set<AbortSignal>();
     let worker: TerrainWorkerLike | undefined;
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let resolve!: () => void;
     let reject!: (err: Error) => void;
     const promise = new Promise<void>((res, rej) => {
@@ -192,6 +194,7 @@ export class ArizonaTerrainBuilder {
     const finish = (err?: unknown) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       cleanupWorker();
       if (this.inFlight.get(seed) === entry) {
         this.inFlight.delete(seed);
@@ -211,6 +214,15 @@ export class ArizonaTerrainBuilder {
     // Register before starting so synchronous throws inside factory() or
     // postMessage() remove `entry` cleanly instead of poisoning `inFlight`.
     this.inFlight.set(seed, entry);
+    // A worker download that never settles reports no error: give it up like
+    // a start, so the edit rolls back and a retry gets a new worker.
+    timer = setTimeout(
+      () =>
+        finish(
+          new Error(`the Arizona terrain was not built within ${START_TIMEOUT_MS / 1000} s`),
+        ),
+      START_TIMEOUT_MS,
+    );
 
     const id = this.nextId++;
     try {
