@@ -1269,6 +1269,22 @@ fn a_passing_ship_and_track_lights_need_an_outside_camera_and_one_round_bubble()
         "track_lights",
         "of the track's start",
     );
+    refused(
+        &|v| {
+            v["entities"][1]["track_lights"] = lights(28.0, 20.0);
+            v["camera"]["position"] = json!([0.0, -20.0, 0.0]);
+        },
+        "track_lights",
+        "the camera must be more than 24.97",
+    );
+    refused(
+        &|v| {
+            v["entities"][0] = json!({"kind": "lapse_lobe", "id": "slow", "centre": [0.0, 0.0, 0.0],
+                                      "radius": 10.0, "wall": 1.8, "clock_rate": 0.9});
+        },
+        "outside",
+        "needs a warp_bubble to watch",
+    );
     // A direction need not be a unit vector.
     id(&|v| v["entities"][0]["direction"] = json!([3.0, 0.0, 0.0]));
     // The bubble bends space out to 24.97.

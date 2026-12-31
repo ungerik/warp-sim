@@ -180,27 +180,56 @@ interface Arrival extends ShipSight {
   bearing: number;
 }
 
-function arrivals(light: ShipLight, distance: number): Arrival[] {
-  const out: Arrival[] = [];
-  for (const ray of light.rays) {
-    if (!ray.escaped || ray.nrho < 1e-9) continue;
-    const last = ray.age.length - 1;
-    const more = (distance - ray.rho[last]) / ray.nrho;
-    const x = ray.x[last] + (ray.nx - light.speed) * more;
-    out.push({
-      bearing: Math.atan2(x, distance),
-      angleDeg: Math.atan2(-ray.nx, ray.nrho) * RAD,
-      shift: 1 / Math.max(1 - light.speed * ray.nx, 1e-6),
-      delay: ray.age[last] + more,
-      emission: ray.angle,
-    });
-  }
-  return out;
+function arrivalOf(light: ShipLight, distance: number, ray: ShipRay): Arrival | undefined {
+  if (!ray.escaped || ray.nrho < 1e-9) return undefined;
+  const last = ray.age.length - 1;
+  const more = (distance - ray.rho[last]) / ray.nrho;
+  const x = ray.x[last] + (ray.nx - light.speed) * more;
+  return {
+    bearing: Math.atan2(x, distance),
+    angleDeg: Math.atan2(-ray.nx, ray.nrho) * RAD,
+    shift: 1 / Math.max(1 - light.speed * ray.nx, 1e-6),
+    delay: ray.age[last] + more,
+    emission: ray.angle,
+  };
 }
 
-function between(a: Arrival, b: Arrival, w: number): ShipSight {
+function arrivals(light: ShipLight, distance: number): Arrival[] {
+  return light.rays.flatMap((ray) => arrivalOf(light, distance, ray) ?? []);
+}
+
+/**
+ * The ray between the neighbours `a` and `b` whose `key` is `target`, traced
+ * itself: at 20 c a light delay read off the line between two neighbours can
+ * put the ship ten units from where it was.
+ */
+function rayBetween(
+  light: ShipLight,
+  distance: number,
+  a: Arrival,
+  b: Arrival,
+  key: 'bearing' | 'angleDeg',
+  target: number,
+): Arrival {
+  let [lo, hi] = [a, b];
+  for (let i = 0; i < 24; i++) {
+    const share = (target - lo[key]) / (hi[key] - lo[key]);
+    // Every third time the middle, so that both ends close in.
+    const w = i % 3 === 2 || !(share > 0 && share < 1) ? 0.5 : share;
+    const emission = lo.emission + w * (hi.emission - lo.emission);
+    const mid = arrivalOf(light, distance, traceRay(light.speed, light.radius, light.wall, light.support, emission));
+    if (!mid) break;
+    if (Math.abs(mid[key] - target) < 1e-9) return mid;
+    if (mid[key] < target === lo[key] < target) lo = mid;
+    else hi = mid;
+  }
+  return between(lo, hi, Math.min(Math.max((target - lo[key]) / (hi[key] - lo[key] || 1), 0), 1));
+}
+
+function between(a: Arrival, b: Arrival, w: number): Arrival {
   const mix = (p: number, q: number) => p + w * (q - p);
   return {
+    bearing: mix(a.bearing, b.bearing),
     angleDeg: mix(a.angleDeg, b.angleDeg),
     // 1/g is linear in the light's direction, and stays finite at the Mach angle.
     shift: 1 / mix(1 / a.shift, 1 / b.shift),
@@ -229,12 +258,23 @@ function sorted(light: ShipLight, distance: number): Arrival[] {
  * emission angle never crosses, so the search starts there).
  */
 export function shipSight(light: ShipLight, distance: number, time: number): ShipSight | undefined {
+  // The marks, the map and the readings ask for the same moment.
+  const last = lastSight.get(light);
+  if (last && last.distance === distance && last.time === time) return last.sight;
+  const sight = findSight(light, distance, time);
+  lastSight.set(light, { distance, time, sight });
+  return sight;
+}
+
+const lastSight = new WeakMap<ShipLight, { distance: number; time: number; sight: ShipSight | undefined }>();
+
+function findSight(light: ShipLight, distance: number, time: number): ShipSight | undefined {
   const bearing = Math.atan2(-light.speed * time, distance);
   const list = sorted(light, distance);
   for (let i = list.length - 1; i > 0; i--) {
     const [a, b] = [list[i], list[i - 1]];
     if (bearing >= a.bearing && bearing <= b.bearing) {
-      return between(a, b, (bearing - a.bearing) / Math.max(b.bearing - a.bearing, 1e-12));
+      return rayBetween(light, distance, a, b, 'bearing', bearing);
     }
   }
   return undefined;
@@ -255,8 +295,8 @@ export function timeOfSight(light: ShipLight, distance: number, angleDeg: number
     const [a, b] = [list[i], list[i - 1]];
     if (b.bearing <= a.bearing) break;
     if (angleDeg <= a.angleDeg && angleDeg >= b.angleDeg) {
-      const w = (a.angleDeg - angleDeg) / Math.max(a.angleDeg - b.angleDeg, 1e-12);
-      return (-distance * Math.tan(a.bearing + w * (b.bearing - a.bearing))) / light.speed;
+      const { bearing } = rayBetween(light, distance, a, b, 'angleDeg', angleDeg);
+      return (-distance * Math.tan(bearing)) / light.speed;
     }
   }
   return undefined;

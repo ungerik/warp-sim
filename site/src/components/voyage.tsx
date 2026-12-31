@@ -1111,9 +1111,9 @@ export const voyage: CameraModel<VoyageView> = {
       </span>
     );
   },
-  overlay: (view) =>
+  overlay: (view, moved) =>
     view.viewpoint === 'outside' ? (
-      <OutsideMarks view={view} />
+      moved ? null : <OutsideMarks view={view} />
     ) : (
       <CockpitHud speed={flightState(view).speed} shift={hudShift(view)} />
     ),

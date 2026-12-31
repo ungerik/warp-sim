@@ -57,6 +57,28 @@ describe('light from the ship in a passing bubble', () => {
     expect(soon.angleDeg).toBeLessThan(-20);
   });
 
+  // Value: protects=the map's place where the ship was when its light left, at high speed and in a thick wall; fails_when=the light's delay is read off the line between two traced rays, which put the ship back by 5 units while time ran on; why_new=review finding; seam=none; no_claim=the picture
+  it('never sees the ship fly backwards', () => {
+    for (const [speed, radius, wall, distance] of [
+      [20, 4, 5, 52],
+      [20, 10, 3.6, 60],
+      [2, 10, 1.8, 40],
+    ]) {
+      const light = shipLight(speed, radius, wall);
+      let last = -Infinity;
+      for (let time = distance; time < distance + 80; time += 0.8) {
+        const sight = shipSight(light, distance, time)!;
+        const place = speed * (time - sight.delay);
+        expect(place, `${speed} c, t = ${time}`).toBeGreaterThan(last);
+        last = place;
+      }
+    }
+    // Found by solving for the light's direction instead.
+    const at = (time: number) => 20 * (time - shipSight(shipLight(20, 4, 5), 52, time)!.delay);
+    expect(at(108.8)).toBeCloseTo(53.39, 1);
+    expect(at(114)).toBeCloseTo(59.01, 1);
+  });
+
   // Value: protects=the marks and the grab for a fast flight in a large bubble with a thin wall, where a light ray needs the most steps; fails_when=the step limit ends rays inside the bubble, which then counts them as held and the page says the ship is never seen; why_new=review finding: at 20 c with radius 24 and wall 0.6 no ray came out; seam=none; no_claim=speed of the trace
   it('gets out of the largest, thinnest and fastest bubble the dials reach', () => {
     // The camera stands outside the space the bubble bends, as on the page.

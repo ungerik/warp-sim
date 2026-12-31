@@ -2448,6 +2448,20 @@ describe('OrbitView with the voyage model', () => {
       fireEvent.pointerUp(map, { pointerId: 1 });
     });
     expect(scene().time).toBeCloseTo(25, 6);
+    // It stays under the pointer, also when it comes from beyond the map.
+    const pull = async (from: number, to: number) =>
+      act(async () => {
+        const at = (x: number) => ({ pointerId: 1, clientX: x - left, clientY: -top, buttons: 1 });
+        fireEvent.pointerDown(map, at(from));
+        fireEvent.pointerMove(map, at(to));
+        fireEvent.pointerUp(map, { pointerId: 1 });
+      });
+    await pull(50, 60);
+    expect(scene().time).toBeCloseTo(30, 6);
+    fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '150' } });
+    const viewLeft = Number(map.getAttribute('viewBox')!.split(' ')[0]);
+    await pull(-viewLeft - 6 * (viewLeft / left), 50);
+    expect(scene().time).toBeCloseTo(25, 6);
 
     // The light of the ship has not come yet before its Mach cone: the picture says so.
     fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '15' } });

@@ -167,9 +167,11 @@ export interface CameraModel<V extends { fovDeg: number }> {
   /**
    * Drawn over the picture, poster and live canvas alike, as a game's HUD:
    * decoration only (the controls say the same in words), so it takes no
-   * pointer and is hidden from assistive technology.
+   * pointer and is hidden from assistive technology. `moved` says that the
+   * picture is taken from elsewhere than the view's own camera, to look
+   * round a recorded light ray: what marks places in it must not be drawn.
    */
-  overlay?(view: V): ReactNode;
+  overlay?(view: V, moved: boolean): ReactNode;
   /**
    * The figure's cards (`ui-card`, two columns, `ui-wide` for a full row)
    * under the caption: the scene's dials and the camera's, laid out by the

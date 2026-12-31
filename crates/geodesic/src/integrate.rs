@@ -519,7 +519,20 @@ where
             trace.class = TerminationClass::MaxSteps;
             break;
         }
+        if h_cap_step == f64::INFINITY && limits.t_end.is_none() && f[1..] == [0.0; 7] {
+            // Light at rest in these coordinates in flat space, such as light
+            // that flies along beside a warp bubble at exactly c: nothing
+            // changes from here on, however long a step. To the distant stars
+            // it is straight light like any other, and it left from there.
+            trace.reached_sky = true;
+            trace.class = sky_class(far);
+            break;
+        }
         let mut h_try = h.abs().min(h_cap_step) * direction;
+        if !h_try.is_finite() {
+            trace.class = TerminationClass::MaxSteps;
+            break;
+        }
         // (t_end, tau_end) when this step is clipped to end on t_end.
         let mut landing = None;
         if let (Some(t_end), Some(tau_end)) = (limits.t_end, tau_end)

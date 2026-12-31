@@ -919,6 +919,40 @@ impl metric::MetricProvider for TimeDependentAlcubierre {
     }
 }
 
+// Value: protects=every pixel of a picture taken beside a bubble at exactly c ends: light that flies along beside the bubble is starlight like any other; fails_when=the step grows without end for a ray at rest in the bubble's coordinates and is rejected for ever; why_new=review finding: the oracle hung on this pixel; seam=oracle::Job::new_with_observer; no_claim=other speeds
+#[test]
+fn light_that_keeps_pace_with_a_bubble_at_c_comes_from_the_sky() {
+    let bubble = metric::WarpBubble {
+        centre: [0.0; 3],
+        radius: 10.0,
+        sigma: 1.0 / 1.8,
+        speed: 1.0,
+        direction: [1.0, 0.0, 0.0],
+        lapse: 1.0,
+        shape: metric::BubbleShape::Sphere,
+    };
+    let slice = metric::FlatSlice::with_background_shift(&[bubble], [-1.0, 0.0, 0.0]).unwrap();
+    let job = oracle::Job::new_with_observer(
+        metric::Analytic::FlatSlice(slice),
+        oracle::Camera {
+            position: [0.0, 0.0, -40.0, 0.0],
+            forward: [-1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            vertical_fov_deg: 60.0,
+            width: 1,
+            height: 1,
+        },
+        Some([-1.0, 0.0, 0.0]),
+        oracle::Settings::default(),
+        [7; 32],
+    )
+    .unwrap();
+    let seen = oracle::trace_pixel(&job, 0, 0);
+    assert_eq!(seen.class, TerminationClass::Sky);
+    assert!((seen.exit_direction[0] + 1.0).abs() < 1e-12);
+    assert!((seen.frequency_ratio - 1.0).abs() < 1e-12);
+}
+
 // Value: protects=the static comoving-coordinate diffeomorphism (x' = x − v t, u' = (1, −v)) for a passing warp bubble seen from outside reproduces the exact same null geodesics as a genuinely time-dependent external-coordinate Alcubierre metric β(x − v t) at subluminal (0.5 c), luminal (1.0 c) and superluminal (2.0 c, 5.0 c) speeds, including rays before the optical boom, rays on and behind the Mach cone (k'_t ≤ 0) that form the superluminal double image, and the exact moving-lens frequency shift g = (1 + v·d̂_sky)/(1 + v·d̂_cam); fails_when=the comoving observer 4-velocity, spatial triad, sky exit direction, frequency shift, or trap rule mishandles x' = x − v t or k'_t ≤ 0; why_new=proves the chosen comoving approach against an independent time-dependent f64 integrator (T17 outside camera); seam=oracle::Job::new_with_observer + geodesic::integrate; no_claim=GPU f32 rounding (covered by render::tests::gpu_flat_slice)
 #[test]
 fn outside_observer_comoving_coordinates_match_time_dependent_external_metric() {

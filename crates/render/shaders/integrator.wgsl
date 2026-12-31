@@ -1404,13 +1404,13 @@ fn advance(
                             ray.trapped += abs(trial.x.x - hx.x);
                         }
                         if (env_has_ship()) {
-                            // Space is flat where the ship is, so the step's
-                            // chord is the ray there.
+                            // Space bends little where the ship is, so the
+                            // step's chord is the ray there; the wave normal
+                            // is taken where it meets the hull too.
                             let s = env_ship_hit(hx.yzw, trial.x.yzw);
                             if (s <= 1.0) {
                                 hx = mix(hx, trial.x, s);
-                                hn = trial.n;
-                                h_ln_p = trial.ln_p;
+                                hn = normalize(mix(hn, trial.n, s));
                                 ray.min_radius = min(ray.min_radius, radius(hx));
                                 ray.steps += 1u;
                                 code = CLASS_HULL;
@@ -1484,10 +1484,12 @@ fn advance(
                         f = Y(hfx, vec4f(select(0.0, h_flp, outside), hfn));
                         ray.h = hh;
                     } else {
+                        // On the ship |β| < α, so its light's energy has no
+                        // zero there and gives the momentum at the hull itself.
                         y.k = select(
                             ham_reconstruct_k(hx, hn, ray.energy),
                             ham_reconstruct_k_ln_p(hx, hn, h_ln_p),
-                            outside,
+                            outside && code != CLASS_HULL,
                         );
                     }
                 } else {

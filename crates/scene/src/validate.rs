@@ -860,14 +860,16 @@ fn passes_with_the_voyage(draft: &Draft, voyage: &Voyage, path: &str, issues: &m
             continue;
         };
         let per_unit = bubble.speed / norm(&bubble.direction);
-        let apart = std::array::from_fn(|i| voyage.velocity[i] - per_unit * bubble.direction[i]);
+        let own = bubble.direction.map(|c| per_unit * c);
+        let apart = std::array::from_fn(|i| voyage.velocity[i] - own[i]);
         // A NaN is another rule's: this one speaks of two valid velocities.
-        if norm(&apart) > 1e-9 * bubble.speed.max(1.0) {
+        if norm(&apart) > 1e-6 * bubble.speed.max(1.0) {
             issues.push(Issue::new(
                 format!("{path}.velocity"),
                 format!(
-                    "seen from outside, the voyage flies with its bubble: velocity must be the speed times the direction of {}",
-                    located.path()
+                    "seen from outside, the voyage flies with its bubble: velocity must be that of {}, [{}]",
+                    located.path(),
+                    own.map(format_f64).join(", ")
                 ),
             ));
         }
@@ -942,6 +944,20 @@ fn passing_bubble(draft: &Draft, voyage: &Voyage, path: &str, issues: &mut Vec<I
         return;
     };
     let reach = slice.support_radius(0);
+    let centre = lobes[0].1.centre();
+    if draft
+        .camera
+        .as_ref()
+        .is_some_and(|c| norm(&std::array::from_fn(|i| c.position[i] - centre[i])) <= reach)
+    {
+        refuse(
+            "track_lights",
+            format!(
+                "the camera must be more than {} from the bubble's centre: the lights are drawn where light runs straight",
+                format_f64(reach)
+            ),
+        );
+    }
     if !(lights.radius.is_finite() && lights.radius > reach && lights.radius <= 1e4) {
         refuse(
             "track_lights.radius",
@@ -1007,7 +1023,9 @@ fn voyage_entities(draft: &Draft, issues: &mut Vec<Issue>) {
                 ),
             ));
         }
-        if voyage.outside && !bubbled {
+        let watched =
+            flat_slice_lobes_of(draft).any(|(_, lobe)| matches!(lobe, LobeRef::WarpBubble(_)));
+        if voyage.outside && !watched {
             issues.push(Issue::new(
                 format!("{path}.outside"),
                 "an outside voyage camera needs a warp_bubble to watch",

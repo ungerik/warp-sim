@@ -238,3 +238,79 @@ fn the_sky_around_the_bubble_is_as_exact_as_the_page_says() {
         assert!(max <= max_limit, "{at}: largest {max} px");
     }
 }
+
+// Value: protects=the light that shows the hull has the momentum it has at the hull, so the ship's colour shift and shading are right also where the wall's flow reaches it; fails_when=a hit keeps the direction or frequency of the end of the step it lies in; why_new=review finding: thick walls gave shifts up to 10 % off; seam=geodesic::integrate to the hit's own time, in f64; no_claim=the hull's shape and colours
+#[test]
+fn light_from_the_hull_has_its_momentum_there() {
+    if std::env::var("WARP_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("skipped: set WARP_GPU_TESTS=1 to run the GPU tests");
+        return;
+    }
+    let renderer =
+        Renderer::new().unwrap_or_else(|err| panic!("WARP_GPU_TESTS=1 needs a GPU: {err}"));
+    for (radius, wall, speed) in [(10.0, 1.8, 2.0), (10.0, 3.6, 5.0), (10.0, 5.0, 5.0)] {
+        let at = format!("R={radius} wall={wall} v={speed}");
+        // Before the bubble's centre is nearest, with the ship in the picture.
+        let (time, distance) = (75.0, 80.0);
+        let x = -speed * time;
+        let text = serde_json::json!({
+            "schema_version": 1, "name": "hull",
+            "entities": [
+                {"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0], "radius": radius, "wall": wall,
+                 "speed": speed, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0},
+                {"kind": "voyage", "id": "flight", "velocity": [speed, 0.0, 0.0], "starfield": false, "outside": true, "ship": true}
+            ],
+            "camera": {"model": "pinhole", "time": time, "position": [x, -distance, 0.0],
+                       "look_at": [x, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                       "vertical_fov_deg": 60.0, "width": 640, "height": 360},
+            "sky": {"r_sky": 10000.0, "pattern": "numbered_grid"}
+        })
+        .to_string();
+        let (scene, revision) = scene::parse_with_revision(&text).expect("hull scene");
+        let inputs = columns::inputs(&scene);
+        let gpu = columns::chosen_gpu_job(&inputs, revision)
+            .expect("GPU job")
+            .0;
+        let mut rays = vec![GpuRay::default(); 640 * 360];
+        let options = SessionOptions {
+            read_back_rays: true,
+            ..Default::default()
+        };
+        renderer
+            .render(&gpu, options, |batch| {
+                let start = batch.offset as usize;
+                rays[start..start + batch.rays.len()].copy_from_slice(&batch.rays);
+            })
+            .expect("render");
+        let oracle = columns::oracle_job(&inputs, revision).expect("oracle job");
+        let mut seen = 0;
+        let mut worst = 0.0_f64;
+        for (i, ray) in (0_u32..).zip(&rays) {
+            let hit = columns::gpu_record(ray, &inputs).expect("a class");
+            if hit.class != TerminationClass::Hull {
+                continue;
+            }
+            seen += 1;
+            let ndc_x = 2.0 * (f64::from(i % 640) + 0.5) / 640.0 - 1.0;
+            let ndc_y = 1.0 - 2.0 * (f64::from(i / 640) + 0.5) / 360.0;
+            let there = geodesic::integrate(
+                oracle.provider(),
+                oracle.ray_at(ndc_x, ndc_y),
+                geodesic::Kind::Null,
+                &geodesic::Limits {
+                    t_end: Some(hit.final_position[0]),
+                    ..oracle.limits()
+                },
+                |_| {},
+            );
+            assert_eq!(there.class, TerminationClass::Active, "{at}");
+            for a in 0..4 {
+                let off = (there.state.k[a] - hit.final_momentum[a]).abs() / there.state.k[0].abs();
+                worst = worst.max(off);
+            }
+        }
+        eprintln!("{at}: {seen} hull pixels, momentum within {worst:.5}");
+        assert!(seen > 100, "{at}: {seen} hull pixels");
+        assert!(worst < 0.01, "{at}: {worst}");
+    }
+}

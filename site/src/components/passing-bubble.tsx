@@ -168,9 +168,12 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const { x, y, scale } = place(e);
     const camera = Math.hypot(x, y - distance) < 9 * unit;
-    // The ship is taken where it is, or comes to the pointer where it can.
-    const comes = !camera && timePerMapUnit(view, w).followsPointer && Math.hypot(x - atX, y) >= view.radius + 3 * unit;
-    hold.current = { what: camera ? 'camera' : 'ship', x, time: comes ? x / speed : time, scale };
+    // The ship is taken where it is. Where it can, it comes to the pointer
+    // from elsewhere: at once, or from beyond the map as the pull begins.
+    const { followsPointer } = timePerMapUnit(view, w);
+    const onShip = Math.hypot(x - atX, y) < view.radius + 3 * unit;
+    const comes = !camera && followsPointer && !onShip;
+    hold.current = { what: camera ? 'camera' : 'ship', x, time: followsPointer && (off || !onShip) ? x / speed : time, scale };
     tick((v) => ({ ...v, outsideHeld: true }));
     if (comes) steer((v) => clampView({ ...v, outsideTime: x / speed }));
   };

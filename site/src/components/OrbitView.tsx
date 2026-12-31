@@ -1271,7 +1271,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           onContextMenu={(e) => active && e.preventDefault()}
           onKeyDown={onKeyDown}
         >
-          {model.overlay?.(shownView)}
+          {model.overlay?.(shownView, rayFrame.current !== undefined)}
           {active && rays.length > 0 && sent.current && (
             <RayLines
               rays={rays}

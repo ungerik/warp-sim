@@ -123,7 +123,7 @@ describe('voyage flight model', () => {
   // Value: protects=pulling the ship over the map reaches the part of the pass where it is seen, at every speed; fails_when=time follows x / v also where the ship is off the map before its light arrives; why_new=review finding: at 10 c and 20 c every place on the map gave the same time; seam=none; no_claim=the pointer's way there
   it('pulls a fast ship through its whole pass on the map', () => {
     const halfWidth = 96;
-    for (const outsideSpeed of [0.5, 1, 2, 5, 10, 20]) {
+    for (const outsideSpeed of [0.5, 1, 2, 3, 5, 10, 20]) {
       const view: VoyageView = { ...viewOfScene(voyageFile), viewpoint: 'outside', outsideSpeed };
       const { rate, followsPointer } = timePerMapUnit(view, halfWidth);
       expect(followsPointer, `${outsideSpeed} c`).toBe(outsideSpeed <= 2);
@@ -150,6 +150,14 @@ describe('voyage flight model', () => {
     expect(held(start)).toBe(true);
     expect(held({ ...start, ship: false })).toBe(true);
     expect(held({ ...start, ship: false, marks: false })).toBe(false);
+  });
+
+  // Value: protects=no mark stands where the ship is not while the reader looks round a recorded light ray; fails_when=the outside marks are drawn for the view's own camera then; why_new=review finding; seam=none; no_claim=when OrbitView moves the camera
+  it('draws no marks for a picture taken from elsewhere', () => {
+    const view: VoyageView = { ...viewOfScene(voyageFile), viewpoint: 'outside', outsideTime: 30 };
+    expect(voyage.overlay!(view, false)).not.toBeNull();
+    expect(voyage.overlay!(view, true)).toBeNull();
+    expect(voyage.overlay!({ ...view, viewpoint: 'cockpit' }, true)).not.toBeNull();
   });
 
   // Value: protects=a readout beside a slider keeps its width while time runs; fails_when=the room is kept for the start of a pass at 0.5 c (-87.0), narrower than its end (294.0); why_new=review finding; seam=none; no_claim=widths in pixels

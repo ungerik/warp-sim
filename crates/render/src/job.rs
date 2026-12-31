@@ -543,7 +543,10 @@ impl GpuJob {
             )
         };
         space(self) == space(other)
-            && self.voyage.map(|v| v.outside) == other.voyage.map(|v| v.outside)
+            && self.voyage.map(|v| (v.outside, v.passing.ship_half_length))
+                == other
+                    .voyage
+                    .map(|v| (v.outside, v.passing.ship_half_length))
             && ground(self) == ground(other)
     }
 

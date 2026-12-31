@@ -6,9 +6,9 @@
 // docs/designs/s4-demo.md, decision D10 A); `warp-sim diff` leaves them out.
 //
 //   the ship     sits at the bubble's centre, at rest in the coordinates the
-//                rays are traced in, x' = x − v t. Space is flat there, so a
-//                step's chord is the ray and env_ship_hit marches the ship's
-//                distance function along it. The bending, the delay and the
+//                rays are traced in, x' = x − v t. Space bends little there
+//                (columns::ship_half_length), so a step's chord is the ray
+//                and env_ship_hit marches the ship's distance function along it. The bending, the delay and the
 //                shift of its light are the ray's own.
 //   the lights   are at rest outside, in rows along the track beyond the
 //                bubble's support sphere. Light runs straight there: from the
