@@ -629,8 +629,7 @@ export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   const dt = Math.min(dtSec, 0.1);
   if (view.viewpoint === 'outside') {
     if (view.outsideHeld) return view;
-    const { speed, distance, wall } = passingBubble(view);
-    const [tMin, tMax] = outsideTimeRange(speed, distance, view.radius, wall);
+    const [tMin, tMax] = passTimes(view);
     const span = Math.max(tMax - tMin, 1);
     const dtScene = (span / OUTSIDE_CYCLE_SEC) * dt;
     const raw = view.outsideTime + dtScene;
@@ -733,6 +732,12 @@ export function passingBubble(view: VoyageView): { speed: number; wall: number; 
   };
 }
 
+/** The scene times of `view`'s pass, with the wall as the renderer takes it: the range `clampView` keeps to. */
+export function passTimes(view: VoyageView): readonly [number, number] {
+  const { speed, distance, wall } = passingBubble(view);
+  return outsideTimeRange(speed, distance, view.radius, wall);
+}
+
 /** The outside camera's direction, as yaw from broadside and pitch, of an image `angleDeg` along the track. */
 function aimAt(angleDeg: number, elevationDeg: number): { yawDeg: number; pitchDeg: number } {
   const [a, e] = [angleDeg * DEG, elevationDeg * DEG];
@@ -763,6 +768,12 @@ export function setFollow(view: VoyageView, follow: boolean): VoyageView {
 }
 
 type Vec = readonly [number, number, number];
+
+/** Whether a direction lies to the right (1) or left (−1) of the way the outside camera faces. */
+export function sideOf(view: VoyageView, [x, y]: Vec): 1 | -1 {
+  const yaw = outsideLook(view).yawDeg * DEG;
+  return x * Math.cos(yaw) - y * Math.sin(yaw) < 0 ? -1 : 1;
+}
 
 /**
  * A direction (x along the track, y across it, z up) in the outside camera's
@@ -818,7 +829,7 @@ export function timePerMapUnit(view: VoyageView, halfWidth: number): { rate: num
   const { speed, distance, light } = passingBubble(view);
   const first = firstLight(light, distance);
   if (!first || halfWidth / speed > first.time + distance / 2) return { rate: 1 / speed, followsPointer: true };
-  const [start, end] = outsideTimeRange(speed, distance, view.radius, view.wall);
+  const [start, end] = passTimes(view);
   return { rate: (end - start) / (2 * halfWidth), followsPointer: false };
 }
 

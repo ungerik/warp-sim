@@ -5,8 +5,8 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 [`crates/server`](../crates/server/src/lib.rs).
 
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
-across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`,
-`wormhole`, `wormhole_to_hole` for a black hole beyond it, and `black_bounce`)
+across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`,
+`voyage_outside` for a warp bubble seen from beside its track, `lattice`, `wormhole`, `wormhole_to_hole` for a black hole beyond it, and `black_bounce`)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
 warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
 GPU renders run one at a time on that engine (each can hold gigabytes of GPU

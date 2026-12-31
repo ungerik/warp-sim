@@ -18,6 +18,7 @@ import {
   DEFAULT_WARP_PEAK,
   dolly,
   dragShip,
+  effectiveOutsideDistance,
   flightState,
   flyRound,
   formatC,
@@ -34,7 +35,8 @@ import {
   outsideDefaultTime,
   outsideLook,
   outsideTelemetryOf,
-  outsideTimeRange,
+  passTimes,
+  passingBubble,
   presetsFor,
   RADIUS_RANGE,
   ROCKET_SPEED_RANGE,
@@ -59,7 +61,7 @@ import {
   withFov,
   withPassing,
 } from '../live/voyage';
-import { OutsideMarks, PassingMap, shiftText, shiftWord } from './passing-bubble';
+import { fixed, OutsideMarks, PassingMap, shiftText, shiftWord } from './passing-bubble';
 import { Dial, fillStyle, PlayPauseIcon, Switch } from './widgets';
 
 export const VOYAGE_LEGEND =
@@ -515,7 +517,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
   }, [playing]);
 
   if (isOutside && outsideTelemetry) {
-    const [tMin, tMax] = outsideTimeRange(outsideTelemetry.speed, outsideTelemetry.distance, view.radius, view.wall);
+    const [tMin, tMax] = passTimes(view);
     const tVal = Number(view.outsideTime.toFixed(1));
     const { sight, sightX, firstLight } = outsideTelemetry;
     const angle = sight && Math.round(sight.angleDeg);
@@ -542,8 +544,7 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             title="Restart pass"
             onClick={() =>
               steer((v) => {
-                const ot = outsideTelemetryOf(v);
-                const [start] = outsideTimeRange(ot.speed, ot.distance, v.radius, v.wall);
+                const [start] = passTimes(v);
                 return clampView({ ...v, outsideTime: start, playing: true });
               })
             }
@@ -560,12 +561,12 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
             max={tMax}
             step={0.2}
             value={tVal}
-            aria-valuetext={`t = ${view.outsideTime.toFixed(1)}`}
+            aria-valuetext={`t = ${fixed(view.outsideTime, 1)}`}
             style={fillStyle(tVal, tMin, tMax)}
             onChange={(e) => steer((v) => clampView({ ...v, outsideTime: Number(e.target.value) }))}
           />
           <span className="ui-keep warp-readout warp-voyage-time" data-keep={`t = ${widest([tMin, tMax])}`} aria-hidden="true">
-            <span>t = {view.outsideTime.toFixed(1)}</span>
+            <span>t = {fixed(view.outsideTime, 1)}</span>
           </span>
         </div>
 
@@ -633,13 +634,13 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
           </span>
           <span className="warp-stat">
             <small>Ship really at</small>
-            <strong>{`x = ${outsideTelemetry.bubbleX.toFixed(0)}`}</strong>
+            <strong>{`x = ${fixed(outsideTelemetry.bubbleX, 0)}`}</strong>
           </span>
           <span className="warp-stat">
             <small>{sightX === undefined && firstLight !== null ? 'First light arrives' : 'Seen where it was at'}</small>
             <strong>
               {sight && sightX !== undefined
-                ? `x = ${sightX.toFixed(0)}, ${sight.delay.toFixed(0)} earlier`
+                ? `x = ${fixed(sightX, 0)}, ${sight.delay.toFixed(0)} earlier`
                 : firstLight !== null
                   ? `t = ${firstLight.toFixed(1)}`
                   : '—'}
@@ -801,6 +802,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   const [peakDraft, setPeakDraft] = useState<string | undefined>(undefined);
 
   const isOutside = view.viewpoint === 'outside';
+  const outside = isOutside ? passingBubble(view) : undefined;
   const hasBubble = isOutside ? true : telemetryOf(view).hasBubble;
   const peakText = formatC(view.warpPeak);
   const modeInfo = MODE_OPTIONS.find((m) => m.id === view.mode) ?? MODE_OPTIONS[0];
@@ -851,7 +853,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
 
   return (
     <>
-      {isOutside ? (
+      {outside ? (
         <div className="ui-card ui-wide" role="group" aria-labelledby={modeId}>
           <span className="ui-title">
             <span id={modeId}>Passing bubble (outside camera)</span>
@@ -876,11 +878,11 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
             />
             <Dial
               label="Camera distance"
-              value={Number(view.outsideDistance.toFixed(0))}
-              min={OUTSIDE_DISTANCE_RANGE[0]}
+              value={Number(outside.distance.toFixed(0))}
+              min={effectiveOutsideDistance(OUTSIDE_DISTANCE_RANGE[0], view.radius, outside.wall)}
               max={OUTSIDE_DISTANCE_RANGE[1]}
-              step={2}
-              text={`${outsideTelemetryOf(view).distance.toFixed(0)}`}
+              step={1}
+              text={`${outside.distance.toFixed(0)}`}
               widest="120"
               onChange={(outsideDistance) => steer((v) => withPassing(v, { outsideDistance }))}
             />
@@ -1085,10 +1087,10 @@ export const voyage: CameraModel<VoyageView> = {
       return (
         <span
           className="ui-keep warp-readout"
-          data-keep={`180° right · v = 20.00 c · t = ${widest(outsideTimeRange(t.speed, t.distance, view.radius, view.wall))}`}
+          data-keep={`180° right · v = 20.00 c · t = ${widest(passTimes(view))}`}
         >
           <span>
-            {aim} · v = {t.speed.toFixed(2)} c · t = {t.time.toFixed(1)}
+            {aim} · v = {t.speed.toFixed(2)} c · t = {fixed(t.time, 1)}
           </span>
         </span>
       );

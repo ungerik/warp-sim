@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { fixed } from '../../src/components/passing-bubble';
 import { voyage, widest } from '../../src/components/voyage';
 import type { SceneFile } from '../../src/live/view';
 import {
@@ -21,12 +22,15 @@ import {
   outsideLook,
   outsideTelemetryOf,
   outsideTimeRange,
+  passTimes,
   presetsFor,
   ROCKET_SPEED_RANGE,
   sceneFor,
   setFollow,
   setViewpoint,
+  shipDirections,
   shipInPicture,
+  sideOf,
   speedGauge,
   spectrumPosition,
   spectrumWindow,
@@ -158,6 +162,32 @@ describe('voyage flight model', () => {
     expect(voyage.overlay!(view, false)).not.toBeNull();
     expect(voyage.overlay!(view, true)).toBeNull();
     expect(voyage.overlay!({ ...view, viewpoint: 'cockpit' }, true)).not.toBeNull();
+  });
+
+  // Value: protects=the edge the "Really here now" mark sits at while the ship is behind the camera; fails_when=the side is read off the track's direction, which is the wrong edge once the reader faces away from it; why_new=review finding; seam=none; no_claim=where on the edge
+  it('points to the side the ship is on, also behind the camera', () => {
+    const view: VoyageView = { ...viewOfScene(voyageFile), viewpoint: 'outside', outsideTime: 30 };
+    const side = (outsideYawDeg: number) => {
+      const turned = { ...view, outsideYawDeg };
+      return sideOf(turned, shipDirections(turned).now);
+    };
+    expect(side(0)).toBe(1);
+    expect(side(180)).toBe(-1);
+    expect(side(-90)).toBe(1);
+  });
+
+  // Value: protects=the time slider, Restart and the map cover the times the view can hold; fails_when=they take the wall of the dial where the renderer needs a thicker one; why_new=review finding; seam=none; no_claim=the range itself
+  it('keeps the shown pass to the times the view is held to', () => {
+    const view = clampView({ ...viewOfScene(voyageFile), viewpoint: 'outside', outsideSpeed: 20, radius: 24, wall: 0.6 });
+    const [start, end] = passTimes(view);
+    expect(clampView({ ...view, outsideTime: -1e6 }).outsideTime).toBe(start);
+    expect(clampView({ ...view, outsideTime: 1e6 }).outsideTime).toBe(end);
+  });
+
+  it('writes no minus sign before a zero', () => {
+    expect(fixed(-0.3, 0)).toBe('0');
+    expect(fixed(-0.04, 1)).toBe('0.0');
+    expect(fixed(-12.34, 1)).toBe('-12.3');
   });
 
   // Value: protects=a readout beside a slider keeps its width while time runs; fails_when=the room is kept for the start of a pass at 0.5 c (-87.0), narrower than its end (294.0); why_new=review finding; seam=none; no_claim=widths in pixels

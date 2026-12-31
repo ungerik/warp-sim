@@ -14,6 +14,7 @@ import {
   inPicture,
   passingBubble,
   shipDirections,
+  sideOf,
   timePerMapUnit,
   type VoyageView,
 } from '../live/voyage';
@@ -29,6 +30,11 @@ export function shiftWord(g: number): string {
 export function shiftText(g: number): string {
   if (g >= 1000) return '>1000×';
   return g >= 10 ? `${g.toFixed(0)}×` : `${g.toFixed(2)}×`;
+}
+
+/** `value` with `digits` after the point, and never "-0". */
+export function fixed(value: number, digits: number): string {
+  return (Number(value.toFixed(digits)) + 0).toFixed(digits);
 }
 
 /** Half the picture's width at 16:9, in half heights: marks past it sit at the edge. */
@@ -55,7 +61,7 @@ export function OutsideMarks({ view }: { view: VoyageView }) {
   const sight = shipSight(light, distance, view.outsideTime);
   const seenAt = seen && inPicture(view, seen);
   // Behind the camera: at the edge on its side.
-  const nowAt = inPicture(view, now) ?? { x: Math.sign(now[0]) * 9, y: 0 };
+  const nowAt = inPicture(view, now) ?? { x: sideOf(view, now) * 9, y: 0 };
   return (
     <div className="warp-marks" aria-hidden="true">
       {sight && seenAt && (
@@ -157,7 +163,7 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
   const off = atX !== shipX;
 
   /** What the pointer moves, and the place and time where it took hold of it. */
-  const hold = useRef<{ what: 'ship' | 'camera'; x: number; time: number; scale: number } | undefined>(undefined);
+  const hold = useRef<{ what: 'ship' | 'camera'; x: number; clientY: number; time: number; scale: number } | undefined>(undefined);
   const place = (e: PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const scale = (2 * w) / Math.max(box.width, 1);
@@ -173,7 +179,13 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
     const { followsPointer } = timePerMapUnit(view, w);
     const onShip = Math.hypot(x - atX, y) < view.radius + 3 * unit;
     const comes = !camera && followsPointer && !onShip;
-    hold.current = { what: camera ? 'camera' : 'ship', x, time: followsPointer && (off || !onShip) ? x / speed : time, scale };
+    hold.current = {
+      what: camera ? 'camera' : 'ship',
+      x,
+      clientY: e.clientY,
+      time: followsPointer && (off || !onShip) ? x / speed : time,
+      scale,
+    };
     tick((v) => ({ ...v, outsideHeld: true }));
     if (comes) steer((v) => clampView({ ...v, outsideTime: x / speed }));
   };
@@ -185,8 +197,13 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
       steer((v) => clampView({ ...v, outsideTime: held.time + (x - held.x) * timePerMapUnit(v, w).rate }));
     } else {
       // The map scales with the distance: each step counts from where it is.
-      const by = 1 + (e.movementY * held.scale) / distance;
-      if (by > 0) steer((v) => dolly(v, by));
+      // (Not by movementY, whose unit differs between browsers.)
+      const down = (e.clientY - held.clientY) * held.scale;
+      held.clientY = e.clientY;
+      steer((v) => {
+        const by = 1 + down / passingBubble(v).distance;
+        return by > 0 ? dolly(v, by) : v;
+      });
     }
   };
   const onUp = () => {
@@ -202,8 +219,8 @@ export function PassingMap({ view, steer, tick }: Pick<ControlProps<VoyageView>,
       <svg
         viewBox={`${-w} ${-up} ${2 * w} ${up + down}`}
         role="img"
-        aria-label={`Map from above. The ship is at ${shipX.toFixed(0)} along the track; ${
-          sentX === undefined ? 'none of its light has reached the camera yet' : `the camera sees it at ${sentX.toFixed(0)}`
+        aria-label={`Map from above. The ship is at ${fixed(shipX, 0)} along the track; ${
+          sentX === undefined ? 'none of its light has reached the camera yet' : `the camera sees it at ${fixed(sentX, 0)}`
         }.`}
         onPointerDown={onDown}
         onPointerMove={onMove}

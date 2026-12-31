@@ -2463,6 +2463,19 @@ describe('OrbitView with the voyage model', () => {
     await pull(-viewLeft - 6 * (viewLeft / left), 50);
     expect(scene().time).toBeCloseTo(25, 6);
 
+    // The reader's own dot, pulled away from the track, takes the camera with it.
+    const away = () => Math.hypot(scene().position[1], scene().position[2]);
+    const [, up, wide] = map.getAttribute('viewBox')!.split(' ').map(Number);
+    vi.spyOn(map, 'getBoundingClientRect').mockReturnValue({ ...box, width: wide, height } as DOMRect);
+    const stood = away();
+    await act(async () => {
+      const at = (y: number) => ({ pointerId: 1, clientX: wide / 2, clientY: y - up, buttons: 1 });
+      fireEvent.pointerDown(map, at(stood));
+      fireEvent.pointerMove(map, at(stood + 10));
+      fireEvent.pointerUp(map, { pointerId: 1 });
+    });
+    expect(away()).toBeCloseTo(stood + 10, 6);
+
     // The light of the ship has not come yet before its Mach cone: the picture says so.
     fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '15' } });
     expect(figure.querySelector('.warp-mark-seen')).toBeNull();
