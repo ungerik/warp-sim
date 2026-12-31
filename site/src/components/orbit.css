@@ -597,10 +597,19 @@
   transform: translate(-50%, -50%);
 }
 
+/* The text is centred on its mark, but moves aside to stay in the picture:
+   --half is half its length. */
 .warp-mark > span {
+  --at: calc(50cqw + var(--mark-x) * 50cqh);
+  --half: 9ch;
   position: absolute;
+  left: calc(clamp(var(--half), var(--at), 100cqw - var(--half)) - var(--at));
   width: max-content;
   transform: translate(-50%, 0);
+}
+
+.warp-mark-seen > span {
+  --half: 21.5ch;
 }
 
 .warp-mark b {
@@ -615,6 +624,10 @@
 @container (max-width: 36rem) {
   .warp-mark small {
     display: none;
+  }
+
+  .warp-mark-seen > span {
+    --half: 6ch;
   }
 }
 
@@ -657,6 +670,7 @@
 /* At the edge the text turns inwards. */
 .warp-mark[data-off='right'] > span {
   right: 0;
+  left: auto;
   transform: none;
 }
 
