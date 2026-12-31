@@ -461,7 +461,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const editBuild = useRef<
     { token: number; key: string; abort: AbortController; rollback: V; wasEdited: boolean } | undefined
   >(undefined);
-  const loadBuild = useRef<AbortController | undefined>(undefined);
+  const loadBuild = useRef<{ ac: AbortController; cancelled: boolean } | undefined>(undefined);
   const editToken = useRef(0);
   const cancelEditBuild = useCallback(() => {
     const active = editBuild.current;
@@ -470,10 +470,16 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     editBuild.current = undefined;
     loadBuild.current = undefined;
     active?.abort.abort();
-    loading?.abort();
+    loading?.ac.abort();
     setEditPreparing(undefined);
   }, []);
-  useEffect(() => () => cancelEditBuild(), [cancelEditBuild]);
+  useEffect(
+    () => () => {
+      if (loadBuild.current) loadBuild.current.cancelled = true;
+      cancelEditBuild();
+    },
+    [cancelEditBuild],
+  );
 
   /** The scene of `v`, seen from the camera moved around the light rays, if it was. */
   const sceneOf = useCallback(
@@ -554,42 +560,56 @@ export function OrbitView<V extends { fovDeg: number } = View>({
       throw notAScene(err);
     }
     if (prepareEdit) {
-      const ac = new AbortController();
-      const prep = prepareEdit(json, ac.signal);
-      if (prep) {
-        loadBuild.current?.abort();
-        loadBuild.current = ac;
+      while (true) {
+        const ac = new AbortController();
+        const prep = prepareEdit(json, ac.signal);
+        if (!prep) break;
+        if (loadBuild.current) {
+          loadBuild.current.cancelled = true;
+          loadBuild.current.ac.abort();
+        }
+        const entry = { ac, cancelled: false };
+        loadBuild.current = entry;
         setEditPreparing(prep.note);
         let failed = false;
         try {
           await prep.ready;
         } catch (err) {
           failed = true;
-          if (ac.signal.aborted) {
-            // Switched away or start cancelled while waiting: rebuild json for
-            // the current view so the figure starts cleanly on it.
-            json = sceneOf(file, viewRef.current ?? view, canvas);
-          } else {
-            // Roll back to the pre-edit view (or the file's view) with a notice
-            // rather than wedging the figure in `failed`.
-            const activeEdit = editBuild.current;
-            const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
-            const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
-            if (activeEdit?.key === prep.key) {
-              editBuild.current = undefined;
-              activeEdit.abort.abort();
-            }
-            viewRef.current = rollback;
-            setView(rollback);
-            edited.current = prevEdited;
-            setEditNotice(err instanceof Error ? err.message : String(err));
-            json = sceneOf(file, rollback, canvas);
+          if (entry.cancelled || preparingLoad.current !== loadToken) {
+            // The start itself was cancelled or superseded (e.g. scrolled out
+            // of view): abort without mutating `sent.current` or component state.
+            throw err;
           }
+          if (ac.signal.aborted) {
+            // Switched away via `steer` while starting: rebuild json for the
+            // current view and re-check `prepareEdit` so an unbuilt scene never
+            // slips through to `startInteractive`.
+            json = sceneOf(file, viewRef.current ?? view, canvas);
+            continue;
+          }
+          // Worker or install failure: roll back to the pre-edit view (or the
+          // file's view) with a notice rather than wedging the figure in `failed`.
+          const activeEdit = editBuild.current;
+          const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
+          const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
+          if (activeEdit?.key === prep.key) {
+            editBuild.current = undefined;
+            activeEdit.abort.abort();
+          }
+          viewRef.current = rollback;
+          setView(rollback);
+          edited.current = prevEdited;
+          setEditNotice(err instanceof Error ? err.message : String(err));
+          json = sceneOf(file, rollback, canvas);
         } finally {
-          if (loadBuild.current === ac) loadBuild.current = undefined;
-          if (!editBuild.current) setEditPreparing(undefined);
+          if (loadBuild.current === entry) loadBuild.current = undefined;
+          if (!editBuild.current && !loadBuild.current) setEditPreparing(undefined);
         }
         if (!failed) {
+          if (entry.cancelled || preparingLoad.current !== loadToken) {
+            throw new DOMException('Cancelled', 'AbortError');
+          }
           // Join succeeded: consume any matching off-screen editBuild so
           // sendMove's handler does not fire a redundant LiveView.update once
           // start() finishes, and re-read viewRef for any concurrent edits.
@@ -601,6 +621,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
           }
           json = sceneOf(file, viewRef.current ?? view, canvas);
         }
+        break;
       }
     }
     base.current = file;
@@ -634,9 +655,10 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   // Abort a loadScene terrain build if the start was cancelled (e.g. scrolled away).
   useEffect(() => {
     if (snapshot.state !== 'starting' && loadBuild.current) {
-      const ac = loadBuild.current;
+      const entry = loadBuild.current;
       loadBuild.current = undefined;
-      ac.abort();
+      entry.cancelled = true;
+      entry.ac.abort();
     }
   }, [snapshot.state]);
   /**

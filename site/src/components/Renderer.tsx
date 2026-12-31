@@ -338,7 +338,8 @@ export function FigureFrame({
   children?: ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
   const starting = live.snapshot.state === 'starting';
-  const busy = !starting && Boolean(busyNote?.trim());
+  const busy =
+    (live.snapshot.state === 'live' || live.snapshot.state === 'done') && Boolean(busyNote?.trim());
   const customNote = (starting ? startingNote : busyNote)?.trim();
   const note = customNote || startNote(live.snapshot);
   const startingTitle = `${note.slice(0, 1).toUpperCase()}${note.slice(1)}…`;

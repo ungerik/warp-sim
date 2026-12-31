@@ -409,7 +409,8 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     const { engine, figure } = await mountS4(builder);
     const desertSelect = screen.getByLabelText('Desert') as HTMLSelectElement;
 
-    // 1. Switch to Arizona off-screen, scroll back into starting, then switch back to Papoose.
+    // 1. Switch to Arizona off-screen, scroll in -> out -> in (aborted first start must
+    // not pollute sent.current), then switch back to Papoose before the worker finishes.
     await act(async () => {
       intersect(pictureOf(figure), false);
       await settle();
@@ -423,6 +424,18 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     });
     expect(workers).toHaveLength(1);
     expect(figure.dataset.state).toBe('starting');
+    // Scroll out and back in while the worker is still running: worker stays alive.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    expect(workers[0].terminated).toBe(false);
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(workers).toHaveLength(1);
+    expect(figure.dataset.state).toBe('starting');
 
     await act(async () => {
       fireEvent.change(desertSelect, { target: { value: 'papoose' } });
@@ -430,6 +443,7 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     });
     expect(workers[0].terminated).toBe(true);
     expect(engine.starts).toBe(2);
+    expect(engine.handles[1].updates).toHaveLength(0);
     const startedAfterCancel = JSON.parse(engine.scenes[1]) as {
       entities: { kind: string; site?: string }[];
     };

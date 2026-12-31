@@ -427,7 +427,7 @@ impl LiveView {
         )
         .await;
         match &view {
-            Ok(_) => hand_back(grounds.built().to_vec()),
+            Ok(v) => hand_back(v.grounds.built().to_vec()),
             Err(_) => hand_back(grounds.into_built()),
         }
         view
