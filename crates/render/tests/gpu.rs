@@ -336,6 +336,37 @@ fn budget_and_batch_size_do_not_change_any_ray() {
     assert!(rays.iter().map(|r| r.rhs).max().unwrap() > render::TRIAL_COST * 20);
 }
 
+// Value: protects=multi-dispatch advance stays bit-identical to single-dispatch across hundreds of workgroups (a 32×18 batch has only 9 workgroups, which rarely triggers Apple Metal thread-local spill miscompilation); fails_when=a pointer into the local `Ray` struct inside `advance` corrupts `h`/`ln_facold`/`min_radius`/`max_drift` on 32-thread simdgroups across rounds; why_new=budget_and_batch_size_do_not_change_any_ray uses 32×18 (too few workgroups), while 320×180 max_steps=2 budget=1 reproduced the Metal miscompilation 50/50 times before passing `max_drift` through a scalar copy; seam=none; no_claim=drivers other than the local adapter
+#[test]
+fn multi_dispatch_advance_matches_single_dispatch_across_workgroups() {
+    let Some(r) = renderer() else { return };
+    let mut job = gpu_job(&oracle_job(320, 180, 1.0, 72));
+    job.settings.max_steps = 2;
+    let (_, reference) = render(
+        r,
+        &job,
+        SessionOptions {
+            rhs_budget: u32::MAX,
+            ..Default::default()
+        },
+    );
+    let options = SessionOptions {
+        rhs_budget: 1,
+        max_budget_scale: 1,
+        rounds_per_submit: 1,
+        ..Default::default()
+    };
+    for run in 0..5 {
+        let (_, rays) = render(r, &job, options.clone());
+        for (i, (got, base)) in rays.iter().zip(&reference).enumerate() {
+            assert!(
+                same_bits(got, base),
+                "run {run} pixel {i}: multi-dispatch differs\n  got:  {got:?}\n  base: {base:?}"
+            );
+        }
+    }
+}
+
 /// Steps `job`'s session to its end: how many steps its batches took to
 /// trace (not the steps that only wait for the rays' readback), and every
 /// pixel's final ray.

@@ -615,9 +615,11 @@ residual does not depend on where the sky is:
 The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).
 <!-- generated:end performance -->
 
-All render times on this page were measured for v0.8.0. The renderer has not
-changed since; they were kept because the machine was busy when the page was
-regenerated for v0.9.0, v1.0.0 and v1.0.1.
+All render times on this page were measured for v0.8.0 and kept because the
+machine was busy during later regenerations; since v0.8.0 the renderer changed
+in terrain caching, writing per-revision uniform buffers at creation, and
+passing `max_drift` through a local scalar copy in `integrator.wgsl` to avoid
+an Apple Metal miscompilation (not the integrator's physics or step work).
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step

@@ -1042,13 +1042,17 @@ fn init_rays(
             code = CLASS_INVALID_METRIC;
         }
         if (code == CLASS_ACTIVE) {
-            // WGSL forbids two pointer arguments into one variable when one is
-            // written (Tint rejects `&ray.k, &ray.max_drift`): k goes through a
-            // copy.
+            // Pass scalar copies rather than pointers into `ray` (Tint rejects
+            // aliasing two fields of `ray`, and passing `&ray.max_drift` inside
+            // `advance` triggers a Metal backend miscompilation on Apple GPUs
+            // that zeroes `ln_facold`/`min_radius`/`max_drift` on whole
+            // 32-thread simdgroups across multi-dispatch rounds).
             var k = ray.k;
+            var max_drift = ray.max_drift;
             var alpha2 = 1.0;
-            code = accept_state(ray.x, &k, &ray.max_drift, true, &alpha2);
+            code = accept_state(ray.x, &k, &max_drift, true, &alpha2);
             ray.k = k;
+            ray.max_drift = max_drift;
             ray.energy = dot(metric_at(ray.x).g[0], ray.k);
         }
         if (code == CLASS_ACTIVE && ray.min_radius >= scene.r_sky
@@ -1485,7 +1489,14 @@ fn advance(
 
                     let kt_before = y.k.x;
                     var alpha2 = 1.0;
-                    code = accept_state(y.x, &y.k, &ray.max_drift, false, &alpha2);
+                    // Scalar copy instead of `&ray.max_drift`: taking a
+                    // function-pointer into the local `Ray` struct inside this
+                    // loop miscompiles under Metal on Apple GPUs, zeroing
+                    // `ln_facold`/`min_radius`/`max_drift` across 32-thread
+                    // simdgroups on multi-dispatch renders.
+                    var max_drift = ray.max_drift;
+                    code = accept_state(y.x, &y.k, &max_drift, false, &alpha2);
+                    ray.max_drift = max_drift;
                     if (code != CLASS_ACTIVE) {
                         break;
                     }
