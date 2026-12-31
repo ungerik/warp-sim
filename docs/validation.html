@@ -575,10 +575,12 @@ residual does not depend on where the sky is:</p>
 <p>The f64 oracle renders the 320×180 image in 427.0 ms on 18 CPU threads (348 steps per ray on average against the GPU's 34: its tolerance is 10⁻¹², the GPU's 10⁻⁶).</p>
 <!-- generated:end performance -->
 <p>All render times on this page were measured for v0.8.0 and kept because the
-machine was busy during later regenerations; since v0.8.0 the renderer changed
-in terrain caching, writing per-revision uniform buffers at creation, and
-passing <code>max_drift</code> through a local scalar copy in <code>integrator.wgsl</code> to avoid
-an Apple Metal miscompilation (not the integrator's physics or step work).</p>
+machine was busy during later regenerations; since v0.8.0 <code>crates/render</code>
+changed in precomputed terrain packing (<code>arizona::build_packed</code>/<code>from_packed</code>,
+<code>Terrain::with_precomputed</code>), writing <code>Session::pin</code> uniform buffers and
+<code>probe_list</code> at creation, and passing <code>max_drift</code> through a local scalar copy
+in <code>integrator.wgsl</code> to avoid an Apple Metal miscompilation (not the
+integrator's physics or step work).</p>
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
 tolerance the image's pixel size calls for
@@ -663,7 +665,7 @@ also be rendered on its own with
 both renderers using the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-12-31 from commit <a href="https://github.com/ungerik/warp-sim/commit/0f26107c0b1171d3ed402422dcac0c81da4fd085"><code>0f26107c0b11</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-12-31 from commit <a href="https://github.com/ungerik/warp-sim/commit/feb853f8e49b0f58fb69f2b14b13c5449f07e99b"><code>feb853f8e49b</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -672,7 +674,7 @@ both renderers using the same code as this page
 <tr><td><code>crates/metric</code></td><td><code>ea6e6598a84159a38b2e306a60605540bee1d8f4</code></td></tr>
 <tr><td><code>crates/geodesic</code></td><td><code>53ed13bc07db8fd456139585c8509b442adc8cbe</code></td></tr>
 <tr><td><code>crates/oracle</code></td><td><code>9bf40465807acaa7826be59eb55b8b8d65c15fca</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>b82f3d7ae6059a0b8a19725be2d5a07f25ac1d0b</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d</code></td></tr>
 <tr><td><code>crates/diff</code></td><td><code>bf929619a6911f0783b614846cd085eac848d5e1</code></td></tr>
 <tr><td><code>crates/scene</code></td><td><code>7bbf6f96a08c5eb16c2835434807428f2c956e14</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>

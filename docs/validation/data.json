@@ -2,7 +2,7 @@
   "provenance": {
     "date": "2026-12-31",
     "fingerprint": {
-      "commit": "0f26107c0b1171d3ed402422dcac0c81da4fd085",
+      "commit": "feb853f8e49b0f58fb69f2b14b13c5449f07e99b",
       "trees": [
         [
           "crates/metric-compiler",
@@ -22,7 +22,7 @@
         ],
         [
           "crates/render",
-          "b82f3d7ae6059a0b8a19725be2d5a07f25ac1d0b"
+          "452fb29b9ab05fdfa4c1cdfa65b19ac86005b64d"
         ],
         [
           "crates/diff",
