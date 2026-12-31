@@ -486,7 +486,7 @@ scenes of milestone 4.</p>
 <table><thead><tr><th>Row</th><th style="text-align: center">Milestone</th><th>What it stresses</th><th>Measured</th><th>Verdict</th></tr></thead><tbody>
 <tr><td><a href="#the-photon-ring">The photon ring</a></td><td style="text-align: center">1</td><td>rays passing close to the photon sphere, where an error grows as 1/(b − b_c)</td><td>error just outside the mask: 2.7×10⁻⁴ rad at tolerance 10⁻⁶, 7.4×10⁻⁵ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.2124 px</td><td>the law bounds every judged measurement; the zoomed view meets the line</td></tr>
 <tr><td><a href="#image-size-and-tolerance">Image size and tolerance</a></td><td style="text-align: center">1</td><td>smaller pixels at larger sizes</td><td>largest judged displacement at the chosen tolerance: 0.0296 px at 320×180, 0.0704 px at 960×540, 0.0844 px at 1920×1080, 0.1549 px at 3840×2160</td><td>the line holds at every size</td></tr>
-<tr><td><a href="#long-weak-deflection-paths">Long weak-deflection paths</a></td><td style="text-align: center">1</td><td>cameras 1000 and 5000 M away with narrow fields of view</td><td>rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0124 px</td><td>below the line</td></tr>
+<tr><td><a href="#long-weak-deflection-paths">Long weak-deflection paths</a></td><td style="text-align: center">1</td><td>cameras 1000, 5000 and 100000 M away with narrow fields of view</td><td>rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0124 px, 0.2466 px</td><td>below the line</td></tr>
 <tr><td><a href="#frame-stability">Frame stability</a></td><td style="text-align: center">1</td><td>a camera panning 0.125 px per frame</td><td>GPU class changes the oracle does not make: 0 of 104</td><td>stable</td></tr>
 <tr><td><a href="#sky-radius">Sky radius</a></td><td style="text-align: center">1</td><td>the sky sphere at 10³, 10⁴, 10⁵ M (oracle)</td><td>residual against Darwin with the tail beyond the sky: worst 1.6×10⁻¹⁰</td><td>below 10⁻⁷</td></tr>
 <tr><td>Warp-wall gradients</td><td style="text-align: center">4</td><td>steep metric gradients at an Alcubierre bubble's wall</td><td>not yet populated</td><td></td></tr>
@@ -584,23 +584,42 @@ cannot meet the line next to the photon ring at any tolerance. <code>warp-sim re
 oracle still remains the reference.</p>
 <h3 id="long-weak-deflection-paths">Long weak-deflection paths</h3>
 <p>Far from the hole the deflection is small but the paths are long: from a
-camera 5000 M away a ray crosses the whole scene to the sky sphere at
-10⁴ M, and its many steps could accumulate f32 rounding. A narrow field of
-view keeps the shadow the same size in the frame and makes each pixel
-small, so a weak-field error would show. Rays that stay beyond 10 M from
-the hole, bent by less than about half a radian (the Einstein ring and the
-sky around it), stay far below the line. The frames' worst pixels are
-again next to the photon ring: the whole-image column. A pixel of the 0.6°
-view from 5000 M subtends about as much as the f32 floor at the mask's
-edge, so there the floor is reached.</p>
+camera 10⁵ M away a ray crosses the whole scene to the sky sphere at
+2 × 10⁵ M (10⁴ M for the nearer views), and its many steps could accumulate
+f32 rounding. A narrow field of view keeps the shadow the same size in the
+frame and makes each pixel small, so a weak-field error would show. Rays
+that stay beyond 10 M from the hole, bent by less than about half a radian
+(the Einstein ring and the sky around it), stay below the line out to
+10⁵ M (0.25 px, half the line; they cross 0.5 px near 2 × 10⁵ M because f32
+exit-direction rounding leaves an angular floor of about 7 × 10⁻⁷ rad). The
+frames' worst pixels are again next to the photon ring: the whole-image
+column. A pixel of the 0.6° view from 5000 M already subtends about as much
+as the f32 floor at the mask's edge (about 5 × 10⁻⁵ rad), so there the
+floor is reached; in the 0.03° view from 100000 M that same angular floor
+(4.9 × 10⁻⁵ rad) spans 16.8 px, over 30 times the 0.5 px line. That is
+acceptable for the black-hole live canvas because its controls keep the
+field of view at 30° or wider, not 0.03°, so each pixel spans a far larger
+angle: at 30°, 4.9 × 10⁻⁵ rad is 0.02 px at the 320×180 size of the table
+(at tolerance 1.2 × 10⁻⁷; at the 10⁻⁶ tolerance 320×180 actually chooses,
+the photon-ring table's 2.7 × 10⁻⁴ rad is 0.12 px), 0.13 px at 1920×1080,
+and 0.26 px at a corner of a 4K landscape frame (3840×2160; 0.20 px at its
+centre). Even the photon-ring table's worst measurement at 1.2 × 10⁻⁷
+(7.4 × 10⁻⁵ rad) stays under the 0.5 px line in 4K landscape (0.39 px at a
+corner, 0.30 px at the centre), though a 30° 4K portrait frame (2160×3840)
+reaches 0.38 px for the 100000 M measurement and 0.58 px at the photon-ring
+table's worst. The live validator itself does not enforce a minimum field
+of view (and the accretion-disk view allows 10°, though its shipped scene
+caps distance at 5000 M through its 10⁴ M sky), so custom narrow views at
+10⁵ M cross 0.5 px next to the photon ring just as the table shows.</p>
 <!-- generated:begin atlas-weak-field -->
 <table><thead><tr><th>Camera</th><th style="text-align: right">Field of view</th><th style="text-align: right">Smallest pixel angle</th><th style="text-align: right">GPU step tolerance</th><th style="text-align: right">Rays beyond 10 M: count / largest / 99th percentile displacement</th><th style="text-align: right">Travel time beyond 10 M: largest relative difference</th><th style="text-align: right">Whole image: largest judged displacement</th><th>Scene file</th></tr></thead><tbody>
 <tr><td>1000 M from the hole</td><td style="text-align: right">3°</td><td style="text-align: right">2.9×10⁻⁴ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">52972 / 0.0019 / 7.3×10⁻⁴ px</td><td style="text-align: right">4.0×10⁻⁷</td><td style="text-align: right">0.2405 px</td><td><a href="validation/scenes/far-1000.json"><code>validation/scenes/far-1000.json</code></a>, revision <code>1ffedeb52bf4</code></td></tr>
 <tr><td>5000 M from the hole</td><td style="text-align: right">0.6°</td><td style="text-align: right">5.8×10⁻⁵ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">52964 / 0.0124 / 0.005 px</td><td style="text-align: right">4.7×10⁻⁷</td><td style="text-align: right">0.7594 px</td><td><a href="validation/scenes/far-5000.json"><code>validation/scenes/far-5000.json</code></a>, revision <code>9b52c1d8ea82</code></td></tr>
+<tr><td>100000 M from the hole</td><td style="text-align: right">0.03°</td><td style="text-align: right">2.9×10⁻⁶ rad</td><td style="text-align: right">1.2×10⁻⁷</td><td style="text-align: right">52964 / 0.2466 / 0.107 px</td><td style="text-align: right">5.1×10⁻⁷</td><td style="text-align: right">16.791 px</td><td><a href="validation/scenes/far-100000.json"><code>validation/scenes/far-100000.json</code></a>, revision <code>3af3c5d4eb01</code></td></tr>
 </tbody></table>
-<p><strong>The view from 5000 M</strong> (0.6° field of view):</p>
+<p><strong>The view from 100000 M</strong> (0.03° field of view):</p>
 <table><thead><tr><th style="text-align: center">f64 oracle (CPU)</th><th style="text-align: center">f32 GPU column</th><th style="text-align: center">Displacement heatmap</th></tr></thead><tbody>
-<tr><td style="text-align: center"><img src="validation/images/far-5000-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/far-5000-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/far-5000-heatmap.png" alt="displacement heatmap" /></td></tr>
+<tr><td style="text-align: center"><img src="validation/images/far-100000-oracle.png" alt="oracle still" /></td><td style="text-align: center"><img src="validation/images/far-100000-gpu.png" alt="GPU still" /></td><td style="text-align: center"><img src="validation/images/far-100000-heatmap.png" alt="displacement heatmap" /></td></tr>
 </tbody></table>
 <!-- generated:end atlas-weak-field -->
 <h3 id="frame-stability">Frame stability</h3>
@@ -658,9 +677,12 @@ accretion-disk ray class). Since v0.8.0, <code>crates/render</code> changed in p
 terrain packing (<code>arizona::build_packed</code>/<code>from_packed</code>,
 <code>Terrain::with_precomputed</code>), writing <code>Session::pin</code> uniform buffers and
 <code>probe_list</code> at creation, passing <code>max_drift</code> through a local scalar copy in
-<code>integrator.wgsl</code> to avoid an Apple Metal miscompilation, and adding the
+<code>integrator.wgsl</code> to avoid an Apple Metal miscompilation, adding the
 accretion-disk ray class (which leaves non-disk scenes on the same equations
-and revision IDs). They wait for a quiet machine to be measured again.</p>
+and revision IDs), and per-pixel star discs (which alter only star skies,
+leave the numbered-grid stills above identical, and showed no measurable
+slowdown in an interleaved A/B check in <a href="https://github.com/ungerik/warp-sim/blob/main/docs/performance.md"><code>performance.md</code></a>).
+They wait for a quiet machine to be measured again.</p>
 <p>Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
 tolerance the image's pixel size calls for
@@ -745,7 +767,7 @@ also be rendered on its own with
 both renderers using the same code as this page
 (<a href="https://github.com/ungerik/warp-sim/blob/main/crates/diff/src/columns.rs"><code>crates/diff/src/columns.rs</code></a>).</p>
 <!-- generated:begin provenance -->
-<p>Generated on 2026-12-31 from commit <a href="https://github.com/ungerik/warp-sim/commit/b3a9a0b88b9109f83fa990d2c318df07fdd7f37b"><code>b3a9a0b88b91</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
+<p>Generated on 2026-12-31 from commit <a href="https://github.com/ungerik/warp-sim/commit/9e92328e4ccf09af801664e007cbfa8d8bda6ddc"><code>9e92328e4ccf</code></a> on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by</p>
 <pre><code class="language-sh">WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
 </code></pre>
 <details><summary>Evidence fingerprint (decision D18)</summary>
@@ -754,8 +776,8 @@ both renderers using the same code as this page
 <tr><td><code>crates/metric</code></td><td><code>ea6e6598a84159a38b2e306a60605540bee1d8f4</code></td></tr>
 <tr><td><code>crates/geodesic</code></td><td><code>814a510e9a582d4a9628a3bdf7264056f93c7674</code></td></tr>
 <tr><td><code>crates/oracle</code></td><td><code>151f583b1c1b2762c1a3d051b2041ecb91b37dcf</code></td></tr>
-<tr><td><code>crates/render</code></td><td><code>f433e0096b782e921aa1fa3f72de7f2643857782</code></td></tr>
-<tr><td><code>crates/diff</code></td><td><code>6bba6eda5c610f1fc1f547c5f8645e5387ad82b4</code></td></tr>
+<tr><td><code>crates/render</code></td><td><code>3666cb133fb125ea16cb275c1d299b3cc2dec022</code></td></tr>
+<tr><td><code>crates/diff</code></td><td><code>211a71b4fdb944da5be626a22119ba3037a7ea37</code></td></tr>
 <tr><td><code>crates/scene</code></td><td><code>6bd202136867dc115c5278017c6d8d6df0334f97</code></td></tr>
 <tr><td><code>fixtures/gyoto</code></td><td><code>5b5eff147b34fb846a3985645d93a141a7353298</code></td></tr>
 <tr><td><code>fixtures/bruneton</code></td><td><code>bb264e22bed6f0729d63a9c130b6ed9a73690a16</code></td></tr>

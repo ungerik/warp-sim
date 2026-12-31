@@ -1,7 +1,7 @@
 {
   "site/public/art/black-hole.webp": {
     "source": "site/public/demo/black-hole.png",
-    "sha256": "983dc752dd961980a7b77462bb566030f72635756edf1633c293cf9d9c262684"
+    "sha256": "4a26b02dde5a6c9a204a490d7df233819082450ff4b3e1abaacc4593b7950b85"
   },
   "site/public/art/editor.webp": {
     "source": "docs/validation/images/black-hole-frequency.png",
@@ -13,11 +13,11 @@
   },
   "site/public/art/hole-to-wormhole.webp": {
     "source": "site/public/demo/hole-to-wormhole.png",
-    "sha256": "362b59132073a932b77583492477a4dced28d455252bf571f61f6b72fba29bc4"
+    "sha256": "91bb415830b876d924b0cf31e0aa8ede906b9c143ae0e859c68b942c164e5f0a"
   },
   "site/public/art/interstellar.webp": {
     "source": "site/public/demo/interstellar.png",
-    "sha256": "caf04a85efd957d36e0afe803df501b4cc0eb2f6983b33c7dff8ff45a97a0eb5"
+    "sha256": "d6e4d07d8df608c93d3d84bae03c4df62fe1cc47f1ac7c6d8216726766fcc2d4"
   },
   "site/public/art/rays.webp": {
     "source": "docs/debug-view/rays.jpg",
@@ -29,7 +29,7 @@
   },
   "site/public/art/space-in-motion.webp": {
     "source": "site/public/demo/gravitational-wave.png",
-    "sha256": "9853ab3a3deb027432fe900ec772df3406c45b3ca245485a39e7bc62bd8aadce"
+    "sha256": "93fa53a0bd63e16c223d7610da31db4e33730a8396817e9c07c545760d058230"
   },
   "site/public/art/telescope.webp": {
     "source": "site/public/demo/telescope-m87.png",
@@ -37,7 +37,7 @@
   },
   "site/public/art/two-black-holes.webp": {
     "source": "site/public/demo/two-black-holes.png",
-    "sha256": "9059d6fff861428bc40a23d4837e316858a423521abaa64e92377c62c8672de7"
+    "sha256": "b3a711e5fbde23cd7410a9b0a71050939bb0853aa914e6a23878d929ad79984a"
   },
   "site/public/art/validation.webp": {
     "source": "docs/validation/images/black-hole-heatmap.png",
@@ -45,11 +45,11 @@
   },
   "site/public/art/voyage.webp": {
     "source": "site/public/demo/voyage.png",
-    "sha256": "655bfef9c8cb20b5ce09e7ea1507a30ad47674d16b43404149697a60eec02bef"
+    "sha256": "517feba5025b4fdd0a985d4fd710c7fcc39aeeaf1f473e680899fab52ec34ef5"
   },
   "site/public/art/wormhole.webp": {
     "source": "site/public/demo/wormhole.png",
-    "sha256": "cb91bd1f739e8fe4b7ff53ac4994007c04e0bf35ad021ef32db0344def57cce3"
+    "sha256": "3d3d478a8926877613c24e6adde69bbd4745f12a5bae280a7bec0b79c5a0dec5"
   },
   "site/src/art/background.webp": {
     "source": "site/art/background.json",
