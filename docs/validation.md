@@ -732,7 +732,7 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/scene` | `7bbf6f96a08c5eb16c2835434807428f2c956e14` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `5c47cb917c07205546e6c249f6b99df14c5f2069` |
+| `Cargo.lock` | `99face57f0965dc41b3f022d78bda3261c3b6030` |
 
 </details>
 <!-- generated:end provenance -->
