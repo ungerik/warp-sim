@@ -462,6 +462,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     { token: number; key: string; abort: AbortController; rollback: V; wasEdited: boolean } | undefined
   >(undefined);
   const loadBuild = useRef<{ ac: AbortController; cancelled: boolean } | undefined>(undefined);
+  /** Latest loadScene call still running before returning its scene to engine.start. */
+  const loadSceneActive = useRef<number | undefined>(undefined);
   const editToken = useRef(0);
   const cancelEditBuild = useCallback(() => {
     const active = editBuild.current;
@@ -510,126 +512,143 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const again = failedBefore.current;
     failedBefore.current = false;
     const loadToken = ++preparingLoad.current;
+    loadSceneActive.current = loadToken;
+    if (loadBuild.current) {
+      const prev = loadBuild.current;
+      prev.cancelled = true;
+      loadBuild.current = undefined;
+      prev.ac.abort();
+    }
     if (prepareStart) setPreparing(true);
-    let file: SceneFile;
-    let view: V;
-    const notAScene = (err: unknown) =>
-      new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
     try {
-      const text = await sceneText.load(scene, again);
-      // Anything the view cannot make of the file (no JSON, no camera, a
-      // camera without its vectors) is the scene's fault, not the GPU's.
+      let file: SceneFile;
+      let view: V;
+      const notAScene = (err: unknown) =>
+        new SceneError(`not a scene file: ${err instanceof Error ? err.message : String(err)}`);
       try {
-        file = JSON.parse(text) as SceneFile;
-        if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
-        const reuse = viewRef.current && !(again && !edited.current);
-        view = reuse ? viewRef.current! : model.viewOf(file);
+        const text = await sceneText.load(scene, again);
+        // Anything the view cannot make of the file (no JSON, no camera, a
+        // camera without its vectors) is the scene's fault, not the GPU's.
+        try {
+          file = JSON.parse(text) as SceneFile;
+          if (!file?.camera || !Array.isArray(file.entities)) throw new Error('no camera or entities');
+          const reuse = viewRef.current && !(again && !edited.current);
+          view = reuse ? viewRef.current! : model.viewOf(file);
+        } catch (err) {
+          throw notAScene(err);
+        }
+        // The view, and with it the controls, is the figure's from here on,
+        // whether or not the assets and the renderer load.
+        if (!viewRef.current || (again && !edited.current)) {
+          viewRef.current = view;
+          setView(view);
+          setStart({ file, view });
+        }
+        if (prepareStart) {
+          prepared.current = await prepareStart(scene, text, again);
+        } else {
+          prepared.current = {};
+        }
+      } finally {
+        if (prepareStart && preparingLoad.current === loadToken) setPreparing(false);
+      }
+      // The renderer loaded while the file and its assets did: its helper
+      // moves a camera out of a flow too near light's speed (world.staticPoint),
+      // before the view that would refuse it exists.
+      await renderer;
+      if (preparingLoad.current !== loadToken) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      let json: string;
+      let canvas: [number, number];
+      try {
+        canvas = canvasSize(
+          frameWidth.current(),
+          globalThis.devicePixelRatio || 1,
+          file.camera.width,
+          file.camera.height,
+        );
+        json = sceneOf(file, viewRef.current ?? view, canvas);
       } catch (err) {
         throw notAScene(err);
       }
-      // The view, and with it the controls, is the figure's from here on,
-      // whether or not the assets and the renderer load.
-      if (!viewRef.current || (again && !edited.current)) {
-        viewRef.current = view;
-        setView(view);
-        setStart({ file, view });
-      }
-      if (prepareStart) {
-        prepared.current = await prepareStart(scene, text, again);
-      } else {
-        prepared.current = {};
-      }
-    } finally {
-      if (prepareStart && preparingLoad.current === loadToken) setPreparing(false);
-    }
-    // The renderer loaded while the file and its assets did: its helper
-    // moves a camera out of a flow too near light's speed (world.staticPoint),
-    // before the view that would refuse it exists.
-    await renderer;
-    let json: string;
-    let canvas: [number, number];
-    try {
-      canvas = canvasSize(
-        frameWidth.current(),
-        globalThis.devicePixelRatio || 1,
-        file.camera.width,
-        file.camera.height,
-      );
-      json = sceneOf(file, viewRef.current ?? view, canvas);
-    } catch (err) {
-      throw notAScene(err);
-    }
-    if (prepareEdit) {
-      while (true) {
-        const ac = new AbortController();
-        const prep = prepareEdit(json, ac.signal);
-        if (!prep) break;
-        if (loadBuild.current) {
-          loadBuild.current.cancelled = true;
-          loadBuild.current.ac.abort();
-        }
-        const entry = { ac, cancelled: false };
-        loadBuild.current = entry;
-        setEditPreparing(prep.note);
-        let failed = false;
-        try {
-          await prep.ready;
-        } catch (err) {
-          failed = true;
-          if (entry.cancelled || preparingLoad.current !== loadToken) {
-            // The start itself was cancelled or superseded (e.g. scrolled out
-            // of view): abort without mutating `sent.current` or component state.
-            throw err;
+      if (prepareEdit) {
+        while (true) {
+          if (preparingLoad.current !== loadToken) {
+            throw new DOMException('Cancelled', 'AbortError');
           }
-          if (ac.signal.aborted) {
-            // Switched away via `steer` while starting: rebuild json for the
-            // current view and re-check `prepareEdit` so an unbuilt scene never
-            // slips through to `startInteractive`.
+          const ac = new AbortController();
+          const prep = prepareEdit(json, ac.signal);
+          if (!prep) {
+            if (editBuild.current) cancelEditBuild();
+            break;
+          }
+          const entry = { ac, cancelled: false };
+          loadBuild.current = entry;
+          setEditPreparing(prep.note);
+          let failed = false;
+          try {
+            await prep.ready;
+          } catch (err) {
+            failed = true;
+            if (entry.cancelled || preparingLoad.current !== loadToken) {
+              // The start itself was cancelled or superseded (e.g. scrolled out
+              // of view): abort without mutating `sent.current` or component state.
+              throw err;
+            }
+            if (ac.signal.aborted) {
+              // Switched away via `steer` while starting: rebuild json for the
+              // current view and re-check `prepareEdit` so an unbuilt scene never
+              // slips through to `startInteractive`.
+              json = sceneOf(file, viewRef.current ?? view, canvas);
+              continue;
+            }
+            // Worker or install failure: roll back to the pre-edit view (or the
+            // file's view) with a notice rather than wedging the figure in `failed`.
+            const activeEdit = editBuild.current;
+            const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
+            const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
+            if (activeEdit?.key === prep.key) {
+              editBuild.current = undefined;
+              activeEdit.abort.abort();
+            }
+            viewRef.current = rollback;
+            setView(rollback);
+            edited.current = prevEdited;
+            setEditNotice(err instanceof Error ? err.message : String(err));
+            json = sceneOf(file, rollback, canvas);
+          } finally {
+            if (loadBuild.current === entry) loadBuild.current = undefined;
+            if (!editBuild.current && !loadBuild.current) setEditPreparing(undefined);
+          }
+          if (!failed) {
+            if (entry.cancelled || preparingLoad.current !== loadToken) {
+              throw new DOMException('Cancelled', 'AbortError');
+            }
+            // Join succeeded: consume any matching off-screen editBuild so
+            // sendMove's handler does not fire a redundant LiveView.update once
+            // start() finishes, and re-read viewRef for any concurrent edits.
+            const activeEdit = editBuild.current;
+            if (activeEdit?.key === prep.key) {
+              editBuild.current = undefined;
+              activeEdit.abort.abort();
+              setEditPreparing(undefined);
+            }
             json = sceneOf(file, viewRef.current ?? view, canvas);
             continue;
           }
-          // Worker or install failure: roll back to the pre-edit view (or the
-          // file's view) with a notice rather than wedging the figure in `failed`.
-          const activeEdit = editBuild.current;
-          const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
-          const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
-          if (activeEdit?.key === prep.key) {
-            editBuild.current = undefined;
-            activeEdit.abort.abort();
-          }
-          viewRef.current = rollback;
-          setView(rollback);
-          edited.current = prevEdited;
-          setEditNotice(err instanceof Error ? err.message : String(err));
-          json = sceneOf(file, rollback, canvas);
-        } finally {
-          if (loadBuild.current === entry) loadBuild.current = undefined;
-          if (!editBuild.current && !loadBuild.current) setEditPreparing(undefined);
+          break;
         }
-        if (!failed) {
-          if (entry.cancelled || preparingLoad.current !== loadToken) {
-            throw new DOMException('Cancelled', 'AbortError');
-          }
-          // Join succeeded: consume any matching off-screen editBuild so
-          // sendMove's handler does not fire a redundant LiveView.update once
-          // start() finishes, and re-read viewRef for any concurrent edits.
-          const activeEdit = editBuild.current;
-          if (activeEdit?.key === prep.key) {
-            editBuild.current = undefined;
-            activeEdit.abort.abort();
-            setEditPreparing(undefined);
-          }
-          json = sceneOf(file, viewRef.current ?? view, canvas);
-        }
-        break;
       }
+      base.current = file;
+      size.current = canvas;
+      sent.current = json;
+      setReady(true);
+      return json;
+    } finally {
+      if (loadSceneActive.current === loadToken) loadSceneActive.current = undefined;
     }
-    base.current = file;
-    size.current = canvas;
-    sent.current = json;
-    setReady(true);
-    return json;
-  }, [scene, model, sceneOf, prepareStart, prepareEdit, sceneText]);
+  }, [scene, model, sceneOf, prepareStart, prepareEdit, cancelEditBuild, sceneText]);
 
   const live = useLiveFigure({
     scene,
@@ -771,6 +790,13 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               if (loadBuild.current) return;
               if (editBuild.current?.token !== token) return;
               editBuild.current = undefined;
+              if (loadSceneActive.current !== undefined) {
+                // loadScene is still assembling the start scene from viewRef
+                // and will pass this view directly to engine.start without
+                // queuing a redundant controller.update().
+                setEditPreparing(undefined);
+                return;
+              }
               const latest = viewRef.current;
               const file = base.current;
               if (!latest || !file) {
@@ -812,7 +838,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
               // The move took the light rays and the camera moved around them
               // away, but the picture is still seen from there: draw it from
               // the view restored.
-              reground();
+              if (loadSceneActive.current === undefined) reground();
             },
           );
           return true;

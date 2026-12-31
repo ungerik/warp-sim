@@ -477,4 +477,61 @@ describe('OrbitView off-main-thread Arizona switch', () => {
     };
     expect(startedAfterFail.entities.find((e) => e.kind === 'environment')?.site).toBe('papoose');
   });
+
+  // Value: protects=batched scroll-out+scroll-in in one tick clears the superseded loadScene's loadBuild before awaiting so a worker finishing mid-load does not leave editBuild/editPreparing stuck or queue a redundant update; fails_when=loadScene #2 leaves loadBuild.current pointing to loadScene #1 while awaiting prepareStart/renderer so sendMove returns early and editPreparing stays stuck forever; why_new=review round 3 finding on OrbitView loadScene supersession; seam=FakeEngine and FakeTerrainWorker; no_claim=real WebGPU restart
+  it('clears editPreparing cleanly when a batched scroll-out/in supersedes loadScene and the worker finishes mid-load', async () => {
+    const workers: FakeTerrainWorker[] = [];
+    const builder = new ArizonaTerrainBuilder({
+      factory: () => {
+        const w = new FakeTerrainWorker();
+        workers.push(w);
+        return w;
+      },
+      install: async () => {},
+    });
+    const { engine, scheduler, figure } = await mountS4(builder);
+    const desertSelect = screen.getByLabelText('Desert') as HTMLSelectElement;
+
+    // Switch to Arizona off-screen and scroll back in so loadScene #1 awaits the worker.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      await settle();
+    });
+    await act(async () => {
+      fireEvent.change(desertSelect, { target: { value: 'arizona' } });
+    });
+    await act(async () => {
+      intersect(pictureOf(figure), true);
+      await settle();
+    });
+    expect(workers).toHaveLength(1);
+    expect(figure.dataset.state).toBe('starting');
+
+    // Batched out + in in the same tick supersedes loadScene #1 with loadScene #2
+    // without letting React commit an intermediate 'poster' state. Resolve the
+    // worker immediately while loadScene #2 is still awaiting scene/renderer.
+    await act(async () => {
+      intersect(pictureOf(figure), false);
+      intersect(pictureOf(figure), true);
+      workers[0].succeed();
+      await settle();
+    });
+
+    expect(figure.dataset.state).toBe('live');
+    expect(figure.dataset.busy).toBeUndefined();
+    expect(figure.querySelector('.warp-loading-title')).toBeNull();
+    await act(async () => {
+      scheduler.tick();
+      scheduler.tick();
+      scheduler.tick();
+    });
+    expect(figure.dataset.state).toBe('done');
+    expect(figure.dataset.busy).toBeUndefined();
+    expect(engine.starts).toBe(2);
+    expect(engine.handles[1].updates).toHaveLength(0);
+    const started = JSON.parse(engine.scenes[1]) as {
+      entities: { kind: string; site?: string }[];
+    };
+    expect(started.entities.find((e) => e.kind === 'environment')?.site).toBe('arizona');
+  });
 });
