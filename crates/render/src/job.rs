@@ -68,10 +68,14 @@ impl Default for GpuSettings {
 /// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
 /// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. At the far end, since T21's
 /// length-unit step floor, cameras out to and past 10⁶ M end no ray in a
-/// failure class; the error atlas's long-path row keeps weak-field rays
-/// (r_min ≥ 10 M) below the 0.5 px line with a 2× margin at 10⁵ M (0.25 px
-/// at 0.03° FOV, crossing 0.5 px near 2 × 10⁵ M from f32's ~7 × 10⁻⁷ rad
-/// angular floor).
+/// failure class; in the error atlas's 0.03° long-path row, weak-field rays
+/// (r_min ≥ 10 M) stay below the 0.5 px line with a 2× margin at 10⁵ M
+/// (0.25 px, crossing 0.5 px near 2 × 10⁵ M from f32's ~7 × 10⁻⁷ rad
+/// angular floor). That 2× margin holds only for rays beyond 10 M: next to
+/// the photon ring (r_min ≥ 3.3 M), the f32 floor (4.9 × 10⁻⁵ rad) reaches
+/// 16.8 px at 0.03° FOV, which stays below 0.5 px on the live canvas only
+/// because its field of view is 30° or wider (at 30°, 0.26 px at a 4K
+/// 3840×2160 corner, 0.38 px in 2160×3840 portrait).
 pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 1e5);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step

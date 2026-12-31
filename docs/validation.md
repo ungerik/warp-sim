@@ -614,16 +614,23 @@ oracle still remains the reference.
 Far from the hole the deflection is small but the paths are long: from a
 camera 10⁵ M away a ray crosses the whole scene to the sky sphere at
 2 × 10⁵ M (10⁴ M for the nearer views), and its many steps could accumulate
-f32 rounding. A narrow field of
-view keeps the shadow the same size in the frame and makes each pixel
-small, so a weak-field error would show. Rays that stay beyond 10 M from
-the hole, bent by less than about half a radian (the Einstein ring and the
-sky around it), stay below the line out to 10⁵ M (0.25 px, half the line;
-they cross 0.5 px near 2 × 10⁵ M because f32 exit-direction rounding leaves
-an angular floor of about 7 × 10⁻⁷ rad). The frames' worst pixels are
-again next to the photon ring: the whole-image column. A pixel of the 0.6°
-view from 5000 M already subtends about as much as the f32 floor at the mask's
-edge, so there the floor is reached.
+f32 rounding. A narrow field of view keeps the shadow the same size in the
+frame and makes each pixel small, so a weak-field error would show. Rays
+that stay beyond 10 M from the hole, bent by less than about half a radian
+(the Einstein ring and the sky around it), stay below the line out to
+10⁵ M (0.25 px, half the line; they cross 0.5 px near 2 × 10⁵ M because f32
+exit-direction rounding leaves an angular floor of about 7 × 10⁻⁷ rad). The
+frames' worst pixels are again next to the photon ring: the whole-image
+column. A pixel of the 0.6° view from 5000 M already subtends about as much
+as the f32 floor at the mask's edge (about 5 × 10⁻⁵ rad), so there the
+floor is reached; in the 0.03° view from 100000 M that same angular floor
+(4.9 × 10⁻⁵ rad) spans 16.8 px, over 30 times the 0.5 px line. That is
+acceptable for the live canvas because its field of view is 30° or wider,
+not 0.03°, so each pixel spans a far larger angle: at 30° the same
+4.9 × 10⁻⁵ rad error is 0.02 px at the 320×180 size of the table, 0.13 px
+at 1920×1080, and 0.26 px at a corner of the largest 4K frame (3840×2160;
+0.20 px at its centre, and 0.38 px in 2160×3840 portrait) — still under
+the 0.5 px line.
 
 <!-- generated:begin atlas-weak-field -->
 | Camera | Field of view | Smallest pixel angle | GPU step tolerance | Rays beyond 10 M: count / largest / 99th percentile displacement | Travel time beyond 10 M: largest relative difference | Whole image: largest judged displacement | Scene file |
