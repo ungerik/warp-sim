@@ -689,6 +689,7 @@ fn voyage_hamiltonian_matches_exact_physics_and_is_budget_invariant() {
                 bloom: false,
                 auto_exposure: false,
                 vignette: false,
+                outside: false,
                 samples: 1,
             }),
             capture_delta: job.settings().capture_delta,
@@ -864,6 +865,7 @@ fn voyage_visual_upgrades_cmb_bloom_exposure_vignette_and_star_stability() {
                 bloom,
                 auto_exposure,
                 vignette,
+                outside: false,
                 samples,
             }),
             capture_delta: ojob.settings().capture_delta,
@@ -1174,4 +1176,206 @@ fn voyage_visual_upgrades_cmb_bloom_exposure_vignette_and_star_stability() {
         (0.65..=1.55).contains(&ratio),
         "energy-conserving star footprint must avoid preview brightness blowout: preview={mp:?}, full={mf:?}, ratio={ratio:.2}"
     );
+}
+
+// Value: protects=an outside camera at rest watching a passing warp bubble (VOYAGE_OUTSIDE) on the real GPU at subluminal (0.5 c) and superluminal (2.0 c, after the optical boom with rays across and behind the Mach cone k'_t ≤ 0): zero failed rays, GPU exit directions and frequency shifts match the f64 oracle, small dispatch budgets give identical pixels to a single unbounded dispatch, and rendering the same scene time twice produces byte-for-byte identical frames; fails_when=ln_p Hamiltonian integration breaks across dispatches or on k'_t ≤ 0 rays, outside rays trap in flat space, or same-time frames differ; why_new=verifies the T17 outside-camera GPU integrator end-to-end on Metal/WebGPU; seam=oracle::Job::new_with_observer + render::Voyage::outside + SessionOptions::rhs_budget; no_claim=perceptual Milky Way aesthetics
+#[test]
+fn voyage_outside_camera_matches_oracle_and_is_deterministic() {
+    let Some(r) = renderer() else { return };
+
+    let make_jobs = |speed: f64, t_cam: f64, d_cam: f64, w: u32, h: u32| {
+        let bubble = WarpBubble {
+            centre: [0.0; 3],
+            radius: 10.0,
+            sigma: 1.0 / 1.8,
+            speed,
+            direction: [1.0, 0.0, 0.0],
+            lapse: 1.0,
+            shape: metric::BubbleShape::Sphere,
+        };
+        let metric = FlatSlice::with_background_shift(&[bubble], [-speed, 0.0, 0.0]).unwrap();
+        let ojob = oracle::Job::new_with_observer(
+            Analytic::FlatSlice(metric),
+            oracle::Camera {
+                position: [t_cam, -speed * t_cam, -d_cam, 0.0],
+                forward: [0.0, 1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 75.0,
+                width: w,
+                height: h,
+            },
+            Some([-speed, 0.0, 0.0]),
+            oracle::Settings::default(),
+            [71; 32],
+        )
+        .expect("valid outside oracle job");
+        let t = ojob.camera_tetrad();
+        let gjob = render::GpuJob {
+            metric: Analytic::FlatSlice(metric),
+            camera: render::CameraRays {
+                position: t.position,
+                u: t.u,
+                forward: t.forward,
+                right: t.right,
+                up: t.up,
+                tan_half_fov: t.tan_half_fov,
+                aspect: t.aspect,
+                width: w,
+                height: h,
+            },
+            r_sky: ojob.settings().r_sky,
+            sky: render::Sky::Stars,
+            desert: None,
+            disk: None,
+            lattice: None,
+            destination: Default::default(),
+            beacon: None,
+            voyage: Some(render::Voyage {
+                ship_position: [0.0; 3],
+                speed,
+                galaxy_position: [0.0, 72.0, -1.2],
+                galaxy_radius: 12.5,
+                doppler: true,
+                galaxy: true,
+                starfield: false,
+                hdr: false,
+                bloom: false,
+                auto_exposure: false,
+                vignette: false,
+                outside: true,
+                samples: 1,
+            }),
+            capture_delta: ojob.settings().capture_delta,
+            length_unit: ojob.length_unit(),
+            revision: ojob.revision(),
+            settings: render::GpuSettings::default(),
+        };
+        (metric, ojob, gjob)
+    };
+
+    // Test both subluminal (0.5 c, centred at t = 60) and superluminal (2.0 c at
+    // t = 56, just after t_boom = 51.96, where both forward and receding images
+    // sit inside the 75° 16:9 frame and rays cross the Mach cone k'_t ≤ 0).
+    for (speed, t_cam) in [(0.5_f64, 60.0_f64), (2.0, 56.0)] {
+        let (w, h) = (96, 54);
+        let (metric, ojob, gjob) = make_jobs(speed, t_cam, 60.0, w, h);
+        // Probe a horizontal line across the track plus off-axis rows.
+        let mut probes = Vec::new();
+        for py in [h / 4, h / 2, (3 * h) / 4] {
+            for i in 0..16 {
+                probes.push((i * w / 16 + w / 32, py));
+            }
+        }
+
+        let single = r
+            .render(
+                &gjob,
+                render::SessionOptions {
+                    rhs_budget: 100_000,
+                    max_budget_scale: 1,
+                    probes: probes.clone(),
+                    read_diagnostics: true,
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .expect("single-dispatch outside render");
+
+        // Zero failed rays anywhere in the frame.
+        let failed = single
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                !matches!(
+                    TerminationClass::from_code(d[0]),
+                    Some(TerminationClass::Sky | TerminationClass::Trapped)
+                )
+            })
+            .count();
+        assert_eq!(failed, 0, "v={speed} t={t_cam}: {failed} failed rays");
+
+        // Compare every probe ray against the f64 oracle.
+        let mut bent_checked = 0usize;
+        for (&(px, py), probe) in probes.iter().zip(&single.probes) {
+            let orec = oracle::trace_pixel(&ojob, px, py);
+            let gclass = probe.class().expect("known class");
+            if orec.class == TerminationClass::Sky && gclass == TerminationClass::Sky {
+                let k64 = probe.k.map(f64::from);
+                let gdir = metric.sky_direction(&k64);
+                let gg = 1.0 / (-k64[0]);
+                let dot = (gdir[0] * orec.exit_direction[0]
+                    + gdir[1] * orec.exit_direction[1]
+                    + gdir[2] * orec.exit_direction[2])
+                    .clamp(-1.0, 1.0);
+                let ang = dot.acos();
+                let g_rel = (gg - orec.frequency_ratio).abs() / orec.frequency_ratio.max(1.0);
+                // Smooth wall & flat rays agree tightly; rays grazing the sharp
+                // superluminal horizon edge can amplify f32 step differences.
+                let near_horizon = orec.frequency_ratio < 0.05 || orec.frequency_ratio > 20.0;
+                if !near_horizon {
+                    assert!(
+                        ang < 2e-3,
+                        "v={speed} px=({px},{py}): GPU dir off by {ang:.2e} rad (gpu={gdir:?}, oracle={:?})",
+                        orec.exit_direction
+                    );
+                    assert!(
+                        g_rel < 2e-3,
+                        "v={speed} px=({px},{py}): GPU g={gg} vs oracle={} (rel {g_rel:.2e})",
+                        orec.frequency_ratio
+                    );
+                }
+                if (orec.frequency_ratio - 1.0).abs() > 0.01 {
+                    bent_checked += 1;
+                }
+            }
+        }
+        assert!(
+            bent_checked >= 2,
+            "v={speed} t={t_cam}: expected bent & frequency-shifted probe rays, got {bent_checked}"
+        );
+
+        // Dispatch-budget invariance: splitting across tiny dispatches gives
+        // bit-identical probe rays and pixels.
+        let split = r
+            .render(
+                &gjob,
+                render::SessionOptions {
+                    rhs_budget: 21,
+                    max_budget_scale: 1,
+                    rounds_per_submit: 1,
+                    probes: probes.clone(),
+                    read_diagnostics: true,
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .expect("split-dispatch outside render");
+        assert_eq!(
+            single.rgba, split.rgba,
+            "v={speed}: split-dispatch pixels must match single-dispatch"
+        );
+        for (a, b) in single.probes.iter().zip(&split.probes) {
+            assert_eq!(a.class(), b.class(), "v={speed}: probe class mismatch");
+            assert_eq!(
+                a.k, b.k,
+                "v={speed}: probe k mismatch across dispatch budgets"
+            );
+        }
+
+        // Same scene time rendered twice must produce the exact same frame.
+        let again = r
+            .render(
+                &gjob,
+                render::SessionOptions {
+                    read_diagnostics: false,
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .expect("repeat render at same time");
+        assert_eq!(
+            single.rgba, again.rgba,
+            "v={speed} t={t_cam}: same scene time must produce identical pixels"
+        );
+    }
 }

@@ -9,7 +9,7 @@ use metric::{
 use crate::environment::{Desert, HullPose};
 use crate::layout::{
     RenderParams, VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
-    VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
+    VOYAGE_HDR, VOYAGE_OUTSIDE, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
 };
 use crate::sky_image::SkyImage;
 use crate::telescope::{MAX_BLUR_RADIUS, MAX_BLUR_TAPS};
@@ -157,6 +157,9 @@ pub struct Voyage {
     pub auto_exposure: bool,
     /// Non-GR camera-optics layer: optional subtle optical lens vignette.
     pub vignette: bool,
+    /// Outside camera at rest in external coordinates (`u' = (1, -v)` in
+    /// comoving coordinates) watching the bubble pass across the view.
+    pub outside: bool,
     /// Sub-pixel jitter accumulation samples (1 for previews, [`VOYAGE_SAMPLES`]
     /// for resting full-resolution frames and stills).
     pub samples: u32,
@@ -963,6 +966,7 @@ impl GpuJob {
                     | on(v.bloom, VOYAGE_BLOOM)
                     | on(v.auto_exposure, VOYAGE_AUTO_EXPOSURE)
                     | on(v.vignette, VOYAGE_VIGNETTE)
+                    | on(v.outside, VOYAGE_OUTSIDE)
             }),
             disk_look: disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {
@@ -1244,6 +1248,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 1,
                 });
             }),
@@ -1261,6 +1266,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 1,
                 });
             }),
@@ -1278,6 +1284,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 1,
                 });
             }),
@@ -1295,6 +1302,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 1,
                 });
             }),
@@ -1312,6 +1320,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 0,
                 });
             }),
@@ -1339,6 +1348,7 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
                     samples: 1,
                 });
                 j.disk = Some(DISK);

@@ -19,9 +19,10 @@ function Page() {
       <h1>Inside a warp bubble: near light speed and beyond</h1>
       <p>
         Look out from the cockpit of a spaceship as its warp bubble carries it from rest past the
-        speed of light towards a spiral galaxy, then brakes to a stop in front of it.{' '}
-        <strong>Drag the picture</strong> to look around the ship, and straight behind you, where a
-        black horizon opens once you pass 1&thinsp;c.
+        speed of light towards a spiral galaxy, then brakes to a stop in front of it &mdash; or
+        switch <strong>Viewpoint</strong> to <strong>Outside (passing bubble)</strong> to stand at
+        rest beside its track and watch the bubble cross the sky.{' '}
+        <strong>Drag the picture</strong> to look around 360&deg;.
       </p>
       <OrbitView
         scene="demo/voyage.json"
@@ -107,6 +108,54 @@ function Page() {
         is evaluated at <code>T<sub>obs</sub> = 2.7255&thinsp;g</code>: invisible at ordinary speeds,
         it emerges past the Draper point in deep crimson and brightens into warm white under extreme
         blueshift (<code>g ≫ 100</code>).
+      </p>
+      <h2 id="outside-preview">Seen from outside: a passing warp bubble</h2>
+      <p>
+        Switch <strong>Viewpoint</strong> to <strong>Outside (passing bubble)</strong> to step off
+        the ship and stand at rest in flat space beside its flight track while a constant-velocity
+        Alcubierre bubble (
+        <a href="https://arxiv.org/abs/gr-qc/0009013">arXiv:gr-qc/0009013</a>) crosses in front of
+        the Milky Way and the spiral galaxy. Each pixel&rsquo;s light ray is traced backwards in
+        time through the moving geometry, meeting the bubble wall where the bubble actually was when
+        the light crossed it &mdash; never a frozen snapshot at one instant. Scrubbing{' '}
+        <strong>Scene time</strong> back and forth replays the exact same frames deterministically.
+        Like the cockpit view, this outside view is a <i>preview</i>: its constant-velocity comoving
+        implementation is proven in double precision against an independent time-dependent external
+        integrator across subluminal, luminal and superluminal speeds, while the full pixel-by-pixel
+        validation ladder is open milestone-4 work.
+      </p>
+      <p>
+        <strong>Below the speed of light (0.5&thinsp;c &ndash; 0.9&thinsp;c):</strong> light
+        outruns the bubble, so you see a single lensed warp bubble glide smoothly from left to
+        right. As the bubble passes, its front wall contracts space and its rear wall expands it,
+        bending background stars and spiral arms into curved arcs. Because the metric changes with
+        time as the bubble moves across the sky, starlight that is deflected by the moving walls
+        also shifts in frequency by{' '}
+        <code>g = (1 + v&middot;d&#x0302;<sub>sky</sub>) / (1 + v&middot;d&#x0302;<sub>cam</sub>)</code>{' '}
+        (see McMonigal, Lewis &amp; O&rsquo;Byrne,{' '}
+        <a href="https://arxiv.org/abs/1202.5708">arXiv:1202.5708</a>): unbent stars stay at their
+        true colours (<code>g = 1</code>), while lensed arcs are blueshifted on one side of the wall
+        and redshifted on the other.
+      </p>
+      <p>
+        <strong>Faster than light (&gt; 1&thinsp;c) &mdash; the optical sonic boom:</strong> once
+        the bubble exceeds 1&thinsp;c, it outruns the light it bends, just as a supersonic aircraft
+        outruns its sound (Müller &amp; Weiskopf,{' '}
+        <a href="https://arxiv.org/abs/1107.5650">arXiv:1107.5650</a>; Clark, Hiscock &amp; Larson,{' '}
+        <a href="https://arxiv.org/abs/gr-qc/9907019">arXiv:gr-qc/9907019</a>). Scrub{' '}
+        <strong>Scene time</strong> before the <strong>Centre optical boom</strong> time{' '}
+        <code>t<sub>boom</sub> = D &radic;(1 &minus; 1/v&sup2;)</code>: even though the bubble has
+        already physically passed closest approach (<code>t = 0</code>), the sky looks completely
+        calm because no light from the bubble has reached you yet. When the Mach cone arrives (first
+        from the near edge of the wall at{' '}
+        <code>(D &minus; R) &radic;(1 &minus; 1/v&sup2;)</code>), a violent flash of lensed,
+        blueshifted starlight erupts out of empty sky at the Mach angle{' '}
+        <code>cos&thinsp;&theta; = &minus;1/v</code> (30&deg; left of broadside at 2&thinsp;c) and{' '}
+        <strong>splits into two separate images racing in opposite directions</strong>: a forward
+        image sweeping right in forward time, and a second <em>time-reversed</em> image receding left
+        along the incoming track &mdash; light from the bubble&rsquo;s earlier approach arriving
+        late. Dark black crescents inside the superluminal walls mark trapped horizons where
+        backward light rays cannot escape the faster-than-light flow.
       </p>
       <p>
         <strong>Camera optics (non-GR):</strong> the{' '}

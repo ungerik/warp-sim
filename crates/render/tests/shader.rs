@@ -387,7 +387,7 @@ fn post_voyage_layouts_match_rust() {
     // The voyage's flag bits, in both modules that read them.
     use render::layout::{
         VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
-        VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
+        VOYAGE_HDR, VOYAGE_OUTSIDE, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
     };
     let env = voyage();
     for (name, flag) in [
@@ -399,6 +399,7 @@ fn post_voyage_layouts_match_rust() {
         ("VOYAGE_BLOOM", VOYAGE_BLOOM),
         ("VOYAGE_AUTO_EXPOSURE", VOYAGE_AUTO_EXPOSURE),
         ("VOYAGE_VIGNETTE", VOYAGE_VIGNETTE),
+        ("VOYAGE_OUTSIDE", VOYAGE_OUTSIDE),
     ] {
         assert_eq!(u32_constant(&env, name), flag, "env_voyage {name}");
     }

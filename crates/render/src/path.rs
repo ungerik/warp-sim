@@ -590,6 +590,7 @@ mod tests {
                 bloom: false,
                 auto_exposure: false,
                 vignette: false,
+                outside: false,
                 samples: 1,
             }),
             revision: [43; 32],

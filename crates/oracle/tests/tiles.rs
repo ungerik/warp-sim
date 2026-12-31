@@ -695,3 +695,465 @@ fn comoving_alcubierre_and_special_relativity_match_closed_forms() {
         );
     }
 }
+
+/// Independent genuinely time-dependent Alcubierre warp bubble in external
+/// laboratory coordinates `(t, x, y, z)`, with bubble centre `x_b(t) = v t`
+/// and shift `β_ext(t, x) = v f(|x − v t|)` (`α = 1`). Used to prove that the
+/// static comoving diffeomorphism `x' = x − v t` with external observer
+/// `u' = (1, −v)` reproduces the exact same null geodesics at every speed
+/// (subluminal, luminal and superluminal, including rays on and behind the
+/// Mach cone `1 + v·d̂ ≤ 0`).
+struct TimeDependentAlcubierre {
+    radius: f64,
+    sigma: f64,
+    v: [f64; 3],
+    q: f64,
+    numerator: f64,
+    support: f64,
+    /// Same horizon blueshift threshold as `FlatSlice::trapped_at_horizon`:
+    /// `TRAP_BLUESHIFT * max(|k'_t|, 1.0)`.
+    trap_kt_limit: f64,
+}
+
+impl TimeDependentAlcubierre {
+    fn new(radius: f64, sigma: f64, speed: f64, trap_kt_limit: f64) -> Self {
+        let q = libm::exp(-2.0 * sigma * radius);
+        let numerator = (1.0 + q) * (1.0 + q);
+        let cutoff = metric::flat_slice::PROFILE_CUTOFF;
+        let a = numerator / cutoff - 1.0 - q * q;
+        let support_exp = 0.5 * (a + (a * a - 4.0 * q * q).sqrt());
+        let support = radius + libm::log(support_exp) / (2.0 * sigma);
+        Self {
+            radius,
+            sigma,
+            v: [speed, 0.0, 0.0],
+            q,
+            numerator,
+            support,
+            trap_kt_limit,
+        }
+    }
+
+    fn profile(&self, r: f64) -> (f64, f64) {
+        if r >= self.support {
+            return (0.0, 0.0);
+        }
+        let s = self.sigma;
+        let e_plus = libm::exp(2.0 * s * (r - self.radius));
+        let e_minus = libm::exp(-2.0 * s * (r + self.radius));
+        let d = 1.0 + self.q * self.q + e_plus + e_minus;
+        let u = 2.0 * s * r;
+        let diff_over_r = if u < 0.5 {
+            let sinhc = if u == 0.0 { 1.0 } else { libm::sinh(u) / u };
+            4.0 * s * self.q * sinhc
+        } else {
+            (e_plus - e_minus) / r
+        };
+        let rescale = 1.0 / (1.0 - metric::flat_slice::PROFILE_CUTOFF);
+        (
+            (self.numerator / d - metric::flat_slice::PROFILE_CUTOFF) * rescale,
+            -self.numerator * 2.0 * s * diff_over_r / (d * d) * rescale,
+        )
+    }
+
+    fn offset(&self, x: &metric::Vec4) -> [f64; 3] {
+        [
+            x[1] - self.v[0] * x[0],
+            x[2] - self.v[1] * x[0],
+            x[3] - self.v[2] * x[0],
+        ]
+    }
+
+    /// Shift `β_ext(t, x)` and its full 4D derivatives `dβ[mu][i] = ∂_mu β^i`,
+    /// including `∂_t β^i = −(v·∇)β^i`.
+    fn beta_and_derivs(&self, x: &metric::Vec4) -> ([f64; 3], [[f64; 3]; 4]) {
+        let d = self.offset(x);
+        let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let (f, df_over_r) = self.profile(r);
+        if f == 0.0 {
+            return ([0.0; 3], [[0.0; 3]; 4]);
+        }
+        let beta = [self.v[0] * f, self.v[1] * f, self.v[2] * f];
+        let v_dot_d = self.v[0] * d[0] + self.v[1] * d[1] + self.v[2] * d[2];
+        let df_dt = -df_over_r * v_dot_d;
+        let grad_f = [df_over_r * d[0], df_over_r * d[1], df_over_r * d[2]];
+        let dbeta = [
+            [self.v[0] * df_dt, self.v[1] * df_dt, self.v[2] * df_dt],
+            [
+                self.v[0] * grad_f[0],
+                self.v[1] * grad_f[0],
+                self.v[2] * grad_f[0],
+            ],
+            [
+                self.v[0] * grad_f[1],
+                self.v[1] * grad_f[1],
+                self.v[2] * grad_f[1],
+            ],
+            [
+                self.v[0] * grad_f[2],
+                self.v[1] * grad_f[2],
+                self.v[2] * grad_f[2],
+            ],
+        ];
+        (beta, dbeta)
+    }
+
+    fn dg(&self, x: &metric::Vec4) -> [metric::Mat4; 4] {
+        let (beta, dbeta) = self.beta_and_derivs(x);
+        let mut out = [[[0.0; 4]; 4]; 4];
+        for mu in 0..4 {
+            out[mu][0][0] =
+                2.0 * (beta[0] * dbeta[mu][0] + beta[1] * dbeta[mu][1] + beta[2] * dbeta[mu][2]);
+            for i in 0..3 {
+                out[mu][0][i + 1] = -dbeta[mu][i];
+                out[mu][i + 1][0] = -dbeta[mu][i];
+            }
+        }
+        out
+    }
+}
+
+impl metric::MetricProvider for TimeDependentAlcubierre {
+    fn chart(&self) -> metric::Chart {
+        metric::Chart::Cartesian
+    }
+
+    fn metric(&self, x: &metric::Vec4) -> metric::Mat4 {
+        let (b, _) = self.beta_and_derivs(x);
+        let b2 = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+        [
+            [-1.0 + b2, -b[0], -b[1], -b[2]],
+            [-b[0], 1.0, 0.0, 0.0],
+            [-b[1], 0.0, 1.0, 0.0],
+            [-b[2], 0.0, 0.0, 1.0],
+        ]
+    }
+
+    fn inverse_metric(&self, x: &metric::Vec4) -> metric::Mat4 {
+        let (b, _) = self.beta_and_derivs(x);
+        [
+            [-1.0, -b[0], -b[1], -b[2]],
+            [-b[0], 1.0 - b[0] * b[0], -b[0] * b[1], -b[0] * b[2]],
+            [-b[1], -b[1] * b[0], 1.0 - b[1] * b[1], -b[1] * b[2]],
+            [-b[2], -b[2] * b[0], -b[2] * b[1], 1.0 - b[2] * b[2]],
+        ]
+    }
+
+    fn geodesic_acceleration(&self, x: &metric::Vec4, k: &metric::Vec4) -> metric::Vec4 {
+        let g_inv = self.inverse_metric(x);
+        let dg = self.dg(x);
+        let mut b = [0.0; 4];
+        for nu in 0..4 {
+            let mut sum = 0.0;
+            for alpha in 0..4 {
+                for beta in 0..4 {
+                    sum += (0.5 * dg[nu][alpha][beta] - dg[beta][nu][alpha]) * k[alpha] * k[beta];
+                }
+            }
+            b[nu] = sum;
+        }
+        let mut a = [0.0; 4];
+        for mu in 0..4 {
+            for nu in 0..4 {
+                a[mu] += g_inv[mu][nu] * b[nu];
+            }
+        }
+        a
+    }
+
+    fn valid(&self, x: &metric::Vec4) -> bool {
+        x.iter().all(|c| c.is_finite())
+    }
+
+    fn stationarity_frame(&self, x: &metric::Vec4) -> Option<metric::Vec4> {
+        let g = self.metric(x);
+        (g[0][0] < 0.0).then_some([1.0, 0.0, 0.0, 0.0])
+    }
+
+    fn step_cap(&self, x: &metric::Vec4, motion: &[f64; 3]) -> Option<f64> {
+        // Motion relative to the moving bubble centre x_b(t) = v t:
+        // backward rays decrease t, so d(x − v t)/d|t| = motion + v.
+        let d = self.offset(x);
+        let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let rel = [
+            motion[0] + self.v[0],
+            motion[1] + self.v[1],
+            motion[2] + self.v[2],
+        ];
+        let spd = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+        let chord = metric::flat_slice::WALL_CHORD / self.sigma / spd.max(1e-6);
+        let w = metric::flat_slice::WALL_SHELL / self.sigma;
+        if r >= self.support {
+            // Conservative step toward the support sphere.
+            let gap = (r - self.support) / spd.max(1e-6);
+            return Some(gap.max(chord));
+        }
+        if (r - self.radius).abs() <= w {
+            return Some(chord);
+        }
+        let gap = ((r - self.radius).abs() - w) / spd.max(1e-6);
+        Some(gap.max(chord))
+    }
+
+    fn trap_budget(&self) -> Option<f64> {
+        Some(
+            metric::flat_slice::TRAP_CROSSINGS
+                * 2.0
+                * (self.radius + metric::flat_slice::WALL_SHELL / self.sigma),
+        )
+    }
+
+    fn in_trap_region(&self, x: &metric::Vec4) -> bool {
+        let d = self.offset(x);
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < self.support * self.support
+    }
+
+    fn trapped_at_horizon(&self, x: &metric::Vec4, k: &metric::Vec4, _energy: f64) -> bool {
+        let v = self.v[0];
+        if v < 1.0 || !self.in_trap_region(x) {
+            return false;
+        }
+        // In external coordinates α = 1, so α|k^t| = |k^t|, matching the
+        // comoving trap threshold `TRAP_BLUESHIFT * max(|k'_t|, 1)`.
+        k[0].abs() > self.trap_kt_limit
+    }
+}
+
+// Value: protects=the static comoving-coordinate diffeomorphism (x' = x − v t, u' = (1, −v)) for a passing warp bubble seen from outside reproduces the exact same null geodesics as a genuinely time-dependent external-coordinate Alcubierre metric β(x − v t) at subluminal (0.5 c), luminal (1.0 c) and superluminal (2.0 c, 5.0 c) speeds, including rays before the optical boom, rays on and behind the Mach cone (k'_t ≤ 0) that form the superluminal double image, and the exact moving-lens frequency shift g = (1 + v·d̂_sky)/(1 + v·d̂_cam); fails_when=the comoving observer 4-velocity, spatial triad, sky exit direction, frequency shift, or trap rule mishandles x' = x − v t or k'_t ≤ 0; why_new=proves the chosen comoving approach against an independent time-dependent f64 integrator (T17 outside camera); seam=oracle::Job::new_with_observer + geodesic::integrate; no_claim=GPU f32 rounding (covered by render::tests::gpu_flat_slice)
+#[test]
+fn outside_observer_comoving_coordinates_match_time_dependent_external_metric() {
+    use geodesic::{Kind, Limits, RayState, Tolerances, integrate};
+    use metric::MetricProvider;
+
+    let radius = 10.0;
+    let wall = 1.8;
+    let sigma = 1.0 / wall;
+    let d_cam = 45.0; // Camera at external (0, -45, 0), safely outside support (~25).
+
+    // First verify TimeDependentAlcubierre's analytic 4D derivatives against
+    // central finite differences in ALL four coordinates (t, x, y, z).
+    {
+        let td = TimeDependentAlcubierre::new(radius, sigma, 2.0, 1e6);
+        let x0 = [12.3, 24.6 + 6.5, -7.2, 2.1];
+        let dg = td.dg(&x0);
+        let eps = 1e-6;
+        for mu in 0..4 {
+            let mut xp = x0;
+            let mut xm = x0;
+            xp[mu] += eps;
+            xm[mu] -= eps;
+            let gp = td.metric(&xp);
+            let gm = td.metric(&xm);
+            for a in 0..4 {
+                for b in 0..4 {
+                    let num = (gp[a][b] - gm[a][b]) / (2.0 * eps);
+                    assert!(
+                        (dg[mu][a][b] - num).abs() < 1e-7,
+                        "dg[{mu}][{a}][{b}]: analytic {} vs fd {num}",
+                        dg[mu][a][b]
+                    );
+                }
+            }
+        }
+    }
+
+    // Compare external time-dependent integration vs comoving static FlatSlice
+    // across subluminal, luminal and superluminal speeds and scene times.
+    // Note: for v = 2.0 c, D = 45, and support ≈ 25, the support sphere's Mach
+    // cone first reaches the camera at t_boom_support = (D - support) * sqrt(3)/2 ≈ 17.3,
+    // the wall at (D - R) * sqrt(3)/2 ≈ 30.3, and the centre at D * sqrt(3)/2 ≈ 39.0.
+    let cases: &[(f64, f64, bool)] = &[
+        (0.5, 45.0, true),  // subluminal, bubble centred straight ahead at retarded time 0
+        (0.5, 20.0, true),  // subluminal, bubble approaching from the left
+        (1.0, 45.0, true),  // luminal, bubble centred straight ahead
+        (2.0, 15.0, false), // superluminal BEFORE support Mach cone (~17.3): calm sky, zero interaction
+        (2.0, 42.0, true), // superluminal AFTER centre boom (~39.0): BOTH forward (k'_t > 0) and receding (k'_t < 0) images!
+        (2.0, 45.0, true), // superluminal, forward image dead centre, receding image at -53°
+        (5.0, 45.0, true), // high superluminal, forward image dead centre
+    ];
+
+    // Fan of horizontal viewing angles around straight ahead (+y), plus vertical offsets
+    // to sweep across the bubble's front/rear walls, core, Mach cone (cos θ = -1/v), and flat sky.
+    let mut angles: Vec<(f64, f64)> = Vec::new();
+    for deg in (-60..=40).step_by(5) {
+        angles.push((deg as f64, 0.0));
+    }
+    for pitch in [-12.0, -6.0, 6.0, 12.0] {
+        for deg in [-40.0, -25.0, -10.0, 0.0, 10.0] {
+            angles.push((deg, pitch));
+        }
+    }
+
+    let mut bent_sky_rays = 0usize;
+    let mut shifted_sky_rays = 0usize;
+    let mut behind_mach_bent_rays = 0usize;
+
+    for &(speed, t_cam, expect_hit) in cases {
+        let comoving = Analytic::FlatSlice(
+            FlatSlice::with_background_shift(
+                &[WarpBubble {
+                    centre: [0.0; 3],
+                    radius,
+                    sigma,
+                    speed,
+                    direction: [1.0, 0.0, 0.0],
+                    lapse: 1.0,
+                    shape: metric::BubbleShape::Sphere,
+                }],
+                [-speed, 0.0, 0.0],
+            )
+            .unwrap(),
+        );
+        // Include the exact Mach cone angle (cos θ = -1/v, i.e. dx = -1/v) when v > 1.
+        let mut case_angles = angles.clone();
+        if speed > 1.0 {
+            let mach_deg = (-1.0 / speed).asin().to_degrees();
+            case_angles.push((mach_deg, 0.0));
+            case_angles.push((mach_deg - 4.0, 0.0));
+            case_angles.push((mach_deg + 4.0, 0.0));
+        }
+
+        let mut hit_in_case = 0usize;
+        for &(yaw_from_y_deg, pitch_deg) in &case_angles {
+            let yaw = yaw_from_y_deg.to_radians();
+            let pitch = pitch_deg.to_radians();
+            // Straight ahead is +y = (0, 1, 0); positive yaw tilts toward +x (right).
+            let dir = [
+                pitch.cos() * yaw.sin(),
+                pitch.cos() * yaw.cos(),
+                pitch.sin(),
+            ];
+
+            // 1. Comoving static integration via oracle::Job::new_with_observer.
+            let cam_comoving = Camera {
+                position: [t_cam, -speed * t_cam, -d_cam, 0.0],
+                forward: dir,
+                up: [0.0, 0.0, 1.0],
+                vertical_fov_deg: 60.0,
+                width: 1,
+                height: 1,
+            };
+            let com_job = Job::new_with_observer(
+                comoving,
+                cam_comoving,
+                Some([-speed, 0.0, 0.0]),
+                Settings::default(),
+                [0; 32],
+            )
+            .expect("valid outside comoving camera");
+            let com_rec = trace_pixel(&com_job, 0, 0);
+
+            // 2. Independent genuinely time-dependent integration in external coordinates.
+            let td_limit =
+                metric::flat_slice::TRAP_BLUESHIFT * (1.0 + speed * dir[0]).abs().max(1.0);
+            let td = TimeDependentAlcubierre::new(radius, sigma, speed, td_limit);
+            let start_ext = RayState {
+                x: [t_cam, 0.0, -d_cam, 0.0],
+                k: [-1.0, dir[0], dir[1], dir[2]],
+            };
+            let limits = Limits {
+                tolerances: Tolerances {
+                    rtol: 1e-12,
+                    atol: 1e-12,
+                },
+                r_sky: 1e4,
+                capture_delta: 1e-2,
+                max_steps: 1_000_000,
+                null_tolerance: 1e-6,
+                t_end: None,
+                length_unit: radius,
+            };
+            let td_trace = integrate(&td, start_ext, Kind::Null, &limits, |_| {});
+
+            assert_eq!(
+                com_rec.class, td_trace.class,
+                "v={speed} t={t_cam} yaw={yaw_from_y_deg} pitch={pitch_deg}: comoving {:?} vs time-dependent {:?}",
+                com_rec.class, td_trace.class
+            );
+            if com_rec.class == TerminationClass::Sky {
+                let k_ext = td_trace.state.k;
+                let k_len =
+                    (k_ext[1] * k_ext[1] + k_ext[2] * k_ext[2] + k_ext[3] * k_ext[3]).sqrt();
+                let ext_dir = [k_ext[1] / k_len, k_ext[2] / k_len, k_ext[3] / k_len];
+                let ext_g = 1.0 / (-k_ext[0]);
+
+                let dot_dir = (com_rec.exit_direction[0] * ext_dir[0]
+                    + com_rec.exit_direction[1] * ext_dir[1]
+                    + com_rec.exit_direction[2] * ext_dir[2])
+                    .clamp(-1.0, 1.0);
+                let ang_err = dot_dir.acos();
+                // At r = support, f(r) reaches 0 with slope jump O(σ · PROFILE_CUTOFF)
+                // (PROFILE_CUTOFF = 2^-24 ≈ 6e-8), so two integrators with different
+                // step phases across the support sphere agree to O(v · 2^-24) (~3e-7 at 5c).
+                assert!(
+                    ang_err < 2e-6,
+                    "v={speed} t={t_cam} yaw={yaw_from_y_deg} pitch={pitch_deg}: exit dir differs by {ang_err:.2e} rad (com={:?}, ext={ext_dir:?})",
+                    com_rec.exit_direction
+                );
+                let g_rel = (com_rec.frequency_ratio - ext_g).abs() / ext_g.max(1.0);
+                assert!(
+                    g_rel < 2e-6,
+                    "v={speed} t={t_cam} yaw={yaw_from_y_deg} pitch={pitch_deg}: frequency shift differs by {g_rel:.2e} (com={}, ext={ext_g})",
+                    com_rec.frequency_ratio
+                );
+
+                // Check exact Killing-energy conservation:
+                // g = (1 + v·d̂_sky) / (1 + v·d̂_cam) wherever 1 + v·d̂_cam is away from 0.
+                let e_cam = 1.0 + speed * dir[0];
+                let e_sky = 1.0 + speed * com_rec.exit_direction[0];
+                if e_cam.abs() > 0.05 {
+                    let want_g = e_sky / e_cam;
+                    assert!(
+                        (com_rec.frequency_ratio - want_g).abs() < 1e-7 * want_g.abs().max(1.0),
+                        "v={speed} t={t_cam}: Killing conservation violated: got {} vs {want_g}",
+                        com_rec.frequency_ratio
+                    );
+                }
+
+                let bend = (com_rec.exit_direction[0] * dir[0]
+                    + com_rec.exit_direction[1] * dir[1]
+                    + com_rec.exit_direction[2] * dir[2])
+                    .clamp(-1.0, 1.0)
+                    .acos();
+                if bend > 0.01 {
+                    bent_sky_rays += 1;
+                    hit_in_case += 1;
+                    if e_cam < -0.05 {
+                        behind_mach_bent_rays += 1;
+                    }
+                }
+                if (com_rec.frequency_ratio - 1.0).abs() > 0.01 {
+                    shifted_sky_rays += 1;
+                }
+            } else {
+                assert_eq!(com_rec.class, TerminationClass::Trapped);
+                hit_in_case += 1;
+            }
+        }
+
+        if expect_hit {
+            assert!(
+                hit_in_case > 0,
+                "v={speed} t={t_cam}: expected rays to interact with the passing bubble"
+            );
+        } else {
+            assert_eq!(
+                hit_in_case, 0,
+                "v={speed} t={t_cam} (before optical boom): no ray may hit the bubble yet"
+            );
+        }
+    }
+
+    assert!(
+        bent_sky_rays >= 20,
+        "expected many deflected sky rays across speeds, got {bent_sky_rays}"
+    );
+    assert!(
+        shifted_sky_rays >= 20,
+        "expected many frequency-shifted rays from the moving bubble, got {shifted_sky_rays}"
+    );
+    assert!(
+        behind_mach_bent_rays >= 3,
+        "expected bent rays behind the superluminal Mach cone (k'_t < 0, receding second image), got {behind_mach_bent_rays}"
+    );
+}

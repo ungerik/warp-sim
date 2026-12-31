@@ -147,6 +147,10 @@ pub const VOYAGE_BLOOM: u32 = 32;
 pub const VOYAGE_AUTO_EXPOSURE: u32 = 64;
 /// The optical vignette.
 pub const VOYAGE_VIGNETTE: u32 = 128;
+/// Outside camera at rest in external coordinates (`u' = (1, -v)` in the
+/// comoving bubble chart): enables sign-independent Hamiltonian log-frequency
+/// integration across the superluminal Mach cone.
+pub const VOYAGE_OUTSIDE: u32 = 256;
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
 /// WGSL `RenderParams` (240 bytes).

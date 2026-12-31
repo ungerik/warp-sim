@@ -581,6 +581,13 @@ pub struct Voyage {
     /// lens vignette (`cos⁴` corner falloff), off by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub vignette: bool,
+    /// Camera observer frame: `false` (default, omitted from canonical JSON so
+    /// existing cockpit scenes keep their revision ids) places the camera at
+    /// rest inside the comoving bubble; `true` places the camera at rest in
+    /// the external universe (`u' = (1, -v)` in comoving coordinates) watching
+    /// the bubble pass across the view.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outside: bool,
 }
 
 impl Voyage {
@@ -588,6 +595,14 @@ impl Voyage {
     /// frame.
     pub fn background_shift(&self) -> [f64; 3] {
         [-self.velocity[0], -self.velocity[1], -self.velocity[2]]
+    }
+
+    /// Coordinate 3-velocity of the camera observer in the comoving chart:
+    /// `None` for the cockpit static observer `(1, 0, 0, 0)`, or
+    /// `Some(β_∞) = Some(-v⃗)` for an outside observer at rest in external
+    /// coordinates.
+    pub fn observer_velocity(&self) -> Option<[f64; 3]> {
+        self.outside.then(|| self.background_shift())
     }
 }
 

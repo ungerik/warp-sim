@@ -27,6 +27,10 @@ use crate::acceptance::Geometry;
 pub struct JobInputs {
     pub metric: Analytic,
     pub camera: Camera,
+    /// Optional camera observer coordinate 3-velocity `v = dx⃗/dt` (`u ∝ (1, v)`).
+    /// `None` uses the metric's static observer; `Some(-v_bubble)` places an
+    /// outside voyage camera at rest in external coordinates.
+    pub observer_velocity: Option<[f64; 3]>,
     pub settings: Settings,
     /// The GPU column's sky; the oracle always paints the numbered grid.
     pub sky: Sky,
@@ -134,18 +138,43 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         } else {
             [1.0, 0.0, 0.0]
         };
+        let (ship_position, galaxy_position) = if v.outside {
+            // Outside camera watches the bubble cross along `dir`: keep the
+            // backdrop origin fixed and place the optional spiral galaxy behind
+            // the track along z × dir (+y for a +x track).
+            let cross = [-dir[1], dir[0], 0.0];
+            let cn = (cross[0] * cross[0] + cross[1] * cross[1]).sqrt();
+            let perp = if cn > 1e-9 {
+                [cross[0] / cn, cross[1] / cn, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            (
+                [0.0; 3],
+                [
+                    perp[0] * v.galaxy_distance,
+                    perp[1] * v.galaxy_distance,
+                    perp[2] * v.galaxy_distance - 1.2,
+                ],
+            )
+        } else {
+            (
+                [
+                    dir[0] * v.distance,
+                    dir[1] * v.distance,
+                    dir[2] * v.distance,
+                ],
+                [
+                    dir[0] * v.galaxy_distance,
+                    dir[1] * v.galaxy_distance,
+                    dir[2] * v.galaxy_distance - 1.2,
+                ],
+            )
+        };
         Voyage {
-            ship_position: [
-                dir[0] * v.distance,
-                dir[1] * v.distance,
-                dir[2] * v.distance,
-            ],
+            ship_position,
             speed,
-            galaxy_position: [
-                dir[0] * v.galaxy_distance,
-                dir[1] * v.galaxy_distance,
-                dir[2] * v.galaxy_distance - 1.2,
-            ],
+            galaxy_position,
             galaxy_radius: v.galaxy_radius,
             doppler: v.doppler,
             galaxy: v.galaxy,
@@ -154,6 +183,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
             bloom: v.bloom,
             auto_exposure: v.auto_exposure,
             vignette: v.vignette,
+            outside: v.outside,
             samples: render::VOYAGE_SAMPLES,
         }
     });
@@ -179,6 +209,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
     JobInputs {
         metric,
         camera,
+        observer_velocity: scene.voyage().and_then(scene::Voyage::observer_velocity),
         settings,
         sky,
         desert: desert_inputs(scene),
@@ -308,9 +339,10 @@ pub fn load_sky_image(
 /// through something the oracle rejects; it is reported like a scene error,
 /// under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
 pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene::Issue>> {
-    let job = Job::new(
+    let job = Job::new_with_observer(
         inputs.metric,
         inputs.camera.clone(),
+        inputs.observer_velocity,
         inputs.settings.clone(),
         *revision.as_bytes(),
     )
@@ -1181,5 +1213,48 @@ mod tests {
             assert!((p.voyage_pos[1] - (12.5 * 0.4 / sr_speed) as f32).abs() < 1e-5);
             assert!((p.voyage_pos[3] - (sr_speed as f32)).abs() < 1e-6);
         }
+
+        // Outside camera watching a 20c bubble from rest outside its path:
+        // validates cleanly, omits `outside` from canonical JSON when false,
+        // packs VOYAGE_OUTSIDE (bit 8) and external observer u' = (1, -v), and
+        // refuses an outside camera without a bubble or inside a superluminal core.
+        let mut outside_raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        outside_raw["entities"][0]["speed"] = serde_json::json!(20.0);
+        outside_raw["entities"][1]["velocity"] = serde_json::json!([20.0, 0.0, 0.0]);
+        outside_raw["entities"][1]["outside"] = serde_json::json!(true);
+        outside_raw["camera"]["position"] = serde_json::json!([-1200.0, -60.0, 0.0]);
+        outside_raw["camera"]["look_at"] = serde_json::json!([-1200.0, -59.0, 0.0]);
+        let (out_scene, out_rev) =
+            scene::parse_with_revision(&outside_raw.to_string()).expect("valid outside 20c scene");
+        assert!(out_scene.voyage().unwrap().outside);
+        let out_inputs = inputs(&out_scene);
+        assert_eq!(out_inputs.observer_velocity, Some([-20.0, 0.0, 0.0]));
+        let out_v = out_inputs.voyage.expect("outside voyage");
+        assert!(out_v.outside);
+        assert_eq!(out_v.ship_position, [0.0, 0.0, 0.0]);
+        assert_eq!(out_v.galaxy_position, [0.0, 72.0, -1.2]);
+        let out_gpu = gpu_job(&out_inputs, out_rev, GpuSettings::default()).unwrap();
+        out_gpu.validate().unwrap();
+        assert_eq!(out_gpu.camera.u, [1.0, -20.0, 0.0, 0.0]);
+        assert_eq!(out_gpu.camera.forward, [0.0, 0.0, 1.0, 0.0]);
+        assert_ne!(
+            out_gpu.render_params().voyage_flags & render::layout::VOYAGE_OUTSIDE,
+            0
+        );
+
+        // Outside camera placed inside a superluminal bubble's core is refused.
+        let mut inside_core = outside_raw.clone();
+        inside_core["camera"]["position"] = serde_json::json!([0.0, 0.0, 0.0]);
+        inside_core["camera"]["look_at"] = serde_json::json!([0.0, 1.0, 0.0]);
+        assert!(scene::parse(&inside_core.to_string()).is_err());
+
+        // Outside voyage without a bubble is refused.
+        let mut no_bubble = outside_raw;
+        no_bubble["entities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| e["kind"] == "voyage");
+        no_bubble["entities"][0]["velocity"] = serde_json::json!([0.5, 0.0, 0.0]);
+        assert!(scene::parse(&no_bubble.to_string()).is_err());
     }
 }

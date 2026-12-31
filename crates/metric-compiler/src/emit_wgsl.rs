@@ -542,13 +542,14 @@ fn metric_subluminal_margin() -> f32 {
 struct HamRHS {
     dx: vec4f,
     dn: vec3f,
+    dln_p: f32,
     alpha: f32,
     denom: f32,
     in_bubble: bool,
 }
 
 fn bubble_ham_rhs(x: vec4f, n: vec3f) -> HamRHS {
-    return HamRHS(vec4f(-1.0f, n), vec3f(0.0f), 1.0f, 1.0f, false);
+    return HamRHS(vec4f(-1.0f, n), vec3f(0.0f), 0.0f, 1.0f, 1.0f, false);
 }
 
 fn bubble_arc_step_cap(x: vec4f, dx: vec3f) -> f32 {

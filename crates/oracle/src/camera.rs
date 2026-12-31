@@ -58,9 +58,25 @@ pub struct CameraTetrad {
 }
 
 impl CameraFrame {
+    #[allow(dead_code)]
     pub(crate) fn new<M: MetricProvider + ?Sized>(
         metric: &M,
         camera: &Camera,
+    ) -> Result<Self, JobError> {
+        Self::new_with_observer(metric, camera, None)
+    }
+
+    /// Builds an orthonormal camera tetrad for either the metric's static
+    /// observer (`observer_velocity == None`) or an observer moving at
+    /// coordinate 3-velocity `v = dx⃗/dt` (`xi = (1, v)`). For a constant-
+    /// velocity warp bubble in comoving coordinates `x' = x − v t`, a camera
+    /// at rest in the external universe has `observer_velocity = Some(-v)`,
+    /// which is timelike everywhere outside the bubble (`g'(xi, xi) = -1`)
+    /// at every speed, subluminal and superluminal alike.
+    pub(crate) fn new_with_observer<M: MetricProvider + ?Sized>(
+        metric: &M,
+        camera: &Camera,
+        observer_velocity: Option<[f64; 3]>,
     ) -> Result<Self, JobError> {
         let err = |msg: &str| JobError::Camera(msg.to_string());
         let x = camera.position;
@@ -74,17 +90,27 @@ impl CameraFrame {
             return Err(err("width and height must be positive"));
         }
         let g = metric.metric(&x);
-        let xi = metric.stationarity_frame(&x).ok_or_else(|| {
-            err(
-                "no static observer at the camera position (inside a horizon, or where \
+        let xi = match observer_velocity {
+            Some(v) => {
+                if !v.iter().all(|c| c.is_finite()) {
+                    return Err(err("observer velocity must be finite"));
+                }
+                [1.0, v[0], v[1], v[2]]
+            }
+            None => metric.stationarity_frame(&x).ok_or_else(|| {
+                err(
+                    "no static observer at the camera position (inside a horizon, or where \
                      a warp bubble's flow outruns light?)",
-            )
-        })?;
+                )
+            })?,
+        };
         let norm2 = -inner(&g, &xi, &xi);
-        if !(norm2 > 0.0) {
-            return Err(err(
-                "the stationarity frame is not timelike at the camera position",
-            ));
+        if !(norm2 > 0.0 && norm2.is_finite()) {
+            return Err(err(if observer_velocity.is_some() {
+                "the observer frame is not timelike at the camera position"
+            } else {
+                "the stationarity frame is not timelike at the camera position"
+            }));
         }
         let s = 1.0 / norm2.sqrt();
         let u = [xi[0] * s, xi[1] * s, xi[2] * s, xi[3] * s];

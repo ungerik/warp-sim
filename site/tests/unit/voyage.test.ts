@@ -5,12 +5,17 @@ import { describe, expect, it } from 'vitest';
 import type { SceneFile } from '../../src/live/view';
 import {
   advanceVoyage,
+  bubbleSupportRadius,
   clampView,
   DEFAULT_GALAXY_DISTANCE,
+  effectiveOutsideDistance,
   flightState,
   HUD_SPECTRUM_THZ,
   HUD_SPEED_MAX,
   hudShift,
+  look,
+  outsideTelemetryOf,
+  outsideTimeRange,
   presetsFor,
   ROCKET_SPEED_RANGE,
   sceneFor,
@@ -448,5 +453,106 @@ describe('cockpit spectrum HUD window', () => {
     expect(hudShift({ ...warp, doppler: false })).toBe(1);
     const rocket = { ...base, mode: 'manual-rocket' as const, manualSpeed: 0.6 };
     expect(hudShift(rocket)).toBeCloseTo(2, 12);
+  });
+});
+
+describe('outside camera passing warp bubble', () => {
+  it('computes exact subluminal and superluminal optical-boom telemetry', () => {
+    const base = viewOfScene(voyageFile);
+    const sub = outsideTelemetryOf({
+      ...base,
+      viewpoint: 'outside',
+      outsideSpeed: 0.5,
+      outsideDistance: 60,
+      outsideTime: 60,
+    });
+    expect(sub.superluminal).toBe(false);
+    expect(sub.boomTime).toBeNull();
+    expect(sub.apparentImages).toHaveLength(1);
+    expect(sub.apparentImages[0]).toBeCloseTo(0, 9);
+
+    // At 2 c and D = 60, centre boom arrives at 60 * sqrt(3)/2 ≈ 51.96 at -30°.
+    const supBefore = outsideTelemetryOf({
+      ...base,
+      viewpoint: 'outside',
+      outsideSpeed: 2.0,
+      outsideDistance: 60,
+      outsideTime: 40,
+    });
+    expect(supBefore.superluminal).toBe(true);
+    expect(supBefore.boomTime).toBeCloseTo(60 * Math.sqrt(3) / 2, 9);
+    expect(supBefore.boomAngleDeg).toBeCloseTo(-30, 9);
+    expect(supBefore.apparentImages).toHaveLength(0);
+
+    const supAfter = outsideTelemetryOf({
+      ...base,
+      viewpoint: 'outside',
+      outsideSpeed: 2.0,
+      outsideDistance: 60,
+      outsideTime: 60,
+    });
+    expect(supAfter.apparentImages).toHaveLength(2);
+    expect(supAfter.apparentImages[0]).toBeCloseTo(0, 9);
+    expect(supAfter.apparentImages[1]).toBeCloseTo(-80, 9);
+  });
+
+  it('produces deterministic scene JSON for the same scene time and keeps camera outside support', () => {
+    const base = viewOfScene(voyageFile);
+    const out = clampView({
+      ...base,
+      viewpoint: 'outside',
+      outsideSpeed: 2.0,
+      outsideDistance: 60,
+      outsideTime: 56.0,
+    });
+    const json1 = sceneFor(voyageFile, out, 640, 360);
+    const jsonMid = sceneFor(voyageFile, { ...out, outsideTime: 90.0 }, 640, 360);
+    const json2 = sceneFor(voyageFile, { ...out, outsideTime: 56.0 }, 640, 360);
+    expect(json1).toBe(json2);
+    expect(json1).not.toBe(jsonMid);
+
+    const parsed = JSON.parse(json1) as {
+      camera: { time: number; position: number[]; look_at: number[] };
+      entities: { kind: string; outside?: boolean; starfield?: boolean; velocity?: number[] }[];
+    };
+    expect(parsed.camera.time).toBe(56);
+    expect(parsed.camera.position).toEqual([-112, -60, 0]);
+    expect(parsed.camera.look_at).toEqual([-112, -59, 0]);
+    const flight = parsed.entities.find((e) => e.kind === 'voyage')!;
+    expect(flight.outside).toBe(true);
+    expect(flight.starfield).toBe(false);
+    expect(flight.velocity).toEqual([2, 0, 0]);
+
+    // Large bubble with thick wall pushes effective standoff strictly outside support sphere.
+    const bigSupport = bubbleSupportRadius(24, 5);
+    const bigDist = effectiveOutsideDistance(30, 24, 5);
+    expect(bigDist).toBeGreaterThan(bigSupport + 3);
+    const bigJson = JSON.parse(
+      sceneFor(voyageFile, { ...out, radius: 24, wall: 5, outsideDistance: 30 }, 640, 360),
+    ) as { camera: { position: number[] } };
+    expect(Math.abs(bigJson.camera.position[1])).toBe(bigDist);
+  });
+
+  it('advances outsideTime independently and preserves cockpit state across viewpoint switches', () => {
+    const start = clampView({
+      ...viewOfScene(voyageFile),
+      yawDeg: 42,
+      pitchDeg: 11,
+      timeSec: 14.5,
+      playing: true,
+    });
+    const out = { ...start, viewpoint: 'outside' as const };
+    const [tMin, tMax] = outsideTimeRange(out.outsideSpeed, out.outsideDistance, out.radius);
+    const stepped = advanceVoyage({ ...out, outsideTime: tMax - 0.05 }, 0.1);
+    expect(stepped.outsideTime).toBeGreaterThanOrEqual(tMin);
+    expect(stepped.outsideTime).toBeLessThan(tMax);
+    // Dragging and advancing outside must never mutate cockpit orientation or flight time.
+    const looked = look(stepped, 25, -10);
+    const back = { ...looked, viewpoint: 'cockpit' as const };
+    expect(back.yawDeg).toBe(42);
+    expect(back.pitchDeg).toBe(11);
+    expect(back.timeSec).toBe(14.5);
+    expect(presetsFor(start, out).map((p) => p.name)).toContain('Optical boom');
+    expect(presetsFor(start, back).map((p) => p.name)).toContain('Rear view (180°)');
   });
 });

@@ -2345,6 +2345,46 @@ describe('OrbitView with the voyage model', () => {
     expect(screen.getByRole('button', { name: /^Play$/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Pause$/ })).toBeNull();
   });
+
+  // Value: protects=switching voyage from cockpit to Outside (passing bubble) hides the cockpit HUD, emits outside:true scenes with deterministic scrubbing to the same Scene time, and returning to Inside (cockpit) keeps the cockpit view intact; fails_when=viewpoint switch drops cockpit flight time/aim, outside scene omits outside:true, or scrubbing back to the same Scene time emits a different scene JSON; why_new=T17 outside camera mode added to voyage.tsx; seam=OrbitView + voyage CameraModel; no_claim=WebGPU pixel rendering (webgpu.spec.ts)
+  it('voyage outside camera: scrubs deterministically and preserves cockpit view on return', async () => {
+    const { engine, figure } = await mountVoyage();
+    const lastJson = () => {
+      const handle = engine.handles.at(-1)!;
+      return handle.updates.at(-1) ?? engine.scenes.at(-1)!;
+    };
+
+    // Set a specific Flight time + look preset to verify preservation across viewpoint switches.
+    fireEvent.click(screen.getByRole('button', { name: 'Rear view (180°)' }));
+    const cockpitSlider = screen.getByLabelText('Flight time') as HTMLInputElement;
+    fireEvent.change(cockpitSlider, { target: { value: '15.0' } });
+    const cockpitJsonBefore = lastJson();
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(2);
+
+    // Switch to Outside (passing bubble).
+    fireEvent.click(screen.getByRole('button', { name: 'Outside (passing bubble)' }));
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(0);
+    const sceneTimeSlider = screen.getByLabelText('Scene time') as HTMLInputElement;
+    fireEvent.change(sceneTimeSlider, { target: { value: '56' } });
+    const at56First = lastJson();
+    const parsed56 = JSON.parse(at56First) as {
+      camera: { time: number; position: number[] };
+      entities: { kind: string; outside?: boolean }[];
+    };
+    expect(parsed56.camera.time).toBe(56);
+    expect(parsed56.entities.find((e) => e.kind === 'voyage')?.outside).toBe(true);
+
+    // Scrub away and scrub back to the exact same time: identical scene JSON.
+    fireEvent.change(sceneTimeSlider, { target: { value: '84' } });
+    expect(lastJson()).not.toBe(at56First);
+    fireEvent.change(sceneTimeSlider, { target: { value: '56' } });
+    expect(lastJson()).toBe(at56First);
+
+    // Switch back to Inside (cockpit): cockpit HUD and prior cockpit scene return intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Inside (cockpit)' }));
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(2);
+    expect(lastJson()).toBe(cockpitJsonBefore);
+  });
 });
 
 describe('the voyage cockpit HUD', () => {

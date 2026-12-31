@@ -910,10 +910,24 @@ impl MetricProvider for FlatSlice {
     /// taken at the ray's start. Strictly subluminal boosted slices have no
     /// flow horizon anywhere, so finite subluminal rear redshifts are never
     /// classified as trapped.
+    ///
+    /// On a boosted (comoving) slice with an outside camera watching a
+    /// superluminal bubble (|β_∞| ≥ 1), ∂_t' is spacelike outside the bubble,
+    /// so the Killing energy k_t = 1 + v·d̂_cam vanishes on the Mach cone
+    /// cos θ = −1/v and turns negative behind it; flooring the reference scale
+    /// at 1 (the camera's Eulerian frequency α₀|kᵗ₀| = 1) and gating on
+    /// `in_trap_region` keeps flat-space and Mach-cone rays from falsely
+    /// trapping while leaving cockpit rays (|k_t| = 1 inside the bubble) and
+    /// unboosted hovering bubbles (background_shift == 0) unchanged.
     fn trapped_at_horizon(&self, x: &Vec4, k: &Vec4, energy: f64) -> bool {
-        self.count > 0
-            && self.subluminal_margin.is_none()
-            && self.alpha_beta(x).0 * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
+        if self.count == 0 || self.subluminal_margin.is_some() {
+            return false;
+        }
+        if self.background_shift != [0.0; 3] {
+            return self.in_trap_region(x)
+                && self.alpha_beta(x).0 * k[0].abs() > TRAP_BLUESHIFT * energy.abs().max(1.0);
+        }
+        self.alpha_beta(x).0 * k[0].abs() > TRAP_BLUESHIFT * energy.abs()
     }
 
     /// Sky exit direction in the external star rest frame (where distant stars

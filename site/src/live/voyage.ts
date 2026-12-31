@@ -13,9 +13,12 @@ import { clamp } from './math';
 import { entityOf, type SceneFile } from './view';
 
 export type VoyageMode = 'warp-voyage' | 'rocket-voyage' | 'manual-warp' | 'manual-rocket';
+export type VoyageViewpoint = 'cockpit' | 'outside';
 
 /** Full accelerate -> cruise -> decelerate -> arrive cycle length, in seconds. */
 export const VOYAGE_DURATION = 36.0;
+/** Wall-clock seconds for one full outside-camera pass across the view. */
+export const OUTSIDE_CYCLE_SEC = 16.0;
 
 /**
  * Starting distance to the spiral galaxy at d = 0, and its disk radius: also
@@ -29,6 +32,9 @@ export const VOYAGE_TRAVEL = 57.5;
 
 /** Default cruise peak speed (in units of c) for the dynamic warp voyage. */
 export const DEFAULT_WARP_PEAK = 20.0;
+/** Default bubble speed (c) and camera standoff distance for the outside view. */
+export const DEFAULT_OUTSIDE_SPEED = 2.0;
+export const DEFAULT_OUTSIDE_DISTANCE = 60.0;
 
 export const FOV_RANGE: readonly [number, number] = [35, 120];
 export const RADIUS_RANGE: readonly [number, number] = [4, 24];
@@ -36,6 +42,10 @@ export const WALL_RANGE: readonly [number, number] = [0.6, 5.0];
 export const WARP_PEAK_RANGE: readonly [number, number] = [0.1, 100];
 export const WARP_SPEED_RANGE: readonly [number, number] = [0, 10];
 export const ROCKET_SPEED_RANGE: readonly [number, number] = [0, 0.99];
+export const OUTSIDE_SPEED_RANGE: readonly [number, number] = [0.1, 20];
+export const OUTSIDE_DISTANCE_RANGE: readonly [number, number] = [30, 120];
+
+const PROFILE_CUTOFF = 2 ** -24;
 
 const GPU_STEP_FLOOR = 64 * 2 ** -23;
 const WALL_FLOOR_MARGIN = 8.0;
@@ -47,6 +57,8 @@ const PITCH_LIMIT = 85;
 const PROFILE_SAMPLES = 720;
 
 export interface VoyageView {
+  /** Which camera is active: inside the cockpit or at rest outside the track. */
+  viewpoint: VoyageViewpoint;
   /** Horizontal look angle from forward (+x), degrees in (−180, 180]. */
   yawDeg: number;
   /** Vertical look angle from the flight plane, degrees in [−85, 85]. */
@@ -63,6 +75,16 @@ export interface VoyageView {
   manualSpeed: number;
   /** Distance along the flight path for manual modes (wraps seamlessly). */
   manualDistance: number;
+  /** Outside camera horizontal look angle from broadside (+y), degrees in (−180, 180]. */
+  outsideYawDeg: number;
+  /** Outside camera vertical look angle from the track plane, degrees in [−85, 85]. */
+  outsidePitchDeg: number;
+  /** Constant warp-bubble speed in units of c for the outside camera. */
+  outsideSpeed: number;
+  /** Perpendicular standoff distance from the bubble's track for the outside camera. */
+  outsideDistance: number;
+  /** External coordinate scene time t for the outside camera (c = 1; bubble passes x = 0 at t = 0). */
+  outsideTime: number;
   /** Whether the animation is actively playing. */
   playing: boolean;
   /** Warp bubble radius R (used in warp modes). */
@@ -118,6 +140,144 @@ export interface Telemetry {
   horizonOpen: boolean;
   /** Distance remaining to the spiral galaxy centre (interstellar units). */
   galaxyRemaining: number;
+}
+
+export interface OutsideTelemetry {
+  speed: number;
+  time: number;
+  /** Effective standoff distance D from the track (always safely outside the bubble support). */
+  distance: number;
+  /** True coordinate position x_b(t) = v t of the bubble's centre at scene time t. */
+  bubbleX: number;
+  /** Whether the bubble moves faster than light (v > 1 c). */
+  superluminal: boolean;
+  /** Arrival time of the bubble centre's optical boom D √(1 − 1/v²) for v > 1, else null. */
+  boomTime: number | null;
+  /** Arrival time of the near wall edge's boom max(D − R, 0) √(1 − 1/v²) for v > 1, else null. */
+  wallBoomTime: number | null;
+  /** Mach-cone viewing angle from broadside (+y), in degrees (negative = left), for v > 1. */
+  boomAngleDeg: number | null;
+  /** Retarded track x-positions of the bubble centre's visible image(s) at scene time t. */
+  apparentImages: number[];
+  /** Human-readable phase label for the outside camera. */
+  phase: string;
+}
+
+/**
+ * Support radius of a spherical Alcubierre top-hat bubble (matching
+ * `Lobe::new` in `crates/metric/src/flat_slice.rs`): beyond it f = 0 exactly.
+ */
+export function bubbleSupportRadius(radius: number, wall: number): number {
+  const sigma = 1 / Math.max(wall, 1e-6);
+  const q = Math.exp(-2 * sigma * radius);
+  const num = (1 + q) * (1 + q);
+  const a = num / PROFILE_CUTOFF - 1 - q * q;
+  const supportExp = 0.5 * (a + Math.sqrt(Math.max(a * a - 4 * q * q, 0)));
+  return radius + Math.log(supportExp) / (2 * sigma);
+}
+
+/** Effective outside standoff distance, kept strictly outside the bubble's support sphere. */
+export function effectiveOutsideDistance(distance: number, radius: number, wall: number): number {
+  return Math.max(distance, Math.ceil(bubbleSupportRadius(radius, wall) + 4));
+}
+
+/**
+ * Scene-time range [tMin, tMax] for one outside pass of a bubble at speed `v`
+ * past a camera at standoff `distance`. For v > 1 it opens just before the
+ * near wall's optical boom arrives so the reader sees the calm sky erupt into
+ * two splitting images; for v ≤ 1 it runs from left-edge entry to right-edge exit.
+ */
+export function outsideTimeRange(speed: number, distance: number, radius: number): readonly [number, number] {
+  const v = clamp(speed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
+  const d = Math.max(distance, 1);
+  const spanX = Math.max(95, 1.55 * d);
+  const tExit = spanX / v + Math.hypot(spanX, d);
+  let tStart: number;
+  if (v > 1) {
+    const wallBoom = Math.max(d - radius, 0) * Math.sqrt(1 - 1 / (v * v));
+    tStart = wallBoom - 12;
+  } else {
+    tStart = -spanX / v + Math.hypot(spanX, d);
+  }
+  return [Math.floor(tStart), Math.ceil(tExit)];
+}
+
+/** Opening scene time for the outside camera: right after the optical boom for v > 1, or broadside pass for v ≤ 1. */
+export function outsideDefaultTime(speed: number, distance: number): number {
+  const v = clamp(speed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
+  if (v > 1) {
+    const boom = distance * Math.sqrt(1 - 1 / (v * v));
+    return Math.round((boom + 4) * 2) / 2;
+  }
+  return Math.round(distance * 2) / 2;
+}
+
+/** Exact analytical retarded-time telemetry for the outside camera. */
+export function outsideTelemetryOf(view: VoyageView): OutsideTelemetry {
+  const v = clamp(view.outsideSpeed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
+  const wall = Math.max(view.wall, minWallFor(view.radius, v));
+  const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
+  const t = view.outsideTime;
+  const bubbleX = v * t;
+  const superluminal = v > 1;
+  const boomTime = superluminal ? d * Math.sqrt(1 - 1 / (v * v)) : null;
+  const wallBoomTime = superluminal ? Math.max(d - view.radius, 0) * Math.sqrt(1 - 1 / (v * v)) : null;
+  const boomAngleDeg = superluminal ? -Math.asin(1 / v) * RAD : null;
+
+  // Solve t - t_ret = sqrt((v t_ret)^2 + D^2) with t_ret <= t.
+  let apparentImages: number[] = [];
+  if (v < 1) {
+    const disc = v * v * t * t + (1 - v * v) * d * d;
+    const tRet = (t - Math.sqrt(Math.max(disc, 0))) / (1 - v * v);
+    apparentImages = [v * tRet];
+  } else if (v === 1) {
+    if (t > 0) {
+      const tRet = (t * t - d * d) / (2 * t);
+      apparentImages = [tRet];
+    }
+  } else {
+    const disc = v * v * t * t - (v * v - 1) * d * d;
+    if (disc >= 0 && t > 0) {
+      const root = Math.sqrt(disc);
+      const tPlus = (-t + root) / (v * v - 1);
+      const tMinus = (-t - root) / (v * v - 1);
+      apparentImages = root < 1e-6 ? [v * tPlus] : [v * tPlus, v * tMinus];
+    }
+  }
+
+  let phase: string;
+  if (superluminal) {
+    if (wallBoomTime !== null && t < wallBoomTime) {
+      phase = 'Before optical boom — light has not arrived yet';
+    } else if (boomTime !== null && t < boomTime) {
+      phase = 'Optical boom arriving — near wall erupting at Mach angle';
+    } else {
+      phase = 'After boom — two images splitting apart (forward & time-reversed)';
+    }
+  } else if (v === 1) {
+    phase = t <= 0 ? 'Approaching at c — light still catching up' : t < d ? 'Approaching at c' : 'Receding past broadside';
+  } else {
+    const xApp = apparentImages[0] ?? 0;
+    phase =
+      xApp < -view.radius
+        ? 'Approaching from the left (subluminal)'
+        : xApp <= view.radius
+          ? 'Passing broadside across the view'
+          : 'Receding to the right (subluminal)';
+  }
+
+  return {
+    speed: v,
+    time: t,
+    distance: d,
+    bubbleX,
+    superluminal,
+    boomTime,
+    wallBoomTime,
+    boomAngleDeg,
+    apparentImages,
+    phase,
+  };
 }
 
 /** Formats a speed in units of c without trailing zeroes (e.g. 10, 4.5, 0.95). */
@@ -442,6 +602,16 @@ export function hudShift(view: VoyageView): number {
 export function advanceVoyage(view: VoyageView, dtSec: number): VoyageView {
   if (!view.playing || !(dtSec > 0)) return view;
   const dt = Math.min(dtSec, 0.1);
+  if (view.viewpoint === 'outside') {
+    const wall = Math.max(view.wall, minWallFor(view.radius, view.outsideSpeed));
+    const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
+    const [tMin, tMax] = outsideTimeRange(view.outsideSpeed, d, view.radius);
+    const span = Math.max(tMax - tMin, 1);
+    const dtScene = (span / OUTSIDE_CYCLE_SEC) * dt;
+    const raw = view.outsideTime + dtScene;
+    const nextTime = raw > tMax ? tMin + ((raw - tMin) % span) : raw;
+    return { ...view, outsideTime: nextTime };
+  }
   if (view.mode === 'warp-voyage' || view.mode === 'rocket-voyage') {
     const nextTime = (view.timeSec + dt) % VOYAGE_DURATION;
     return { ...view, timeSec: nextTime };
@@ -463,8 +633,23 @@ function finiteOr(value: number, fallback: number): number {
 
 export function clampView(view: VoyageView): VoyageView {
   const hasBubble = view.mode === 'warp-voyage' || view.mode === 'manual-warp';
+  const radius = clamp(finiteOr(view.radius, 10.0), RADIUS_RANGE[0], RADIUS_RANGE[1]);
+  const wall = clamp(finiteOr(view.wall, 1.8), WALL_RANGE[0], WALL_RANGE[1]);
+  const outsideSpeed = clamp(
+    finiteOr(view.outsideSpeed, DEFAULT_OUTSIDE_SPEED),
+    OUTSIDE_SPEED_RANGE[0],
+    OUTSIDE_SPEED_RANGE[1],
+  );
+  const outsideDistance = clamp(
+    finiteOr(view.outsideDistance, DEFAULT_OUTSIDE_DISTANCE),
+    OUTSIDE_DISTANCE_RANGE[0],
+    OUTSIDE_DISTANCE_RANGE[1],
+  );
+  const effDist = effectiveOutsideDistance(outsideDistance, radius, Math.max(wall, minWallFor(radius, outsideSpeed)));
+  const [tMin, tMax] = outsideTimeRange(outsideSpeed, effDist, radius);
   return {
     ...view,
+    viewpoint: view.viewpoint === 'outside' ? 'outside' : 'cockpit',
     yawDeg: wrapDeg(finiteOr(view.yawDeg, 0)),
     pitchDeg: clamp(finiteOr(view.pitchDeg, 0), -PITCH_LIMIT, PITCH_LIMIT),
     fovDeg: clamp(finiteOr(view.fovDeg, 75), FOV_RANGE[0], FOV_RANGE[1]),
@@ -480,12 +665,24 @@ export function clampView(view: VoyageView): VoyageView {
       hasBubble ? WARP_SPEED_RANGE[1] : ROCKET_SPEED_RANGE[1],
     ),
     manualDistance: Math.max(0, finiteOr(view.manualDistance, 0)),
-    radius: clamp(finiteOr(view.radius, 10.0), RADIUS_RANGE[0], RADIUS_RANGE[1]),
-    wall: clamp(finiteOr(view.wall, 1.8), WALL_RANGE[0], WALL_RANGE[1]),
+    outsideYawDeg: wrapDeg(finiteOr(view.outsideYawDeg, 0)),
+    outsidePitchDeg: clamp(finiteOr(view.outsidePitchDeg, 0), -PITCH_LIMIT, PITCH_LIMIT),
+    outsideSpeed,
+    outsideDistance,
+    outsideTime: clamp(finiteOr(view.outsideTime, outsideDefaultTime(outsideSpeed, effDist)), tMin, tMax),
+    radius,
+    wall,
   };
 }
 
 export function look(view: VoyageView, dYawDeg: number, dPitchDeg: number): VoyageView {
+  if (view.viewpoint === 'outside') {
+    return clampView({
+      ...view,
+      outsideYawDeg: view.outsideYawDeg + dYawDeg,
+      outsidePitchDeg: view.outsidePitchDeg + dPitchDeg,
+    });
+  }
   return clampView({
     ...view,
     yawDeg: view.yawDeg + dYawDeg,
@@ -571,6 +768,7 @@ export function viewOfScene(file: SceneFile): VoyageView {
   const startTime = rawBubble ? warpTimeForSpeed(speed) : 0;
 
   return clampView({
+    viewpoint: 'cockpit',
     yawDeg,
     pitchDeg,
     fovDeg: c.vertical_fov_deg,
@@ -579,6 +777,11 @@ export function viewOfScene(file: SceneFile): VoyageView {
     warpPeak: DEFAULT_WARP_PEAK,
     manualSpeed: speed,
     manualDistance: rawVoyage?.distance ?? 0,
+    outsideYawDeg: 0,
+    outsidePitchDeg: 0,
+    outsideSpeed: DEFAULT_OUTSIDE_SPEED,
+    outsideDistance: DEFAULT_OUTSIDE_DISTANCE,
+    outsideTime: outsideDefaultTime(DEFAULT_OUTSIDE_SPEED, DEFAULT_OUTSIDE_DISTANCE),
     playing: !reducedMotion,
     radius: rawBubble?.radius ?? 10.0,
     wall: rawBubble?.wall ?? 1.8,
@@ -597,6 +800,71 @@ export function viewOfScene(file: SceneFile): VoyageView {
 
 /** Builds the canonical scene JSON for `view` at `width`×`height`. */
 export function sceneFor(base: SceneFile, view: VoyageView, width: number, height: number): string {
+  if (view.viewpoint === 'outside') {
+    const v = clamp(view.outsideSpeed, OUTSIDE_SPEED_RANGE[0], OUTSIDE_SPEED_RANGE[1]);
+    const wall = Math.max(view.wall, minWallFor(view.radius, v));
+    const d = effectiveOutsideDistance(view.outsideDistance, view.radius, wall);
+    const t = view.outsideTime;
+    const yaw = view.outsideYawDeg * DEG;
+    const pitch = view.outsidePitchDeg * DEG;
+    const cp = Math.cos(pitch);
+    // Straight ahead is broadside across the track (+y); positive yaw turns right (+x).
+    const camPos: [number, number, number] = [-v * t, -d, 0];
+    const lookAt: [number, number, number] = [
+      camPos[0] + cp * Math.sin(yaw),
+      camPos[1] + cp * Math.cos(yaw),
+      camPos[2] + Math.sin(pitch),
+    ];
+    const rSky = Math.max(base.sky?.r_sky ?? 10000, Math.hypot(camPos[0], camPos[1], camPos[2]) + 2000);
+    const scene = {
+      ...base,
+      entities: [
+        {
+          kind: 'warp_bubble',
+          id: 'bubble',
+          centre: [0, 0, 0],
+          radius: view.radius,
+          wall,
+          speed: v,
+          direction: [1, 0, 0],
+          clock_rate: 1,
+        },
+        {
+          kind: 'voyage',
+          id: 'flight',
+          velocity: [v, 0, 0],
+          distance: 0,
+          doppler: view.doppler,
+          hdr: view.hdr,
+          bloom: view.bloom,
+          auto_exposure: view.autoExposure,
+          vignette: view.vignette,
+          galaxy: view.galaxy,
+          starfield: false,
+          outside: true,
+          galaxy_distance: view.galaxyDistance,
+          galaxy_radius: view.galaxyRadius,
+        },
+      ],
+      camera: {
+        ...base.camera,
+        time: t,
+        position: camPos,
+        look_at: lookAt,
+        up: [0, 0, 1],
+        vertical_fov_deg: view.fovDeg,
+        width,
+        height,
+      },
+      sky: {
+        ...(base.sky ?? { r_sky: 10000 }),
+        r_sky: rSky,
+        pattern: view.gridSky ? 'numbered_grid' : 'stars',
+      },
+    };
+    return JSON.stringify(scene);
+  }
+
   const f = flightState(view);
   const yaw = view.yawDeg * DEG;
   const pitch = view.pitchDeg * DEG;
@@ -662,8 +930,50 @@ export function sceneFor(base: SceneFile, view: VoyageView, width: number, heigh
   return JSON.stringify(scene);
 }
 
-/** Look-around camera presets from inside the spaceship's cockpit. */
-export function presetsFor(start: VoyageView): CameraPreset<VoyageView>[] {
+/** Look-around camera presets for cockpit or outside viewpoint. */
+export function presetsFor(start: VoyageView, view?: VoyageView): CameraPreset<VoyageView>[] {
+  if (view?.viewpoint === 'outside') {
+    const aimOut = (outsideYawDeg: number, outsidePitchDeg: number) => (v: VoyageView) =>
+      clampView({ ...v, outsideYawDeg, outsidePitchDeg });
+    const t = outsideTelemetryOf(view);
+    return [
+      {
+        name: 'Broadside (0°)',
+        description:
+          'Looking straight across the warp bubble’s track: watch it cross in front of the Milky Way and spiral galaxy from left to right.',
+        apply: aimOut(0, 0),
+      },
+      {
+        name: t.superluminal ? 'Optical boom' : 'Closest pass',
+        description: t.superluminal
+          ? 'Jump right after the Mach cone arrives: a single superluminal bubble erupts out of a calm sky and splits into two images racing in opposite directions.'
+          : 'Jump to the instant the passing bubble’s light crosses dead centre in front of the camera.',
+        apply: (v) => {
+          const ot = outsideTelemetryOf(v);
+          const boomTime = ot.boomTime !== null ? Math.round((ot.boomTime + 4) * 2) / 2 : ot.distance;
+          const boomYaw = ot.boomAngleDeg !== null ? Math.round(ot.boomAngleDeg * 0.5) : 0;
+          return clampView({
+            ...v,
+            outsideYawDeg: boomYaw,
+            outsidePitchDeg: 0,
+            outsideTime: boomTime,
+          });
+        },
+      },
+      {
+        name: 'Incoming (−35°)',
+        description:
+          'Looking left along the incoming track: above 1 c, the time-reversed second image recedes into the distance here.',
+        apply: aimOut(-35, 0),
+      },
+      {
+        name: 'Outgoing (+35°)',
+        description:
+          'Looking right along the outgoing track as the forward image of the warp bubble races away.',
+        apply: aimOut(35, 0),
+      },
+    ];
+  }
   const aim = (yawDeg: number, pitchDeg: number) => (v: VoyageView) =>
     clampView({ ...v, yawDeg, pitchDeg });
   return [
@@ -727,4 +1037,13 @@ export const MANUAL_SPEED_PRESETS: readonly { label: string; speed: number; warp
   { label: '2 c', speed: 2.0, warpOnly: true },
   { label: '5 c', speed: 5.0, warpOnly: true },
   { label: '10 c', speed: 10.0, warpOnly: true },
+];
+
+export const OUTSIDE_SPEED_PRESETS: readonly { label: string; speed: number }[] = [
+  { label: '0.5 c', speed: 0.5 },
+  { label: '0.9 c', speed: 0.9 },
+  { label: '1.0 c', speed: 1.0 },
+  { label: '2 c', speed: 2.0 },
+  { label: '5 c', speed: 5.0 },
+  { label: '10 c', speed: 10.0 },
 ];

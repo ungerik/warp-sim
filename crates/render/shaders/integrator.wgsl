@@ -478,11 +478,19 @@ fn dp_step(y: Y, f0: Y, h: f32) -> Trial {
     return Trial(y1, k7, err, finite);
 }
 
+// VOYAGE_OUTSIDE bit of RenderParams.voyage_flags (layout::VOYAGE_OUTSIDE):
+// outside camera at rest in external coordinates, integrating ln P = ln(α|kᵗ|)
+// directly so rays on and behind a superluminal bubble's Mach cone (k_t ≤ 0)
+// never divide by α − β·n = 0.
+const VOYAGE_OUTSIDE_BIT: u32 = 256u;
+
 struct HamTrial {
     x: vec4f,
     n: vec3f,
+    ln_p: f32,
     fx: vec4f,
     fn_: vec3f,
+    flp: f32,
     alpha: f32,
     denom: f32,
     in_bubble: bool,
@@ -501,10 +509,29 @@ fn ham_reconstruct_k(x: vec4f, n: vec3f, energy: f32) -> vec4f {
     return vec4f(kt, pmag * n + ab.yzw * kt);
 }
 
+// Reconstructs exact null 4-momentum k^μ from Hamiltonian (x, unit n, ln P)
+// where P = |p⃗| = α|kᵗ| > 0: regular across the superluminal Mach cone where
+// the Killing energy k_t = P(α − β·n) crosses zero.
+fn ham_reconstruct_k_ln_p(x: vec4f, n: vec3f, ln_p: f32) -> vec4f {
+    let ab = bubble_alpha_beta(x);
+    let pmag = exp(clamp(ln_p, -60.0, 60.0));
+    let kt = -pmag / ab.x;
+    return vec4f(kt, pmag * n + ab.yzw * kt);
+}
+
 // One Dormand-Prince 5(4) step in regularised spatial arc length s on the
-// 6-variable Hamiltonian flat-slice warp-bubble ODE (x, unit n): 6 RHS calls,
+// Hamiltonian flat-slice warp-bubble ODE (x, unit n[, ln P]): 6 RHS calls,
 // exact unit-sphere normalisation before FSAL k7, no null re-projection.
-fn ham_dp_step(x: vec4f, n: vec3f, fx0: vec4f, fn0: vec3f, h: f32) -> HamTrial {
+fn ham_dp_step(
+    x: vec4f,
+    n: vec3f,
+    ln_p: f32,
+    fx0: vec4f,
+    fn0: vec3f,
+    flp0: f32,
+    h: f32,
+    track_ln_p: bool,
+) -> HamTrial {
     let k2 = bubble_ham_rhs(x + h * (A21 * fx0), n + h * (A21 * fn0));
     let k3 = bubble_ham_rhs(
         x + h * (A31 * fx0 + A32 * k2.dx),
@@ -531,10 +558,21 @@ fn ham_dp_step(x: vec4f, n: vec3f, fx0: vec4f, fn0: vec3f, h: f32) -> HamTrial {
     let en = h * (E1 * fn0 + E3 * k3.dn + E4 * k4.dn + E5 * k5.dn + E6 * k6.dn + E7 * k7.dn);
     let qx = ex / (render.atol + render.rtol * max(abs(x.yzw), abs(x1.yzw)));
     let qn = en / (render.atol + render.rtol * max(abs(n), abs(n1)));
-    let err = sqrt((dot(qx, qx) + dot(qn, qn)) / 6.0);
-    let finite = is_finite(err) && is_finite4(x1) && is_finite4(vec4f(n1, 0.0))
+    var lp1 = ln_p;
+    var err: f32;
+    var lp_ok = true;
+    if (track_ln_p) {
+        lp1 = ln_p + h * (A71 * flp0 + A73 * k3.dln_p + A74 * k4.dln_p + A75 * k5.dln_p + A76 * k6.dln_p);
+        let elp = h * (E1 * flp0 + E3 * k3.dln_p + E4 * k4.dln_p + E5 * k5.dln_p + E6 * k6.dln_p + E7 * k7.dln_p);
+        let qlp = elp / (render.atol + render.rtol * max(1.0, max(abs(ln_p), abs(lp1))));
+        err = sqrt((dot(qx, qx) + dot(qn, qn) + qlp * qlp) / 7.0);
+        lp_ok = is_finite(lp1) && is_finite(k7.dln_p);
+    } else {
+        err = sqrt((dot(qx, qx) + dot(qn, qn)) / 6.0);
+    }
+    let finite = is_finite(err) && lp_ok && is_finite4(x1) && is_finite4(vec4f(n1, 0.0))
         && is_finite4(k7.dx) && is_finite4(vec4f(k7.dn, 0.0));
-    return HamTrial(x1, n1, k7.dx, k7.dn, k7.alpha, k7.denom, k7.in_bubble, err, finite);
+    return HamTrial(x1, n1, lp1, k7.dx, k7.dn, k7.dln_p, k7.alpha, k7.denom, k7.in_bubble, err, finite);
 }
 
 // Hairer's initial step guess (dopri5.rs `initial_step`): one
@@ -1226,24 +1264,30 @@ fn advance(
                 var met: EnvHit;
                 var met_along = vec3f(0.0);
                 let trap_budget = metric_trap_budget();
+                let outside = (render.voyage_flags & VOYAGE_OUTSIDE_BIT) != 0u;
                 let use_ham = env_use_hamiltonian_bubbles()
                     && has_bubbles()
                     && ((ray.status & STATUS_HAMILTONIAN) != 0u
                         || metric_flat_step(y.x, f.x.yzw * direction) <= 0.0);
                 if (use_ham) {
                     let subluminal = metric_subluminal_margin() > 0.0;
+                    let trap_ln_p = log(TRAP_BLUESHIFT * max(abs(ray.energy), 1.0));
                     var hx = y.x;
                     var hn: vec3f;
+                    var h_ln_p = 0.0;
                     var hfx: vec4f;
                     var hfn: vec3f;
+                    var h_flp = 0.0;
                     var hh: f32;
                     var h_alpha: f32;
                     var h_denom: f32;
                     var h_in_bubble: bool;
                     if ((ray.status & STATUS_HAMILTONIAN) != 0u) {
                         hn = y.k.yzw;
+                        h_ln_p = y.k.x;
                         hfx = ray.fx;
                         hfn = ray.fk.yzw;
+                        h_flp = ray.fk.x;
                         hh = ray.h;
                         let ab0 = bubble_alpha_beta(hx);
                         h_alpha = ab0.x;
@@ -1252,9 +1296,11 @@ fn advance(
                     } else {
                         let ab0 = bubble_alpha_beta(hx);
                         hn = normalize(y.k.yzw - ab0.yzw * y.k.x);
+                        h_ln_p = log(max(ab0.x * abs(y.k.x), 1e-30));
                         let r0h = bubble_ham_rhs(hx, hn);
                         hfx = r0h.dx;
                         hfn = r0h.dn;
+                        h_flp = r0h.dln_p;
                         h_alpha = r0h.alpha;
                         h_denom = r0h.denom;
                         h_in_bubble = r0h.in_bubble;
@@ -1275,11 +1321,18 @@ fn advance(
                             code = CLASS_INVALID_METRIC;
                             break;
                         }
-                        if (!subluminal && h_denom <= 1.0 / TRAP_BLUESHIFT) {
-                            code = CLASS_TRAPPED;
-                            break;
+                        if (!subluminal) {
+                            if (outside) {
+                                if (h_in_bubble && h_ln_p > trap_ln_p) {
+                                    code = CLASS_TRAPPED;
+                                    break;
+                                }
+                            } else if (h_denom <= 1.0 / TRAP_BLUESHIFT) {
+                                code = CLASS_TRAPPED;
+                                break;
+                            }
                         }
-                        if (!h_in_bubble && metric_flat_step(hx, hfx.yzw) > 0.0) {
+                        if (!h_in_bubble && metric_flat_step(hx, -hfx.yzw / hfx.x) > 0.0) {
                             exited_flat = true;
                             break;
                         }
@@ -1288,7 +1341,7 @@ fn advance(
                             code = CLASS_STEP_UNDERFLOW;
                             break;
                         }
-                        let trial = ham_dp_step(hx, hn, hfx, hfn, h_try);
+                        let trial = ham_dp_step(hx, hn, h_ln_p, hfx, hfn, h_flp, h_try, outside);
                         used += 6u;
                         ray.rhs = add_rhs(ray.rhs, 6u);
                         let rejected_before = (ray.status & STATUS_REJECTED) != 0u;
@@ -1322,8 +1375,10 @@ fn advance(
                         ray.steps += 1u;
                         hx = trial.x;
                         hn = trial.n;
+                        h_ln_p = trial.ln_p;
                         hfx = trial.fx;
                         hfn = trial.fn_;
+                        h_flp = trial.flp;
                         h_alpha = trial.alpha;
                         h_denom = trial.denom;
                         h_in_bubble = trial.in_bubble;
@@ -1339,7 +1394,11 @@ fn advance(
                     }
                     y.x = hx;
                     if (exited_flat) {
-                        y.k = ham_reconstruct_k(hx, hn, ray.energy);
+                        y.k = select(
+                            ham_reconstruct_k(hx, hn, ray.energy),
+                            ham_reconstruct_k_ln_p(hx, hn, h_ln_p),
+                            outside,
+                        );
                         ray.status &= ~STATUS_HAMILTONIAN;
                         let dir = sign(y.k.x);
                         f = Y(vec4f(1.0, y.k.yzw / y.k.x), vec4f(0.0));
@@ -1370,13 +1429,18 @@ fn advance(
                             }
                         }
                     } else if (code == CLASS_ACTIVE) {
-                        // Keep unit wave-normal hn bit-exact across dispatch boundaries.
-                        y.k = vec4f(y.k.x, hn);
+                        // Keep unit wave-normal hn (and ln P for outside rays)
+                        // bit-exact across dispatch boundaries.
+                        y.k = vec4f(select(y.k.x, h_ln_p, outside), hn);
                         ray.status |= STATUS_HAMILTONIAN;
-                        f = Y(hfx, vec4f(0.0, hfn));
+                        f = Y(hfx, vec4f(select(0.0, h_flp, outside), hfn));
                         ray.h = hh;
                     } else {
-                        y.k = ham_reconstruct_k(hx, hn, ray.energy);
+                        y.k = select(
+                            ham_reconstruct_k(hx, hn, ray.energy),
+                            ham_reconstruct_k_ln_p(hx, hn, h_ln_p),
+                            outside,
+                        );
                     }
                 } else {
                 loop {
@@ -1390,6 +1454,12 @@ fn advance(
                     let r0 = radius(y.x);
                     let flat_cap = metric_flat_step(y.x, f.x.yzw * direction);
                     let is_flat = flat_cap > 0.0;
+                    if (!is_flat && outside && env_use_hamiltonian_bubbles() && has_bubbles()) {
+                        // Hand off directly to the Hamiltonian arc-length
+                        // integrator on the next round instead of taking stiff
+                        // coordinate-time steps across a superluminal wall.
+                        break;
+                    }
                     var y1: Y;
                     var f1: Y;
                     var h_taken = 0.0;

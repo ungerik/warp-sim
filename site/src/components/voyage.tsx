@@ -12,6 +12,8 @@ import {
   clampView,
   DEFAULT_GALAXY_DISTANCE,
   DEFAULT_GALAXY_RADIUS,
+  DEFAULT_OUTSIDE_DISTANCE,
+  DEFAULT_OUTSIDE_SPEED,
   DEFAULT_WARP_PEAK,
   flightState,
   formatC,
@@ -22,6 +24,12 @@ import {
   MANUAL_SPEED_PRESETS,
   mediaMatches,
   MODE_OPTIONS,
+  OUTSIDE_DISTANCE_RANGE,
+  OUTSIDE_SPEED_PRESETS,
+  OUTSIDE_SPEED_RANGE,
+  outsideDefaultTime,
+  outsideTelemetryOf,
+  outsideTimeRange,
   presetsFor,
   RADIUS_RANGE,
   ROCKET_SPEED_RANGE,
@@ -34,6 +42,7 @@ import {
   VOYAGE_DURATION,
   type VoyageMode,
   type VoyageView,
+  type VoyageViewpoint,
   VISIBLE_NM,
   VISIBLE_THZ,
   WALL_RANGE,
@@ -48,6 +57,7 @@ export const VOYAGE_LEGEND =
   'Drag to look 360° around the spaceship cockpit, scroll or pinch to change the field of view. Keys, once you click the picture: Space plays or pauses the flight, arrows look around, [ and ] change the field of view, Home resets.';
 
 const PLACEHOLDER: VoyageView = {
+  viewpoint: 'cockpit',
   yawDeg: 0,
   pitchDeg: -3,
   fovDeg: 75,
@@ -58,6 +68,11 @@ const PLACEHOLDER: VoyageView = {
   warpPeak: DEFAULT_WARP_PEAK,
   manualSpeed: 2.0,
   manualDistance: 12.0,
+  outsideYawDeg: 0,
+  outsidePitchDeg: 0,
+  outsideSpeed: DEFAULT_OUTSIDE_SPEED,
+  outsideDistance: DEFAULT_OUTSIDE_DISTANCE,
+  outsideTime: outsideDefaultTime(DEFAULT_OUTSIDE_SPEED, DEFAULT_OUTSIDE_DISTANCE),
   playing: false,
   radius: 10.0,
   wall: 1.8,
@@ -408,11 +423,14 @@ const RestartIcon = () => (
  * the flight while it plays.
  */
 function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>) {
+  const viewpointId = useId();
   const timeId = useId();
   const speedGroupId = useId();
+  const isOutside = view.viewpoint === 'outside';
   const telemetry = telemetryOf(view);
+  const outsideTelemetry = isOutside ? outsideTelemetryOf(view) : null;
   const isDynamic = view.mode === 'warp-voyage' || view.mode === 'rocket-voyage';
-  const hasBubble = telemetry.hasBubble;
+  const hasBubble = isOutside ? true : telemetry.hasBubble;
 
   // Animation loop: advances the flight smoothly while live and playing,
   // automatically pausing when the figure scrolls out of view.
@@ -441,6 +459,145 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
     return () => cancelAnimationFrame(raf);
   }, [playing]);
 
+  const setViewpoint = (viewpoint: VoyageViewpoint) => {
+    steer((v) => clampView({ ...v, viewpoint }));
+  };
+
+  if (isOutside && outsideTelemetry) {
+    const [tMin, tMax] = outsideTimeRange(outsideTelemetry.speed, outsideTelemetry.distance, view.radius);
+    const tVal = Number(view.outsideTime.toFixed(1));
+    const imagesLabel = outsideTelemetry.superluminal
+      ? outsideTelemetry.apparentImages.length >= 2
+        ? '2 (forward & time-reversed)'
+        : outsideTelemetry.wallBoomTime !== null && outsideTelemetry.time >= outsideTelemetry.wallBoomTime
+          ? '1 (wall boom erupting)'
+          : '0 (light not here yet)'
+      : outsideTelemetry.apparentImages.length === 0
+        ? '0 (light not here yet)'
+        : '1 (single image)';
+    const boomReadout =
+      outsideTelemetry.boomTime !== null && outsideTelemetry.boomAngleDeg !== null
+        ? `t = ${outsideTelemetry.boomTime.toFixed(1)} (${Math.round(outsideTelemetry.boomAngleDeg)}°)`
+        : `t = ${outsideTelemetry.distance.toFixed(0)} (broadside)`;
+
+    return (
+      <>
+        <div className="ui-row">
+          <span className="ui-title" id={viewpointId}>
+            Viewpoint
+          </span>
+          <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
+            <button type="button" aria-pressed={false} onClick={() => setViewpoint('cockpit')}>
+              Inside (cockpit)
+            </button>
+            <button type="button" aria-pressed={true} onClick={() => setViewpoint('outside')}>
+              Outside (passing bubble)
+            </button>
+          </div>
+        </div>
+
+        <div className="warp-voyage-playback">
+          <button
+            type="button"
+            className="ui-btn ui-btn-main ui-btn-round"
+            aria-pressed={view.playing}
+            aria-label={view.playing ? 'Pause' : 'Play'}
+            title={view.playing ? 'Pause' : 'Play'}
+            onClick={() => steer((v) => ({ ...v, playing: !v.playing }))}
+          >
+            <PlayPauseIcon playing={view.playing} />
+          </button>
+          <button
+            type="button"
+            className="ui-btn ui-btn-round"
+            aria-label="Restart pass"
+            title="Restart pass"
+            onClick={() =>
+              steer((v) => {
+                const ot = outsideTelemetryOf(v);
+                const [start] = outsideTimeRange(ot.speed, ot.distance, v.radius);
+                return clampView({ ...v, outsideTime: start, playing: true });
+              })
+            }
+          >
+            <RestartIcon />
+          </button>
+          <label className="warp-visually-hidden" htmlFor={timeId}>
+            Scene time
+          </label>
+          <input
+            id={timeId}
+            type="range"
+            min={tMin}
+            max={tMax}
+            step={0.2}
+            value={tVal}
+            aria-valuetext={`t = ${view.outsideTime.toFixed(1)}`}
+            style={fillStyle(tVal, tMin, tMax)}
+            onChange={(e) => steer((v) => clampView({ ...v, outsideTime: Number(e.target.value) }))}
+          />
+          <span className="ui-keep warp-readout warp-voyage-time" data-keep="t = 300.0" aria-hidden="true">
+            <span>t = {view.outsideTime.toFixed(1)}</span>
+          </span>
+        </div>
+
+        <div className="ui-row">
+          <span className="ui-title" id={speedGroupId}>
+            Bubble speed
+          </span>
+          <div className="ui-seg" role="group" aria-labelledby={speedGroupId}>
+            {OUTSIDE_SPEED_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                aria-pressed={Math.abs(view.outsideSpeed - p.speed) < 0.005}
+                onClick={() =>
+                  steer((v) => {
+                    const nextDist = outsideTelemetryOf({ ...v, outsideSpeed: p.speed }).distance;
+                    return clampView({
+                      ...v,
+                      outsideSpeed: p.speed,
+                      outsideTime: outsideDefaultTime(p.speed, nextDist),
+                    });
+                  })
+                }
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="warp-telemetry" role="group" aria-label="Outside observer telemetry">
+          <span className="warp-stat">
+            <small>Phase</small>
+            <strong>{outsideTelemetry.phase}</strong>
+          </span>
+          <span className="warp-stat" data-superluminal={outsideTelemetry.speed >= 1}>
+            <small>Bubble speed</small>
+            <strong>{outsideTelemetry.speed.toFixed(2)} c</strong>
+          </span>
+          <span className="warp-stat">
+            <small>Apparent images</small>
+            <strong>{imagesLabel}</strong>
+          </span>
+          <span className="warp-stat">
+            <small>{outsideTelemetry.superluminal ? 'Centre optical boom' : 'Broadside sight'}</small>
+            <strong>{boomReadout}</strong>
+          </span>
+          <span className="warp-stat">
+            <small>True bubble x</small>
+            <strong>{outsideTelemetry.bubbleX.toFixed(1)}</strong>
+          </span>
+          <span className="warp-stat">
+            <small>Outside camera</small>
+            <strong>At rest (0 g)</strong>
+          </span>
+        </div>
+      </>
+    );
+  }
+
   const accelLabel = hasBubble
     ? '0 g (free fall)'
     : Math.abs(telemetry.accel) < 0.005
@@ -455,6 +612,20 @@ function VoyageLead({ view, file, steer, tick, live }: ControlProps<VoyageView>)
 
   return (
     <>
+      <div className="ui-row">
+        <span className="ui-title" id={viewpointId}>
+          Viewpoint
+        </span>
+        <div className="ui-seg" role="group" aria-labelledby={viewpointId}>
+          <button type="button" aria-pressed={true} onClick={() => setViewpoint('cockpit')}>
+            Inside (cockpit)
+          </button>
+          <button type="button" aria-pressed={false} onClick={() => setViewpoint('outside')}>
+            Outside (passing bubble)
+          </button>
+        </div>
+      </div>
+
       <div className="warp-voyage-playback">
         <button
           type="button"
@@ -589,7 +760,8 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
   // shows the view's cruise speed.
   const [peakDraft, setPeakDraft] = useState<string | undefined>(undefined);
 
-  const hasBubble = telemetryOf(view).hasBubble;
+  const isOutside = view.viewpoint === 'outside';
+  const hasBubble = isOutside ? true : telemetryOf(view).hasBubble;
   const peakText = formatC(view.warpPeak);
   const modeInfo = MODE_OPTIONS.find((m) => m.id === view.mode) ?? MODE_OPTIONS[0];
   const modeDescription =
@@ -639,65 +811,105 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
 
   return (
     <>
-      <div className="ui-card ui-wide" role="group" aria-labelledby={modeId}>
-        <span className="ui-title">
-          <span id={modeId}>Flight mode</span>
-          <a
-            className="ui-badge"
-            href="#voyage-preview"
-            title="The comoving Alcubierre metric passes its SymPy symbolic check; the full pixel-by-pixel validation ladder has not run on this demo yet."
-          >
-            preview
-          </a>
-        </span>
-        <div className="ui-row">
-          <div className="ui-seg">
-            {MODE_OPTIONS.map((m) => (
-              <button key={m.id} type="button" aria-pressed={view.mode === m.id} onClick={() => setMode(m.id)}>
-                {m.id === 'warp-voyage' ? `Warp voyage (0 → ${peakText} c → 0)` : m.label}
-              </button>
-            ))}
+      {isOutside ? (
+        <div className="ui-card ui-wide" role="group" aria-labelledby={modeId}>
+          <span className="ui-title">
+            <span id={modeId}>Passing bubble (outside camera)</span>
+            <a
+              className="ui-badge"
+              href="#outside-preview"
+              title="The constant-velocity Alcubierre bubble matches an independent time-dependent f64 integrator; the full pixel-by-pixel validation ladder has not run on this demo yet."
+            >
+              preview
+            </a>
+          </span>
+          <div className="ui-dials warp-bubble-dials">
+            <Dial
+              label="Bubble speed"
+              value={Number(view.outsideSpeed.toFixed(2))}
+              min={OUTSIDE_SPEED_RANGE[0]}
+              max={OUTSIDE_SPEED_RANGE[1]}
+              step={0.1}
+              text={`${view.outsideSpeed.toFixed(2)} c`}
+              widest="20.00 c"
+              onChange={(outsideSpeed) => steer((v) => clampView({ ...v, outsideSpeed }))}
+            />
+            <Dial
+              label="Camera distance"
+              value={Number(view.outsideDistance.toFixed(0))}
+              min={OUTSIDE_DISTANCE_RANGE[0]}
+              max={OUTSIDE_DISTANCE_RANGE[1]}
+              step={2}
+              text={`${outsideTelemetryOf(view).distance.toFixed(0)}`}
+              widest="120"
+              onChange={(outsideDistance) => steer((v) => clampView({ ...v, outsideDistance }))}
+            />
           </div>
-          {view.mode === 'warp-voyage' && (
-            <span className="ui-field warp-voyage-speed-input">
-              <label htmlFor={peakId}>Cruise speed</label>
-              <input
-                id={peakId}
-                type="number"
-                inputMode="decimal"
-                min={WARP_PEAK_RANGE[0]}
-                max={WARP_PEAK_RANGE[1]}
-                step="any"
-                value={peakDraft ?? formatC(view.warpPeak)}
-                aria-label="Warp voyage cruise speed in c"
-                onFocus={() => setPeakDraft(formatC(view.warpPeak))}
-                onChange={(e) => {
-                  setPeakDraft(e.target.value);
-                  // A speed in range shows at once; the rest waits for the commit.
-                  const typed = typedPeak(e.target.value);
-                  if (typed !== undefined && typed >= WARP_PEAK_RANGE[0] && typed <= WARP_PEAK_RANGE[1]) {
-                    steer((v) => clampView({ ...v, warpPeak: typed }));
-                  }
-                }}
-                onBlur={() => {
-                  commitPeak(peakDraft);
-                  setPeakDraft(undefined);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    commitPeak(peakDraft);
-                    (e.currentTarget as HTMLInputElement).blur();
-                  }
-                }}
-              />
-              <span className="warp-unit" aria-hidden="true">
-                c
-              </span>
-            </span>
-          )}
+          <p className="ui-note">
+            Camera at rest outside the bubble’s path: each light ray meets the bubble where it was when the light crossed the wall. Above 1 c, the bubble outruns its own light and splits into two images after its optical boom arrives.
+          </p>
         </div>
-        <p className="ui-note">{modeDescription}</p>
-      </div>
+      ) : (
+        <div className="ui-card ui-wide" role="group" aria-labelledby={modeId}>
+          <span className="ui-title">
+            <span id={modeId}>Flight mode</span>
+            <a
+              className="ui-badge"
+              href="#voyage-preview"
+              title="The comoving Alcubierre metric passes its SymPy symbolic check; the full pixel-by-pixel validation ladder has not run on this demo yet."
+            >
+              preview
+            </a>
+          </span>
+          <div className="ui-row">
+            <div className="ui-seg">
+              {MODE_OPTIONS.map((m) => (
+                <button key={m.id} type="button" aria-pressed={view.mode === m.id} onClick={() => setMode(m.id)}>
+                  {m.id === 'warp-voyage' ? `Warp voyage (0 → ${peakText} c → 0)` : m.label}
+                </button>
+              ))}
+            </div>
+            {view.mode === 'warp-voyage' && (
+              <span className="ui-field warp-voyage-speed-input">
+                <label htmlFor={peakId}>Cruise speed</label>
+                <input
+                  id={peakId}
+                  type="number"
+                  inputMode="decimal"
+                  min={WARP_PEAK_RANGE[0]}
+                  max={WARP_PEAK_RANGE[1]}
+                  step="any"
+                  value={peakDraft ?? formatC(view.warpPeak)}
+                  aria-label="Warp voyage cruise speed in c"
+                  onFocus={() => setPeakDraft(formatC(view.warpPeak))}
+                  onChange={(e) => {
+                    setPeakDraft(e.target.value);
+                    // A speed in range shows at once; the rest waits for the commit.
+                    const typed = typedPeak(e.target.value);
+                    if (typed !== undefined && typed >= WARP_PEAK_RANGE[0] && typed <= WARP_PEAK_RANGE[1]) {
+                      steer((v) => clampView({ ...v, warpPeak: typed }));
+                    }
+                  }}
+                  onBlur={() => {
+                    commitPeak(peakDraft);
+                    setPeakDraft(undefined);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      commitPeak(peakDraft);
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
+                />
+                <span className="warp-unit" aria-hidden="true">
+                  c
+                </span>
+              </span>
+            )}
+          </div>
+          <p className="ui-note">{modeDescription}</p>
+        </div>
+      )}
 
       {/* The bubble's dials show their values, dimmed, while there is no bubble. */}
       <div className="ui-card" role="group" aria-labelledby={bubbleId}>
@@ -737,7 +949,7 @@ function VoyagePanels({ view, steer, fov }: PanelProps<VoyageView>) {
         <div className="ui-row">
           {toggle('doppler', <>Doppler shift &amp; beaming</>)}
           {toggle('galaxy', 'Spiral galaxy')}
-          {toggle('starfield', '3D foreground stars')}
+          {!isOutside && toggle('starfield', '3D foreground stars')}
         </div>
       </div>
 
@@ -792,10 +1004,27 @@ export const voyage: CameraModel<VoyageView> = {
     return undefined;
   },
   withFov: (view, fovDeg) => withFov(view, fovDeg),
-  presets: (start) => presetsFor(start),
+  presets: (start, view) => presetsFor(start, view),
   openingNote: () =>
-    'Inside the spaceship’s warp bubble heading toward the spiral galaxy: drag to look 360°, or switch to Rear view to watch the superluminal horizon.',
+    'Inside the spaceship’s warp bubble heading toward the spiral galaxy: drag to look 360°, switch to Rear view for the superluminal horizon, or switch Viewpoint to Outside to watch the bubble pass.',
   readout: ({ view }) => {
+    if (view.viewpoint === 'outside') {
+      const t = outsideTelemetryOf(view);
+      const yaw = Math.round(view.outsideYawDeg);
+      const aim =
+        Math.abs(yaw) <= 5
+          ? 'broadside'
+          : yaw > 0
+            ? `${yaw}° right`
+            : `${-yaw}° left`;
+      return (
+        <span className="ui-keep warp-readout" data-keep="180° starboard · v = 100.00 c">
+          <span>
+            {aim} · v = {t.speed.toFixed(2)} c · t = {t.time.toFixed(1)}
+          </span>
+        </span>
+      );
+    }
     const t = telemetryOf(view);
     const yaw = Math.round(view.yawDeg);
     const aim =
@@ -814,7 +1043,10 @@ export const voyage: CameraModel<VoyageView> = {
       </span>
     );
   },
-  overlay: (view) => <CockpitHud speed={flightState(view).speed} shift={hudShift(view)} />,
+  overlay: (view) =>
+    view.viewpoint === 'outside' ? null : (
+      <CockpitHud speed={flightState(view).speed} shift={hudShift(view)} />
+    ),
   presetsLabel: 'Look',
   leadControls: (props) => <VoyageLead {...props} />,
   leadLegend: 'Playback, telemetry and where to look',

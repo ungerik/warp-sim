@@ -269,7 +269,8 @@ pub fn scene_schema_json() -> Value {
                     "hdr": "bool (default false; clamped to SDR for 8-bit PNG output)",
                     "bloom": "bool (default false; labelled non-GR camera-optics layer)",
                     "auto_exposure": "bool (default false; labelled non-GR camera-optics layer)",
-                    "vignette": "bool (default false; labelled non-GR camera-optics layer)"
+                    "vignette": "bool (default false; labelled non-GR camera-optics layer)",
+                    "outside": "bool (default false; true puts the camera at rest outside in external coordinates watching the bubble cross the view)"
                 }
             },
             "black_hole": {
