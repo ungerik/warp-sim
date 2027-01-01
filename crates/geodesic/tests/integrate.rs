@@ -945,3 +945,57 @@ fn reproject_time_component_preserves_branch_inside_superluminal_flow() {
         "expected continuous -1 root, got {proj_large}"
     );
 }
+
+// Value: protects=a long straight flat-space step passing past the origin reports its exact Euclidean closest approach (≥ 0), never a negative cubic Hermite undershoot that would trip diff's critical mask when mass = 0; fails_when=integrate runs hermite_min on a straight flat step without segment closest approach (min_radius drops to ~−80 on 10c outside rays); why_new=review of feat/warp-bubble-outside found 14/257 probes with min_radius < 0 at 10c t=64; seam=none; no_claim=curved black-hole periapses
+#[test]
+fn long_flat_step_past_origin_reports_exact_positive_min_radius() {
+    // Same geometry as an outside camera watching a 10 c warp bubble at t = 64,
+    // on a ray tilted above the bubble's support sphere so it crosses flat space
+    // past the origin in a few huge steps (previously min_radius ≈ −81).
+    let metric = FlatSlice::with_background_shift(
+        &[WarpBubble {
+            centre: [0.0; 3],
+            radius: 10.0,
+            sigma: 1.0 / 1.8,
+            speed: 10.0,
+            direction: [1.0, 0.0, 0.0],
+            lapse: 1.0,
+            shape: metric::BubbleShape::Sphere,
+        }],
+        [-10.0, 0.0, 0.0],
+    )
+    .expect("valid boosted bubble");
+    let d = [-0.55_f64, 0.65, 0.5244044240850758]; // |d| = 1
+    let p0 = [-640.0, -60.0, 0.0];
+    let u = [d[0] + 10.0, d[1], d[2]];
+    let ray = RayState {
+        x: [64.0, p0[0], p0[1], p0[2]],
+        k: [-1.0, u[0], u[1], u[2]],
+    };
+    let trace = integrate(
+        &metric,
+        ray,
+        Kind::Null,
+        &Limits {
+            r_sky: 1e4,
+            length_unit: 10.0,
+            ..limits()
+        },
+        |_| {},
+    );
+    assert_eq!(trace.class, TerminationClass::Sky);
+    // Exact distance from the origin to the ray p(s) = p0 + s u (s ≥ 0).
+    let u2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    let s_star = (-(p0[0] * u[0] + p0[1] * u[1] + p0[2] * u[2]) / u2).max(0.0);
+    let q = [
+        p0[0] + s_star * u[0],
+        p0[1] + s_star * u[1],
+        p0[2] + s_star * u[2],
+    ];
+    let expected = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+    assert!(
+        trace.min_radius >= 0.0 && (trace.min_radius - expected).abs() < 1e-9,
+        "got min_radius = {}, expected exact closest approach {expected}",
+        trace.min_radius
+    );
+}

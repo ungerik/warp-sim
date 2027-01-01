@@ -122,14 +122,17 @@ fell into the hole (the rings).*
 - **Where no camera can stand** there is no picture, and the lines are drawn
   alone with the horizon (or charged black hole capture sphere), wormhole throat
   (and far-side body), or spherical bubble's wall in outline (heart-shaped
-  bubbles are omitted). That is so inside a hole, and all around the voyage's
-  ship above 1 c: the scene is at rest with the ship, so space outside the
-  bubble streams past faster than light.
+  bubbles are omitted). That is so inside a hole, and outside a superluminal
+  bubble when the scene's camera moves with the ship (the cockpit view): space
+  outside the bubble streams past faster than light in that frame. A camera at
+  rest in the outside universe ("Viewpoint: Outside (passing bubble)") can stand
+  outside a superluminal bubble at any speed, though not inside its core.
 
   ![Five light rays leaving a ship at the centre of its round bubble, each bent where it crosses the wall, on a dark background without a picture.](../debug-view/rays-alone.jpg)
 
-  *The voyage from outside its bubble, which no camera could do: straight inside,
-  bent in the wall, straight again beyond it.*
+  *The cockpit voyage's rays from outside its bubble, where no camera moving
+  with the ship could stand: straight inside, bent in the wall, straight again
+  beyond it.*
 - **No evaluations are listed** for a clicked ray: neighbouring pixels share
   shadow rays in the picture, and a lone pixel has none to share with.
 

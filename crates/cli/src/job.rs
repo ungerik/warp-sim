@@ -65,6 +65,9 @@ pub fn settings_hash(inputs: &JobInputs, build_identity: &[u8; 32]) -> [u8; 32] 
     hasher.update(b"warp-sim tile settings v1\0");
     hasher.update(build_identity);
     hasher.update(format!("{:?}\0", inputs.metric).as_bytes());
+    if let Some(v) = inputs.observer_velocity {
+        hasher.update(format!("obs:{v:?}\0").as_bytes());
+    }
     for part in [
         serde_json::to_string(&inputs.camera),
         serde_json::to_string(&inputs.settings),

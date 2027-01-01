@@ -581,6 +581,38 @@ pub struct Voyage {
     /// lens vignette (`cos⁴` corner falloff), off by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub vignette: bool,
+    /// Camera observer frame: `false` (default, omitted from canonical JSON so
+    /// existing cockpit scenes keep their revision ids) places the camera at
+    /// rest inside the comoving bubble; `true` places the camera at rest in
+    /// the external universe (`u' = (1, -v)` in comoving coordinates) watching
+    /// the bubble pass across the view. `camera.position` stays in the
+    /// bubble's coordinates x' = x − v t: a camera waiting at x₀ stands at
+    /// x₀ − v t at time t, so a pass is a sweep of `camera.time` and
+    /// `camera.position` together. On its own `camera.time` moves only the
+    /// track lights.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outside: bool,
+    /// Only with `outside`: a ship at rest at the bubble's centre, lit by its
+    /// own lamps. Painted by the GPU column only, as a desert's hull is.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ship: bool,
+    /// Only with `outside`: rows of lights at rest in the outside universe
+    /// along the bubble's track. Painted by the GPU column only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_lights: Option<TrackLights>,
+}
+
+/// Rows of lights along a passing bubble's track, at rest in the outside
+/// universe: eight rows parallel to the track, evenly spaced around it, with
+/// one light each at every whole multiple of `spacing` along the track,
+/// counted from where the bubble is at camera time 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackLights {
+    /// Distance of every row from the track; the bubble must pass inside it.
+    pub radius: f64,
+    /// Distance between neighbouring lights of a row.
+    pub spacing: f64,
 }
 
 impl Voyage {
@@ -588,6 +620,14 @@ impl Voyage {
     /// frame.
     pub fn background_shift(&self) -> [f64; 3] {
         [-self.velocity[0], -self.velocity[1], -self.velocity[2]]
+    }
+
+    /// Coordinate 3-velocity of the camera observer in the comoving chart:
+    /// `None` for the cockpit static observer `(1, 0, 0, 0)`, or
+    /// `Some(β_∞) = Some(-v⃗)` for an outside observer at rest in external
+    /// coordinates.
+    pub fn observer_velocity(&self) -> Option<[f64; 3]> {
+        self.outside.then(|| self.background_shift())
     }
 }
 

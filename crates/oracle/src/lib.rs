@@ -133,6 +133,20 @@ impl Job {
         settings: Settings,
         revision: [u8; 32],
     ) -> Result<Self, JobError> {
+        Self::new_with_observer(metric, camera, None, settings, revision)
+    }
+
+    /// Like [`Job::new`], with an optional observer coordinate 3-velocity
+    /// `v = dx⃗/dt` (`u ∝ (1, v)`). When `None`, uses the metric's static
+    /// stationarity frame; when `Some(-v_bubble)` in a comoving warp-bubble
+    /// chart, places the camera at rest in the external universe.
+    pub fn new_with_observer(
+        metric: Analytic,
+        camera: Camera,
+        observer_velocity: Option<[f64; 3]>,
+        settings: Settings,
+        revision: [u8; 32],
+    ) -> Result<Self, JobError> {
         let s = &settings;
         let settings_err = |field, message: &str| {
             Err(JobError::Settings {
@@ -224,7 +238,7 @@ impl Job {
             }
         }
         let provider = metric.provider(TracingDirection::BackwardNull);
-        let frame = CameraFrame::new(&provider, &camera)?;
+        let frame = CameraFrame::new_with_observer(&provider, &camera, observer_velocity)?;
         if spatial_norm(&camera.position) >= s.r_sky {
             return Err(JobError::Camera(
                 "camera must be inside the sky sphere".to_string(),

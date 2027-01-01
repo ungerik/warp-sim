@@ -1183,6 +1183,122 @@ fn the_camera_needs_a_static_observer_and_the_sky_encloses_the_bubbles() {
     );
 }
 
+// Value: protects=a passing ship and track lights are accepted only for an outside camera beside one spherical bubble, with lights beyond the space it bends, and leave a scene without them its revision id; fails_when=passing_bubble drops a check or a false/absent field reaches the canonical JSON; why_new=both fields are new; seam=scene::parse; no_claim=what the renderer draws
+#[test]
+fn a_passing_ship_and_track_lights_need_an_outside_camera_and_one_round_bubble() {
+    let scene_with = |edit: &dyn Fn(&mut serde_json::Value)| -> String {
+        let mut v = json!({
+            "schema_version": 1, "name": "passing",
+            "entities": [
+                {"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0],
+                 "radius": 10.0, "wall": 1.8, "speed": 2.0, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0},
+                {"kind": "voyage", "id": "flight", "velocity": [2.0, 0.0, 0.0], "outside": true}
+            ],
+            "camera": {"model": "pinhole", "time": 37.0, "position": [-74.0, -40.0, 0.0],
+                       "look_at": [-74.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                       "vertical_fov_deg": 60.0, "width": 8, "height": 8},
+            "sky": {"r_sky": 10000.0, "pattern": "stars"}
+        });
+        edit(&mut v);
+        v.to_string()
+    };
+    let lights = |radius: f64, spacing: f64| json!({"radius": radius, "spacing": spacing});
+    let bare = scene::revision_id(&scene_with(&|_| {})).expect("bare");
+    let id = |edit: &dyn Fn(&mut serde_json::Value)| {
+        scene::revision_id(&scene_with(edit)).expect("valid passing scene")
+    };
+    assert_eq!(id(&|v| v["entities"][1]["ship"] = json!(false)), bare);
+    assert_ne!(id(&|v| v["entities"][1]["ship"] = json!(true)), bare);
+    assert_ne!(
+        id(&|v| v["entities"][1]["track_lights"] = lights(28.0, 20.0)),
+        bare
+    );
+
+    let refused = |edit: &dyn Fn(&mut serde_json::Value), field: &str, message: &str| {
+        assert_has_issue(
+            &scene_with(edit),
+            &format!("entities[1] (flight).{field}"),
+            message,
+        );
+    };
+    refused(
+        &|v| {
+            v["entities"][1]["ship"] = json!(true);
+            v["entities"][1]["outside"] = json!(false);
+            v["camera"]["position"] = json!([0.0, 0.0, 0.0]);
+            v["camera"]["look_at"] = json!([1.0, 0.0, 0.0]);
+        },
+        "ship",
+        "only an outside voyage camera sees it",
+    );
+    refused(
+        &|v| {
+            v["entities"][1]["ship"] = json!(true);
+            let mut second = v["entities"][0].clone();
+            second["id"] = json!("second");
+            second["centre"] = json!([200.0, 0.0, 0.0]);
+            v["entities"].as_array_mut().unwrap().push(second);
+        },
+        "ship",
+        "needs exactly one bubble, a spherical one",
+    );
+    // The voyage flies with its bubble, which moves, and not too far.
+    for velocity in [json!([0.5, 0.0, 0.0]), json!([0.0, 2.0, 0.0])] {
+        refused(
+            &|v| v["entities"][1]["velocity"] = velocity.clone(),
+            "velocity",
+            "the voyage flies with its bubble",
+        );
+    }
+    for (field, value) in [("ship", json!(true)), ("track_lights", lights(28.0, 20.0))] {
+        refused(
+            &|v| {
+                v["entities"][1][field] = value.clone();
+                v["entities"][0]["speed"] = json!(0.0);
+                v["entities"][1]["velocity"] = json!([0.0, 0.0, 0.0]);
+            },
+            field,
+            "needs a bubble that moves",
+        );
+    }
+    refused(
+        &|v| {
+            v["entities"][1]["track_lights"] = lights(28.0, 20.0);
+            v["camera"]["time"] = json!(1e10);
+        },
+        "track_lights",
+        "of the track's start",
+    );
+    refused(
+        &|v| {
+            v["entities"][0] = json!({"kind": "lapse_lobe", "id": "slow", "centre": [0.0, 0.0, 0.0],
+                                      "radius": 10.0, "wall": 1.8, "clock_rate": 0.9});
+        },
+        "outside",
+        "needs a warp_bubble to watch",
+    );
+    // The camera may stand where the bubble bends space.
+    id(&|v| {
+        v["entities"][1]["track_lights"] = lights(28.0, 20.0);
+        v["camera"]["position"] = json!([0.0, -20.0, 0.0]);
+    });
+    // A direction need not be a unit vector.
+    id(&|v| v["entities"][0]["direction"] = json!([3.0, 0.0, 0.0]));
+    // The bubble bends space out to 24.97.
+    for (radius, spacing, field) in [
+        (24.9, 20.0, "track_lights.radius"),
+        (2e4, 20.0, "track_lights.radius"),
+        (28.0, 0.5, "track_lights.spacing"),
+        (28.0, 2e4, "track_lights.spacing"),
+    ] {
+        refused(
+            &|v| v["entities"][1]["track_lights"] = lights(radius, spacing),
+            field,
+            "must be",
+        );
+    }
+}
+
 // Value: protects=voyage scenes enforce count, exclusivity, velocity/distance/galaxy bounds, hdr canonical omission, and SR vs comoving static-observer rules; fails_when=any voyage_entities rule is dropped, hdr:false changes revision id, or a voyage without a bubble at or past c passes validation or is reported as a warp bubble's flow; why_new=crates/scene/tests/validate.rs has zero tests for Entity::Voyage or voyage_entities; seam=none; no_claim=GPU voyage shading and Doppler colors (env_voyage.wgsl)
 #[test]
 fn voyage_entity_validation_defaults_and_comoving_camera_placement() {

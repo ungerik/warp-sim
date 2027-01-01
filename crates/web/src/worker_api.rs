@@ -82,6 +82,17 @@ pub struct GeodesicsPayload {
     pub particle_sets: Vec<ParticleSetTrace>,
 }
 
+/// The oracle's job for a scene, with the scene's observer and disk.
+fn oracle_job(
+    inputs: &diff::columns::JobInputs,
+    revision: scene::RevisionId,
+) -> Result<Job, String> {
+    diff::columns::oracle_job(inputs, revision).map_err(|issues| {
+        let texts: Vec<_> = issues.iter().map(ToString::to_string).collect();
+        texts.join("; ")
+    })
+}
+
 /// Renders a single tile of `scene_json` with the f64 CPU/WASM oracle.
 pub fn render_oracle_tile_core(
     scene_json: &str,
@@ -92,18 +103,7 @@ pub fn render_oracle_tile_core(
 ) -> Result<OracleTilePayload, String> {
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
     let inputs = diff::columns::inputs(&scene);
-    let mut job = Job::new(
-        inputs.metric,
-        inputs.camera,
-        inputs.settings,
-        *revision.as_bytes(),
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(disk) = inputs.disk {
-        job = job
-            .with_disk(disk.inner_radius, disk.outer_radius)
-            .map_err(|e| e.to_string())?;
-    }
+    let job = oracle_job(&inputs, revision)?;
 
     let tile = clamp_tile(&scene, x, y, width, height)?;
 
@@ -175,40 +175,20 @@ pub fn render_diff_tile_core(
     compare_rtol: f64,
 ) -> Result<DiffTilePayload, String> {
     let (scene, revision) = parse_with_revision(scene_json).map_err(|e| e.to_string())?;
-    let inputs = diff::columns::inputs(&scene);
+    let mut inputs = diff::columns::inputs(&scene);
     let tile = clamp_tile(&scene, x, y, width, height)?;
     if !compare_rtol.is_finite() {
         return Err("compare_rtol must be finite".to_owned());
     }
 
-    let mut ref_job = Job::new(
-        inputs.metric,
-        inputs.camera.clone(),
-        inputs.settings.clone(),
-        *revision.as_bytes(),
-    )
-    .map_err(|e| e.to_string())?;
+    let ref_job = oracle_job(&inputs, revision)?;
 
     let coarse_rtol = compare_rtol.clamp(1e-8, 1e-3);
-    let mut coarse_settings = inputs.settings.clone();
-    coarse_settings.rtol = coarse_rtol;
-    coarse_settings.atol = coarse_rtol;
-    coarse_settings.null_tolerance = (coarse_rtol * 1e3).max(coarse_settings.null_tolerance);
-    let mut cmp_job = Job::new(
-        inputs.metric,
-        inputs.camera.clone(),
-        coarse_settings,
-        *revision.as_bytes(),
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(disk) = inputs.disk {
-        ref_job = ref_job
-            .with_disk(disk.inner_radius, disk.outer_radius)
-            .map_err(|e| e.to_string())?;
-        cmp_job = cmp_job
-            .with_disk(disk.inner_radius, disk.outer_radius)
-            .map_err(|e| e.to_string())?;
-    }
+    let coarse = &mut inputs.settings;
+    coarse.rtol = coarse_rtol;
+    coarse.atol = coarse_rtol;
+    coarse.null_tolerance = (coarse_rtol * 1e3).max(coarse.null_tolerance);
+    let cmp_job = oracle_job(&inputs, revision)?;
 
     let ref_tile = render_tile(&ref_job, tile);
     let cmp_tile = render_tile(&cmp_job, tile);
@@ -606,6 +586,29 @@ mod tests {
         assert_eq!(diff.heatmap_rgba.len(), 16 * 18 * 4);
         assert_eq!(diff.diagnostics.failure_pixels, 0);
         assert!(diff.diagnostics.max_displacement_px < 0.5);
+
+        // Beside a bubble at 0.5 c, looking away from it: an observer at rest
+        // outside sees that sky unshifted, one at rest with the bubble at
+        // √(1 − v²). At 2 c the latter does not exist.
+        for speed in [0.5, 2.0] {
+            let outside = serde_json::json!({
+                "schema_version": 1, "name": "outside",
+                "entities": [
+                    {"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0], "radius": 10.0, "wall": 1.8,
+                     "speed": speed, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0},
+                    {"kind": "voyage", "id": "flight", "velocity": [speed, 0.0, 0.0], "outside": true}
+                ],
+                "camera": {"model": "pinhole", "time": 0.0, "position": [0.0, -40.0, 0.0],
+                           "look_at": [0.0, -41.0, 0.0], "up": [0.0, 0.0, 1.0],
+                           "vertical_fov_deg": 10.0, "width": 1, "height": 1},
+                "sky": {"r_sky": 10000.0, "pattern": "numbered_grid"}
+            })
+            .to_string();
+            let seen = render_oracle_tile_core(&outside, 0, 0, 1, 1).unwrap();
+            assert!((seen.frequency_ratios[0] - 1.0).abs() < 1e-6, "{speed}");
+            let diff = render_diff_tile_core(&outside, 0, 0, 1, 1, 1e-6).unwrap();
+            assert_eq!(diff.diagnostics.failure_pixels, 0, "{speed}");
+        }
 
         let lobe_tile = render_oracle_tile_core(LOBE_SCENE, 0, 0, 24, 16).unwrap();
         assert_eq!(lobe_tile.diagnostics.failure_count, 0);

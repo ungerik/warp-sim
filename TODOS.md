@@ -16,18 +16,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Priority:** P2
 **Depends on:** None.
 
-### A warp bubble seen from outside as it passes (rest of T17)
-
-**What:** An outside camera for "Inside a warp bubble" (`voyage.html`): the bubble crosses the view with scene time, with play, pause and scrub.
-
-**Why:** `voyage.html` shows the flight from the cockpit only.
-
-**Context:** The bubble's metric exists (`metric::FlatSlice`); a moving centre is β(x − vt). Scrubbing to a time twice must give the same frame.
-
-**Effort:** M
-**Priority:** P2
-**Depends on:** None.
-
 ### Fit a metric to a witness account (milestone 3)
 
 **What:** The observation targets T1 to T5, the `fit` crate with gradient-free search (CMA-ES or Nelder-Mead over entity parameters), the routing shell as a scene entity, a predicted second viewpoint, and an explainer page for the Lazar case.
@@ -385,7 +373,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### A GPU step floor for distant cameras
 
-**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
+**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (several warp bubbles moving at different velocities, or one changing shape) reads it. One bubble at constant velocity, as `voyage.html` shows it from outside, does not need it: it stands still in the coordinates that move with it.
 
 **Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops. (The camera-range part of this entry shipped on `fix/star-size-camera-range` on 2026-12-31: after measuring distant cameras with the error atlas, `render::CAMERA_DISTANCE_RANGE` widened from 3 × 10⁴ M to 10⁵ M, where shadow-framed weak-field rays stay at 0.25 px — half the 0.5 px line — before crossing 0.5 px near 2 × 10⁵ M.)
 
@@ -740,6 +728,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 ### Build the procedural Arizona terrain off the browser's main thread
 
 **Completed:** branch `fix/s4-frames-arizona-freeze` (2026-12-31). The first switch of `s4.html`'s Desert menu to Arizona now builds the 1.8 M heights, maximum pyramids and per-layer steepness in a one-shot Web Worker (`site/src/live/terrain.ts`, `site/src/workers/oracle.worker.ts`) running `render::environment::arizona::build_packed`, transfers the 16.7 MB packed `Float32Array`/`Float64Array` back zero-copy, installs the bit-identical `Terrain` into main-thread WASM `Grounds` (`install_arizona_terrain`), and terminates the worker immediately so no worker heap remains resident. `OrbitView`'s `prepareEdit` keeps the live canvas responsive behind the loading card and source note while building, cancels and terminates the worker on a switch back to Papoose, shares the in-flight worker across edits during the build (including off-screen switches joined by `loadScene`), rolls back with a status notice on worker or download failure, and reuses the cached terrain on later switches. In Chrome on an idle Apple M5 Pro the longest frame across the first switch dropped from 183–200 ms to 16.8 ms (covered by `webgpu.spec.ts` and `terrain.test.tsx`).
+
+### A warp bubble seen from outside as it passes (rest of T17)
+
+**Completed:** branch `feat/warp-bubble-outside` (2026-12-31). `site/voyage.html` adds an outside camera ("Viewpoint: Outside (passing bubble)") standing at rest beside the bubble's track while the constant-velocity Alcubierre bubble crosses in front of the Milky Way and spiral galaxy, with play, pause, deterministic scene-time scrubbing, speed presets (0.5 c to 10 c), speed dials (0.1–20 c), and camera distance up to 120 (wheel or pinch too). A ship hangs at the bubble's centre and rows of lights at rest line the track (`scene::Voyage::ship`, `scene::TrackLights`, `crates/render/shaders/env_voyage_outside.wgsl`, a pipeline of its own so the cockpit's shader carries no ship or light code and the demo poster test shows its picture unchanged; `warmup` accepts `voyage_outside`). The reader pulls the ship through time, drags the sky to look around, Shift-drags to fly round it, lets the camera follow it (`F`), toggles the ship, lights along the track and marks over the picture (where the ship is seen vs. where it really is now), reads distance/position, delay and colour shift, and sees the light waves on a live top-down map; the page finds the ship by tracing its light through the wall (`site/src/live/passing-light.ts`), which `crates/diff/tests/passing_ship.rs` holds to the renderer within 0.05°. Plain-language prose with arXiv sources, five generated 1280×720 stills (`voyage-outside-{subluminal,before-boom,first-light,after-boom,after-boom-grid}`) and four 640×640 close-ups of the ship by the shift of its light (`voyage-outside-ship-{arriving,passing,leaving,receding}`), labelled "preview" with measured GPU-vs-oracle sky accuracy on 640×360 frames 60 beside the track (99 % within 0.006 px; largest error below 0.2 px up to 2 c, 0.5 px at 5 and 10 c, 1.5 px at 20 c). Uses the exact global Galilean diffeomorphism `x' = x − v t` onto the existing static `metric::FlatSlice` with external observer `u' = (1, −v)` (`oracle::Job::new_with_observer`, `scene::Voyage::outside`, `VOYAGE_OUTSIDE`, wired into `warp-sim diff` and browser f64 tiles), sign-independent Hamiltonian log-frequency integration `ln P = ln(α|kᵗ|)` across the superluminal Mach cone (`k'_t ≤ 0`), boosted ADM spatial null projection avoiding the Mach-cone quadratic double root, and an early exit so the reference integrator no longer hangs on light at rest beside a bubble at exactly c. Proven in f64 against an independent time-dependent external-coordinate integrator (`crates/oracle/tests/tiles.rs`) across 0.5 c, 1 c, 2 c and 5 c, and verified on the GPU (`crates/render/tests/gpu_flat_slice.rs`, including moved-edge class-flip checking, and `crates/diff/tests/passing_ship.rs`) and live WebGPU canvas (`site/tests/e2e/webgpu.spec.ts`), including identical frames when scrubbing to the same scene time twice and keeping the cockpit view intact.
 
 ### Active-ray compaction between dispatches
 

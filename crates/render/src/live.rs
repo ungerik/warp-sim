@@ -1980,4 +1980,34 @@ mod tests {
             .expect("edit");
         assert_eq!(live.job_shown(), &flat(&a));
     }
+
+    // Value: protects=a ray recorded right after the ship is switched on or off runs in the scene the reader now has; fails_when=same_space leaves out something a ray can end on; why_new=review finding: the outside view's ship was left out; seam=none; no_claim=the canvas
+    #[test]
+    fn a_ship_makes_another_space_and_lights_do_not() {
+        let with = |ship_half_length: f64, lights: Option<[f64; 2]>| GpuJob {
+            voyage: Some(crate::Voyage {
+                ship_position: [0.0; 3],
+                speed: 2.0,
+                galaxy_position: [0.0, 72.0, 0.0],
+                galaxy_radius: 12.5,
+                doppler: true,
+                galaxy: true,
+                starfield: true,
+                hdr: false,
+                bloom: false,
+                auto_exposure: false,
+                vignette: false,
+                outside: true,
+                passing: crate::Passing {
+                    ship_half_length,
+                    lights,
+                    track_offset: 0.0,
+                },
+                samples: 1,
+            }),
+            ..job_at(A, SMALL, 1)
+        };
+        assert!(!with(4.6, None).same_space(&with(0.0, None)));
+        assert!(with(4.6, None).same_space(&with(4.6, Some([28.0, 20.0]))));
+    }
 }

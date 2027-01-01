@@ -9,7 +9,7 @@ use metric::{
 use crate::environment::{Desert, HullPose};
 use crate::layout::{
     RenderParams, VOYAGE_ACTIVE, VOYAGE_AUTO_EXPOSURE, VOYAGE_BLOOM, VOYAGE_DOPPLER, VOYAGE_GALAXY,
-    VOYAGE_HDR, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
+    VOYAGE_HDR, VOYAGE_OUTSIDE, VOYAGE_STARFIELD, VOYAGE_VIGNETTE,
 };
 use crate::sky_image::SkyImage;
 use crate::telescope::{MAX_BLUR_RADIUS, MAX_BLUR_TAPS};
@@ -157,9 +157,41 @@ pub struct Voyage {
     pub auto_exposure: bool,
     /// Non-GR camera-optics layer: optional subtle optical lens vignette.
     pub vignette: bool,
+    /// Outside camera at rest in external coordinates (`u' = (1, -v)` in
+    /// comoving coordinates) watching the bubble pass across the view.
+    pub outside: bool,
+    /// What an outside camera sees besides the sky ([`Passing`]).
+    pub passing: Passing,
     /// Sub-pixel jitter accumulation samples (1 for previews, [`VOYAGE_SAMPLES`]
     /// for resting full-resolution frames and stills).
     pub samples: u32,
+}
+
+/// What stands in the way of an outside camera's rays: the ship in the
+/// bubble and the lights along its track, painted by the voyage's outside
+/// environment (`shaders/env_voyage_outside.wgsl`). Nothing by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Passing {
+    /// Half the length of the ship at the bubble's centre; 0 for no ship.
+    pub ship_half_length: f64,
+    /// Radius and spacing of the rows of lights along the track, if any.
+    pub lights: Option<[f64; 2]>,
+    /// How far along the track the bubble's centre is at the camera's time.
+    pub track_offset: f64,
+}
+
+/// Every so many lights of a row one is a marker (`TRACK_MARK` in
+/// `shaders/env_voyage_outside.wgsl`).
+pub const TRACK_MARK: f64 = 5.0;
+
+impl Passing {
+    /// `track_offset` within one period of the lights' pattern, so that f32 keeps its last digits however
+    /// far the bubble has flown.
+    fn phase(&self) -> f64 {
+        self.lights.map_or(0.0, |[_, spacing]| {
+            self.track_offset.rem_euclid(TRACK_MARK * spacing)
+        })
+    }
 }
 
 /// The accretion disk's temperature range in kelvin, the scene's
@@ -511,7 +543,10 @@ impl GpuJob {
             )
         };
         space(self) == space(other)
-            && self.voyage.is_some() == other.voyage.is_some()
+            && self.voyage.map(|v| (v.outside, v.passing.ship_half_length))
+                == other
+                    .voyage
+                    .map(|v| (v.outside, v.passing.ship_half_length))
             && ground(self) == ground(other)
     }
 
@@ -741,6 +776,17 @@ impl GpuJob {
                 return invalid("voyage", "speed must be non-negative and finite in f32");
             }
             positive_f32("voyage.galaxy_radius", voyage.galaxy_radius)?;
+            let passing = &voyage.passing;
+            if !(passing.ship_half_length >= 0.0
+                && (passing.ship_half_length as f32).is_finite()
+                && passing.track_offset.is_finite())
+            {
+                return invalid("voyage.passing", "must be finite, the ship no less than 0");
+            }
+            if let Some([radius, spacing]) = passing.lights {
+                positive_f32("voyage.track_lights.radius", radius)?;
+                positive_f32("voyage.track_lights.spacing", spacing)?;
+            }
             if voyage.samples == 0 {
                 return invalid("voyage.samples", "must be at least 1");
             }
@@ -963,6 +1009,7 @@ impl GpuJob {
                     | on(v.bloom, VOYAGE_BLOOM)
                     | on(v.auto_exposure, VOYAGE_AUTO_EXPOSURE)
                     | on(v.vignette, VOYAGE_VIGNETTE)
+                    | on(v.outside, VOYAGE_OUTSIDE)
             }),
             disk_look: disk.map_or(0, |d| d.look_code()),
             voyage_pos: self.voyage.map_or([0.0; 4], |v| {
@@ -979,6 +1026,15 @@ impl GpuJob {
                     v.galaxy_position[1] as f32,
                     v.galaxy_position[2] as f32,
                     v.galaxy_radius as f32,
+                ]
+            }),
+            voyage_track: self.voyage.map_or([0.0; 4], |v| {
+                let [radius, spacing] = v.passing.lights.unwrap_or_default();
+                [
+                    v.passing.phase() as f32,
+                    spacing as f32,
+                    radius as f32,
+                    v.passing.ship_half_length as f32,
                 ]
             }),
             disk: disk.map_or([0.0; 4], |d| {
@@ -1244,6 +1300,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 1,
                 });
             }),
@@ -1261,6 +1319,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 1,
                 });
             }),
@@ -1278,6 +1338,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 1,
                 });
             }),
@@ -1295,6 +1357,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 1,
                 });
             }),
@@ -1312,6 +1376,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 0,
                 });
             }),
@@ -1339,6 +1405,8 @@ pub(crate) mod tests {
                     bloom: false,
                     auto_exposure: false,
                     vignette: false,
+                    outside: false,
+                    passing: Default::default(),
                     samples: 1,
                 });
                 j.disk = Some(DISK);

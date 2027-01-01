@@ -147,9 +147,13 @@ pub const VOYAGE_BLOOM: u32 = 32;
 pub const VOYAGE_AUTO_EXPOSURE: u32 = 64;
 /// The optical vignette.
 pub const VOYAGE_VIGNETTE: u32 = 128;
+/// Outside camera at rest in external coordinates (`u' = (1, -v)` in the
+/// comoving bubble chart): enables sign-independent Hamiltonian log-frequency
+/// integration across the superluminal Mach cone.
+pub const VOYAGE_OUTSIDE: u32 = 256;
 
 /// The per-revision render parameters at `@group(1) @binding(1)`, mirroring
-/// WGSL `RenderParams` (240 bytes).
+/// WGSL `RenderParams` (256 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct RenderParams {
@@ -197,6 +201,10 @@ pub struct RenderParams {
     /// The lattice's gravitational-wave mode: `(separation, magnification,
     /// slab half thickness or 0, flags)`; all zeros in the other modes.
     pub lattice_wave: [f32; 4],
+    /// What an outside camera sees along the bubble's track
+    /// ([`crate::Passing`]): `(bubble's place among the lights, spacing of
+    /// the lights or 0, radius of their rows, half the ship's length or 0)`.
+    pub voyage_track: [f32; 4],
 }
 
 /// The per-batch parameters at `@group(0) @binding(3)`, mirroring WGSL
@@ -321,7 +329,7 @@ mod tests {
     #[test]
     fn sizes_are_multiples_of_sixteen() {
         assert_eq!(size_of::<GpuRay>(), 112);
-        assert_eq!(size_of::<RenderParams>(), 240);
+        assert_eq!(size_of::<RenderParams>(), 256);
         assert_eq!(size_of::<BatchParams>(), 32);
         assert_eq!(size_of::<ProbeIn>(), 32);
         assert_eq!(size_of::<ProbeOut>(), 176);

@@ -835,6 +835,33 @@ constant of its own (`BOUNCE` in
 the other scenes, and all nine stills of the wormhole demo are the same to the
 last bit.
 
+## A distance field is called from one place (passing bubble, 2026-12-31)
+
+The warp bubble seen from outside shades the end of every ray in the pass that
+shades the sky (`env_end_shade` in
+[`env_voyage_outside.wgsl`](../crates/render/shaders/env_voyage_outside.wgsl)),
+the ship's hull too. At first Chrome did not draw the same picture twice: at the
+same scene time a few sky pixels differed from one run to the next, even with
+the ship switched off, so the code that caused it never ran. Native renders of
+the same scenes were identical however the work was split. Leaving parts out of
+the shader, one at a time, and drawing the same scene time 30 times at each of
+two camera distances (Chrome, Apple M-series GPU) gave:
+
+| Shading pass | Identical pictures of 30 (distance 40, distance 60) |
+|---|---:|
+| hull normal from four written-out calls of the ship's distance function, and a fifth for the part | 16, 8 |
+| the same without the ship's blackbody colours | 4, 15 |
+| the normal left out, the call for the part kept | 30, 30 |
+| the normal and the part from one call in a loop (`ship_surface`) | 30, 30 and again 30, 30 |
+
+A function called in five places is probably pasted in five times, and the sky's
+code next to it then compiles differently; which step of the compiler goes wrong
+was not found. So call a large function from one place, in a loop, and test a new
+end of a ray by drawing the same scene time twice in Chrome, as the outside
+view's test in [`webgpu.spec.ts`](../site/tests/e2e/webgpu.spec.ts) does: the
+native tests cannot see this. The outside view's stills are the same to the last
+bit with either version.
+
 ## Persistent warm engine (`warp-sim batch` and `warp-sim mcp`)
 
 Measured locally on Apple Silicon (Metal) via `WARP_GPU_TESTS=1 cargo test -p server --test warm_gpu -- --nocapture`

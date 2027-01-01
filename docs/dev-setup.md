@@ -117,6 +117,19 @@ What the GPU suite covers:
   ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
   null and desert bubble scenes
   ([`crates/cli/tests/bubble_scenes.rs`](../crates/cli/tests/bubble_scenes.rs)).
+- **Warp voyage and passing bubble (`voyage.html`):** cockpit Hamiltonian
+  arc-length integration, dispatch-budget invariance, CMB/bloom/auto-exposure/vignette
+  and star brightness stability, plus the outside camera (`VOYAGE_OUTSIDE`) at
+  subluminal and superluminal speeds—including rays across and behind the Mach
+  cone, moved-edge class-flip checking, dispatch-budget invariance and same-time
+  determinism ([`crates/render/tests/gpu_flat_slice.rs`](../crates/render/tests/gpu_flat_slice.rs));
+  the passing ship's direction against the CPU light trace
+  ([`site/src/live/passing-light.ts`](../site/src/live/passing-light.ts), within
+  0.05°), sky displacement against the f64 oracle across 0.5–20 c (99 % within
+  0.006 px; largest error below 0.2 px up to 2 c, 0.5 px at 5 and 10 c, 1.5 px
+  at 20 c), hull-hit momentum accuracy, light at rest beside a bubble at c, and
+  track lights seen from inside bent space
+  ([`crates/diff/tests/passing_ship.rs`](../crates/diff/tests/passing_ship.rs)).
 - **Accretion disk (the Interstellar view):** the disk paints over rays that
   follow the same paths and end at the same state as without it (crossing rays
   finish classed `DISK`); the physical look makes the approaching side
@@ -211,7 +224,8 @@ npx playwright test         # browser tests without a GPU
   joins),
   the telescope view's scenes, orientation on the sky, stills and image credit,
   the two-black-holes demo's sliders, camera limits, presets and their
-  stills, the flowing-space lattice's river speed, flow phase, clamped ranges and
+  stills, the warp voyage's flight modes, cockpit HUD, passing bubble's light
+  trace, outside-view controls and map, the flowing-space lattice's river speed, flow phase, clamped ranges and
   presets (each checked by the WASM scene validator), the gravitational wave's
   wavelength, strain and pitch, its shrinking orbit, playback, and controls
   (checked by the WASM scene validator), the wormhole's flight, stops, shapes
@@ -402,6 +416,22 @@ for name in gravitational-wave gravitational-wave-above gravitational-wave-inspi
 done
 ```
 
+After editing the warp-bubble scenes on `voyage.html`, the voyage shaders
+([`env_voyage.wgsl`](../crates/render/shaders/env_voyage.wgsl),
+[`env_voyage_outside.wgsl`](../crates/render/shaders/env_voyage_outside.wgsl),
+[`post_voyage.wgsl`](../crates/render/shaders/post_voyage.wgsl)), the star sky
+shader or the flat-slice bubble metric in
+[`crates/metric/shaders/metric.wgsl`](../crates/metric/shaders/metric.wgsl),
+re-render the cockpit poster `voyage.png` and the nine `voyage-outside-*` stills:
+
+```sh
+for scene in site/public/demo/voyage.json site/public/demo/voyage-outside-*.json; do
+  cargo run --release -p cli -- render "$scene" --gpu-only -o "${scene%.json}.png"
+done
+rm -f site/public/demo/voyage.probes.json site/public/demo/voyage-outside-*.probes.json
+(cd site && npm run art -- thumbs) # the site's cards and menu show the poster
+```
+
 What crawlers read without running the pages' JavaScript lives beside the
 icons in `site/public/`: `robots.txt`, `sitemap.xml` and
 [`llms.txt`](https://llmstxt.org/) (the site summarised for language
@@ -509,6 +539,13 @@ What they verify:
   picture; switching to physics and moving the spin each create a new revision
   with a new picture, and the film's spin and look give back the first frame
   byte for byte.
+- **Warp voyage (`voyage.html`):** the cockpit renders live, opens the rear
+  superluminal horizon at 2 c, and switches to the Special Relativity rocket;
+  switching **Viewpoint** to **Outside (passing bubble)** hides the cockpit HUD,
+  renders cleanly, produces identical frames when scrubbing back to the same
+  scene time, drags the ship through time under the pointer, centres it with
+  **Follows the ship**, switches to subluminal speeds, and restores the cockpit
+  view and HUD intact on return.
 - **S4 hover test (`s4.html`):** the desert renders live on its terrain; every preset, site switch,
   and hangar-door toggle creates a new revision while identical views match byte
   for byte; switching to Arizona builds its terrain off the main thread with no

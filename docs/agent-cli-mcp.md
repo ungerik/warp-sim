@@ -5,7 +5,8 @@ Model Context Protocol (MCP) server built on the shared warm rendering engine in
 [`crates/server`](../crates/server/src/lib.rs).
 
 Keeping one persistent `render::Renderer` and bounded LRU `TerrainCache` alive
-across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`, `lattice`,
+across calls compiles each WGSL shader pipeline (`desert`, `stars`, `voyage`,
+`voyage_outside` for a warp bubble seen from beside its track, `lattice`,
 `wormhole`, `wormhole_to_hole` for a black hole beyond it, and `black_bounce`)
 and decodes the Papoose Lake USGS 3DEP terrain grids **once** (see the measured
 warm-engine numbers in [`docs/performance.md`](performance.md#persistent-warm-engine-warp-sim-batch-and-warp-sim-mcp)).
@@ -140,6 +141,11 @@ startup:
 ```sh
 warp-sim mcp --http 127.0.0.1:7337 --warmup all
 ```
+
+`--warmup` accepts any comma-separated combination of `stars`, `desert`,
+`voyage`, `voyage_outside`, `lattice`, `wormhole`, `wormhole_to_hole` and
+`black_bounce`, or `all`. The `warmup` argument of the `server_status` tool
+takes the same names as a JSON array, one name per element, without `all`.
 
 Endpoints:
 - `POST http://127.0.0.1:7337/mcp` — MCP JSON-RPC 2.0 endpoint (no authentication; supports `Content-Length` and `Transfer-Encoding: chunked`)

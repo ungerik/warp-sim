@@ -196,6 +196,12 @@ pub fn scene_honesty(scene: &Scene) -> SceneHonesty {
     }
     if let Some(v) = scene.voyage() {
         gpu_only.push("voyage (starfield, spiral galaxy, Doppler)".to_owned());
+        if v.ship {
+            gpu_only.push("voyage.ship (lit by its own lamps, no starlight on it)".to_owned());
+        }
+        if v.track_lights.is_some() {
+            gpu_only.push("voyage.track_lights".to_owned());
+        }
         if v.bloom {
             non_gr.push("voyage.bloom".to_owned());
         }
@@ -496,6 +502,38 @@ mod tests {
         let layers = scene_honesty(&wave).active_non_gr_layers;
         assert_eq!(layers.len(), 1);
         assert!(layers[0].starts_with("lattice.wave"), "{layers:?}");
+    }
+
+    // Value: protects=the ship and the lights along its track are reported as GPU-only layers, and only where a scene has them; fails_when=scene_honesty loses either case; why_new=both fields are new; seam=none; no_claim=the wording agents see
+    #[test]
+    fn a_passing_ship_and_its_track_lights_are_gpu_only_layers() {
+        let layers = |ship: bool, lights: bool| {
+            let mut voyage = serde_json::json!({
+                "kind": "voyage", "id": "flight", "velocity": [2.0, 0.0, 0.0], "outside": true
+            });
+            if ship {
+                voyage["ship"] = true.into();
+            }
+            if lights {
+                voyage["track_lights"] = serde_json::json!({"radius": 28.0, "spacing": 20.0});
+            }
+            let scene = serde_json::json!({
+                "schema_version": 1, "name": "passing",
+                "entities": [{"kind": "warp_bubble", "id": "bubble", "centre": [0.0, 0.0, 0.0],
+                              "radius": 10.0, "wall": 1.8, "speed": 2.0, "direction": [1.0, 0.0, 0.0], "clock_rate": 1.0}, voyage],
+                "camera": {"model": "pinhole", "time": 37.0, "position": [-74.0, -40.0, 0.0],
+                           "look_at": [-74.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+                           "vertical_fov_deg": 60.0, "width": 8, "height": 8},
+                "sky": {"r_sky": 10000.0, "pattern": "stars"}
+            });
+            scene_honesty(&scene::parse(&scene.to_string()).expect("passing scene")).gpu_only_layers
+        };
+        let named = |layers: &[String]| {
+            ["voyage.ship", "voyage.track_lights"].map(|n| layers.iter().any(|l| l.starts_with(n)))
+        };
+        assert_eq!(named(&layers(false, false)), [false, false]);
+        assert_eq!(named(&layers(true, false)), [true, false]);
+        assert_eq!(named(&layers(false, true)), [false, true]);
     }
 
     /// Only the GPU column has the black hole beyond a wormhole, whose disk

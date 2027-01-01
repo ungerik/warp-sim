@@ -170,6 +170,10 @@ const STATUS_HIT_DISK: u32 = 0x20000u;
 // A CLASS_DISK ray that continued through the disk and reached the sky sphere
 // (rather than falling into the horizon); its final state lies on r_sky.
 const STATUS_DISK_SKY: u32 = 0x40000u;
+// The ray waits for the shading pass having ended on a ship's hull, or
+// trapped (env_ends_deferred); neither bit: on the sky.
+const STATUS_END_HULL: u32 = 0x80000u;
+const STATUS_END_TRAPPED: u32 = 0x100000u;
 
 // Whether the ray this invocation traces is on a wormhole's far side
 // (STATUS_FAR_SIDE), for the lamp in a black bounce, which can be on either
@@ -272,6 +276,10 @@ struct RenderParams {
     // The lattice's gravitational-wave mode (env_lattice_wave.wgsl):
     // (separation, magnification, slab half thickness or 0, flags).
     lattice_wave: vec4f,
+    // Along a passing bubble's track (env_voyage_outside.wgsl): (the
+    // bubble's place among the lights, their spacing or 0, their rows'
+    // radius, half the ship's length or 0).
+    voyage_track: vec4f,
 }
 
 // Per-batch parameters, mirrored by render::layout::BatchParams, written
@@ -397,9 +405,11 @@ const ERR_FLOOR: f32 = 1e-30;
 // bookkeeping the metric never reads, and a floor that grew with the time
 // since the camera ended rays from distant cameras STEP_UNDERFLOW where the
 // oracle's go on (a warp bubble's wall seen from 600 m, a black hole's
-// shadow from 7 × 10⁴ M). A time-dependent metric (Demo 4's moving bubble)
-// needs τ carried precisely first (TODOS.md, "A GPU step floor for
-// distant cameras").
+// shadow from 7 × 10⁴ M). A single constant-velocity moving bubble avoids
+// time dependence by transforming into comoving coordinates; a genuinely
+// time-dependent metric (several bubbles moving at different velocities, or
+// one changing shape in time) needs τ carried precisely first (TODOS.md,
+// "A GPU step floor for distant cameras").
 const MAX_STEP_OVER_R: f32 = 1.0;
 const F32_EPSILON: f32 = 1.1920929e-7;
 const STEP_FLOOR_ULPS: f32 = 64.0;
@@ -478,11 +488,19 @@ fn dp_step(y: Y, f0: Y, h: f32) -> Trial {
     return Trial(y1, k7, err, finite);
 }
 
+// VOYAGE_OUTSIDE bit of RenderParams.voyage_flags (layout::VOYAGE_OUTSIDE):
+// outside camera at rest in external coordinates, integrating ln P = ln(α|kᵗ|)
+// directly so rays on and behind a superluminal bubble's Mach cone (k_t ≤ 0)
+// never divide by α − β·n = 0.
+const VOYAGE_OUTSIDE_BIT: u32 = 256u;
+
 struct HamTrial {
     x: vec4f,
     n: vec3f,
+    ln_p: f32,
     fx: vec4f,
     fn_: vec3f,
+    flp: f32,
     alpha: f32,
     denom: f32,
     in_bubble: bool,
@@ -501,10 +519,29 @@ fn ham_reconstruct_k(x: vec4f, n: vec3f, energy: f32) -> vec4f {
     return vec4f(kt, pmag * n + ab.yzw * kt);
 }
 
+// Reconstructs exact null 4-momentum k^μ from Hamiltonian (x, unit n, ln P)
+// where P = |p⃗| = α|kᵗ| > 0: regular across the superluminal Mach cone where
+// the Killing energy k_t = P(α − β·n) crosses zero.
+fn ham_reconstruct_k_ln_p(x: vec4f, n: vec3f, ln_p: f32) -> vec4f {
+    let ab = bubble_alpha_beta(x);
+    let pmag = exp(clamp(ln_p, -60.0, 60.0));
+    let kt = -pmag / ab.x;
+    return vec4f(kt, pmag * n + ab.yzw * kt);
+}
+
 // One Dormand-Prince 5(4) step in regularised spatial arc length s on the
-// 6-variable Hamiltonian flat-slice warp-bubble ODE (x, unit n): 6 RHS calls,
+// Hamiltonian flat-slice warp-bubble ODE (x, unit n[, ln P]): 6 RHS calls,
 // exact unit-sphere normalisation before FSAL k7, no null re-projection.
-fn ham_dp_step(x: vec4f, n: vec3f, fx0: vec4f, fn0: vec3f, h: f32) -> HamTrial {
+fn ham_dp_step(
+    x: vec4f,
+    n: vec3f,
+    ln_p: f32,
+    fx0: vec4f,
+    fn0: vec3f,
+    flp0: f32,
+    h: f32,
+    track_ln_p: bool,
+) -> HamTrial {
     let k2 = bubble_ham_rhs(x + h * (A21 * fx0), n + h * (A21 * fn0));
     let k3 = bubble_ham_rhs(
         x + h * (A31 * fx0 + A32 * k2.dx),
@@ -531,10 +568,21 @@ fn ham_dp_step(x: vec4f, n: vec3f, fx0: vec4f, fn0: vec3f, h: f32) -> HamTrial {
     let en = h * (E1 * fn0 + E3 * k3.dn + E4 * k4.dn + E5 * k5.dn + E6 * k6.dn + E7 * k7.dn);
     let qx = ex / (render.atol + render.rtol * max(abs(x.yzw), abs(x1.yzw)));
     let qn = en / (render.atol + render.rtol * max(abs(n), abs(n1)));
-    let err = sqrt((dot(qx, qx) + dot(qn, qn)) / 6.0);
-    let finite = is_finite(err) && is_finite4(x1) && is_finite4(vec4f(n1, 0.0))
+    var lp1 = ln_p;
+    var err: f32;
+    var lp_ok = true;
+    if (track_ln_p) {
+        lp1 = ln_p + h * (A71 * flp0 + A73 * k3.dln_p + A74 * k4.dln_p + A75 * k5.dln_p + A76 * k6.dln_p);
+        let elp = h * (E1 * flp0 + E3 * k3.dln_p + E4 * k4.dln_p + E5 * k5.dln_p + E6 * k6.dln_p + E7 * k7.dln_p);
+        let qlp = elp / (render.atol + render.rtol * max(1.0, max(abs(ln_p), abs(lp1))));
+        err = sqrt((dot(qx, qx) + dot(qn, qn) + qlp * qlp) / 7.0);
+        lp_ok = is_finite(lp1) && is_finite(k7.dln_p);
+    } else {
+        err = sqrt((dot(qx, qx) + dot(qn, qn)) / 6.0);
+    }
+    let finite = is_finite(err) && lp_ok && is_finite4(x1) && is_finite4(vec4f(n1, 0.0))
         && is_finite4(k7.dx) && is_finite4(vec4f(k7.dn, 0.0));
-    return HamTrial(x1, n1, k7.dx, k7.dn, k7.alpha, k7.denom, k7.in_bubble, err, finite);
+    return HamTrial(x1, n1, lp1, k7.dx, k7.dn, k7.dln_p, k7.alpha, k7.denom, k7.in_bubble, err, finite);
 }
 
 // Hairer's initial step guess (dopri5.rs `initial_step`): one
@@ -677,7 +725,7 @@ fn hermite_min(r0: f32, r1: f32, v0: f32, v1: f32, h: f32) -> f32 {
             best = min(best, r0 + s * (d0 + s * (c2 + s * c3)));
         }
     }
-    return best;
+    return max(best, 0.0);
 }
 
 // Cubic Hermite interpolation of the state across a step of size h, and its
@@ -852,6 +900,30 @@ fn accept_state(x: vec4f, k: ptr<function, vec4f>, max_drift: ptr<function, f32>
         }
         let alpha2 = ab.x * ab.x;
         *alpha2_out = alpha2;
+        if (has_bg_shift() && dot(ab.yzw, ab.yzw) > 1e-4 * alpha2) {
+            // Boosted flat slice: g(k, k) = -(α k^t)² + |k⃗ - β k^t|².
+            // Checking and projecting p = k⃗ - β k^t avoids the O(|β|⁴ ε)
+            // cancellation and double root (disc = 0) of the quadratic in k^t
+            // on the superluminal Mach cone (1 + v·d = 0).
+            let kt = (*k).x;
+            let p = (*k).yzw - ab.yzw * kt;
+            let p2 = dot(p, p);
+            let denom = alpha2 * kt * kt;
+            let drift = abs(p2 - denom) / denom;
+            if (!is_finite(drift) || !(p2 > 0.0)) {
+                return CLASS_NULL_DRIFT_EXCEEDED;
+            }
+            let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(dot(ab.yzw, ab.yzw) / alpha2, 0.0);
+            let tolerance = render.null_tolerance + rounding;
+            if (!at_camera) {
+                *max_drift = max(*max_drift, drift);
+                if (drift > tolerance) {
+                    return CLASS_NULL_DRIFT_EXCEEDED;
+                }
+            }
+            *k = vec4f(kt, ab.yzw * kt + (ab.x * abs(kt)) * (p * inverseSqrt(p2)));
+            return CLASS_ACTIVE;
+        }
         let a = -alpha2 + dot(ab.yzw, ab.yzw);
         let rounding = DRIFT_ROUNDING_ULPS * F32_EPSILON * max(a / alpha2, 0.0);
         let tolerance = render.null_tolerance + rounding;
@@ -1226,24 +1298,30 @@ fn advance(
                 var met: EnvHit;
                 var met_along = vec3f(0.0);
                 let trap_budget = metric_trap_budget();
+                let outside = (render.voyage_flags & VOYAGE_OUTSIDE_BIT) != 0u;
                 let use_ham = env_use_hamiltonian_bubbles()
                     && has_bubbles()
                     && ((ray.status & STATUS_HAMILTONIAN) != 0u
                         || metric_flat_step(y.x, f.x.yzw * direction) <= 0.0);
                 if (use_ham) {
                     let subluminal = metric_subluminal_margin() > 0.0;
+                    let trap_ln_p = log(TRAP_BLUESHIFT * max(abs(ray.energy), 1.0));
                     var hx = y.x;
                     var hn: vec3f;
+                    var h_ln_p = 0.0;
                     var hfx: vec4f;
                     var hfn: vec3f;
+                    var h_flp = 0.0;
                     var hh: f32;
                     var h_alpha: f32;
                     var h_denom: f32;
                     var h_in_bubble: bool;
                     if ((ray.status & STATUS_HAMILTONIAN) != 0u) {
                         hn = y.k.yzw;
+                        h_ln_p = y.k.x;
                         hfx = ray.fx;
                         hfn = ray.fk.yzw;
+                        h_flp = ray.fk.x;
                         hh = ray.h;
                         let ab0 = bubble_alpha_beta(hx);
                         h_alpha = ab0.x;
@@ -1252,9 +1330,11 @@ fn advance(
                     } else {
                         let ab0 = bubble_alpha_beta(hx);
                         hn = normalize(y.k.yzw - ab0.yzw * y.k.x);
+                        h_ln_p = log(max(ab0.x * abs(y.k.x), 1e-30));
                         let r0h = bubble_ham_rhs(hx, hn);
                         hfx = r0h.dx;
                         hfn = r0h.dn;
+                        h_flp = r0h.dln_p;
                         h_alpha = r0h.alpha;
                         h_denom = r0h.denom;
                         h_in_bubble = r0h.in_bubble;
@@ -1275,11 +1355,18 @@ fn advance(
                             code = CLASS_INVALID_METRIC;
                             break;
                         }
-                        if (!subluminal && h_denom <= 1.0 / TRAP_BLUESHIFT) {
-                            code = CLASS_TRAPPED;
-                            break;
+                        if (!subluminal) {
+                            if (outside) {
+                                if (h_in_bubble && h_ln_p > trap_ln_p) {
+                                    code = CLASS_TRAPPED;
+                                    break;
+                                }
+                            } else if (h_denom <= 1.0 / TRAP_BLUESHIFT) {
+                                code = CLASS_TRAPPED;
+                                break;
+                            }
                         }
-                        if (!h_in_bubble && metric_flat_step(hx, hfx.yzw) > 0.0) {
+                        if (!h_in_bubble && metric_flat_step(hx, -hfx.yzw / hfx.x) > 0.0) {
                             exited_flat = true;
                             break;
                         }
@@ -1288,7 +1375,7 @@ fn advance(
                             code = CLASS_STEP_UNDERFLOW;
                             break;
                         }
-                        let trial = ham_dp_step(hx, hn, hfx, hfn, h_try);
+                        let trial = ham_dp_step(hx, hn, h_ln_p, hfx, hfn, h_flp, h_try, outside);
                         used += 6u;
                         ray.rhs = add_rhs(ray.rhs, 6u);
                         let rejected_before = (ray.status & STATUS_REJECTED) != 0u;
@@ -1316,14 +1403,30 @@ fn advance(
                         if (trap_budget > 0.0 && h_in_bubble && trial.in_bubble) {
                             ray.trapped += abs(trial.x.x - hx.x);
                         }
+                        if (env_has_ship()) {
+                            // Space bends little where the ship is, so the
+                            // step's chord is the ray there; the wave normal
+                            // is taken where it meets the hull too.
+                            let s = env_ship_hit(hx.yzw, trial.x.yzw);
+                            if (s <= 1.0) {
+                                hx = mix(hx, trial.x, s);
+                                hn = normalize(mix(hn, trial.n, s));
+                                ray.min_radius = min(ray.min_radius, radius(hx));
+                                ray.steps += 1u;
+                                code = CLASS_HULL;
+                                break;
+                            }
+                        }
                         let r0_h = radius(hx);
                         let r1_h = radius(trial.x);
                         ray.min_radius = min(ray.min_radius, min(r0_h, r1_h));
                         ray.steps += 1u;
                         hx = trial.x;
                         hn = trial.n;
+                        h_ln_p = trial.ln_p;
                         hfx = trial.fx;
                         hfn = trial.fn_;
+                        h_flp = trial.flp;
                         h_alpha = trial.alpha;
                         h_denom = trial.denom;
                         h_in_bubble = trial.in_bubble;
@@ -1339,7 +1442,11 @@ fn advance(
                     }
                     y.x = hx;
                     if (exited_flat) {
-                        y.k = ham_reconstruct_k(hx, hn, ray.energy);
+                        y.k = select(
+                            ham_reconstruct_k(hx, hn, ray.energy),
+                            ham_reconstruct_k_ln_p(hx, hn, h_ln_p),
+                            outside,
+                        );
                         ray.status &= ~STATUS_HAMILTONIAN;
                         let dir = sign(y.k.x);
                         f = Y(vec4f(1.0, y.k.yzw / y.k.x), vec4f(0.0));
@@ -1370,13 +1477,20 @@ fn advance(
                             }
                         }
                     } else if (code == CLASS_ACTIVE) {
-                        // Keep unit wave-normal hn bit-exact across dispatch boundaries.
-                        y.k = vec4f(y.k.x, hn);
+                        // Keep unit wave-normal hn (and ln P for outside rays)
+                        // bit-exact across dispatch boundaries.
+                        y.k = vec4f(select(y.k.x, h_ln_p, outside), hn);
                         ray.status |= STATUS_HAMILTONIAN;
-                        f = Y(hfx, vec4f(0.0, hfn));
+                        f = Y(hfx, vec4f(select(0.0, h_flp, outside), hfn));
                         ray.h = hh;
                     } else {
-                        y.k = ham_reconstruct_k(hx, hn, ray.energy);
+                        // On the ship |β| < α, so its light's energy has no
+                        // zero there and gives the momentum at the hull itself.
+                        y.k = select(
+                            ham_reconstruct_k(hx, hn, ray.energy),
+                            ham_reconstruct_k_ln_p(hx, hn, h_ln_p),
+                            outside && code != CLASS_HULL,
+                        );
                     }
                 } else {
                 loop {
@@ -1390,6 +1504,12 @@ fn advance(
                     let r0 = radius(y.x);
                     let flat_cap = metric_flat_step(y.x, f.x.yzw * direction);
                     let is_flat = flat_cap > 0.0;
+                    if (!is_flat && outside && env_use_hamiltonian_bubbles() && has_bubbles()) {
+                        // Hand off directly to the Hamiltonian arc-length
+                        // integrator on the next round instead of taking stiff
+                        // coordinate-time steps across a superluminal wall.
+                        break;
+                    }
                     var y1: Y;
                     var f1: Y;
                     var h_taken = 0.0;
@@ -1685,6 +1805,10 @@ fn advance(
                     // so advance compiles without voyage_sky or BB_LUT registers.
                     ray.status = (ray.status & ~STATUS_CLASS_MASK) | STATUS_SHADING;
                     go_shade = true;
+                } else if (env_ends_deferred() && (code == CLASS_HULL || code == CLASS_TRAPPED)) {
+                    ray.status = (ray.status & ~STATUS_CLASS_MASK) | STATUS_SHADING
+                        | select(STATUS_END_TRAPPED, STATUS_END_HULL, code == CLASS_HULL);
+                    go_shade = true;
                 } else if (code != CLASS_ACTIVE) {
                     ray.status = finish(i, ray, code);
                 } else {
@@ -1765,17 +1889,27 @@ fn advance_shade(
                 let texel = vec2u(p % render.width, p / render.width);
                 var code = CLASS_SKY;
                 var colour: vec3f;
+                var alpha = -1.0;
                 if (rev != scene.revision.x) {
                     code = CLASS_CANCELLED;
                     colour = class_color(CLASS_CANCELLED) / 255.0;
+                } else if (env_ends_deferred()) {
+                    if ((st & STATUS_END_HULL) != 0u) {
+                        code = CLASS_HULL;
+                    } else if ((st & STATUS_END_TRAPPED) != 0u) {
+                        code = CLASS_TRAPPED;
+                    }
+                    let seen = env_end_shade(p, code, rays[i].x, rays[i].k);
+                    colour = seen.rgb;
+                    alpha = seen.a;
                 } else {
                     let k = rays[i].k;
                     let d = metric_exit_direction(k);
                     let g = metric_frequency_shift(k);
                     colour = env_sky_shade(d, g, pixel_angle(p));
                 }
-                rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING)) | code;
-                textureStore(image, texel, vec4f(colour, env_pixel_alpha(code)));
+                rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING | STATUS_END_HULL | STATUS_END_TRAPPED)) | code;
+                textureStore(image, texel, vec4f(colour, select(env_pixel_alpha(code), alpha, alpha >= 0.0)));
                 if (batch.sample == 0u || class_failed(code)) {
                     textureStore(diagnostics, texel, vec4u(code, rays[i].steps, rays[i].rhs, rev));
                 }

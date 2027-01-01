@@ -683,6 +683,10 @@ fn metric_trapped_at_horizon(x: vec4f, k: vec4f, energy: f32) -> bool {
     if (!has_bubbles() || metric_subluminal_margin() > 0.0) {
         return false;
     }
+    if (has_bg_shift()) {
+        return metric_in_trap_region(x)
+            && bubble_alpha_beta(x).x * abs(k.x) > TRAP_BLUESHIFT * max(abs(energy), 1.0);
+    }
     return bubble_alpha_beta(x).x * abs(k.x) > TRAP_BLUESHIFT * abs(energy);
 }
 
@@ -899,6 +903,10 @@ struct HamRHS {
     dx: vec4f,
     // dn/ds, tangent to the unit sphere |n| = 1.
     dn: vec3f,
+    // d(ln P)/ds = (force · n) / √(|u|² + HAM_EPS2), where P = α|kᵗ| = |p⃗|.
+    // Regular everywhere, including across the superluminal Mach cone where
+    // the Killing energy k_t = P(α − β·n) crosses zero.
+    dln_p: f32,
     // Metric state at (x, n) for zero-overhead validity, horizon, and trap checks.
     alpha: f32,
     denom: f32,
@@ -958,9 +966,11 @@ fn bubble_ham_rhs(x: vec4f, n: vec3f) -> HamRHS {
     }
     let u = alpha * n - beta;
     let inv_spd = inverseSqrt(dot(u, u) + HAM_EPS2);
-    let dn = (force - dot(force, n) * n) * inv_spd;
+    let fn_dot = dot(force, n);
+    let dn = (force - fn_dot * n) * inv_spd;
+    let dln_p = fn_dot * inv_spd;
     let denom = alpha - dot(beta, n);
-    return HamRHS(vec4f(-inv_spd, u * inv_spd), dn, alpha, denom, in_bubble);
+    return HamRHS(vec4f(-inv_spd, u * inv_spd), dn, dln_p, alpha, denom, in_bubble);
 }
 
 // Step cap in regularised spatial arc length s (where |dx⃗/ds| ≤ 1): mirrors

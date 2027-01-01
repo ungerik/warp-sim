@@ -15,7 +15,7 @@ use render::environment::{
 };
 use render::{
     Beacon, CameraRays, Destination, Disk, GpuJob, GpuRay, GpuSettings, Lattice, LatticeFlowMode,
-    LatticeWave, Sky, SkyImage, SkyProjection, Voyage,
+    LatticeWave, Passing, Sky, SkyImage, SkyProjection, Voyage,
 };
 use scene::{Doors, RevisionId, Scene, SkyPattern, WormholeDestination};
 
@@ -27,6 +27,10 @@ use crate::acceptance::Geometry;
 pub struct JobInputs {
     pub metric: Analytic,
     pub camera: Camera,
+    /// Optional camera observer coordinate 3-velocity `v = dx⃗/dt` (`u ∝ (1, v)`).
+    /// `None` uses the metric's static observer; `Some(-v_bubble)` places an
+    /// outside voyage camera at rest in external coordinates.
+    pub observer_velocity: Option<[f64; 3]>,
     pub settings: Settings,
     /// The GPU column's sky; the oracle always paints the numbered grid.
     pub sky: Sky,
@@ -134,18 +138,43 @@ pub fn inputs(scene: &Scene) -> JobInputs {
         } else {
             [1.0, 0.0, 0.0]
         };
+        let (ship_position, galaxy_position) = if v.outside {
+            // Outside camera watches the bubble cross along `dir`: keep the
+            // backdrop origin fixed and place the optional spiral galaxy behind
+            // the track along z × dir (+y for a +x track).
+            let cross = [-dir[1], dir[0], 0.0];
+            let cn = (cross[0] * cross[0] + cross[1] * cross[1]).sqrt();
+            let perp = if cn > 1e-9 {
+                [cross[0] / cn, cross[1] / cn, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            (
+                [0.0; 3],
+                [
+                    perp[0] * v.galaxy_distance,
+                    perp[1] * v.galaxy_distance,
+                    perp[2] * v.galaxy_distance - 1.2,
+                ],
+            )
+        } else {
+            (
+                [
+                    dir[0] * v.distance,
+                    dir[1] * v.distance,
+                    dir[2] * v.distance,
+                ],
+                [
+                    dir[0] * v.galaxy_distance,
+                    dir[1] * v.galaxy_distance,
+                    dir[2] * v.galaxy_distance - 1.2,
+                ],
+            )
+        };
         Voyage {
-            ship_position: [
-                dir[0] * v.distance,
-                dir[1] * v.distance,
-                dir[2] * v.distance,
-            ],
+            ship_position,
             speed,
-            galaxy_position: [
-                dir[0] * v.galaxy_distance,
-                dir[1] * v.galaxy_distance,
-                dir[2] * v.galaxy_distance - 1.2,
-            ],
+            galaxy_position,
             galaxy_radius: v.galaxy_radius,
             doppler: v.doppler,
             galaxy: v.galaxy,
@@ -154,6 +183,18 @@ pub fn inputs(scene: &Scene) -> JobInputs {
             bloom: v.bloom,
             auto_exposure: v.auto_exposure,
             vignette: v.vignette,
+            outside: v.outside,
+            passing: Passing {
+                ship_half_length: if v.ship {
+                    scene.warp_bubbles().next().map_or(0.0, ship_half_length)
+                } else {
+                    0.0
+                },
+                lights: v.track_lights.map(|l| [l.radius, l.spacing]),
+                // Without lights nothing reads it, and a cockpit's time may
+                // be too large to multiply.
+                track_offset: v.track_lights.map_or(0.0, |_| speed * c.time),
+            },
             samples: render::VOYAGE_SAMPLES,
         }
     });
@@ -179,6 +220,7 @@ pub fn inputs(scene: &Scene) -> JobInputs {
     JobInputs {
         metric,
         camera,
+        observer_velocity: scene.voyage().and_then(scene::Voyage::observer_velocity),
         settings,
         sky,
         desert: desert_inputs(scene),
@@ -198,6 +240,40 @@ pub fn inputs(scene: &Scene) -> JobInputs {
                 WormholeDestination::BlackHole => Destination::BlackHole,
             }),
     }
+}
+
+/// The fastest space may stream past the ship's ends, over what light covers
+/// there: the ship hovers at rest in the bubble, which past 1 nothing can.
+const SHIP_FLOW: f64 = 0.2;
+
+/// Half the length of the ship in a passing bubble: 0.46 of the bubble's
+/// radius, where a wall as thin as the page's leaves space flat to within a
+/// few parts in a thousand, and less in a bubble that is mostly wall or so
+/// fast that the little left of the wall's flow there tears at the ship.
+pub fn ship_half_length(bubble: &scene::WarpBubble) -> f64 {
+    let (radius, sigma) = (bubble.radius, 1.0 / bubble.wall);
+    let q = (-2.0 * sigma * radius).exp();
+    // v (1 − f), with Alcubierre's top hat f as metric::flat_slice writes it.
+    let flow = |r: f64| {
+        let d =
+            1.0 + q * q + (2.0 * sigma * (r - radius)).exp() + (-2.0 * sigma * (r + radius)).exp();
+        bubble.speed * (1.0 - (1.0 + q) * (1.0 + q) / d)
+    };
+    let most = SHIP_FLOW * bubble.clock_rate.min(1.0);
+    let wanted = (0.46 * radius).min((radius - 1.5 * bubble.wall).max(0.2 * radius));
+    if flow(wanted) <= most {
+        return wanted;
+    }
+    let (mut fits, mut torn) = (0.0, wanted);
+    for _ in 0..40 {
+        let middle = 0.5 * (fits + torn);
+        if flow(middle) <= most {
+            fits = middle;
+        } else {
+            torn = middle;
+        }
+    }
+    fits
 }
 
 /// The black hole's accretion disk, its inner edge resolved (the prograde
@@ -308,9 +384,10 @@ pub fn load_sky_image(
 /// through something the oracle rejects; it is reported like a scene error,
 /// under `camera`, `entities`, `sky.r_sky` or `oracle.<field>`.
 pub fn oracle_job(inputs: &JobInputs, revision: RevisionId) -> Result<Job, Vec<scene::Issue>> {
-    let job = Job::new(
+    let job = Job::new_with_observer(
         inputs.metric,
         inputs.camera.clone(),
+        inputs.observer_velocity,
         inputs.settings.clone(),
         *revision.as_bytes(),
     )
@@ -1180,6 +1257,100 @@ mod tests {
             assert!((p.voyage_pos[0] - (12.5 * 0.6 / sr_speed) as f32).abs() < 1e-5);
             assert!((p.voyage_pos[1] - (12.5 * 0.4 / sr_speed) as f32).abs() < 1e-5);
             assert!((p.voyage_pos[3] - (sr_speed as f32)).abs() < 1e-6);
+        }
+
+        // Outside camera watching a 20c bubble from rest outside its path:
+        // validates cleanly, omits `outside` from canonical JSON when false,
+        // packs VOYAGE_OUTSIDE (bit 8) and external observer u' = (1, -v), and
+        // refuses an outside camera without a bubble or inside a superluminal core.
+        let mut outside_raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        outside_raw["entities"][0]["speed"] = serde_json::json!(20.0);
+        outside_raw["entities"][1]["velocity"] = serde_json::json!([20.0, 0.0, 0.0]);
+        outside_raw["entities"][1]["outside"] = serde_json::json!(true);
+        outside_raw["camera"]["position"] = serde_json::json!([-1200.0, -60.0, 0.0]);
+        outside_raw["camera"]["look_at"] = serde_json::json!([-1200.0, -59.0, 0.0]);
+        let (out_scene, out_rev) =
+            scene::parse_with_revision(&outside_raw.to_string()).expect("valid outside 20c scene");
+        assert!(out_scene.voyage().unwrap().outside);
+        let out_inputs = inputs(&out_scene);
+        assert_eq!(out_inputs.observer_velocity, Some([-20.0, 0.0, 0.0]));
+        let out_v = out_inputs.voyage.expect("outside voyage");
+        assert!(out_v.outside);
+        assert_eq!(out_v.ship_position, [0.0, 0.0, 0.0]);
+        assert_eq!(out_v.galaxy_position, [0.0, 72.0, -1.2]);
+        let out_gpu = gpu_job(&out_inputs, out_rev, GpuSettings::default()).unwrap();
+        out_gpu.validate().unwrap();
+        assert_eq!(out_gpu.camera.u, [1.0, -20.0, 0.0, 0.0]);
+        assert_eq!(out_gpu.camera.forward, [0.0, 0.0, 1.0, 0.0]);
+        assert_ne!(
+            out_gpu.render_params().voyage_flags & render::layout::VOYAGE_OUTSIDE,
+            0
+        );
+
+        // A cockpit's time may be too large to multiply: nothing reads how
+        // far along the track it is.
+        let mut late: serde_json::Value = serde_json::from_str(&text).unwrap();
+        late["camera"]["time"] = serde_json::json!(1e308);
+        let (late, late_rev) = scene::parse_with_revision(&late.to_string()).expect("late voyage");
+        gpu_job(&inputs(&late), late_rev, GpuSettings::default()).expect("a late cockpit's job");
+
+        // Outside camera placed inside a superluminal bubble's core is refused.
+        let mut inside_core = outside_raw.clone();
+        inside_core["camera"]["position"] = serde_json::json!([0.0, 0.0, 0.0]);
+        inside_core["camera"]["look_at"] = serde_json::json!([0.0, 1.0, 0.0]);
+        assert!(scene::parse(&inside_core.to_string()).is_err());
+
+        // Outside voyage without a bubble is refused.
+        let mut no_bubble = outside_raw;
+        no_bubble["entities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| e["kind"] == "voyage");
+        no_bubble["entities"][0]["velocity"] = serde_json::json!([0.5, 0.0, 0.0]);
+        assert!(scene::parse(&no_bubble.to_string()).is_err());
+    }
+
+    // Value: protects=a ship hovers at rest in its bubble wherever a scene puts one, so its light has a frequency at every point of the hull; fails_when=the hull reaches into flow a body cannot rest in (thick walls, 100 c), or the page's bubbles get a smaller ship; why_new=review finding: at 20 c and wall 3.6 space streamed past the bow at 0.6 c; seam=metric::FlatSlice for the shift the renderer uses; no_claim=the hull's shape
+    #[test]
+    fn a_ship_is_no_longer_than_the_calm_inside_its_bubble() {
+        use metric::MetricProvider as _;
+
+        let bubble = |radius: f64, wall: f64, speed: f64, clock_rate: f64| scene::WarpBubble {
+            id: None,
+            centre: [0.0; 3],
+            radius,
+            wall,
+            speed,
+            direction: [1.0, 0.0, 0.0],
+            clock_rate,
+            shape: scene::BubbleShape::Sphere,
+        };
+        for (radius, wall) in [(10.0, 1.8), (10.0, 3.6), (24.0, 0.6), (4.0, 5.0)] {
+            for speed in [1e-3, 0.5, 2.0, 20.0, 100.0] {
+                for clock_rate in [0.5, 1.0, 2.0] {
+                    let b = bubble(radius, wall, speed, clock_rate);
+                    let half = ship_half_length(&b);
+                    let at = format!("R={radius} wall={wall} v={speed} clock={clock_rate}: {half}");
+                    assert!(half > 0.0 && half <= 0.46 * radius, "{at}");
+                    let slice =
+                        metric::FlatSlice::with_background_shift(&[b.metric()], [-speed, 0.0, 0.0])
+                            .unwrap();
+                    for x in [-half, 0.0, half] {
+                        // An observer at rest with the ship has g_tt = β² − α².
+                        let g = slice.metric(&[0.0, x, 0.0, 0.0]);
+                        let flow: f64 = (1..4).map(|i| g[0][i] * g[0][i]).sum();
+                        let light = flow - g[0][0];
+                        assert!(flow <= 0.041 * light, "{at}, {x}: {flow} of {light}");
+                    }
+                }
+            }
+        }
+        // The page's bubble at its speeds has the ship it always had.
+        for speed in [0.5, 20.0] {
+            assert_eq!(
+                ship_half_length(&bubble(10.0, 1.8, speed, 1.0)),
+                0.46 * 10.0
+            );
         }
     }
 }

@@ -720,6 +720,96 @@ test('Warp bubble voyage: renders live, opens the rear superluminal horizon, and
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
 });
 
+test('Warp bubble outside view: crosses the sky, switches speeds, and gives the same frame at the same time', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/voyage.html');
+  const figure = page.locator('figure.warp-orbit');
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+  const frame = figure.locator('.warp-orbit-frame');
+  const canvas = figure.locator('canvas.warp-canvas');
+
+  // Remember the opening cockpit revision so returning restores it.
+  const cockpitRev = (await figure.getAttribute('data-revision')) ?? '';
+
+  // Switch to Outside (passing bubble): cockpit HUD hides, scene renders cleanly.
+  await figure.getByRole('button', { name: 'Outside (passing bubble)' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', cockpitRev, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+  await expect(figure.locator('svg.warp-hud')).toHaveCount(0);
+
+  // Scrub to t = 56 (well after the ship's first light at 2 c), capture revision and frame.
+  const slider = figure.getByRole('slider', { name: 'Scene time' });
+  await slider.fill('56');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await cuePlayed(figure);
+  const rev56a = (await figure.getAttribute('data-revision')) ?? '';
+  const shot56a = await canvas.screenshot();
+
+  // Scrub to a later scene time (t = 90): both revision and rendered pixels change.
+  await slider.fill('90');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', rev56a, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  const shot90 = await canvas.screenshot();
+  expect(Buffer.compare(shot56a, shot90)).not.toBe(0);
+
+  // Scrub back to t = 56: must yield the exact same revision and frame.
+  await slider.fill('56');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-revision', rev56a, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  const shot56b = await canvas.screenshot();
+  expect(Buffer.compare(shot56a, shot56b)).toBe(0);
+
+  // The ship's mark stands on the ship: taken there and pulled, it stays under
+  // the pointer, and time moves; the renderer draws the moment it is pulled to.
+  await slider.fill('30');
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  const middle = async () => {
+    const box = (await figure.locator('.warp-mark-seen > i').boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const held = await middle();
+  await page.mouse.move(held.x, held.y);
+  await page.mouse.down();
+  await page.mouse.move(held.x + 120, held.y, { steps: 6 });
+  expect(Math.abs((await middle()).x - held.x - 120)).toBeLessThan(6);
+  await page.mouse.up();
+  expect(Number(await slider.inputValue())).toBeGreaterThan(31);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+
+  // Following it brings it to the middle of the picture.
+  await figure.getByRole('button', { name: 'Follows the ship' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  const seen = await middle();
+  const picture = (await frame.boundingBox())!;
+  expect(Math.abs(seen.x - picture.x - picture.width / 2)).toBeLessThan(2);
+  expect(Math.abs(seen.y - picture.y - picture.height / 2)).toBeLessThan(2);
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+
+  // Subluminal speed preset (0.5 c) also renders cleanly.
+  const revBeforeSub = (await figure.getAttribute('data-revision')) ?? '';
+  await figure.getByRole('button', { name: '0.5 c' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).not.toHaveAttribute('data-revision', revBeforeSub, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+
+  // Returning to Inside (cockpit) restores the cockpit view and HUD intact.
+  await figure.getByRole('button', { name: 'Inside (cockpit)' }).click();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(figure).toHaveAttribute('data-revision', cockpitRev, { timeout: 20_000 });
+  await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(figure.locator('svg.warp-hud')).toHaveCount(2);
+});
+
 test('Flowing space lattice: renders live, switches flow modes, and toggles flat space', async ({
   page,
 }) => {

@@ -2345,6 +2345,142 @@ describe('OrbitView with the voyage model', () => {
     expect(screen.getByRole('button', { name: /^Play$/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Pause$/ })).toBeNull();
   });
+
+  // Value: protects=switching voyage from cockpit to Outside (passing bubble) hides the cockpit HUD, emits outside:true scenes with deterministic scrubbing to the same Scene time, and returning to Inside (cockpit) keeps the cockpit view intact; fails_when=viewpoint switch drops cockpit flight time/aim, outside scene omits outside:true, or scrubbing back to the same Scene time emits a different scene JSON; why_new=T17 outside camera mode added to voyage.tsx; seam=OrbitView + voyage CameraModel; no_claim=WebGPU pixel rendering (webgpu.spec.ts)
+  it('voyage outside camera: scrubs deterministically and preserves cockpit view on return', async () => {
+    const { engine, figure } = await mountVoyage();
+    const lastJson = () => {
+      const handle = engine.handles.at(-1)!;
+      return handle.updates.at(-1) ?? engine.scenes.at(-1)!;
+    };
+
+    // Set a specific Flight time + look preset to verify preservation across viewpoint switches.
+    fireEvent.click(screen.getByRole('button', { name: 'Rear view (180°)' }));
+    const cockpitSlider = screen.getByLabelText('Flight time') as HTMLInputElement;
+    fireEvent.change(cockpitSlider, { target: { value: '15.0' } });
+    const cockpitJsonBefore = lastJson();
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(2);
+
+    // Switch to Outside (passing bubble).
+    fireEvent.click(screen.getByRole('button', { name: 'Outside (passing bubble)' }));
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(0);
+    const sceneTimeSlider = screen.getByLabelText('Scene time') as HTMLInputElement;
+    fireEvent.change(sceneTimeSlider, { target: { value: '56' } });
+    const at56First = lastJson();
+    const parsed56 = JSON.parse(at56First) as {
+      camera: { time: number; position: number[] };
+      entities: { kind: string; outside?: boolean }[];
+    };
+    expect(parsed56.camera.time).toBe(56);
+    expect(parsed56.entities.find((e) => e.kind === 'voyage')?.outside).toBe(true);
+
+    // Scrub away and scrub back to the exact same time: identical scene JSON.
+    fireEvent.change(sceneTimeSlider, { target: { value: '84' } });
+    expect(lastJson()).not.toBe(at56First);
+    fireEvent.change(sceneTimeSlider, { target: { value: '56' } });
+    expect(lastJson()).toBe(at56First);
+
+    // Switch back to Inside (cockpit): cockpit HUD and prior cockpit scene return intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Inside (cockpit)' }));
+    expect(figure.querySelectorAll('svg.warp-hud')).toHaveLength(2);
+    expect(lastJson()).toBe(cockpitJsonBefore);
+  });
+
+  // Value: protects=the picture's ship can be taken hold of outside: a drag that starts on it moves time and leaves the camera's aim, one that starts on the sky turns the camera and leaves time, Shift flies round, the wheel changes the distance, F follows, and the marks and the map say the same; fails_when=OrbitView stops telling the model where a drag began, the model's hit test misses, or the map's drag no longer moves time; why_new=press and release, the marks and the map are new; seam=OrbitView + voyage CameraModel; no_claim=layout in a browser (webgpu.spec.ts)
+  it('voyage outside camera: pulls the ship through time, looks, flies round and follows', async () => {
+    const { figure, frame, lastScene } = await mountVoyage();
+    fireEvent.click(screen.getByRole('button', { name: 'Outside (passing bubble)' }));
+    const pause = screen.queryByRole('button', { name: 'Pause' });
+    if (pause) fireEvent.click(pause);
+    fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '30' } });
+    const box = { left: 0, top: 0, width: 1280, height: 720, right: 1280, bottom: 720, x: 0, y: 0, toJSON: () => '' };
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(box as DOMRect);
+    vi.spyOn(frame, 'clientHeight', 'get').mockReturnValue(720);
+    vi.spyOn(frame, 'clientWidth', 'get').mockReturnValue(1280);
+    type Outside = { camera: { time: number; position: number[]; look_at: number[]; vertical_fov_deg: number } };
+    const scene = () => (lastScene() as unknown as Outside).camera;
+    const aim = () => scene().look_at.map((x, i) => x - scene().position[i]);
+    const markX = () =>
+      Number(figure.querySelector<HTMLElement>('.warp-mark-seen')!.style.getPropertyValue('--mark-x'));
+    const drag = async (from: [number, number], to: [number, number], init = {}) =>
+      act(async () => {
+        const at = ([clientX, clientY]: [number, number]) => ({ pointerId: 1, clientX, clientY, buttons: 1, ...init });
+        fireEvent.pointerDown(frame, at(from));
+        fireEvent.pointerMove(frame, at(to));
+        fireEvent.pointerUp(frame, at(to));
+      });
+
+    // The ship: seen a little left of the middle at 2 c and t = 30.
+    const onShip: [number, number] = [640 + markX() * 360, 360];
+    const [before, aimed] = [markX(), aim()];
+    await drag(onShip, [onShip[0] + 90, 360]);
+    expect(scene().time).toBeGreaterThan(31);
+    expect(markX() - before).toBeCloseTo(0.25, 2);
+    aim().forEach((x, i) => expect(x).toBeCloseTo(aimed[i], 9));
+
+    // The sky, far from the ship: the camera turns, time stands.
+    const time = scene().time;
+    await drag([1200, 80], [1100, 80]);
+    expect(scene().time).toBe(time);
+    expect(aim()[0]).toBeGreaterThan(aimed[0] + 0.05);
+
+    // Shift anywhere: round the ship, up and over.
+    await drag([1200, 80], [1200, 280], { shiftKey: true });
+    expect(scene().position[2]).toBeGreaterThan(5);
+
+    // F follows: the ship's mark comes to the middle.
+    await act(async () => fireEvent.keyDown(frame, { key: 'f' }));
+    expect(markX()).toBeCloseTo(0, 3);
+    expect(screen.getByRole('button', { name: 'Follows the ship' }).getAttribute('aria-pressed')).toBe('true');
+
+    // The wheel comes no nearer than the bubble allows, and leaves the field of view.
+    await act(async () => fireEvent.wheel(frame, { deltaY: 200 }));
+    const { position, vertical_fov_deg } = scene();
+    expect(Math.hypot(position[1], position[2])).toBeGreaterThan(41);
+    expect(vertical_fov_deg).toBe(60);
+
+    // The map: a press on the track brings the ship there, t = x / v.
+    const map = figure.querySelector<SVGSVGElement>('.warp-map svg')!;
+    const [left, top, width, height] = map.getAttribute('viewBox')!.split(' ').map(Number);
+    vi.spyOn(map, 'getBoundingClientRect').mockReturnValue({ ...box, width, height } as DOMRect);
+    await act(async () => {
+      fireEvent.pointerDown(map, { pointerId: 1, clientX: 50 - left, clientY: -top, buttons: 1 });
+      fireEvent.pointerUp(map, { pointerId: 1 });
+    });
+    expect(scene().time).toBeCloseTo(25, 6);
+    // It stays under the pointer, also when it comes from beyond the map.
+    const pull = async (from: number, to: number) =>
+      act(async () => {
+        const at = (x: number) => ({ pointerId: 1, clientX: x - left, clientY: -top, buttons: 1 });
+        fireEvent.pointerDown(map, at(from));
+        fireEvent.pointerMove(map, at(to));
+        fireEvent.pointerUp(map, { pointerId: 1 });
+      });
+    await pull(50, 60);
+    expect(scene().time).toBeCloseTo(30, 6);
+    fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '150' } });
+    const viewLeft = Number(map.getAttribute('viewBox')!.split(' ')[0]);
+    await pull(-viewLeft - 6 * (viewLeft / left), 50);
+    expect(scene().time).toBeCloseTo(25, 6);
+
+    // The reader's own dot, pulled away from the track, takes the camera with it.
+    const away = () => Math.hypot(scene().position[1], scene().position[2]);
+    const [, up, wide] = map.getAttribute('viewBox')!.split(' ').map(Number);
+    vi.spyOn(map, 'getBoundingClientRect').mockReturnValue({ ...box, width: wide, height } as DOMRect);
+    const stood = away();
+    await act(async () => {
+      const at = (y: number) => ({ pointerId: 1, clientX: wide / 2, clientY: y - up, buttons: 1 });
+      fireEvent.pointerDown(map, at(stood));
+      fireEvent.pointerMove(map, at(stood + 10));
+      fireEvent.pointerUp(map, { pointerId: 1 });
+    });
+    expect(away()).toBeCloseTo(stood + 10, 6);
+
+    // The light of the ship has not come yet before its Mach cone: the picture says so.
+    fireEvent.change(screen.getByLabelText('Scene time'), { target: { value: '15' } });
+    expect(figure.querySelector('.warp-mark-seen')).toBeNull();
+    expect(figure.querySelector('.warp-marks-note')!.textContent).toContain('already passed');
+  });
 });
 
 describe('the voyage cockpit HUD', () => {

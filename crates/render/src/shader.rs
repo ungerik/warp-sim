@@ -154,10 +154,24 @@ fn env_sky_deferred() -> bool { return false; }\n\
 fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f { return env_sky(d, g, pixel); }\n\
 fn env_use_hamiltonian_bubbles() -> bool { return false; }\n";
 
+/// The voyage seen from outside, after the voyage sky: the ship in the
+/// passing bubble and the lights along its track
+/// ([`passing_bubble_environment`]). An environment of its own, so that the
+/// cockpit's kernels carry none of it.
+pub const ENV_VOYAGE_OUTSIDE_WGSL: &str = include_str!("../shaders/env_voyage_outside.wgsl");
+
+/// The hooks of [`ENV_VOYAGE_OUTSIDE_WGSL`] in every other environment: no
+/// ship to meet, and only rays that reach the sky are shaded later.
+const NO_SHIP_WGSL: &str = "\
+fn env_has_ship() -> bool { return false; }\n\
+fn env_ship_hit(a: vec3f, b: vec3f) -> f32 { return 2.0; }\n\
+fn env_ends_deferred() -> bool { return false; }\n\
+fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f { return vec4f(0.0); }\n";
+
 /// The stars environment module: the star-sky piece and the stars' own.
 pub fn stars_environment() -> String {
     format!(
-        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}"
+        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{STILL_STARS_SKY_WGSL}\n{NO_SHIP_WGSL}"
     )
 }
 
@@ -165,26 +179,36 @@ pub fn stars_environment() -> String {
 /// sky ([`ENV_VOYAGE_WGSL`]) as its `stars_sky`.
 pub fn voyage_environment() -> String {
     format!(
-        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}"
+        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}\n{NO_SHIP_WGSL}"
+    )
+}
+
+/// The environment of a voyage seen from outside its bubble: the voyage's,
+/// with the ship and the track lights ([`ENV_VOYAGE_OUTSIDE_WGSL`]).
+pub fn passing_bubble_environment() -> String {
+    format!(
+        "{SKY_STARS_WGSL}\n{SKY_IMAGE_CODE_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_STARS_WGSL}\n{ENV_VOYAGE_WGSL}\n{ENV_VOYAGE_OUTSIDE_WGSL}"
     )
 }
 
 /// The 3D cubic space-lattice environment: the star-sky piece and the lattice
 /// modules ([`ENV_LATTICE_WGSL`], [`ENV_LATTICE_WAVE_WGSL`]).
 pub fn lattice_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}\n{ENV_LATTICE_WAVE_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ENV_LATTICE_WGSL}\n{ENV_LATTICE_WAVE_WGSL}\n{NO_SHIP_WGSL}")
 }
 
 /// The wormhole environment: the star-sky piece, the disk of the black hole
 /// it may lead to, and the two skies ([`ENV_WORMHOLE_WGSL`]).
 pub fn wormhole_environment() -> String {
-    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_WORMHOLE_WGSL}")
+    format!("{SKY_STARS_WGSL}\n{ACCRETION_DISK_WGSL}\n{ENV_WORMHOLE_WGSL}\n{NO_SHIP_WGSL}")
 }
 
 /// The desert environment module: the atmosphere's functions, the star-sky
 /// piece (its night sky), the desert's ground and the desert's own.
 pub fn desert_environment() -> String {
-    format!("{ATMOSPHERE_WGSL}\n{SKY_STARS_WGSL}\n{DESERT_GROUND_WGSL}\n{ENV_DESERT_WGSL}")
+    format!(
+        "{ATMOSPHERE_WGSL}\n{SKY_STARS_WGSL}\n{DESERT_GROUND_WGSL}\n{ENV_DESERT_WGSL}\n{NO_SHIP_WGSL}"
+    )
 }
 
 /// The module of the sky's table passes.
@@ -252,10 +276,20 @@ pub struct PipelineModule {
     pub entries: &'static [&'static str],
 }
 
-/// A job like `job` that needs the other of the wormhole's two integrators
-/// (with a black hole on the far side, or without), for a live view to
-/// compile ahead: its reader may choose another destination at any time.
+/// A job like `job` that needs the other of its scene's two integrators, for
+/// a live view to compile ahead, because its reader may switch at any time:
+/// a wormhole's (with a black hole on the far side, or without) or a
+/// voyage's (from the cockpit, or from outside the bubble).
 pub fn companion_job(job: &crate::GpuJob) -> Option<crate::GpuJob> {
+    if let Some(voyage) = job.voyage {
+        return Some(crate::GpuJob {
+            voyage: Some(crate::Voyage {
+                outside: !voyage.outside,
+                ..voyage
+            }),
+            ..job.clone()
+        });
+    }
     // No black hole waits beyond a black bounce.
     matches!(job.metric, metric::Analytic::Wormhole(w) if w.black_bounce().is_none()).then(|| {
         crate::GpuJob {
@@ -306,8 +340,12 @@ pub fn prewarm_modules(job: &crate::GpuJob) -> (&'static str, Vec<PipelineModule
                 "wormhole"
             };
             (key, wormhole_environment())
-        } else if job.voyage.is_some() {
-            ("voyage", voyage_environment())
+        } else if let Some(voyage) = &job.voyage {
+            if voyage.outside {
+                ("voyage-outside", passing_bubble_environment())
+            } else {
+                ("voyage", voyage_environment())
+            }
         } else if job.lattice.is_some() {
             ("lattice", lattice_environment())
         } else {
