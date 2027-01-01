@@ -820,7 +820,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-31 from commit [`9e92328e4ccf`](https://github.com/ungerik/warp-sim/commit/9e92328e4ccf09af801664e007cbfa8d8bda6ddc) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2027-01-01 from commit [`598280f20298`](https://github.com/ungerik/warp-sim/commit/598280f20298dfc16e9f7e0c8adc6e1ae3b09037) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -830,16 +830,16 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 
 | Path | Git tree |
 |---|---|
-| `crates/metric-compiler` | `dbe9d33318964979c947efef01533ef92488d42e` |
-| `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
-| `crates/geodesic` | `814a510e9a582d4a9628a3bdf7264056f93c7674` |
-| `crates/oracle` | `151f583b1c1b2762c1a3d051b2041ecb91b37dcf` |
-| `crates/render` | `3666cb133fb125ea16cb275c1d299b3cc2dec022` |
-| `crates/diff` | `211a71b4fdb944da5be626a22119ba3037a7ea37` |
-| `crates/scene` | `6bd202136867dc115c5278017c6d8d6df0334f97` |
+| `crates/metric-compiler` | `e66cdaded8edbbcd414942b5ccfbbdadf66083c5` |
+| `crates/metric` | `ee0677f15b148994ddeba694ea7cc9349745bf84` |
+| `crates/geodesic` | `065087a3e984c63f76dfa33944d177186225ba14` |
+| `crates/oracle` | `e2246f6f79afb42c26c9e237f805aa28c8c49aff` |
+| `crates/render` | `a55d86b74bef65562b1008565aa38a4c661378c9` |
+| `crates/diff` | `56c4b18b0dfcea428fde116dd7ed39c29dce52f3` |
+| `crates/scene` | `bb7e4a4ed36e0a9e824004dc9bc9c7b31e72feff` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `a154957be367e3449dc6566aee15555bbed61f05` |
+| `Cargo.lock` | `ce8ef26a3a0819162703aeaa42c6858ff227a623` |
 
 </details>
 <!-- generated:end provenance -->
