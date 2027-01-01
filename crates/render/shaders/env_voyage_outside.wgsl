@@ -241,11 +241,11 @@ fn ship_shade(x: vec4f, k: vec4f, flags: u32) -> vec3f {
 // The light of the rows on the straight piece from s0 to s1 of a ray that is
 // at `at` (counted from the bubble's centre at the camera's time, in the
 // outside's coordinates) for s = 0 and runs along the unit vector d; it has
-// come `behind` + s from the camera, and its light arrives shifted by g.
-fn track_light(at: vec3f, d: vec3f, s0: f32, s1: f32, behind: f32, g: f32, flags: u32) -> vec3f {
+// come `behind` + s from the camera, and its light arrives shifted by g, in a
+// pixel spanning `pixel` radians.
+fn track_light(at: vec3f, d: vec3f, s0: f32, s1: f32, behind: f32, g: f32, pixel: f32, flags: u32) -> vec3f {
     let spacing = render.voyage_track.y;
     let axes = track_axes();
-    let pixel = 2.0 * render.tan_half_fov / f32(render.height);
     let b = dot(d, axes[0]);
     let steep = max(1.0 - b * b, 1e-4);
     var plain = 0.0;
@@ -318,11 +318,12 @@ fn env_ends_deferred() -> bool {
 // stars_pixel_alpha says of it.
 fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f {
     let flags = render.voyage_flags;
+    let pixel = pixel_angle(p);
     var colour = vec3f(0.0);
     var g = 1.0;
     if (code == CLASS_SKY) {
         g = metric_frequency_shift(k);
-        colour = env_sky_shade(metric_exit_direction(k), g);
+        colour = env_sky_shade(metric_exit_direction(k), g, pixel);
     } else if (code == CLASS_HULL) {
         colour = ship_shade(x, k, flags);
     }
@@ -345,7 +346,7 @@ fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f {
         let within = dot(off, off) < sphere.p2.w * sphere.p2.w;
         var light = vec3f(0.0);
         if (!within) {
-            light = track_light(off, d, 0.0, enters, 0.0, 1.0, flags);
+            light = track_light(off, d, 0.0, enters, 0.0, 1.0, pixel, flags);
         }
         if (code == CLASS_SKY && (within || enters < NO_STEP_CAP)) {
             let out = metric_exit_direction(k);
@@ -357,7 +358,7 @@ fn env_end_shade(p: u32, code: u32, x: vec4f, k: vec4f) -> vec4f {
                 let shift = select(1.0, clamp(g, 0.01, 10000.0), (flags & VOYAGE_DOPPLER) != 0u);
                 // The way to there as the outside measures it: light takes
                 // longer for it where the bubble's clocks run slow.
-                light += track_light(left_at, out, 0.0, NO_STEP_CAP, length(left_at - off), shift, flags);
+                light += track_light(left_at, out, 0.0, NO_STEP_CAP, length(left_at - off), shift, pixel, flags);
             }
         }
         colour += light;

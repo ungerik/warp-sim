@@ -373,7 +373,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### A GPU step floor for distant cameras
 
-**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
+**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (several warp bubbles moving at different velocities, or one changing shape) reads it. One bubble at constant velocity, as `voyage.html` shows it from outside, does not need it: it stands still in the coordinates that move with it.
 
 **Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops. (The camera-range part of this entry shipped on `fix/star-size-camera-range` on 2026-12-31: after measuring distant cameras with the error atlas, `render::CAMERA_DISTANCE_RANGE` widened from 3 × 10⁴ M to 10⁵ M, where shadow-framed weak-field rays stay at 0.25 px — half the 0.5 px line — before crossing 0.5 px near 2 × 10⁵ M.)
 
