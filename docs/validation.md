@@ -495,7 +495,7 @@ scenes of milestone 4.
 |---|:---:|---|---|---|
 | [The photon ring](#the-photon-ring) | 1 | rays passing close to the photon sphere, where an error grows as 1/(b − b_c) | error just outside the mask: 2.7×10⁻⁴ rad at tolerance 10⁻⁶, 7.4×10⁻⁵ rad at 1.2×10⁻⁷; a 3° view of the shadow's edge: 0.2124 px | the law bounds every judged measurement; the zoomed view meets the line |
 | [Image size and tolerance](#image-size-and-tolerance) | 1 | smaller pixels at larger sizes | largest judged displacement at the chosen tolerance: 0.0296 px at 320×180, 0.0704 px at 960×540, 0.0844 px at 1920×1080, 0.1549 px at 3840×2160 | the line holds at every size |
-| [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras 1000 and 5000 M away with narrow fields of view | rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0124 px | below the line |
+| [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras 1000, 5000 and 100000 M away with narrow fields of view | rays that stay beyond 10 M: largest displacement 0.0019 px, 0.0124 px, 0.2466 px | below the line |
 | [Frame stability](#frame-stability) | 1 | a camera panning 0.125 px per frame | GPU class changes the oracle does not make: 0 of 104 | stable |
 | [Sky radius](#sky-radius) | 1 | the sky sphere at 10³, 10⁴, 10⁵ M (oracle) | residual against Darwin with the tail beyond the sky: worst 1.6×10⁻¹⁰ | below 10⁻⁷ |
 | Warp-wall gradients | 4 | steep metric gradients at an Alcubierre bubble's wall | not yet populated | |
@@ -612,27 +612,46 @@ oracle still remains the reference.
 ### Long weak-deflection paths
 
 Far from the hole the deflection is small but the paths are long: from a
-camera 5000 M away a ray crosses the whole scene to the sky sphere at
-10⁴ M, and its many steps could accumulate f32 rounding. A narrow field of
-view keeps the shadow the same size in the frame and makes each pixel
-small, so a weak-field error would show. Rays that stay beyond 10 M from
-the hole, bent by less than about half a radian (the Einstein ring and the
-sky around it), stay far below the line. The frames' worst pixels are
-again next to the photon ring: the whole-image column. A pixel of the 0.6°
-view from 5000 M subtends about as much as the f32 floor at the mask's
-edge, so there the floor is reached.
+camera 10⁵ M away a ray crosses the whole scene to the sky sphere at
+2 × 10⁵ M (10⁴ M for the nearer views), and its many steps could accumulate
+f32 rounding. A narrow field of view keeps the shadow the same size in the
+frame and makes each pixel small, so a weak-field error would show. Rays
+that stay beyond 10 M from the hole, bent by less than about half a radian
+(the Einstein ring and the sky around it), stay below the line out to
+10⁵ M (0.25 px, half the line; they cross 0.5 px near 2 × 10⁵ M because f32
+exit-direction rounding leaves an angular floor of about 7 × 10⁻⁷ rad). The
+frames' worst pixels are again next to the photon ring: the whole-image
+column. A pixel of the 0.6° view from 5000 M already subtends about as much
+as the f32 floor at the mask's edge (about 5 × 10⁻⁵ rad), so there the
+floor is reached; in the 0.03° view from 100000 M that same angular floor
+(4.9 × 10⁻⁵ rad) spans 16.8 px, over 30 times the 0.5 px line. That is
+acceptable for the black-hole live canvas because its controls keep the
+field of view at 30° or wider, not 0.03°, so each pixel spans a far larger
+angle: at 30°, 4.9 × 10⁻⁵ rad is 0.02 px at the 320×180 size of the table
+(at tolerance 1.2 × 10⁻⁷; at the 10⁻⁶ tolerance 320×180 actually chooses,
+the photon-ring table's 2.7 × 10⁻⁴ rad is 0.12 px), 0.13 px at 1920×1080,
+and 0.26 px at a corner of a 4K landscape frame (3840×2160; 0.20 px at its
+centre). Even the photon-ring table's worst measurement at 1.2 × 10⁻⁷
+(7.4 × 10⁻⁵ rad) stays under the 0.5 px line in 4K landscape (0.39 px at a
+corner, 0.30 px at the centre), though a 30° 4K portrait frame (2160×3840)
+reaches 0.38 px for the 100000 M measurement and 0.58 px at the photon-ring
+table's worst. The live validator itself does not enforce a minimum field
+of view (and the accretion-disk view allows 10°, though its shipped scene
+caps distance at 5000 M through its 10⁴ M sky), so custom narrow views at
+10⁵ M cross 0.5 px next to the photon ring just as the table shows.
 
 <!-- generated:begin atlas-weak-field -->
 | Camera | Field of view | Smallest pixel angle | GPU step tolerance | Rays beyond 10 M: count / largest / 99th percentile displacement | Travel time beyond 10 M: largest relative difference | Whole image: largest judged displacement | Scene file |
 |---|---:|---:|---:|---:|---:|---:|---|
 | 1000 M from the hole | 3° | 2.9×10⁻⁴ rad | 1.2×10⁻⁷ | 52972 / 0.0019 / 7.3×10⁻⁴ px | 4.0×10⁻⁷ | 0.2405 px | [`validation/scenes/far-1000.json`](validation/scenes/far-1000.json), revision `1ffedeb52bf4` |
 | 5000 M from the hole | 0.6° | 5.8×10⁻⁵ rad | 1.2×10⁻⁷ | 52964 / 0.0124 / 0.005 px | 4.7×10⁻⁷ | 0.7594 px | [`validation/scenes/far-5000.json`](validation/scenes/far-5000.json), revision `9b52c1d8ea82` |
+| 100000 M from the hole | 0.03° | 2.9×10⁻⁶ rad | 1.2×10⁻⁷ | 52964 / 0.2466 / 0.107 px | 5.1×10⁻⁷ | 16.791 px | [`validation/scenes/far-100000.json`](validation/scenes/far-100000.json), revision `3af3c5d4eb01` |
 
-**The view from 5000 M** (0.6° field of view):
+**The view from 100000 M** (0.03° field of view):
 
 | f64 oracle (CPU) | f32 GPU column | Displacement heatmap |
 |:---:|:---:|:---:|
-| ![oracle still](validation/images/far-5000-oracle.png) | ![GPU still](validation/images/far-5000-gpu.png) | ![displacement heatmap](validation/images/far-5000-heatmap.png) |
+| ![oracle still](validation/images/far-100000-oracle.png) | ![GPU still](validation/images/far-100000-gpu.png) | ![displacement heatmap](validation/images/far-100000-heatmap.png) |
 <!-- generated:end atlas-weak-field -->
 
 ### Frame stability
@@ -704,9 +723,12 @@ accretion-disk ray class). Since v0.8.0, `crates/render` changed in precomputed
 terrain packing (`arizona::build_packed`/`from_packed`,
 `Terrain::with_precomputed`), writing `Session::pin` uniform buffers and
 `probe_list` at creation, passing `max_drift` through a local scalar copy in
-`integrator.wgsl` to avoid an Apple Metal miscompilation, and adding the
+`integrator.wgsl` to avoid an Apple Metal miscompilation, adding the
 accretion-disk ray class (which leaves non-disk scenes on the same equations
-and revision IDs). They wait for a quiet machine to be measured again.
+and revision IDs), and per-pixel star discs (which alter only star skies,
+leave the numbered-grid stills above identical, and showed no measurable
+slowdown in an interleaved A/B check in [`performance.md`](performance.md)).
+They wait for a quiet machine to be measured again.
 
 Each time is the wall-clock time of a whole still as the CLI renders it:
 tracing every ray and reading the colours back to the CPU, at the step
@@ -798,7 +820,7 @@ both renderers using the same code as this page
 ([`crates/diff/src/columns.rs`](../crates/diff/src/columns.rs)).
 
 <!-- generated:begin provenance -->
-Generated on 2026-12-31 from commit [`b3a9a0b88b91`](https://github.com/ungerik/warp-sim/commit/b3a9a0b88b9109f83fa990d2c318df07fdd7f37b) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
+Generated on 2026-12-31 from commit [`9e92328e4ccf`](https://github.com/ungerik/warp-sim/commit/9e92328e4ccf09af801664e007cbfa8d8bda6ddc) on Apple M5 Pro (Metal, IntegratedGpu) with 18 CPU threads, by
 
 ```sh
 WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page -- --nocapture
@@ -812,12 +834,12 @@ WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_pag
 | `crates/metric` | `ea6e6598a84159a38b2e306a60605540bee1d8f4` |
 | `crates/geodesic` | `814a510e9a582d4a9628a3bdf7264056f93c7674` |
 | `crates/oracle` | `151f583b1c1b2762c1a3d051b2041ecb91b37dcf` |
-| `crates/render` | `f433e0096b782e921aa1fa3f72de7f2643857782` |
-| `crates/diff` | `6bba6eda5c610f1fc1f547c5f8645e5387ad82b4` |
+| `crates/render` | `3666cb133fb125ea16cb275c1d299b3cc2dec022` |
+| `crates/diff` | `211a71b4fdb944da5be626a22119ba3037a7ea37` |
 | `crates/scene` | `6bd202136867dc115c5278017c6d8d6df0334f97` |
 | `fixtures/gyoto` | `5b5eff147b34fb846a3985645d93a141a7353298` |
 | `fixtures/bruneton` | `bb264e22bed6f0729d63a9c130b6ed9a73690a16` |
-| `Cargo.lock` | `4c5d383f0eacbf830e03a180769d6bc990a6d624` |
+| `Cargo.lock` | `a154957be367e3449dc6566aee15555bbed61f05` |
 
 </details>
 <!-- generated:end provenance -->

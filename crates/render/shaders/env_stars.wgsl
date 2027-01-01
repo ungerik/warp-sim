@@ -6,11 +6,12 @@
 //
 // Environment interface. Every environment module declares
 //
-//   fn env_sky(d: vec3f, g: f32) -> vec3f
+//   fn env_sky(d: vec3f, g: f32, pixel: f32) -> vec3f
 //                                        the colour of a ray that ends SKY
 //                                        leaving along the unit direction d
 //                                        with frequency shift g = ω_obs/ω_emit
-//   fn env_wormhole_sky(ray, far)        the colour of a wormhole scene's
+//                                        for a pixel spanning `pixel` radians
+//   fn env_wormhole_sky(ray, far, pixel) the colour of a wormhole scene's
 //       -> vec3f                         ray that ends SKY, or FAR_SKY when
 //                                        `far`, in env_sky's place
 //   fn env_wormhole_footprint(ray)       how far apart, in radians, two such
@@ -50,15 +51,15 @@
 // adds the ground, the hull and the sun behind the same interface. Its sky
 // is the star-sky piece (sky_stars.wgsl), which render::shader puts before
 // it; the Milky Way's density map is filled by a module of its own
-// (density_map.wgsl). Its star sky goes through `stars_sky(d, g)`, which
+// (density_map.wgsl). Its star sky goes through `stars_sky(d, g, pixel)`, which
 // render::shader supplies: the plain star sky for still scenes, or the
 // voyage piece (env_voyage.wgsl), compiled only for voyage jobs so its
 // code costs the other scenes no registers.
 
 // The environment interface: what a ray ending SKY shows, by RenderParams.sky.
-fn env_sky(d: vec3f, g: f32) -> vec3f {
+fn env_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     if (render.sky == SKY_STARS || render.sky == SKY_CAPTOR) {
-        return stars_sky(d, g);
+        return stars_sky(d, g, pixel);
     }
     if (render.sky == SKY_IMAGE) {
         // Not a colour: the direction, for the picture pass to paint
@@ -69,7 +70,7 @@ fn env_sky(d: vec3f, g: f32) -> vec3f {
 }
 
 // No wormhole in this environment's scenes.
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, pixel: f32) -> vec3f {
     return vec3f(0.0);
 }
 fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }

@@ -948,47 +948,77 @@ fn sky_class(status: u32) -> u32 {
     return CLASS_SKY;
 }
 
+// The equivalent angular side of pixel p on the pinhole camera, in radians:
+// at angle θ off the optical axis (cos θ = 1 / √(1 + a² + b²)), a pixel spans
+// δ cos²θ radially and δ cos θ across (solid angle δ² cos³θ), where δ is the
+// centre pixel's angle. Taking the geometric mean δ cos^(3/2)θ = √(dΩ) matches
+// each pixel's solid angle so star discs keep the same pixel area and
+// radiometric flux everywhere on the frame: at 100° corners, tangential width
+// stays at ~0.46–0.49 px (versus ~0.29 px for δ cos²θ) without the 1/cos θ
+// radial bloat of δ cos θ. At extreme pinhole views (120°–150°, where cos θ
+// falls to 0.13) tangential width drops to ~0.42–0.27 px, trading mild
+// pan-time aliasing at the extreme edges against up to 7.7× radial smearing.
+fn pixel_angle(p: u32) -> f32 {
+    let px = p % render.width;
+    let py = p / render.width;
+    let ndc_x = 2.0 * ((f32(px) + 0.5) / f32(render.width)) - 1.0;
+    let ndc_y = 1.0 - 2.0 * ((f32(py) + 0.5) / f32(render.height));
+    let a = ndc_x * render.tan_half_fov * render.aspect;
+    let b = ndc_y * render.tan_half_fov;
+    let cos_theta = inverseSqrt(1.0 + a * a + b * b);
+    let dx = 2.0 * render.tan_half_fov * render.aspect / f32(render.width);
+    let dy = 2.0 * render.tan_half_fov / f32(render.height);
+    return sqrt(dx * dy) * cos_theta * sqrt(cos_theta);
+}
+
 // Terminates ray i of the batch with `class`: the image texel (sRGB values;
 // the grid's and the flag colours are 8-bit values / 255, so a readback
 // recovers the bytes exactly), the diagnostics
 // texel (class, steps, right-hand-side evaluations, revision word) and the
-// finished counter.
-fn finish(i: u32, ray: ptr<function, Ray>, code: u32) {
+// finished counter. Takes `ray` by value and returns the updated `status` so
+// `advance` never takes a function-pointer into its local `Ray` struct
+// (which triggers an Apple Metal thread-local spill miscompilation on
+// multi-dispatch renders).
+fn finish(i: u32, ray: Ray, code: u32) -> u32 {
     var colour = class_color(code) / 255.0;
+    let pixel = pixel_angle(batch.offset + i);
     if (WORMHOLE) {
         if (code == CLASS_SKY || code == CLASS_FAR_SKY) {
-            colour = env_wormhole_sky(ray, code == CLASS_FAR_SKY);
+            var r = ray;
+            colour = env_wormhole_sky(&r, code == CLASS_FAR_SKY, pixel);
         }
     } else if (code == CLASS_SKY) {
-        let d = metric_exit_direction((*ray).k);
-        let g = metric_frequency_shift((*ray).k);
-        colour = env_sky(d, g);
+        let d = metric_exit_direction(ray.k);
+        let g = metric_frequency_shift(ray.k);
+        colour = env_sky(d, g, pixel);
     } else if (code == CLASS_CAPTURED && render.sky == SKY_CAPTOR) {
-        colour = captor_color(metric_captor((*ray).x));
+        colour = captor_color(metric_captor(ray.x));
     }
+    var settled = ray;
     var final_code = code;
-    if (!class_failed(code) && code != CLASS_CANCELLED && ((*ray).status & STATUS_HIT_DISK) != 0u) {
+    if (!class_failed(code) && code != CLASS_CANCELLED && (settled.status & STATUS_HIT_DISK) != 0u) {
         if (code == CLASS_SKY || code == CLASS_FAR_SKY) {
-            (*ray).status |= STATUS_DISK_SKY;
+            settled.status |= STATUS_DISK_SKY;
         }
         final_code = CLASS_DISK;
     }
-    finish_with(i, ray, final_code, colour);
+    return finish_with(i, settled, final_code, colour);
 }
 
 // finish() with the texel's colour given (a shaded surface). The
 // diagnostics texel is the first sample's (the pixel's centre), or a later
 // sample's that failed, so a failure is never averaged away.
-fn finish_with(i: u32, ray: ptr<function, Ray>, code: u32, colour: vec3f) {
-    (*ray).status = ((*ray).status & ~STATUS_CLASS_MASK) | code;
+fn finish_with(i: u32, ray: Ray, code: u32, colour: vec3f) -> u32 {
+    let status = (ray.status & ~STATUS_CLASS_MASK) | code;
     let p = batch.offset + i;
     let texel = vec2u(p % render.width, p / render.width);
-    let lit = env_add_glow(code, colour, vec2f((*ray).glow, (*ray).glow_shift));
+    let lit = env_add_glow(code, colour, vec2f(ray.glow, ray.glow_shift));
     textureStore(image, texel, vec4f(env_resolve(p, code, lit), env_pixel_alpha(code)));
     if (batch.sample == 0u || class_failed(code)) {
-        textureStore(diagnostics, texel, vec4u(code, (*ray).steps, (*ray).rhs, (*ray).revision));
+        textureStore(diagnostics, texel, vec4u(code, ray.steps, ray.rhs, ray.revision));
     }
     atomicAdd(&finished, 1u);
+    return status;
 }
 
 // Rows of the bands of pixels ray_slot traces column by column.
@@ -1126,7 +1156,7 @@ fn init_rays(
                 alive = true;
             }
         } else {
-            finish(i, &ray, code);
+            ray.status = finish(i, ray, code);
         }
         rays[i] = ray;
     }
@@ -1175,7 +1205,7 @@ fn advance(
             if (ray.revision != scene.revision.x) {
                 // Advanced with another revision's parameters: never mix two
                 // revisions in one ray.
-                finish(i, &ray, CLASS_CANCELLED);
+                ray.status = finish(i, ray, CLASS_CANCELLED);
                 rays[i] = ray;
             } else {
                 if (FAR_HOLE) {
@@ -1596,7 +1626,8 @@ fn advance(
                         if (!at_hole) {
                             ray.x = y.x;
                             ray.k = y.k;
-                            ray.trapped = env_wormhole_footprint(&ray);
+                            var wormhole_ray = ray;
+                            ray.trapped = env_wormhole_footprint(&wormhole_ray);
                         }
                         let there = metric_change_region(y.x, y.k);
                         y = Y(there.x, there.k);
@@ -1647,7 +1678,7 @@ fn advance(
                             go_shade = true;
                         }
                     } else {
-                        finish_with(i, &ray, code, env_shade(met, y.x.yzw, met_along));
+                        ray.status = finish_with(i, ray, code, env_shade(met, y.x.yzw, met_along));
                     }
                 } else if (code == CLASS_SKY && env_sky_deferred()) {
                     // Deferred sky shading (voyage): hand exit rays to advance_shade
@@ -1655,7 +1686,7 @@ fn advance(
                     ray.status = (ray.status & ~STATUS_CLASS_MASK) | STATUS_SHADING;
                     go_shade = true;
                 } else if (code != CLASS_ACTIVE) {
-                    finish(i, &ray, code);
+                    ray.status = finish(i, ray, code);
                 } else {
                     stay_prim = true;
                 }
@@ -1741,7 +1772,7 @@ fn advance_shade(
                     let k = rays[i].k;
                     let d = metric_exit_direction(k);
                     let g = metric_frequency_shift(k);
-                    colour = env_sky_shade(d, g);
+                    colour = env_sky_shade(d, g, pixel_angle(p));
                 }
                 rays[i].status = (st & ~(STATUS_CLASS_MASK | STATUS_SHADING)) | code;
                 textureStore(image, texel, vec4f(colour, env_pixel_alpha(code)));
@@ -1753,7 +1784,7 @@ fn advance_shade(
         } else if ((rays[i].status & STATUS_CLASS_MASK) == CLASS_ACTIVE && (rays[i].status & STATUS_SHADING) != 0u) {
             var ray = rays[i];
             if (ray.revision != scene.revision.x) {
-                finish_with(i, &ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
+                ray.status = finish_with(i, ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
                 rays[i] = ray;
             } else {
                 let step = env_shade_continue(i, eff_budget);
@@ -1766,7 +1797,7 @@ fn advance_shade(
                 }
                 if (step.done) {
                     ray.status &= ~STATUS_SHADING;
-                    finish_with(i, &ray, step.code, step.colour);
+                    ray.status = finish_with(i, ray, step.code, step.colour);
                 } else {
                     stay_shade = true;
                 }
@@ -1818,7 +1849,7 @@ fn resolve_waits(
         if ((rays[i].status & STATUS_CLASS_MASK) == CLASS_ACTIVE && (rays[i].status & STATUS_SHADOW_WAIT) != 0u) {
             var ray = rays[i];
             if (ray.revision != scene.revision.x) {
-                finish_with(i, &ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
+                ray.status = finish_with(i, ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
                 rays[i] = ray;
             } else {
                 let pix = batch.offset + i;
@@ -1912,7 +1943,7 @@ fn resolve_waits(
                     let step = env_shade_finish_if_done(i);
                     if (step.done) {
                         ray.status &= ~STATUS_SHADING;
-                        finish_with(i, &ray, step.code, step.colour);
+                        ray.status = finish_with(i, ray, step.code, step.colour);
                     } else {
                         go_shade = true;
                     }
@@ -1995,7 +2026,7 @@ fn cancel(@builtin(global_invocation_id) gid: vec3u) {
     if ((ray.status & STATUS_CLASS_MASK) != CLASS_ACTIVE) {
         return;
     }
-    finish_with(i, &ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
+    ray.status = finish_with(i, ray, CLASS_CANCELLED, class_color(CLASS_CANCELLED) / 255.0);
     rays[i] = ray;
 }
 

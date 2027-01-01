@@ -447,8 +447,10 @@ fn voyage_star_light(
 // conservation so integrated star brightness never shifts between preview and
 // full resolution.
 fn voyage_background_sky(d: vec3f, point: CubePoint, g: f32, pixel: f32, flags: u32) -> vec3f {
-    let sigma = max(0.85, STAR_SIGMA) * pixel;
+    let sigma_px = max(0.85, STAR_SIGMA);
+    let sigma = sigma_px * pixel;
     let reach = STAR_REACH * sigma;
+    let span_reach = star_span_reach(reach, sigma_px);
     let uv_bound = reach * (1.0 / 1.05);
     let sigma_ref = STAR_REFERENCE_PIXEL * STAR_SIGMA;
     let exposure = pow(10.0, 0.4 * STAR_FULL_PIXEL)
@@ -467,12 +469,12 @@ fn voyage_background_sky(d: vec3f, point: CubePoint, g: f32, pixel: f32, flags: 
         let n = max(1.0, floor(sqrt(count / (6.0 * STAR_CELL_SHARE))));
         let share = count / (6.0 * n * n);
         let cell_size = 1.11 / n;
-        if (reach > (1.0 + STAR_MARGIN) * cell_size) {
+        if (span_reach > (1.0 + STAR_MARGIN) * cell_size) {
             break;
         }
         let own = min(floor(point.uv * n), vec2f(n - 1.0));
         var span = 0;
-        if (reach > STAR_MARGIN * cell_size) {
+        if (span_reach > STAR_MARGIN * cell_size) {
             span = 1;
         }
         let near = star_cells(point.face, own, n, span);
@@ -759,10 +761,9 @@ fn foreground_stars(origin: vec3f, d: vec3f, g: f32, pixel: f32, flags: u32) -> 
 // mapping, bloom + diffraction spikes, auto-exposure and optional vignette
 // run in the separate post_voyage.wgsl pass on rgba16float so post-processing
 // operates in linear light without adding register pressure to the integrator.
-fn voyage_sky(d: vec3f, g: f32) -> vec3f {
+fn voyage_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     let flags = render.voyage_flags;
     let doppler_on = (flags & VOYAGE_DOPPLER) != 0u;
-    let pixel = 2.0 * render.tan_half_fov / f32(render.height);
     let g_eff = select(1.0, clamp(g, 0.01, 10000.0), doppler_on);
     let origin = render.voyage_pos.xyz;
     let point = cube_point(d);
@@ -814,7 +815,7 @@ fn stars_pixel_alpha(code: u32) -> f32 {
 // Voyage sky shading runs in its own compacted advance_shade pass
 // (env_sky_deferred = true), so advance never compiles voyage_sky or BB_LUT
 // into its geodesic integration kernel.
-fn stars_sky(d: vec3f, g: f32) -> vec3f {
+fn stars_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     return vec3f(0.0);
 }
 
@@ -822,12 +823,12 @@ fn env_sky_deferred() -> bool {
     return true;
 }
 
-fn env_sky_shade(d: vec3f, g: f32) -> vec3f {
+fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f {
     if (render.sky == SKY_STARS) {
         if ((render.voyage_flags & VOYAGE_ACTIVE) != 0u) {
-            return voyage_sky(d, g);
+            return voyage_sky(d, g, pixel);
         }
-        return star_sky(d);
+        return star_sky(d, pixel);
     }
     return sky_color(d) / 255.0;
 }

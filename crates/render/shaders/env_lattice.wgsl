@@ -29,9 +29,9 @@ const LATTICE_CYCLE_T: f32 = 18.0;
 const LATTICE_PI: f32 = 3.14159265359;
 const EDGE_FLOW_C0: f32 = 0.8739552;
 
-fn env_sky(d: vec3f, g: f32) -> vec3f {
+fn env_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {
     if (render.sky == SKY_STARS) {
-        let s = star_sky(d);
+        let s = star_sky(d, pixel);
         let lin = lattice_srgb_decode(s) * 0.28;
         return srgb_encode(lin);
     }
@@ -39,7 +39,7 @@ fn env_sky(d: vec3f, g: f32) -> vec3f {
 }
 
 // No wormhole in this environment's scenes.
-fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool) -> vec3f {
+fn env_wormhole_sky(ray: ptr<function, Ray>, far: bool, pixel: f32) -> vec3f {
     return vec3f(0.0);
 }
 fn env_wormhole_footprint(ray: ptr<function, Ray>) -> f32 { return 0.0; }
@@ -684,5 +684,5 @@ fn env_pixel(px: u32, py: u32) -> vec2f { return vec2f(0.5); }
 fn env_pixel_alpha(code: u32) -> f32 { return 1.0; }
 fn env_resolve(p: u32, code: u32, colour: vec3f) -> vec3f { return colour; }
 fn env_sky_deferred() -> bool { return false; }
-fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }
+fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f { return env_sky(d, g, pixel); }
 fn env_use_hamiltonian_bubbles() -> bool { return false; }

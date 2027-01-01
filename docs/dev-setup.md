@@ -94,8 +94,9 @@ What the GPU suite covers:
   `1e-5`); dispatch-budget and batch-size invariance; revision rules for
   mid-flight edits and live retraces; near-horizon cameras; zero failure-class
   rays across the live canvas's camera range.
-- **Star sky:** verifying that the star sky changes no ray and that previews
-  show the same stars as the full image, at the same brightness and positions.
+- **Star sky:** verifying that the star sky changes no ray, that previews
+  show the same stars as the full image at the same brightness and positions,
+  and that wide-view corner stars stay pixel-sized.
 - **Picture sky (`black-hole.html`):** every sky pixel shows the picture at its ray's exit
   direction for panoramas and mirrored photos (behind one black hole or two
   charged ones), batch boundaries and earlier revisions do not leak into new

@@ -66,13 +66,23 @@ impl Default for GpuSettings {
 /// both sides (`tests/gpu.rs`, `the_camera_range_ends_no_ray_in_a_failure_class`).
 /// Closer to the horizon, f32 cannot hold the light cone: a camera at
 /// 2.000001 M ends rays STEP_UNDERFLOW at the smallest tolerance, one at
-/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. The far end was where the
-/// step floor, which grew with the time since the camera event, ended
-/// shadow rays STEP_UNDERFLOW (from about 7 × 10⁴ M); since T21 the floor
-/// is a multiple of the length unit, and cameras out to 10⁶ M end no ray in
-/// a failure class, but the range keeps its far end until the error atlas
-/// has measured beyond it (TODO "A GPU step floor for distant cameras").
-pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 3e4);
+/// 2.0000001 M ends them NULL_DRIFT_EXCEEDED. At the far end, since T21's
+/// length-unit step floor, cameras out to and past 10⁶ M end no ray in a
+/// failure class; in the error atlas's 0.03° long-path row, weak-field rays
+/// (r_min ≥ 10 M) stay below the 0.5 px line with a 2× margin at 10⁵ M
+/// (0.25 px, crossing 0.5 px near 2 × 10⁵ M from f32's ~7 × 10⁻⁷ rad
+/// angular floor). That 2× margin holds only for rays beyond 10 M: next to
+/// the photon ring (r_min ≥ 3.3 M), the f32 floor (4.9 × 10⁻⁵ rad in the
+/// 100000 M row; up to 7.4 × 10⁻⁵ rad in the photon-ring row at the same
+/// 1.2 × 10⁻⁷ tolerance) reaches 16.8 px at 0.03° FOV. In the black-hole
+/// controls' 30° minimum FOV (and landscape frames up to 4K, 3840×2160),
+/// 4.9 × 10⁻⁵ rad is 0.26 px at a corner (0.20 px at the centre) and even
+/// 7.4 × 10⁻⁵ rad stays at 0.39 px; 30° portrait 4K (2160×3840) reaches
+/// 0.38 px for 4.9 × 10⁻⁵ rad and 0.58 px at 7.4 × 10⁻⁵ rad. `live_checks`
+/// does not enforce a FOV floor, so custom or narrower-FOV scenes (e.g. the
+/// 10° disk view if paired with `r_sky` > 10⁴ M) cross 0.5 px near the
+/// photon ring just as the atlas shows.
+pub const CAMERA_DISTANCE_RANGE: (f64, f64) = (2.001, 1e5);
 
 /// The smallest accepted tolerance: one f32 ulp at 1. Below it the step
 /// control cannot be satisfied and every ray ends STEP_UNDERFLOW.

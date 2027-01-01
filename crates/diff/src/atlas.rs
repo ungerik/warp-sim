@@ -361,13 +361,18 @@ impl Atlas {
             .weak_field
             .iter()
             .all(|w| w.weak.displacement_max_px < ACCEPTANCE_LINE_PX);
+        let distances: Vec<String> = self
+            .weak_field
+            .iter()
+            .map(|w| w.distance.to_string())
+            .collect();
+        let distance_list = match distances.as_slice() {
+            [] => String::new(),
+            [one] => one.clone(),
+            [init @ .., last] => format!("{} and {last}", init.join(", ")),
+        };
         b += &format!(
-            "| [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras {} M away with narrow fields of view | rays that stay beyond {WEAK_FIELD_RADIUS} M: largest displacement {} | {} |\n",
-            self.weak_field
-                .iter()
-                .map(|w| w.distance.to_string())
-                .collect::<Vec<_>>()
-                .join(" and "),
+            "| [Long weak-deflection paths](#long-weak-deflection-paths) | 1 | cameras {distance_list} M away with narrow fields of view | rays that stay beyond {WEAK_FIELD_RADIUS} M: largest displacement {} | {} |\n",
             self.weak_field
                 .iter()
                 .map(|w| format!("{} px", sci(w.weak.displacement_max_px)))

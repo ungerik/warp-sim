@@ -129,7 +129,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** Regenerate `docs/validation.md` with nothing else running, so its render times are current, and remove the sentence below the speed table that says they were measured for v0.8.0.
 
-**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0, v1.0.0 and v1.0.1: the times came out up to 5 times too slow. The v0.8.0 times were kept; the renderer had not changed.
+**Why:** Other projects' test runs kept the machine busy when the page was regenerated for v0.9.0, v1.0.0 and v1.0.1: the times came out up to 5 times too slow. The v0.8.0 times were kept across those releases and across the per-pixel star-disc change (which alters only star skies and leaves the numbered-grid validation stills identical).
 
 **Context:** `WARP_GPU_TESTS=1 WARP_SIM_UPDATE_DOCS=1 cargo test -p diff --test validation_page` from a clean, committed tree takes about 6 minutes. The times are the `oracle_seconds` and `gpu_seconds` fields of `docs/validation/data.json`. A full-HD frame should take about 51 ms on an Apple M5 Pro.
 
@@ -291,7 +291,7 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 **What:** Find which f32 rounding sets the error atlas's floor B (the position and time sums of each step, the momentum, or the metric evaluated near r = 3M) and remove it where it is cheap, for instance with compensated (two-float) sums in the step update, then re-measure A and B with the atlas.
 
-**Why:** The atlas measures the GPU column's error as θ ≈ (A · tol + B) · M / (b − b_c). With the mask widened to ε_crit = 0.1 (D17, 2026-10-21) the floor at the mask's edge is 5.6 × 10⁻⁵ rad, so frames up to 4K at 60° and a 3° view of the shadow's edge meet the line; views whose pixels subtend about the floor or less still miss it (the 0.6° view from 5000 M: 0.82 px), and a lower floor would also let ε_crit shrink back.
+**Why:** The atlas measures the GPU column's error as θ ≈ (A · tol + B) · M / (b − b_c). With the mask widened to ε_crit = 0.1 (D17, 2026-10-21) the floor at the mask's edge is 5.6 × 10⁻⁵ rad, so frames up to 4K at 60° and a 3° view of the shadow's edge meet the line; views whose pixels subtend about the floor or less still miss it (the 0.6° view from 5000 M: 0.76 px; the 0.03° view from 100000 M: 16.8 px), and a lower floor would also let ε_crit shrink back.
 
 **Context:** `crates/diff/src/tolerance.rs` (A, B and the policy), `crates/diff/src/atlas.rs` (the photon-ring, size and long-path rows), `crates/render/shaders/integrator.wgsl`. The milestone-2 cell-relative ray state may lower B on its own; measure before building anything.
 
@@ -334,18 +334,6 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 **Effort:** M
 **Priority:** P3
 **Depends on:** A slow GPU to measure on.
-
-### Star discs of each pixel's own size
-
-**What:** Size each star's disc (its sigma and exposure) from the angle its own pixel spans, not the pixel at the image centre, and regenerate the demo posters and the evidence page.
-
-**Why:** On a pinhole camera a pixel at angle θ off the axis spans only cos²θ of the centre pixel's angle radially (cos θ across), so stars widen towards the picture's edges: about 7× at the corners of the 100° "Photon sphere" preset, a blur of about 5 px where the shader's comment promises a disc of the camera's pixel size (red team, /ship of T14, eighth pass; decision D35: a follow-up of its own).
-
-**Context:** `crates/render/shaders/sky_stars.wgsl` `star_sky` (sigma from `2 * tan_half_fov / height`) and `finish_with()` in `crates/render/shaders/integrator.wgsl` (the pixel `p`); keep `star_cells`' span on the largest sigma; `crates/cli/tests/demo_posters.rs`; `docs/validation.md`. In the same change, link the DOI of "Kim et al. (2002)", the blackbody colour fit the shader cites without one (Codex structured review, ninth pass; AGENTS.md: every scientific source linked).
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None.
 
 ### State the preview job's aspect in the render crate
 
@@ -397,11 +385,11 @@ The larger open pieces of the design ([`docs/designs/warp-sim.md`](docs/designs/
 
 ### A GPU step floor for distant cameras
 
-**What:** Widen the live canvas's camera range (`render::CAMERA_DISTANCE_RANGE`, now 2.001 M to 3 × 10⁴ M) once the error atlas has measured cameras beyond 3 × 10⁴ M, and carry τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
+**What:** Carry the ray time τ as a compensated two-float sum before a time-dependent metric (the moving bubble seen from outside, T17) reads it.
 
-**Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). Black-hole cameras out to 10⁶ M now end no ray in a failure class (`the_camera_range_ends_no_ray_in_a_failure_class` with its far end moved there), but the live range keeps its far end until the error atlas has measured beyond it. A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops.
+**Why:** Since T21 the GPU's step floor is 64 ulps of the length unit, not of max(|τ|, L): every metric so far is static, so τ is bookkeeping, and the floor that grew with the time since the camera ended rays from distant cameras STEP_UNDERFLOW (a warp bubble's wall seen from 600 m; a black hole's shadow from 7 × 10⁴ M). A metric that moves with time needs τ's small increments, which an f32 τ of thousands of metres drops. (The camera-range part of this entry shipped on `fix/star-size-camera-range` on 2026-12-31: after measuring distant cameras with the error atlas, `render::CAMERA_DISTANCE_RANGE` widened from 3 × 10⁴ M to 10⁵ M, where shadow-framed weak-field rays stay at 0.25 px — half the 0.5 px line — before crossing 0.5 px near 2 × 10⁵ M.)
 
-**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance` and its comment), `crates/render/src/job.rs` (`CAMERA_DISTANCE_RANGE`), `crates/diff/src/atlas.rs` (the long-path row, cameras at 10³ and 5 × 10³ M). The oracle's f64 floor still grows with |τ|, about 10⁻¹¹ at τ = 4,000: no effect yet.
+**Context:** `crates/render/shaders/integrator.wgsl` (the `STEP_FLOOR_ULPS` test in `advance` and its comment). The oracle's f64 floor still grows with |τ|, about 10⁻¹¹ at τ = 4,000: no effect yet.
 
 **Effort:** S
 **Priority:** P2
@@ -740,6 +728,10 @@ Also from the seventh pass: the key legend as `<kbd>` pairs rather than one sent
 **Depends on:** The milestone-2 compiler.
 
 ## Completed
+
+### Star discs of each pixel's own size
+
+**Completed:** branch `fix/star-size-camera-range` (2026-12-31). `pixel_angle(p)` in `crates/render/shaders/integrator.wgsl` computes each pixel's equal-solid-angle angular width `√(dx·dy) cos^(3/2)θ` (the geometric mean of its radial `δ cos²θ` and tangential `δ cos θ` spans) and passes it through `env_sky`, `env_sky_shade`, and `env_wormhole_sky` into `stars_over`/`star_sky` (`crates/render/shaders/sky_stars.wgsl`) and `voyage_sky` (`crates/render/shaders/env_voyage.wgsl`), keeping both the faint-class cutoff and `star_cells`' search span on the centre pixel's reach so discs stay pixel-sized and flux-invariant across wide views with no measurable GPU slowdown (`docs/performance.md`). On a 100° wide view, a corner star's RMS radius drops from 3.19 px (72 lit px) to 1.24 px (10 lit px) against 0.78 px (6 lit px) at the centre (`corner_stars_stay_pixel_sized_on_a_wide_view` in `crates/render/tests/gpu.rs`). Corrected and linked the blackbody Planckian-locus citation in `sky_stars.wgsl` to Kang, Moon, Hong, Lee, Cho & Kim (2002), J. Korean Phys. Soc. 41(6), 865–871 (no CrossRef DOI) and US Patent 7,024,034. Regenerated the star-sky demo posters, the validation page, and the site art and thumbnails.
 
 ### The validation-ladder figure on the first explainer page (rest of T10)
 

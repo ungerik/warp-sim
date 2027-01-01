@@ -143,15 +143,15 @@ pub fn sky_image_source() -> String {
 /// The stars environment's `stars_sky` and voyage-only hooks for still scenes:
 /// the star sky runs inline in `advance`, using the coordinate-time integrator.
 const STILL_STARS_SKY_WGSL: &str = "\
-fn stars_sky(d: vec3f, g: f32) -> vec3f {\n\
-    return star_sky(d);\n\
+fn stars_sky(d: vec3f, g: f32, pixel: f32) -> vec3f {\n\
+    return star_sky(d, pixel);\n\
 }\n\
 fn stars_pixel(px: u32, py: u32) -> vec2f { return vec2f(0.5); }\n\
 fn stars_pixel_alpha(code: u32) -> f32 {\n\
     return select(1.0, SKY_IMAGE_PENDING, render.sky == SKY_IMAGE && code == CLASS_SKY);\n\
 }\n\
 fn env_sky_deferred() -> bool { return false; }\n\
-fn env_sky_shade(d: vec3f, g: f32) -> vec3f { return env_sky(d, g); }\n\
+fn env_sky_shade(d: vec3f, g: f32, pixel: f32) -> vec3f { return env_sky(d, g, pixel); }\n\
 fn env_use_hamiltonian_bubbles() -> bool { return false; }\n";
 
 /// The stars environment module: the star-sky piece and the stars' own.
