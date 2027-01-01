@@ -398,6 +398,19 @@ export const wormhole: CameraModel<WormholeView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly through the wormhole and look around on the way.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: ({ playing, ...settings }) => settings,
+    choices: {
+      shape: ['interstellar', 'ellis'],
+      destination: ['gas_giant', 'deep_sky', 'nebula', 'black_hole'],
+    },
+    clamp(view) {
+      const clamped = clampWormholeView(view);
+      // A paused flight can lie between the position dial's steps.
+      if (Math.abs(view.position - clamped.position) < 0.00005) clamped.position = view.position;
+      return clamped;
+    },
+  },
   fovRange: WORMHOLE_FOV_RANGE,
   viewOf: viewOfWormholeScene,
   sceneFor: (base, view, width, height) => wormholeSceneFor(base, view, width, height),

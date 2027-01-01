@@ -2,7 +2,9 @@
 // through a pyramid of highest points, along a cut through the S4 demo's
 // synthetic Arizona site.
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+
+import { useSetting } from '../../settings';
 
 import type { GroundCut, GroundMarch, GroundVisit } from '../../live/rays';
 import { Dial } from '../widgets';
@@ -28,13 +30,13 @@ export function GroundSearch({
   /** Marches from a height above the ground at the cut's start, at a slope. */
   marchOf: ((height: number, slope: number) => GroundMarch) | null;
 }) {
-  const [height, setHeight] = useState(165);
-  const [angle, setAngle] = useState(-1.6);
+  const [height, setHeight] = useSetting<number>('height', 165, (n) => n >= 5 && n <= 200);
+  const [angle, setAngle] = useSetting<number>('angle', -1.6, (n) => n >= -8 && n <= 4);
   const slope = Math.tan((angle * Math.PI) / 180);
   const march = useMemo(() => marchOf?.(height, slope) ?? null, [marchOf, height, slope]);
   const ready = cut !== null && march !== null;
   const count = march?.visits.length ?? 1;
-  const clock = useClock(count, 1.6, ready);
+  const clock = useClock('ground.time', count, 1.6, ready);
   const now = Math.min(Math.floor(clock.time), count - 1);
   const over = clock.time >= count;
 

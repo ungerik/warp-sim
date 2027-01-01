@@ -332,6 +332,10 @@ export const holeToWormhole: CameraModel<BounceView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can widen the tunnel, follow the light and drop a beacon in.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: ({ playing, pick, ...settings }) => settings,
+    choices: { mode: ['follow', 'beacon', 'compare'] }, clamp: clampBounceView,
+  },
   fovRange: BOUNCE_FOV_RANGE,
   viewOf: viewOfBounceScene,
   sceneFor: (base, view, width, height) => bounceSceneFor(base, view, width, height),

@@ -4,6 +4,7 @@
 
 import { useId } from 'react';
 
+import { cameraFields } from '../live/viewSettings';
 import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
   applyPairPreset,
@@ -133,6 +134,12 @@ export const twoBlackHoles: CameraModel<PairView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around the pair and move the holes.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: (v) => ({
+      ...cameraFields(v), flat: v.flat, separation: v.separation, bluePercent: v.bluePercent, picture: v.picture,
+    }),
+    choices: { picture: ['captor', 'stars', 'numbered_grid'] }, clamp: clampPairView,
+  },
   fovRange: PAIR_FOV_RANGE,
   viewOf(file) {
     const view = viewOfPairScene(file);

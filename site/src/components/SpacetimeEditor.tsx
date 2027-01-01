@@ -10,7 +10,7 @@
 // - Right: Camera sliders, Revision & validation diagnostics + "What this
 //          metric costs" (Mode A)
 
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   EDITOR_PRESETS,
@@ -19,6 +19,8 @@ import {
   type EditorScene,
   serializeEditorScene,
 } from '../editorPresets';
+import { newEntity, readScene, writeScene } from '../editorSettings';
+import { PageQuery, updateQuery, useSetting } from '../settings';
 import { type Engine, type LiveHandle, wasmEngine } from '../live/engine';
 import { useWasmModule, useWorkerTask } from '../workers/hooks';
 import { getSharedOraclePool } from '../workers/pool';
@@ -336,20 +338,25 @@ export function SpacetimeEditor({
   /** The live camera's renderer (tests pass a fake). */
   engine?: Engine;
 }) {
+  const query = useContext(PageQuery);
   const initialPreset =
     EDITOR_PRESETS.find((p) => p.id === initialPresetKey) ?? EDITOR_PRESETS[0];
 
   const [preset, setPreset] = useState<EditorPreset>(initialPreset);
-  const [scene, setScene] = useState<EditorScene>(() => structuredClone(initialPreset.scene));
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
-  const [tab, setTab] = useState<EditorTab>('camera');
-  const [twoUp, setTwoUp] = useState<boolean>(false);
-  const [secondaryTab, setSecondaryTab] = useState<EditorTab>('curvature');
-  const [oracleOverlay, setOracleOverlay] = useState<'oracle' | 'frequency_shift'>('oracle');
-  const [oracleScale, setOracleScale] = useState<number>(2);
-  const [curvatureField, setCurvatureField] = useState<GrOverlayField>('wec_min_margin');
-  const [slicePlane, setSlicePlane] = useState<SlicePlane>('xy');
+  const [scene, setScene] = useState<EditorScene>(() => readScene(query, initialPreset.scene));
+  const [selectedIdx, setSelectedIdx] = useSetting<number>('selected', 0, (i) => Number.isInteger(i) && i >= 0 && i < scene.entities.length);
+  const [tab, setTab] = useSetting<EditorTab>('tab', 'camera', TAB_LABELS.map((t) => t.id));
+  const [twoUp, setTwoUp] = useSetting<boolean>('twoUp', false);
+  const [secondaryTab, setSecondaryTab] = useSetting<EditorTab>('secondaryTab', 'curvature', TAB_LABELS.map((t) => t.id));
+  const [oracleOverlay, setOracleOverlay] = useSetting<'oracle' | 'frequency_shift'>('oracleOverlay', 'oracle', ['oracle', 'frequency_shift']);
+  const [oracleScale, setOracleScale] = useSetting<number>('oracleScale', 2, ORACLE_SCALES.map(([scale]) => scale));
+  const [curvatureField, setCurvatureField] = useSetting<GrOverlayField>('curvatureField', 'wec_min_margin', CURVATURE_FIELDS.map((f) => f.id));
+  const [slicePlane, setSlicePlane] = useSetting<SlicePlane>('slicePlane', 'xy', ['xy', 'xz', 'yz']);
   const [playing, setPlaying] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (query) updateQuery('editor', (params) => writeScene(params, preset, scene));
+  }, [query, preset, scene]);
 
   const wasmMod = useWasmModule();
   const lastValidRevisionRef = useRef<string>('');
@@ -517,42 +524,7 @@ export function SpacetimeEditor({
     }
     nextEntityCounterRef.current = n + 1;
     const id = `${kind}-${n}`;
-    let next: EditorEntity;
-    if (kind === 'black_hole') {
-      next = { kind: 'black_hole', id, mass: 1.0, spin: 0.5, position: [0, 0, 0] };
-    } else if (kind === 'shift_lobe') {
-      next = {
-        kind: 'shift_lobe',
-        id,
-        centre: [0, 0, 0],
-        radius: 6,
-        wall: 2,
-        strength: 0.4,
-        aim: [0, 0, 1],
-        shape: 'sphere',
-      };
-    } else if (kind === 'lapse_lobe') {
-      next = {
-        kind: 'lapse_lobe',
-        id,
-        centre: [0, 0, 0],
-        radius: 6,
-        wall: 2,
-        clock_rate: 0.7,
-        shape: 'sphere',
-      };
-    } else {
-      next = {
-        kind: 'test_particle_set',
-        id,
-        medium: 'air',
-        origin: [0, -12, 0],
-        span: [6, 0, 0],
-        velocity: [0, 0.35, 0],
-        count: 9,
-        duration: 50,
-      };
-    }
+    const next = newEntity(kind, id);
     setScene((prev) => ({ ...prev, entities: [...keptFor(kind, prev.entities), next] }));
     setSelectedIdx(keptFor(kind, scene.entities).length);
   };

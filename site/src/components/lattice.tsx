@@ -5,6 +5,7 @@
 
 import { useEffect, useId, useRef } from 'react';
 
+import { cameraFields } from '../live/viewSettings';
 import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
   advanceLattice,
@@ -332,6 +333,15 @@ export const lattice: CameraModel<LatticeView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can orbit the black hole live and watch space flow into the event horizon.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: (v) => ({
+      ...cameraFields(v), flat: v.flat, gridSky: v.gridSky, spin: v.spin, spacing: v.spacing,
+      phase: v.phase, flowMode: v.flowMode, speedColor: v.speedColor,
+      dotsPerEdge: v.dotsPerEdge, flowSpeed: v.flowSpeed,
+    }),
+    choices: { flowMode: ['river', 'fall', 'edge'] },
+    clamp: (view, file) => clampLatticeView(view, latticeLimits(file, clampSpin(view.spin), view.flat)),
+  },
   fovRange: LATTICE_FOV_RANGE,
   viewOf(file) {
     const view = viewOfLatticeScene(file);

@@ -72,3 +72,26 @@ test('Spacetime Editor (editor.html) runs WASM oracle worker, curvature slice, a
 
   expect(errors).toEqual([]);
 });
+
+test('editor links restore edits and clearing defaults preserves unrelated URL state', async ({ page }) => {
+  await page.goto('/editor.html?source=demo#camera');
+  const preset = page.locator('#preset-select');
+  const sky = page.getByLabel('Sky background');
+  const depth = await page.evaluate(() => history.length);
+  await preset.selectOption('shift-lobe');
+  await sky.selectOption('stars');
+  await page.getByRole('button', { name: '+ Lapse Lobe' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('entities')?.includes('lapse_lobe-3') === true);
+  expect(await page.evaluate(() => history.length)).toBe(depth);
+  await page.reload();
+  await expect(preset).toHaveValue('shift-lobe');
+  await expect(sky).toHaveValue('stars');
+  await expect(page.locator('.ed-tree-btn.active')).toContainText('lapse_lobe-3');
+  await preset.selectOption('kerr');
+  await expect(page).toHaveURL(/editor\.html\?source=demo#camera$/);
+  await page.goto('/editor.html');
+  await sky.selectOption('stars');
+  await expect(page).toHaveURL(/editor\.html\?sky=stars$/);
+  await sky.selectOption('numbered_grid');
+  await expect(page).toHaveURL(/editor\.html$/);
+});

@@ -3,12 +3,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useClock } from '../../src/components/raytracing/stage';
+import { PageQuery } from '../../src/settings';
+import { useClock, useEye } from '../../src/components/raytracing/stage';
 
 afterEach(() => vi.unstubAllGlobals());
 
 const clockOf = (end: number) =>
-  renderHook(({ end }) => useClock(end, 1, true), { initialProps: { end } });
+  renderHook(({ end }) => useClock('test.time', end, 1, true), { initialProps: { end } });
 
 describe('useClock', () => {
   it('keeps a paused figure at the end of a new, longer result', () => {
@@ -38,4 +39,33 @@ describe('useClock', () => {
     act(() => result.current.toggle());
     expect([result.current.time, result.current.playing]).toEqual([0, true]);
   });
+});
+
+it('shares a paused diagram and its latest camera move without losing other parameters or the anchor', () => {
+  const before = location.href;
+  const start = { yaw: 0, pitch: 0, distance: 50, target: [0, 0, 0] as [number, number, number] };
+  history.replaceState(null, '', '/?tree.time=7&tree.pitch=3&source=demo#tree');
+  const query = new URLSearchParams(location.search);
+  vi.useFakeTimers();
+  try {
+    const { result } = renderHook(() => ({
+      clock: useClock('tree.time', 20, 1, true),
+      eye: useEye('tree', start, -1, 1),
+    }), { wrapper: ({ children }) => <PageQuery.Provider value={query}>{children}</PageQuery.Provider> });
+    expect(result.current.clock).toMatchObject({ time: 7, playing: false });
+    expect(result.current.eye[0].pitch).toBe(1);
+    act(() => { vi.runOnlyPendingTimers(); });
+    for (const yaw of [1, 2]) {
+      act(() => result.current.eye[1]({ ...start, yaw }));
+    }
+    act(() => result.current.clock.seek(12));
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      'tree.time': '12', 'tree.yaw': '2', source: 'demo',
+    });
+    expect(location.hash).toBe('#tree');
+  } finally {
+    vi.useRealTimers();
+    history.replaceState(null, '', before);
+  }
 });

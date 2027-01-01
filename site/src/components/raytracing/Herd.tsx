@@ -1,7 +1,9 @@
 // The fifth figure of how-it-works.html: the small picture's rays run in
 // groups of 32 that wait for their slowest, round by round.
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+
+import { useSetting } from '../../settings';
 
 import { busyShare, herd, laneState, type LaneState, type Overview, rgb } from '../../live/rays';
 import { Switch } from '../widgets';
@@ -17,8 +19,8 @@ const STATE: Record<Exclude<LaneState, 'done'>, string> = {
 const ROUND = 1.6;
 
 export function Herd({ overview }: { overview: Overview | null }) {
-  const [tiles, setTiles] = useState(true);
-  const [compact, setCompact] = useState(true);
+  const [tiles, setTiles] = useSetting<boolean>('tiles', true);
+  const [compact, setCompact] = useSetting<boolean>('compact', true);
   const ready = overview !== null;
 
   const run = useMemo(
@@ -39,7 +41,7 @@ export function Herd({ overview }: { overview: Overview | null }) {
         : null,
     [overview],
   );
-  const clock = useClock(Math.max(run.length, 1), 1 / ROUND, ready);
+  const clock = useClock('herd.time', Math.max(run.length, 1), 1 / ROUND, ready);
   const at = Math.floor(clock.time);
   const longest = (i: number) => run[i]?.until.reduce((a, b) => Math.max(a, b), 0) ?? 0;
   const spent = (clock.time - at) * longest(at);

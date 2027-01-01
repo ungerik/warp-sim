@@ -22,6 +22,8 @@ export type Projection = 'panorama' | 'mirrored';
 
 /** A picture the renderer holds, as the scene names it. */
 export interface SkyPicture {
+  /** Only a choice from the site's menu is shareable, even for identical files. */
+  builtIn?: 'panorama' | 'photo';
   /** The file's BLAKE3 hash (of a webcam frame: its pixels'). */
   asset: string;
   projection: Projection;

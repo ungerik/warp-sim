@@ -3,6 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { cameraFields } from '../live/viewSettings';
 import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import { startTone, type Tone } from '../live/tone';
 import { applyPreset, look, orbit, poseOf, withFov, zoom } from '../live/view';
@@ -279,6 +280,14 @@ export const wave: CameraModel<WaveView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can play the orbit and watch its wave travel outward.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: (v) => ({
+      ...cameraFields(v), gridSky: v.gridSky, separation: v.separation, magnification: v.magnification,
+      time: v.time, spacing: v.spacing, inspiral: v.inspiral, reference: v.reference,
+      strainColor: v.strainColor, speed: v.speed,
+    }),
+    prefix: 'wave.', clamp: (view, file) => clampWaveView(view, waveLimits(file)),
+  },
   fovRange: WAVE_FOV_RANGE,
   viewOf(file) {
     const view = viewOfWaveScene(file);

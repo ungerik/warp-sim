@@ -11,6 +11,7 @@
 
 import { useId } from 'react';
 
+import { cameraFields } from '../live/viewSettings';
 import type { CameraModel, ControlProps, PanelProps } from '../live/camera';
 import {
   DISK_FOV_RANGE,
@@ -96,6 +97,10 @@ export const interstellar: CameraModel<DiskView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it, spin the hole and switch the shifts on.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: (v) => ({ ...cameraFields(v), spin: v.spin, filmLook: v.filmLook }),
+    prefix: 'disk.', clamp: (view, file) => withSpin(view, view.spin, file),
+  },
   fovRange: DISK_FOV_RANGE,
   viewOf(file) {
     const view = viewOfDiskScene(file);

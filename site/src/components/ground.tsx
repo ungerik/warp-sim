@@ -434,6 +434,35 @@ export const ground: CameraModel<GroundView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around the craft and walk under it.',
   placeholder: PLACEHOLDER,
+  settings: {
+    choices: {
+      mode: ['walk', 'orbit'], site: ['papoose', 'arizona'],
+      bubble: ['off', 'sphere', 'heart', 'omicron', 'delta'],
+    },
+    fields({ aim, sun, bubble, z, ...camera }) {
+      const { radius, wall, speed, flowDeg, clockRate } = bubble ?? BUBBLE_PRESETS[1].bubble!;
+      return {
+        ...camera, autoAim: !aim, solarTime: !sun,
+        bubble: bubble ? bubble.lobes ?? bubble.shape ?? 'sphere' : 'off',
+        radius, wall, speed, flowDeg, clockRate,
+      };
+    },
+    restore(opening, fields) {
+      const { autoAim, solarTime, bubble, radius, wall, speed, flowDeg, clockRate, ...camera } = fields;
+      return {
+        ...opening, ...camera,
+        aim: autoAim ? undefined : opening.aim,
+        sun: solarTime || camera.hour !== opening.hour ? undefined : opening.sun,
+        bubble: bubble === 'off' ? undefined : {
+          lobes: bubble === 'omicron' || bubble === 'delta' ? bubble : undefined,
+          shape: bubble === 'heart' ? 'heart' : undefined,
+          radius: Number(radius), wall: Number(wall), speed: Number(speed),
+          flowDeg: Number(flowDeg), clockRate: Number(clockRate),
+        },
+      };
+    },
+    clamp: clampView,
+  },
   fovRange: FOV_RANGE,
   viewOf: viewOfScene,
   sceneFor,

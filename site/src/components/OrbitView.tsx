@@ -65,8 +65,10 @@
 // scrolled back into view) previews the reader's view first, and the
 // complete preview, opaque, covers the poster.
 
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import { PageQuery, updateQuery, useSetting, writeFields } from '../settings';
+import { cameraFields, sharedView } from '../live/viewSettings';
 import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
 import type { Vec3 } from '../live/math';
@@ -312,6 +314,10 @@ export const blackHole: CameraModel<View> = {
   hint: 'Drag the picture to fly around',
   unsupportedNote: 'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly around it.',
   placeholder: PLACEHOLDER,
+  settings: {
+    fields: (v) => ({ ...cameraFields(v), gridSky: v.gridSky, flat: v.flat }),
+    clamp: (view, file) => clampView(view, limitsForScene(file)),
+  },
   fovRange: FOV_RANGE,
   viewOf(file) {
     const view = viewOfScene(file);
@@ -401,7 +407,9 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   const sent = useRef<string | undefined>(undefined);
   /** The reader has changed the scene: the poster shows another one. */
   const edited = useRef(false);
-  const [showFps, setShowFps] = useState(false);
+  const query = useContext(PageQuery);
+  const prefix = model.settings?.prefix ?? '';
+  const [showFps, setShowFps] = useSetting<boolean>(prefix + 'showFps', false);
   /** The reader has steered once: the hint below the picture goes. */
   const [steered, setSteered] = useState(false);
   /** The drag cue over the live picture has played once. */
@@ -412,13 +420,16 @@ export function OrbitView<V extends { fovDeg: number } = View>({
    */
   const [pending, setPending] = useState(false);
   /** New previews per second aimed for while the reader steers. */
-  const [target, setTarget] = useState<number>(previewTarget);
+  const [target, setTarget] = useSetting<number>(prefix + 'minFps', previewTarget, TARGET_OPTIONS);
   /** What colours the picture by its light rays, and how far it covers it. */
-  const [debugLayer, setDebugLayer] = useState<DebugLayer>('picture');
-  const [debugOpacity, setDebugOpacity] = useState(1);
+  const legacy = useMemo(() => query && debugFromSearch(query.toString()), [query]);
+  const [debugLayer, setDebugLayer] = useSetting<DebugLayer>(
+    prefix + 'layer', legacy && legacy !== 'rays' ? legacy : 'picture', ['picture', 'steps', 'evaluations', 'ending'],
+  );
+  const [debugOpacity, setDebugOpacity] = useSetting<number>(prefix + 'opacity', 1, (n) => n >= 0 && n <= 1);
   const fold = useRef<HTMLDetailsElement>(null);
   /** A click on the picture draws its pixel's light ray. */
-  const [rayMode, setRayMode] = useState(false);
+  const [rayMode, setRayMode] = useSetting<boolean>(prefix + 'rays', legacy === 'rays');
   /** The light rays drawn, all through the scene as it is. */
   const [rays, setRays] = useState<readonly RayLine[]>([]);
   const raysRef = useRef<readonly RayLine[]>(rays);
@@ -540,9 +551,24 @@ export function OrbitView<V extends { fovDeg: number } = View>({
         // The view, and with it the controls, is the figure's from here on,
         // whether or not the assets and the renderer load.
         if (!viewRef.current || (again && !edited.current)) {
+          const opening = view;
+          if (query && model.settings) {
+            view = sharedView(model.settings, query, opening, file);
+            if (view !== opening) {
+              edited.current = true;
+              setSteered(true);
+              // Recover a preset's pressed button and caption from its values.
+              const { fields } = model.settings;
+              const saved = fields(view);
+              setPreset(model.presets(opening, view).find((p) => {
+                const candidate = fields(p.apply(view, file));
+                return Object.keys(saved).every((key) => saved[key] === candidate[key]);
+              }));
+            }
+          }
           viewRef.current = view;
           setView(view);
-          setStart({ file, view });
+          setStart({ file, view: opening });
         }
         if (prepareStart) {
           prepared.current = await prepareStart(scene, text, again);
@@ -648,7 +674,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     } finally {
       if (loadSceneActive.current === loadToken) loadSceneActive.current = undefined;
     }
-  }, [scene, model, sceneOf, prepareStart, prepareEdit, cancelEditBuild, sceneText]);
+  }, [scene, model, sceneOf, prepareStart, prepareEdit, cancelEditBuild, sceneText, query]);
 
   const live = useLiveFigure({
     scene,
@@ -698,11 +724,20 @@ export function OrbitView<V extends { fovDeg: number } = View>({
   // prerendered page knows no address.
   useEffect(() => {
     const asked = debugFromSearch(window.location.search);
-    if (!asked) return;
-    if (asked === 'rays') setRayMode(true);
-    else setDebugLayer(asked);
+    if (!asked && !rayMode && debugLayer === 'picture' && !showFps && target === previewTarget) return;
+    if (!query && asked) {
+      if (asked === 'rays') setRayMode(true);
+      else setDebugLayer(asked);
+    }
     if (fold.current) fold.current.open = true;
   }, []);
+  useEffect(() => {
+    const settings = model.settings;
+    if (!query || !settings || !start || !view || !steered) return;
+    updateQuery(prefix + 'view', (params) =>
+      writeFields(params, prefix, settings.fields(start.view), settings.fields(view)),
+    );
+  }, [query, prefix, model, start, view, steered]);
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);
   // The opening scene starts on presets[0] once loaded, until the reader
   // steers away (left unpressed before `start` arrives so prerendered HTML

@@ -5,6 +5,7 @@
 
 import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useSetting } from './settings';
 import { GroundSearch } from './components/raytracing/GroundSearch';
 import { Herd } from './components/raytracing/Herd';
 import { Octree } from './components/raytracing/Octree';
@@ -95,22 +96,25 @@ function Page() {
   // The prerendered controls take input only once React has the page.
   const live = useBrowserValue(() => true, false);
 
-  const [scene, setScene] = useState<RaySceneId>('black-hole');
-  const [pixel, setPixel] = useState<Pixel>({ column: 43, row: 17 });
+  const [scene, setScene] = useSetting<RaySceneId>('scene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [column, setColumn] = useSetting<number>('column', 43, (n) => Number.isInteger(n) && n >= 0 && n < COLUMNS);
+  const [row, setRow] = useSetting<number>('row', 17, (n) => Number.isInteger(n) && n >= 0 && n < ROWS);
+  const pixel = useMemo(() => ({ column, row }), [column, row]);
+  const setPixel = (p: Pixel) => { setColumn(p.column); setRow(p.row); };
   const theatre = useComputed(overviewOf, scene);
   const pixelRay = useMemo(() => trace(wasm, scene, ...pixelNdc(pixel.column, pixel.row)), [wasm, scene, pixel]);
 
-  const [rayScene, setRayScene] = useState<RaySceneId>('black-hole');
-  const [aim, setAim] = useState(0.31);
-  const [tolerance, setTolerance] = useState<ToleranceId>('own');
+  const [rayScene, setRayScene] = useSetting<RaySceneId>('rayScene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [aim, setAim] = useSetting<number>('aim', 0.31, (n) => n >= 0 && n <= 1);
+  const [tolerance, setTolerance] = useSetting<ToleranceId>('tolerance', 'own', TOLERANCES.map((t) => t.id));
   const single = useComputed(overviewOf, rayScene);
   const oneRay = useMemo(
     () => trace(wasm, rayScene, aim, 0, TOLERANCES.find((t) => t.id === tolerance)!.value),
     [wasm, rayScene, aim, tolerance],
   );
 
-  const [treeScene, setTreeScene] = useState<RaySceneId>('black-hole');
-  const [treeAim, setTreeAim] = useState(0.31);
+  const [treeScene, setTreeScene] = useSetting<RaySceneId>('treeScene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [treeAim, setTreeAim] = useSetting<number>('treeAim', 0.31, (n) => n >= 0 && n <= 1);
   const tree = useComputed(treeOf, treeScene);
   const treeView = useComputed(overviewOf, treeScene);
   const treeRay = useMemo(() => trace(wasm, treeScene, treeAim, 0), [wasm, treeScene, treeAim]);
@@ -122,7 +126,7 @@ function Page() {
     [wasm, cut],
   );
 
-  const [herdScene, setHerdScene] = useState<RaySceneId>('bubble');
+  const [herdScene, setHerdScene] = useSetting<RaySceneId>('herdScene', 'bubble', RAY_SCENES.map((s) => s.id));
   const herd = useComputed(overviewOf, herdScene);
 
   return (
