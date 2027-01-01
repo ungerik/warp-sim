@@ -69,3 +69,15 @@ it('shares a paused diagram and its latest camera move without losing other para
     history.replaceState(null, '', before);
   }
 });
+
+it('shows a longer result whole after a link that was shared at the end of a shorter one', () => {
+  const query = new URLSearchParams('end.time=20');
+  const { result, rerender } = renderHook(({ end, ready }) => useClock('end.time', end, 1, ready), {
+    initialProps: { end: 1, ready: false },
+    wrapper: ({ children }) => <PageQuery.Provider value={query}>{children}</PageQuery.Provider>,
+  });
+  rerender({ end: 20, ready: true });
+  expect(result.current).toMatchObject({ time: 20, playing: false });
+  rerender({ end: 50, ready: true });
+  expect(result.current.time).toBe(50);
+});

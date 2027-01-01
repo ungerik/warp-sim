@@ -96,6 +96,13 @@ export function useClock(key: string, end: number, rate: number, ready: boolean)
   useEffect(() => {
     if (!ready && playing) setTime(0);
   }, [ready, playing]);
+  // A time shared at the end is the end of whatever result comes next, too.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!ready || restored.current) return;
+    restored.current = true;
+    if (saved >= end) setTime(Infinity);
+  }, [ready, saved, end]);
   useEffect(() => {
     if (query && shared && ready) updateQuery(key, (params) => params.set(key, String(Math.min(time, end))));
   }, [query, shared, ready, key, time, end]);

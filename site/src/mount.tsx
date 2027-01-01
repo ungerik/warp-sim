@@ -6,6 +6,7 @@
 // for takeRendered.
 
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 
 import { keepSettingsOnNavigation, PageQuery } from './settings';
@@ -28,11 +29,14 @@ export function mount(page: string, element: ReactNode, { hydrate = true } = {})
   const query = new URLSearchParams(location.search);
   element = <PageQuery.Provider value={query}>{element}</PageQuery.Provider>;
   // A shared view can differ from the prerendered controls on the first render.
-  if (hydrate && !query.size && root.hasChildNodes()) {
+  // (Not `query.size`: Safari before 17 has none.)
+  if (hydrate && !query.toString() && root.hasChildNodes()) {
     hydrateRoot(root, element);
   } else {
     root.replaceChildren();
-    createRoot(root).render(element);
+    // At once: an empty page painted in between would lose the section in the
+    // address and the scroll position the browser restores on a reload.
+    flushSync(() => createRoot(root).render(element));
   }
 }
 

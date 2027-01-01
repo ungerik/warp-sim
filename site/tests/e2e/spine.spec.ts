@@ -105,3 +105,8 @@ test('Back navigates sections without losing the visible settings from the addre
   await expect(page).toHaveURL(/editor\.html\?sky=stars$/);
   await expect(page.getByLabel('Sky background')).toHaveValue('stars');
 });
+
+test('a shared link with a section opens at that section', async ({ page }) => {
+  await page.goto('/how-it-works.html?aim=0.5#formulas');
+  await expect(page.locator('#formulas')).toBeInViewport();
+});

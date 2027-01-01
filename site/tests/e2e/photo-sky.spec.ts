@@ -296,6 +296,7 @@ test('a shared built-in sky keeps the camera that the reader chose', async ({ pa
   await page.reload();
   await expect(button(page, 'Desert panorama')).toHaveAttribute('aria-pressed', 'true');
   expect(await settledRevision(demo(page))).toBe(shared);
+  await expect(button(page, 'Innermost orbit')).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'Stars').click();
   await expect(page).toHaveURL((url) => !url.searchParams.has('sky'));
 });

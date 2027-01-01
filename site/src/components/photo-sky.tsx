@@ -128,7 +128,10 @@ export function PhotoSkyControls({
         if (mine !== choice.current) return;
         chosen.keep();
         if (chosen.own) setOwn({ picture: chosen.picture, file: chosen.own });
-        latest.current.steer((v) => restore ? { ...v, picture: chosen.picture } : facing(v, chosen.picture, elevationDeg));
+        const same = (v: PhotoView) => ({ ...v, picture: chosen.picture });
+        // A restored sky is no move of the reader's: the preset stays pressed.
+        if (!restore) latest.current.steer((v) => facing(v, chosen.picture, elevationDeg));
+        else if (!latest.current.tick(same)) latest.current.steer(same);
       } catch (err) {
         if (mine !== choice.current) return;
         setProblem(err instanceof PictureError ? err.message : 'The picture could not be loaded.');

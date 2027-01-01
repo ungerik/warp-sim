@@ -31,6 +31,9 @@ import './how-it-works.css';
 import { useWasmModule } from './workers/hooks';
 import { getSharedOraclePool } from './workers/pool';
 
+/** Flat space has no slow rays for a thread group to wait for. */
+const HERD_SCENES = RAY_SCENES.filter((s) => s.id !== 'flat');
+
 const jsonOf = (id: RaySceneId) => RAY_SCENES.find((s) => s.id === id)!.json;
 
 /** What the workers compute of a scene, once per page. */
@@ -126,7 +129,7 @@ function Page() {
     [wasm, cut],
   );
 
-  const [herdScene, setHerdScene] = useSetting<RaySceneId>('herdScene', 'bubble', RAY_SCENES.map((s) => s.id));
+  const [herdScene, setHerdScene] = useSetting<RaySceneId>('herdScene', 'bubble', HERD_SCENES.map((s) => s.id));
   const herd = useComputed(overviewOf, herdScene);
 
   return (
@@ -310,7 +313,7 @@ function Page() {
           <Choice
             label="Scene of the thread groups"
             value={herdScene}
-            options={RAY_SCENES.filter((s) => s.id !== 'flat')}
+            options={HERD_SCENES}
             disabled={!live}
             onChange={setHerdScene}
           />
