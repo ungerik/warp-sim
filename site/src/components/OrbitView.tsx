@@ -67,8 +67,8 @@
 
 import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { PageQuery, updateQuery, useSetting, writeFields } from '../settings';
-import { cameraFields, sharedView } from '../live/viewSettings';
+import { PageQuery, updateQuery, useSetting } from '../settings';
+import { cameraFields, sharedView, writeView } from '../live/viewSettings';
 import { DEFAULT_TARGET, TARGET_OPTIONS } from '../live/budget';
 
 import type { Vec3 } from '../live/math';
@@ -632,6 +632,8 @@ export function OrbitView<V extends { fovDeg: number } = View>({
             // Worker or install failure: roll back to the pre-edit view (or the
             // file's view) with a notice rather than wedging the figure in `failed`.
             const activeEdit = editBuild.current;
+            // On a shared first load keep the requested URL available for Retry.
+            if (!activeEdit && query && edited.current && !base.current) throw err;
             const rollback = activeEdit?.key === prep.key ? activeEdit.rollback : model.viewOf(file);
             const prevEdited = activeEdit?.key === prep.key ? activeEdit.wasEdited : false;
             if (activeEdit?.key === prep.key) {
@@ -735,7 +737,7 @@ export function OrbitView<V extends { fovDeg: number } = View>({
     const settings = model.settings;
     if (!query || !settings || !start || !view || !steered) return;
     updateQuery(prefix + 'view', (params) =>
-      writeFields(params, prefix, settings.fields(start.view), settings.fields(view)),
+      writeView(params, settings, start.view, view),
     );
   }, [query, prefix, model, start, view, steered]);
   const presets = useMemo(() => model.presets(start?.view ?? model.placeholder, view), [model, start, view]);

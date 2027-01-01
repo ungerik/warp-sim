@@ -17,7 +17,7 @@ import { type CameraModel, NO_WORLD } from '../../src/live/camera';
 import { LAZAR_PRESETS } from '../../src/live/ground';
 import type { SceneFile } from '../../src/live/view';
 import { setViewpoint } from '../../src/live/voyage';
-import { sharedView } from '../../src/live/viewSettings';
+import { sharedView, writeView } from '../../src/live/viewSettings';
 import { writeFields } from '../../src/settings';
 
 const demo = (name: string): SceneFile => JSON.parse(readFileSync('public/demo/' + name + '.json', 'utf8'));
@@ -99,6 +99,20 @@ describe('shared views', () => {
     expect(sharedView(wormhole.settings!, params, opening, file)).toMatchObject({
       position: 1.23456789, playing: false, destination: opening.destination, lookBack: true,
     });
+  });
+
+  it('preserves a paused opening pose and bounds fractional flight positions', () => {
+    const file = demo('wormhole');
+    const opening = { ...wormhole.viewOf(file), playing: true };
+    const settings = wormhole.settings!;
+    const params = new URLSearchParams();
+    writeView(params, settings, opening, { ...opening, playing: false });
+    expect(params.toString()).toBe('paused=true');
+    expect(sharedView(settings, params, opening, file).playing).toBe(false);
+    writeView(params, settings, opening, opening);
+    expect(params.size).toBe(0);
+    params.set('position', '20.00001');
+    expect(sharedView(settings, params, opening, file).position).toBe(20);
   });
 
   it('shares bubble arrangements, walking and time of day', () => {

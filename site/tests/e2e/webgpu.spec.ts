@@ -1336,3 +1336,15 @@ test('autoplay leaves the address clean until the flight is paused', async ({ pa
   await expect(figure.getByRole('button', { name: 'Play flight' })).toBeVisible();
   expect(await settledRevision(figure)).toBe(paused);
 });
+
+test('shared Arizona settings survive a failed terrain download and reload', async ({ page }) => {
+  const worker = '**/oracle.worker-*.js';
+  await page.route(worker, (route) => route.abort());
+  await page.goto('/s4.html?site=arizona&hover=7&distance=40');
+  await expect(desert(page)).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
+  await expect(page).toHaveURL(/site=arizona&hover=7&distance=40/);
+  await page.unroute(worker);
+  await page.reload();
+  await desertSettled(page);
+  await expect(desert(page).getByLabel('Desert')).toHaveValue('arizona');
+});

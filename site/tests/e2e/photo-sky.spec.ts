@@ -299,3 +299,14 @@ test('a shared built-in sky keeps the camera that the reader chose', async ({ pa
   await button(page, 'Stars').click();
   await expect(page).toHaveURL((url) => !url.searchParams.has('sky'));
 });
+
+test('a shared sky survives a failed download and reload', async ({ page }) => {
+  const sky = '**/demo/photo-sky/assets/*.jpg';
+  await page.route(sky, (route) => route.fulfill({ status: 503 }));
+  await page.goto('/black-hole.html?sky=panorama');
+  await expect(demo(page)).toContainText('HTTP 503');
+  await expect(page).toHaveURL(/sky=panorama/);
+  await page.unroute(sky);
+  await page.reload();
+  await expect(button(page, 'Desert panorama')).toHaveAttribute('aria-pressed', 'true');
+});

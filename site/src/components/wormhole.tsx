@@ -404,12 +404,8 @@ export const wormhole: CameraModel<WormholeView> = {
       shape: ['interstellar', 'ellis'],
       destination: ['gas_giant', 'deep_sky', 'nebula', 'black_hole'],
     },
-    clamp(view) {
-      const clamped = clampWormholeView(view);
-      // A paused flight can lie between the position dial's steps.
-      if (Math.abs(view.position - clamped.position) < 0.00005) clamped.position = view.position;
-      return clamped;
-    },
+    // A paused flight can lie between the position dial's steps.
+    clamp: (view) => clampWormholeView(view, true),
   },
   fovRange: WORMHOLE_FOV_RANGE,
   viewOf: viewOfWormholeScene,

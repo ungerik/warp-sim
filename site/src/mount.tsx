@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 
-import { PageQuery } from './settings';
+import { keepSettingsOnNavigation, PageQuery } from './settings';
 
 let rendered: ReactNode | undefined;
 
@@ -24,6 +24,7 @@ export function mount(page: string, element: ReactNode, { hydrate = true } = {})
   }
   const root = document.getElementById('root');
   if (!root) throw new Error(`${page} has no #root`);
+  keepSettingsOnNavigation();
   const query = new URLSearchParams(location.search);
   element = <PageQuery.Provider value={query}>{element}</PageQuery.Provider>;
   // A shared view can differ from the prerendered controls on the first render.

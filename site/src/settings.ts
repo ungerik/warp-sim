@@ -46,6 +46,21 @@ let timer: number | undefined;
 // start rejecting history writes. Keep only the latest value for each owner.
 let lastWrite = -Infinity;
 let burst = 0;
+let currentSearch: string | undefined;
+
+// Section links create history entries. Back and Forward move between
+// sections without undoing edits made since the section was visited.
+export function keepSettingsOnNavigation() {
+  currentSearch = location.search;
+  window.addEventListener('popstate', restoreSearch);
+}
+
+function restoreSearch() {
+  if (currentSearch !== undefined && location.search !== currentSearch) {
+    history.replaceState(history.state, '', location.pathname + currentSearch + location.hash);
+  }
+}
+
 export function updateQuery(owner: string, edit: (params: URLSearchParams) => void) {
   pending.set(owner, edit);
   if (timer !== undefined) return;
@@ -59,6 +74,7 @@ export function updateQuery(owner: string, edit: (params: URLSearchParams) => vo
     pending.clear();
     if (url.searchParams.toString() !== before) {
       history.replaceState(history.state, '', url);
+      currentSearch = url.search;
       const written = performance.now();
       burst = Math.max(0, burst - (written - lastWrite) / 400) + 1;
       lastWrite = written;

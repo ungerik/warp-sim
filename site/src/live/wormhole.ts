@@ -261,12 +261,14 @@ export const flyTo = (view: WormholeView, destination: Destination): WormholeVie
   });
 };
 
-export function clampWormholeView(view: WormholeView): WormholeView {
+export function clampWormholeView(view: WormholeView, preservePosition = false): WormholeView {
   const inRange = (v: number, range: readonly [number, number], digits: number) =>
     Number(clamp(Number.isFinite(v) ? v : range[0], range[0], range[1]).toFixed(digits));
   return {
     ...view,
-    position: inRange(view.position, [-(bodyOf(view)?.limit ?? MAX_REACH), MAX_REACH], 4) + 0,
+    position: preservePosition && Number.isFinite(view.position)
+      ? clamp(view.position, -(bodyOf(view)?.limit ?? MAX_REACH), MAX_REACH)
+      : inRange(view.position, [-(bodyOf(view)?.limit ?? MAX_REACH), MAX_REACH], 4) + 0,
     yawDeg: wrap(view.yawDeg),
     pitchDeg: clamp(view.pitchDeg, -MAX_PITCH_DEG, MAX_PITCH_DEG),
     fovDeg: Math.round(clamp(view.fovDeg, WORMHOLE_FOV_RANGE[0], WORMHOLE_FOV_RANGE[1])),

@@ -144,8 +144,8 @@ function Page() {
           <Choice label="Scene" lead value={scene} options={RAY_SCENES} disabled={!live} onChange={setScene} />
         </div>
         <Failed error={theatre.error ?? wasmError} />
-        {/* A new scene starts its own clock. */}
-        <RayTheatre key={scene} scene={scene} overview={theatre.value} pixel={pixel} ray={pixelRay} onPixel={setPixel} />
+        {/* Keep the camera and layer when changing scenes. */}
+        <RayTheatre scene={scene} overview={theatre.value} pixel={pixel} ray={pixelRay} onPixel={setPixel} />
         <figcaption>
           The rays of a {COLUMNS} &times; {ROWS} pixel picture; every {PATH_EVERY}th one each way is drawn.
           Drag the scene to look from another side, and click a pixel in the small picture to follow its
@@ -191,7 +191,6 @@ function Page() {
         </div>
         <Failed error={single.error ?? wasmError} />
         <OneRay
-          key={rayScene}
           overview={single.value}
           ray={oneRay}
           aim={aim}
@@ -230,7 +229,6 @@ function Page() {
         </div>
         <Failed error={tree.error ?? treeView.error ?? wasmError} />
         <Octree
-          key={treeScene}
           tree={tree.value}
           overview={treeView.value}
           ray={treeRay}
@@ -318,7 +316,7 @@ function Page() {
           />
         </div>
         <Failed error={herd.error} />
-        <Herd key={herdScene} overview={herd.value} />
+        <Herd overview={herd.value} />
         <figcaption>
           Each square is a pixel of the small picture and the thread that works on it. The shares are{' '}
           <strong>counted</strong> from the rays&rsquo; real numbers of probes, not measured on a GPU, and in

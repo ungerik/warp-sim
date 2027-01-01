@@ -171,6 +171,7 @@ export function PhotoSkyControls({
         return;
       }
     }
+    if (problem) return; // A failed download should be retryable by reloading the URL.
     const sky = view.picture?.builtIn ?? 'stars';
     updateQuery('sky', (params) => writeFields(params, '', { sky: 'stars' }, { sky }));
   }, [query, usable, view.picture, reading, problem]);

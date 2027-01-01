@@ -92,6 +92,10 @@ export function useClock(key: string, end: number, rate: number, ready: boolean)
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [seen, setSeen] = useState(false);
   const started = useRef(shared);
+  // Scene data goes away briefly when a new scene starts loading.
+  useEffect(() => {
+    if (!ready && playing) setTime(0);
+  }, [ready, playing]);
   useEffect(() => {
     if (query && shared && ready) updateQuery(key, (params) => params.set(key, String(Math.min(time, end))));
   }, [query, shared, ready, key, time, end]);

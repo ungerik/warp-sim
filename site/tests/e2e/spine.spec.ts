@@ -95,3 +95,13 @@ test('editor links restore edits and clearing defaults preserves unrelated URL s
   await sky.selectOption('numbered_grid');
   await expect(page).toHaveURL(/editor\.html$/);
 });
+
+test('Back navigates sections without losing the visible settings from the address', async ({ page }) => {
+  await page.goto('/editor.html');
+  await page.evaluate(() => { location.hash = 'camera'; });
+  await page.getByLabel('Sky background').selectOption('stars');
+  await expect(page).toHaveURL(/sky=stars#camera$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/editor\.html\?sky=stars$/);
+  await expect(page.getByLabel('Sky background')).toHaveValue('stars');
+});
