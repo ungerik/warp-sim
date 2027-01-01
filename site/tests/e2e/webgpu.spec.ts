@@ -735,6 +735,7 @@ test('Warp bubble outside view: crosses the sky, switches speeds, and gives the 
 
   // Switch to Outside (passing bubble): cockpit HUD hides, scene renders cleanly.
   await figure.getByRole('button', { name: 'Outside (passing bubble)' }).click();
+  await expect(page).toHaveURL(/voyage\.html\?viewpoint=outside$/);
   await frame.scrollIntoViewIfNeeded();
   await expect(figure).not.toHaveAttribute('data-revision', cockpitRev, { timeout: 20_000 });
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
@@ -801,6 +802,21 @@ test('Warp bubble outside view: crosses the sky, switches speeds, and gives the 
   await expect(figure).not.toHaveAttribute('data-revision', revBeforeSub, { timeout: 20_000 });
   await expect(figure).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
   await expect(figure.getByText('cannot be rendered live')).toHaveCount(0);
+
+  // Share the adjusted pass, including the follow camera and overlays.
+  await figure.getByLabel('Camera distance').fill('87');
+  await figure.getByLabel('Marks over the picture').uncheck();
+  await frame.scrollIntoViewIfNeeded();
+  await expect(page).toHaveURL(({ searchParams: p }) =>
+    p.get('outsideDistance') === '87' && p.get('outsideSpeed') === '0.5' &&
+    p.get('outsideFollow') === 'true' && p.get('marks') === 'false' && !p.has('outsideHeld'),
+  );
+  const pass = await settledRevision(figure);
+  await page.reload();
+  await frame.scrollIntoViewIfNeeded();
+  expect(await settledRevision(figure)).toBe(pass);
+  await expect(figure.getByLabel('Marks over the picture')).not.toBeChecked();
+  await expect(figure.getByRole('button', { name: 'Follows the ship' })).toHaveAttribute('aria-pressed', 'true');
 
   // Returning to Inside (cockpit) restores the cockpit view and HUD intact.
   await figure.getByRole('button', { name: 'Inside (cockpit)' }).click();
@@ -1285,4 +1301,50 @@ test('The pictures of the debug view in the documentation', async ({ page }) => 
   await page.mouse.wheel(0, 700);
   await expect(figure.locator('.warp-rays[data-bare]')).toBeVisible();
   await picture(figure, 'rays-alone');
+});
+
+test('shared camera URL restores the rendered revision and Reset clears the URL', async ({ page }) => {
+  await page.goto('/black-hole.html');
+  const start = await settled(page);
+  await expect(page).toHaveURL(/black-hole\.html$/);
+  const figure = demo(page);
+  await figure.getByRole('button', { name: 'Photon sphere' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('distance') === '3');
+  const shared = await settled(page);
+  expect(shared).not.toBe(start);
+  await page.reload();
+  expect(await settled(page)).toBe(shared);
+  await expect(figure.getByRole('button', { name: 'Photon sphere' })).toHaveAttribute('aria-pressed', 'true');
+  await figure.getByRole('button', { name: 'Reset' }).click();
+  await expect(page).toHaveURL(/black-hole\.html$/);
+  expect(await settled(page)).toBe(start);
+});
+
+test('autoplay leaves the address clean until the flight is paused', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/wormhole.html');
+  const figure = page.locator('figure.warp-orbit');
+  const flight = figure.getByLabel('Flight through the wormhole');
+  await expect(flight).toBeEnabled();
+  const start = await flight.inputValue();
+  await expect(flight).not.toHaveValue(start);
+  await expect(page).toHaveURL(/wormhole\.html$/);
+  await figure.getByRole('button', { name: 'Pause flight' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.has('position'));
+  const paused = await settledRevision(figure);
+  await page.reload();
+  await expect(figure.getByRole('button', { name: 'Play flight' })).toBeVisible();
+  expect(await settledRevision(figure)).toBe(paused);
+});
+
+test('shared Arizona settings survive a failed terrain download and reload', async ({ page }) => {
+  const worker = '**/oracle.worker-*.js';
+  await page.route(worker, (route) => route.abort());
+  await page.goto('/s4.html?site=arizona&hover=7&distance=40');
+  await expect(desert(page)).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
+  await expect(page).toHaveURL(/site=arizona&hover=7&distance=40/);
+  await page.unroute(worker);
+  await page.reload();
+  await desertSettled(page);
+  await expect(desert(page).getByLabel('Desert')).toHaveValue('arizona');
 });

@@ -3,8 +3,9 @@
 // that falls with it and tries to fly back. A calculation of the page's own
 // (live/black-bounce.ts), drawn on a 2D canvas: it needs no WebGPU.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 
+import { PageQuery, readFields, updateQuery, useSetting, writeFields } from '../settings';
 import {
   beaconAt,
   type Experiment,
@@ -186,11 +187,20 @@ function paint(g: CanvasRenderingContext2D, width: number, height: number, run: 
 }
 
 export function RiverFigure() {
-  const [a, setA] = useState(1.2);
+  const query = useContext(PageQuery);
+  const [a, setA] = useSetting<number>('river.width', 1.2, (n) => n >= 0 && n <= 4);
+  const [run, setRun] = useState(() => runExperiment(a, DROP_RHO, SHIP));
   // Where the prerendered page and a reader who wants no motion stand: the beacon under way.
-  const [time, setTime] = useState(17);
+  const [time, setTime] = useState(() =>
+    Math.min(run.duration, Math.max(0, readFields(query, 'river.', { time: 17 }).time)),
+  );
   const [playing, setPlaying] = useState(false);
-  const [run, setRun] = useState(() => runExperiment(1.2, DROP_RHO, SHIP));
+  const [shared, setShared] = useState(() => Boolean(query?.has('river.time') || query?.has('river.width')));
+  useEffect(() => {
+    if (query && shared) updateQuery('river.time', (params) =>
+      writeFields(params, 'river.', { time: 17 }, { time }),
+    );
+  }, [query, shared, time]);
   const figure = useRef<HTMLElement>(null);
   const kindsId = useId();
   const kind = regimeOf(a);
@@ -201,7 +211,7 @@ export function RiverFigure() {
   // and rests out of view. The drawing counts, not the figure: with its
   // controls and caption that is several times as tall as a low window.
   const [inView, setInView] = useState(false);
-  const started = useRef(false);
+  const started = useRef(shared);
   useEffect(() => {
     const drawing = figure.current?.querySelector('canvas');
     if (!drawing || typeof IntersectionObserver === 'undefined') return;
@@ -241,6 +251,7 @@ export function RiverFigure() {
   }, [over]);
 
   const widen = (width: number) => {
+    setShared(true);
     setA(width);
     const next = runExperiment(width, DROP_RHO, SHIP);
     setRun(next);
@@ -272,6 +283,7 @@ export function RiverFigure() {
             onClick={() => {
               // Whoever starts or stops it by hand has it from here on.
               started.current = true;
+              setShared(true);
               if (over) setTime(0);
               setPlaying(!playing);
             }}
@@ -284,6 +296,7 @@ export function RiverFigure() {
             disabled={!live}
             onClick={() => {
               started.current = true;
+              setShared(true);
               setTime(0);
               setPlaying(true);
             }}

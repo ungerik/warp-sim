@@ -51,7 +51,7 @@ export function OneRay({
 }) {
   const story = useMemo(() => (ray ? events(ray, REACH) : []), [ray]);
   const ready = overview !== null && ray !== null;
-  const clock = useClock(Math.max(story.length, 1), 3.2, ready);
+  const clock = useClock('ray.time', Math.max(story.length, 1), 3.2, ready);
   const { time } = clock;
   const now = Math.min(Math.floor(time), story.length - 1);
   const phase = Math.min(time - now, 1);

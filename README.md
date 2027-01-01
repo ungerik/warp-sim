@@ -35,6 +35,14 @@ Try the interactive demos live in your browser at **[warp-sim.unger.software](ht
 
 Every interactive demo runs live at **[warp-sim.unger.software](https://warp-sim.unger.software)** on your own GPU. Each figure shows a project-rendered still immediately and, in a browser with WebGPU, switches to the live `f32` GPU renderer once it scrolls into view (one figure renders live at a time).
 
+**Share a view.** Adjust a demo or the spacetime editor, then copy the address.
+Only settings that differ from their defaults appear in the link. For example,
+switching to the [outside camera on the warp bubble voyage](https://warp-sim.unger.software/voyage.html?viewpoint=outside)
+adds `?viewpoint=outside`. Switch back to the cockpit and that parameter disappears.
+Pause an animation to share a particular moment. Links can include a built-in
+sky. Your own photos, webcam feed, drawn ray paths and the camera used to
+inspect those paths stay on your device.
+
 ### Fly around a black hole
 
 [Try it live](https://warp-sim.unger.software/black-hole.html) · source: [`site/black-hole.html`](site/black-hole.html)

@@ -2,7 +2,9 @@
 // by level where light bends, then one ray passing through its boxes. The
 // renderer has no such tree; crates/web/src/space_tree.rs builds it for this.
 
-import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useMemo, useRef } from 'react';
+
+import { useSetting } from '../../settings';
 
 import { clamp, type Vec3 } from '../../live/math';
 import {
@@ -21,7 +23,7 @@ import {
 } from '../../live/rays';
 import { Dial, Switch } from '../widgets';
 import { tag } from './RayTheatre';
-import { type Draw, PlayRow, Stage, useClock } from './stage';
+import { type Draw, PlayRow, Stage, useClock, useEye } from './stage';
 
 /** Clock ticks a level of the tree is shown for; a box of the ray gets one. */
 const HOLD = 6;
@@ -62,8 +64,8 @@ export function Octree({
   onAim: (aim: number) => void;
 }) {
   const ready = tree !== null && overview !== null && ray !== null;
-  const [whole, setWhole] = useState(false);
-  const [eye, setEye] = useState(START);
+  const [whole, setWhole] = useSetting<boolean>('whole', false);
+  const [eye, setEye] = useEye('tree', START, 0.08, 1.45);
   const drag = useRef<{ id: number; x: number; y: number; eye: Eye } | null>(null);
 
   // How deep this scene's tree goes: flat space is one box.
@@ -72,7 +74,7 @@ export function Octree({
   const passed = useMemo(() => (tree ? boxesAlong(tree, path) : { boxes: [], ways: [], steps: 0 }), [tree, path]);
   const splitting = (depth + 1) * HOLD;
   const end = splitting + passed.boxes.length;
-  const clock = useClock(end, 6, ready);
+  const clock = useClock('tree.time', end, 6, ready);
   const { time } = clock;
   const level = Math.min(Math.floor(time / HOLD), depth);
   const reached = Math.max(Math.min(Math.floor(time - splitting) + 1, passed.boxes.length), 0);

@@ -18,8 +18,9 @@
 // The section is self-contained so the page that includes it is one line:
 // <TelescopeSection />.
 
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 
+import { PageQuery, readFields, updateQuery, useSetting, writeFields } from '../settings';
 import { useBrowserValue } from '../hydration';
 import type { Scheduler } from '../live/controller';
 import { iscoRadius, SPIN_RANGE } from '../live/disk';
@@ -94,9 +95,17 @@ export function TelescopeView({
   slot,
   scheduler,
 }: TelescopeViewProps) {
-  const [view, setView] = useState<View>(() => openingView('m87'));
+  const query = useContext(PageQuery);
+  const [view, setView] = useState<View>(() =>
+    clampTelescopeView(readFields(query, 'telescope.', { ...openingView('m87') }, { target: ['m87', 'sgr-a'] })),
+  );
+  useEffect(() => {
+    if (query) updateQuery('telescope', (params) =>
+      writeFields(params, 'telescope.', { ...openingView('m87') }, { ...view }),
+    );
+  }, [query, view]);
   const viewRef = useRef(view);
-  const [ring, setRing] = useState(false);
+  const [ring, setRing] = useSetting<boolean>('telescope.ring', false);
   /** The scene file and the canvas size of the current start. */
   const base = useRef<{ file: SceneFile; size: [number, number] } | undefined>(undefined);
   const [ready, setReady] = useState(false);

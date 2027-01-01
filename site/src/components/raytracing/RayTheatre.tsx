@@ -1,7 +1,9 @@
 // The first figure of how-it-works.html: the camera, its picture and the rays
 // of every fourth pixel, seen from outside, all advancing one step at a time.
 
-import { type KeyboardEvent, type PointerEvent, useCallback, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type PointerEvent, useCallback, useMemo, useRef } from 'react';
+
+import { useSetting } from '../../settings';
 
 import { clamp, type Vec3 } from '../../live/math';
 import {
@@ -24,7 +26,7 @@ import {
   SKY,
   lengthShare,
 } from '../../live/rays';
-import { Choice, type Draw, PlayRow, Stage, useClock } from './stage';
+import { Choice, type Draw, PlayRow, Stage, useClock, useEye } from './stage';
 
 /** How far out rays are drawn, in M: beyond it they run almost straight. */
 const REACH = 26;
@@ -74,8 +76,8 @@ export function RayTheatre({
   onPixel: (pixel: Pixel) => void;
 }) {
   const ready = overview !== null;
-  const [layer, setLayer] = useState<Layer>('picture');
-  const [eye, setEye] = useState(START);
+  const [layer, setLayer] = useSetting<Layer>('layer', 'picture', ['picture', 'steps', 'ending']);
+  const [eye, setEye] = useEye('theatre', START, -1.4, 1.4);
   const drag = useRef<{ id: number; x: number; y: number; eye: Eye } | null>(null);
 
   // The steps of a drawn ray inside the figure: what the clock runs over.
@@ -88,7 +90,7 @@ export function RayTheatre({
   // Once a layer, not once a frame: the figure draws every pixel twice a frame.
   const colours = useMemo(() => (overview ? pixelColours(overview, layer) : []), [overview, layer]);
   // Flat space is one step: it takes a moment all the same.
-  const clock = useClock(most, Math.max(most / RUN, 0.6), ready);
+  const clock = useClock('theatre.time', most, Math.max(most / RUN, 0.6), ready);
   const time = clock.time;
 
   const drawScene = useCallback<Draw>(

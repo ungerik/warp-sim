@@ -67,6 +67,23 @@ describe('mount', () => {
     expect(root.textContent).toBe('voyage 0');
     root.remove();
 
+    // A shared link: rendered at once, so the page keeps its height and the
+    // browser its place in it, also where URLSearchParams has no `size`.
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+    if (size) Reflect.deleteProperty(URLSearchParams.prototype, 'size');
+    history.replaceState(null, '', '/?distance=3#telescope');
+    try {
+      root = page(renderToString(<Counter label="opening" />));
+      const opening = root.firstChild;
+      mount('black-hole.html', <Counter label="shared" />);
+      expect(opening?.isConnected).toBe(false);
+      expect(root.textContent).toBe('shared 0');
+    } finally {
+      if (size) Object.defineProperty(URLSearchParams.prototype, 'size', size);
+      history.replaceState(null, '', '/');
+    }
+    root.remove();
+
     expect(reported).toEqual([]);
     expect(() => mount('s4.html', <Counter label="s4" />)).toThrow('s4.html has no #root');
   });

@@ -5,6 +5,7 @@
 
 import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useSetting } from './settings';
 import { GroundSearch } from './components/raytracing/GroundSearch';
 import { Herd } from './components/raytracing/Herd';
 import { Octree } from './components/raytracing/Octree';
@@ -29,6 +30,9 @@ import './page.css';
 import './how-it-works.css';
 import { useWasmModule } from './workers/hooks';
 import { getSharedOraclePool } from './workers/pool';
+
+/** Flat space has no slow rays for a thread group to wait for. */
+const HERD_SCENES = RAY_SCENES.filter((s) => s.id !== 'flat');
 
 const jsonOf = (id: RaySceneId) => RAY_SCENES.find((s) => s.id === id)!.json;
 
@@ -95,22 +99,25 @@ function Page() {
   // The prerendered controls take input only once React has the page.
   const live = useBrowserValue(() => true, false);
 
-  const [scene, setScene] = useState<RaySceneId>('black-hole');
-  const [pixel, setPixel] = useState<Pixel>({ column: 43, row: 17 });
+  const [scene, setScene] = useSetting<RaySceneId>('scene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [column, setColumn] = useSetting<number>('column', 43, (n) => Number.isInteger(n) && n >= 0 && n < COLUMNS);
+  const [row, setRow] = useSetting<number>('row', 17, (n) => Number.isInteger(n) && n >= 0 && n < ROWS);
+  const pixel = useMemo(() => ({ column, row }), [column, row]);
+  const setPixel = (p: Pixel) => { setColumn(p.column); setRow(p.row); };
   const theatre = useComputed(overviewOf, scene);
   const pixelRay = useMemo(() => trace(wasm, scene, ...pixelNdc(pixel.column, pixel.row)), [wasm, scene, pixel]);
 
-  const [rayScene, setRayScene] = useState<RaySceneId>('black-hole');
-  const [aim, setAim] = useState(0.31);
-  const [tolerance, setTolerance] = useState<ToleranceId>('own');
+  const [rayScene, setRayScene] = useSetting<RaySceneId>('rayScene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [aim, setAim] = useSetting<number>('aim', 0.31, (n) => n >= 0 && n <= 1);
+  const [tolerance, setTolerance] = useSetting<ToleranceId>('tolerance', 'own', TOLERANCES.map((t) => t.id));
   const single = useComputed(overviewOf, rayScene);
   const oneRay = useMemo(
     () => trace(wasm, rayScene, aim, 0, TOLERANCES.find((t) => t.id === tolerance)!.value),
     [wasm, rayScene, aim, tolerance],
   );
 
-  const [treeScene, setTreeScene] = useState<RaySceneId>('black-hole');
-  const [treeAim, setTreeAim] = useState(0.31);
+  const [treeScene, setTreeScene] = useSetting<RaySceneId>('treeScene', 'black-hole', RAY_SCENES.map((s) => s.id));
+  const [treeAim, setTreeAim] = useSetting<number>('treeAim', 0.31, (n) => n >= 0 && n <= 1);
   const tree = useComputed(treeOf, treeScene);
   const treeView = useComputed(overviewOf, treeScene);
   const treeRay = useMemo(() => trace(wasm, treeScene, treeAim, 0), [wasm, treeScene, treeAim]);
@@ -122,7 +129,7 @@ function Page() {
     [wasm, cut],
   );
 
-  const [herdScene, setHerdScene] = useState<RaySceneId>('bubble');
+  const [herdScene, setHerdScene] = useSetting<RaySceneId>('herdScene', 'bubble', HERD_SCENES.map((s) => s.id));
   const herd = useComputed(overviewOf, herdScene);
 
   return (
@@ -140,8 +147,8 @@ function Page() {
           <Choice label="Scene" lead value={scene} options={RAY_SCENES} disabled={!live} onChange={setScene} />
         </div>
         <Failed error={theatre.error ?? wasmError} />
-        {/* A new scene starts its own clock. */}
-        <RayTheatre key={scene} scene={scene} overview={theatre.value} pixel={pixel} ray={pixelRay} onPixel={setPixel} />
+        {/* Keep the camera and layer when changing scenes. */}
+        <RayTheatre scene={scene} overview={theatre.value} pixel={pixel} ray={pixelRay} onPixel={setPixel} />
         <figcaption>
           The rays of a {COLUMNS} &times; {ROWS} pixel picture; every {PATH_EVERY}th one each way is drawn.
           Drag the scene to look from another side, and click a pixel in the small picture to follow its
@@ -187,7 +194,6 @@ function Page() {
         </div>
         <Failed error={single.error ?? wasmError} />
         <OneRay
-          key={rayScene}
           overview={single.value}
           ray={oneRay}
           aim={aim}
@@ -226,7 +232,6 @@ function Page() {
         </div>
         <Failed error={tree.error ?? treeView.error ?? wasmError} />
         <Octree
-          key={treeScene}
           tree={tree.value}
           overview={treeView.value}
           ray={treeRay}
@@ -308,13 +313,13 @@ function Page() {
           <Choice
             label="Scene of the thread groups"
             value={herdScene}
-            options={RAY_SCENES.filter((s) => s.id !== 'flat')}
+            options={HERD_SCENES}
             disabled={!live}
             onChange={setHerdScene}
           />
         </div>
         <Failed error={herd.error} />
-        <Herd key={herdScene} overview={herd.value} />
+        <Herd overview={herd.value} />
         <figcaption>
           Each square is a pixel of the small picture and the thread that works on it. The shares are{' '}
           <strong>counted</strong> from the rays&rsquo; real numbers of probes, not measured on a GPU, and in

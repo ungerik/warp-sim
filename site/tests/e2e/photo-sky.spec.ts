@@ -285,3 +285,29 @@ test('the webcam starts on a click, moves the sky, and stops when the page is hi
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect.poll(states).toEqual(['video ended', 'video ended', 'video ended']);
 });
+
+test('a shared built-in sky keeps the camera that the reader chose', async ({ page }) => {
+  await open(page);
+  await button(page, 'Desert panorama').click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('sky') === 'panorama');
+  await button(page, 'Innermost orbit').click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('distance') === '6');
+  const shared = await settledRevision(demo(page));
+  await page.reload();
+  await expect(button(page, 'Desert panorama')).toHaveAttribute('aria-pressed', 'true');
+  expect(await settledRevision(demo(page))).toBe(shared);
+  await expect(button(page, 'Innermost orbit')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Stars').click();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('sky'));
+});
+
+test('a shared sky survives a failed download and reload', async ({ page }) => {
+  const sky = '**/demo/photo-sky/assets/*.jpg';
+  await page.route(sky, (route) => route.fulfill({ status: 503 }));
+  await page.goto('/black-hole.html?sky=panorama');
+  await expect(demo(page)).toContainText('HTTP 503');
+  await expect(page).toHaveURL(/sky=panorama/);
+  await page.unroute(sky);
+  await page.reload();
+  await expect(button(page, 'Desert panorama')).toHaveAttribute('aria-pressed', 'true');
+});

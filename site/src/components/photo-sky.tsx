@@ -18,7 +18,7 @@
 // picture is live again when the reader scrolls back or switches the grid
 // off.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import type { CameraModel, ControlProps } from '../live/camera';
 import { capturing, type CapturingEngine } from '../live/capture';
@@ -37,6 +37,7 @@ import {
   takeFrame,
   wasmStore,
 } from '../live/sky-photo';
+import { PageQuery, updateQuery, writeFields } from '../settings';
 import { blackHole } from './OrbitView';
 import { Switch } from './widgets';
 import './photo-sky.css';
@@ -104,7 +105,7 @@ export function PhotoSkyControls({
   if (!view.gridSky) replacesGrid.current = false;
 
   const shown = view.gridSky ? undefined : view.picture;
-  const showsOwn = own !== undefined && shown?.asset === own.picture.asset;
+  const showsOwn = own !== undefined && !shown?.builtIn && shown?.asset === own.picture.asset;
 
   /** Changes the sky alone: the camera stays where the reader has it. */
   const swap = (picture: SkyPicture | undefined) => steer((v) => ({ ...v, gridSky: false, picture }));
@@ -119,7 +120,7 @@ export function PhotoSkyControls({
 
   /** Turns to the picture `load` gives, unless the reader chose another meanwhile. */
   const choose = useCallback(
-    async (load: () => Promise<ReadPicture & { own?: Blob }>, elevationDeg?: number) => {
+    async (load: () => Promise<ReadPicture & { own?: Blob }>, elevationDeg?: number, restore = false) => {
       const mine = begin();
       setReading(true);
       try {
@@ -127,7 +128,10 @@ export function PhotoSkyControls({
         if (mine !== choice.current) return;
         chosen.keep();
         if (chosen.own) setOwn({ picture: chosen.picture, file: chosen.own });
-        latest.current.steer((v) => facing(v, chosen.picture, elevationDeg));
+        const same = (v: PhotoView) => ({ ...v, picture: chosen.picture });
+        // A restored sky is no move of the reader's: the preset stays pressed.
+        if (!restore) latest.current.steer((v) => facing(v, chosen.picture, elevationDeg));
+        else if (!latest.current.tick(same)) latest.current.steer(same);
       } catch (err) {
         if (mine !== choice.current) return;
         setProblem(err instanceof PictureError ? err.message : 'The picture could not be loaded.');
@@ -148,13 +152,32 @@ export function PhotoSkyControls({
     [choose, store],
   );
 
-  const chooseBuiltIn = ({ asset, projection, elevationDeg }: (typeof BUILT_IN)[number]) =>
+  const chooseBuiltIn = ({ id, asset, projection, elevationDeg }: (typeof BUILT_IN)[number], restore = false) =>
     choose(async () => {
       const reply = await fetch(builtInUrl(asset));
       if (!reply.ok) throw new PictureError(`The site did not send the picture (HTTP ${reply.status}).`);
       const { picture, keep } = await readPicture(await reply.blob(), await store());
-      return { picture: { ...picture, projection }, keep };
-    }, elevationDeg);
+      return { picture: { ...picture, projection, builtIn: id }, keep };
+    }, elevationDeg, restore);
+
+  // The URL may name only the site's pictures. Load one through the normal
+  // asset store, keeping the shared camera instead of turning to face it.
+  const query = useContext(PageQuery);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!query || !usable || reading) return;
+    if (!restored.current) {
+      restored.current = true;
+      const picture = BUILT_IN.find((p) => p.id === query.get('sky'));
+      if (picture) {
+        void chooseBuiltIn(picture, true);
+        return;
+      }
+    }
+    if (problem) return; // A failed download should be retryable by reloading the URL.
+    const sky = view.picture?.builtIn ?? 'stars';
+    updateQuery('sky', (params) => writeFields(params, '', { sky: 'stars' }, { sky }));
+  }, [query, usable, view.picture, reading, problem]);
 
   // A picture dropped onto the figure. Elsewhere on the page the browser
   // does with a file what it always does.
@@ -427,6 +450,19 @@ const orbiting = blackHole as unknown as CameraModel<PhotoView>;
 /** Demo 1's camera with a sky of the reader's choice. */
 export const photoBlackHole: CameraModel<PhotoView> = {
   ...orbiting,
+  settings: {
+    ...orbiting.settings!,
+    fields(view) {
+      // Turning automatically to a private picture isn't a shared camera
+      // move. A later drag or zoom is still the reader's to share.
+      const { picture, azimuthDeg, elevationDeg, yawDeg, pitchDeg } = view;
+      if (picture && !picture.builtIn && azimuthDeg === -90 && elevationDeg === 0 && yawDeg === 0 && pitchDeg === 0) {
+        const { distance, fovDeg, flat, gridSky } = view;
+        return { distance, fovDeg, flat, gridSky };
+      }
+      return orbiting.settings!.fields(view);
+    },
+  },
   sceneFor: photoSceneFor,
   leadLegend: 'Views, position and sky',
   presetsLabel: 'View',

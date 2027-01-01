@@ -1,9 +1,26 @@
 // The pieces the ray-tracing page's figures share: a canvas that redraws at
 // the display's resolution, a clock that runs only in view, and the play row.
 
-import { type CanvasHTMLAttributes, useCallback, useEffect, useRef, useState } from 'react';
+import { type CanvasHTMLAttributes, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
+import type { Eye } from '../../live/rays';
+import { PageQuery, readFields, updateQuery, writeFields } from '../../settings';
 import { Dial, PlayPauseIcon } from '../widgets';
+
+export function useEye(prefix: string, start: Eye, low: number, high: number) {
+  const query = useContext(PageQuery);
+  const state = useState(() => {
+    const { yaw, pitch } = readFields(query, prefix + '.', { yaw: start.yaw, pitch: start.pitch });
+    return { ...start, yaw, pitch: Math.min(high, Math.max(low, pitch)) };
+  });
+  const [{ yaw, pitch }] = state;
+  useEffect(() => {
+    if (query) updateQuery(prefix, (params) =>
+      writeFields(params, prefix + '.', { yaw: start.yaw, pitch: start.pitch }, { yaw, pitch }),
+    );
+  }, [query, prefix, start, yaw, pitch]);
+  return state;
+}
 
 export type Draw = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
 
@@ -65,13 +82,30 @@ const REST = 2.5;
  * once `ready`; for a reader who asked for reduced motion it shows the end
  * and waits for Play.
  */
-export function useClock(end: number, rate: number, ready: boolean): Clock {
+export function useClock(key: string, end: number, rate: number, ready: boolean): Clock {
+  const query = useContext(PageQuery);
+  const [saved] = useState(() => readFields(query, '', { [key]: -1 })[key]);
   /** Infinity is the end, whatever it becomes: a new result is shown whole. */
-  const [time, setTime] = useState(0);
+  const [time, setTime] = useState(Math.max(0, saved));
+  const [shared, setShared] = useState(saved >= 0);
   const [playing, setPlaying] = useState(false);
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [seen, setSeen] = useState(false);
-  const started = useRef(false);
+  const started = useRef(shared);
+  // Scene data goes away briefly when a new scene starts loading.
+  useEffect(() => {
+    if (!ready && playing) setTime(0);
+  }, [ready, playing]);
+  // A time shared at the end is the end of whatever result comes next, too.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!ready || restored.current) return;
+    restored.current = true;
+    if (saved >= end) setTime(Infinity);
+  }, [ready, saved, end]);
+  useEffect(() => {
+    if (query && shared && ready) updateQuery(key, (params) => params.set(key, String(Math.min(time, end))));
+  }, [query, shared, ready, key, time, end]);
 
   useEffect(() => {
     if (!ready || started.current) return;
@@ -107,10 +141,12 @@ export function useClock(end: number, rate: number, ready: boolean): Clock {
     playing,
     ref: setElement,
     toggle: () => {
+      setShared(true);
       if (!playing && time >= end) setTime(0);
       setPlaying(!playing);
     },
     seek: (t) => {
+      setShared(true);
       setPlaying(false);
       setTime(t >= end ? Infinity : t);
     },

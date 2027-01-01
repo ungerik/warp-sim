@@ -1031,6 +1031,27 @@ export const voyage: CameraModel<VoyageView> = {
   unsupportedNote:
     'In a browser with WebGPU (a recent Chrome, Edge or Safari) you can fly through the warp bubble in real time and look around 360°.',
   placeholder: PLACEHOLDER,
+  settings: {
+    // The UI swaps the two FOVs on a viewpoint change. Give each camera a
+    // stable URL key so switching sides alone only adds viewpoint=outside.
+    fields({ playing, outsideHeld, galaxyDistance, galaxyRadius, fovDeg, otherFovDeg, ...settings }) {
+      const outside = settings.viewpoint === 'outside';
+      return {
+        ...settings,
+        fovDeg: outside ? otherFovDeg : fovDeg,
+        outsideFovDeg: outside ? fovDeg : otherFovDeg,
+      };
+    },
+    choices: {
+      viewpoint: ['cockpit', 'outside'],
+      mode: ['warp-voyage', 'rocket-voyage', 'manual-warp', 'manual-rocket'],
+    },
+    restore(opening, { viewpoint, outsideFovDeg, ...settings }) {
+      const cockpit = { ...opening, ...settings, otherFovDeg: Number(outsideFovDeg) };
+      return setViewpoint(cockpit, viewpoint === 'outside' ? 'outside' : 'cockpit');
+    },
+    clamp: clampView,
+  },
   fovRange: FOV_RANGE,
   viewOf: (file) => viewOfScene(file),
   sceneFor: (base, view, width, height) => sceneFor(base, view, width, height),

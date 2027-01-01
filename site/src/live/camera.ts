@@ -20,6 +20,7 @@
 
 import type { ReactNode } from 'react';
 
+import type { ViewSettings } from './viewSettings';
 import type { Vec3 } from './math';
 import type { SceneFile } from './view';
 
@@ -102,6 +103,7 @@ export interface CameraModel<V extends { fovDeg: number }> {
   fovRange: readonly [number, number];
   /** The view `file` opens with; throws when it has no camera to steer from. */
   viewOf(file: SceneFile): V;
+  settings?: ViewSettings<V>;
   /** The scene file `base` seen with `view` at `width`×`height`. */
   sceneFor(base: SceneFile, view: V, width: number, height: number, world: World): string;
   /**
